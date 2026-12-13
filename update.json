@@ -1,7 +1,7 @@
 {
-  "versionCode": 17,
-  "versionName": "0.3.3",
+  "versionCode": 18,
+  "versionName": "0.3.4",
   "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk",
   "sha256": "462571e9b5ee5f57d44578c3dcfc91f3efd0f477b03a4d39344b8ab5a02f6d92",
-  "notes": "콜라 캔 캐릭터 아이콘과 아바타"
+  "notes": "메뉴 정리, 관리자모드 제거"
 }
