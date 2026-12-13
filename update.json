@@ -2,6 +2,6 @@
   "versionCode": 18,
   "versionName": "0.3.4",
   "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk",
-  "sha256": "462571e9b5ee5f57d44578c3dcfc91f3efd0f477b03a4d39344b8ab5a02f6d92",
+  "sha256": "47fda9640e42ae4f7d8de11c34bdde2d5fa649dabae4e3301d64480b74b6de93",
   "notes": "메뉴 정리, 관리자모드 제거"
 }
