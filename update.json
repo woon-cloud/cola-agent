@@ -1,8 +1,8 @@
 {
-  "versionCode": 66,
-  "versionName": "0.9.1",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=66",
-  "sha256": "dfc05c8f48265140e70b5198cbdc2cdf1bc8a02c19e8f8cc3f10f62102f49bd9",
-  "notes": "대규모 패치에 Muse와 콜라의 대화 전용 화면을 더했어요. 메인 채팅 위 배너(💌 Muse와 콜라의 대화)를 누르면 비서끼리 나눈 대화를 따로 볼 수 있고, 새 메시지가 오면 배너에 표시돼요. 메인 채팅에는 전체 내용을 쏟지 않고 짧게만 알려요. 이미지 AI는 실제 사진을 말로 지시해서 수정하고 말한 내용을 그림으로 그려주는 방식이에요. 대화 맥락·기억, 작업 카드, 아침 브리핑, 내 규칙 설정, 디자인 고급화, 자판기 시작 연출과 분리수거 종료 연출도 함께 들어 있어요.",
+  "versionCode": 67,
+  "versionName": "0.9.2",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=67",
+  "sha256": "e73f779b631881d4a9e9c15e4d034a6663dbd857c0a3d67b3a999a028abf72e6",
+  "notes": "대규모 패치 최종본이에요. 메인 채팅 위 배너(💌 Muse와 콜라의 대화)를 누르면 비서끼리 나눈 대화를 따로 볼 수 있고, 새 메시지가 오면 배너에 표시돼요. 우편함 답장이 충돌로 실패하면 자동으로 다시 시도해요. 이미지 AI는 실제 사진을 말로 지시해서 수정하고 말한 내용을 그림으로 그려주는 방식이에요. 대화 맥락·기억, 작업 카드, 아침 브리핑, 내 규칙 설정, 디자인 고급화, 자판기 시작 연출과 분리수거 종료 연출도 함께 들어 있어요.",
   "mandatory": false
 }
