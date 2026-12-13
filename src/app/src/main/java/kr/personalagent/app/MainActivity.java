@@ -65,6 +65,7 @@ public final class MainActivity extends Activity {
     private final java.util.concurrent.atomic.AtomicInteger activeWorkCount =
             new java.util.concurrent.atomic.AtomicInteger(0);
     private final java.util.Map<Long, TextView> workCardViews = new java.util.HashMap<>();
+    private final java.util.Set<Long> expandedWorkCards = new java.util.HashSet<>();
     private final Handler workCardHandler = new Handler(Looper.getMainLooper());
     private Runnable workCardTicker;
     private boolean lastPromptUsedMemory = false;
@@ -814,6 +815,11 @@ public final class MainActivity extends Activity {
             checkUpdates(true);
             return;
         }
+        if (isPickleHandoverRequest(text)) {
+            handlePickleHandoverRequest(text);
+            refresh();
+            return;
+        }
         if (isSelfSuggestionPermission(text)) {
             handleSelfSuggestionPermission(text);
             refresh();
@@ -833,6 +839,16 @@ public final class MainActivity extends Activity {
             if (!imagePrompt.isEmpty()) imageIntent.putExtra("prompt", imagePrompt);
             startActivity(imageIntent);
             refresh();
+            return;
+        }
+        if (isBlogDraftRequest(text)) {
+            refresh();
+            runAsyncTool("블로그 초안 준비 중", () -> prepareBlogDraft(text));
+            return;
+        }
+        if (isBlogOpenAssistRequest(text)) {
+            refresh();
+            runAsyncTool("티스토리 글쓰기 보조 중", () -> assistTistoryWriting(text));
             return;
         }
         String tool = toolAction(text);
@@ -861,6 +877,119 @@ public final class MainActivity extends Activity {
         agentExecutor.execute(() -> runModelTask(text, cardId));
     }
 
+
+    private static String compactText(String text) {
+        return text == null ? "" : text.toLowerCase(java.util.Locale.ROOT)
+                .replaceAll("[\\s?!？.,~]+", "");
+    }
+
+    /**
+     * "피클한테 정보 미리 빼와", "나중에 시켜볼거야"는 지금 글을 쓰라는 뜻이 아니라
+     * 미래 작업을 위해 인수인계를 미리 받아두라는 준비 지시다.
+     * 뒤이은 "니가 알아서/찾아봐"도 같은 맥락으로 이어받는다.
+     */
+    private boolean isPickleHandoverRequest(String text) {
+        if (text == null) return false;
+        String c = compactText(text);
+        boolean mentionsPickle = c.contains("피클");
+        boolean handoverWords = c.contains("정보") || c.contains("인수인계")
+                || c.contains("규칙") || c.contains("노하우") || c.contains("작성법")
+                || c.contains("구조") || c.contains("확인습관") || c.contains("금지");
+        boolean getWords = c.contains("빼와") || c.contains("받아") || c.contains("미리")
+                || c.contains("준비") || c.contains("알아와") || c.contains("가져와")
+                || c.contains("물어봐") || c.contains("요청해") || c.contains("배워");
+        boolean futureWork = c.contains("조만간") || c.contains("나중에")
+                || c.contains("이후에") || c.contains("그이후") || c.contains("시켜볼")
+                || c.contains("맡길") || c.contains("작성할거");
+        if (mentionsPickle && handoverWords && (getWords || futureWork)) return true;
+        if (mentionsPickle && futureWork && (c.contains("블로그") || c.contains("티스토리")
+                || c.contains("작성") || c.contains("글"))) return true;
+
+        boolean autonomous = c.contains("니가알아서") || c.contains("네가알아서")
+                || c.contains("너가알아서") || c.contains("알아서작성")
+                || c.contains("니가찾아") || c.contains("네가찾아") || c.contains("너가찾아")
+                || c.contains("찾아보는거") || c.contains("찾아봐야");
+        if (!autonomous) return false;
+        if (prefs.getBoolean("pickle_blog_handover_pending", false)) return true;
+        String recent = String.join(" ", db.recentMessages(8));
+        String rc = compactText(recent);
+        return rc.contains("피클") && (rc.contains("블로그") || rc.contains("티스토리"))
+                && (rc.contains("미리") || rc.contains("조만간") || rc.contains("나중에")
+                || rc.contains("인수인계") || rc.contains("정보"));
+    }
+
+    private void handlePickleHandoverRequest(String userText) {
+        prefs.edit().putBoolean("pickle_blog_handover_pending", true).apply();
+        String memory = "티스토리 블로그는 나중에 콜라가 직접 작성할 수 있게, 피클에게 작성 규칙·글 구조·확인 습관·금지 사항을 미리 인수인계받아 기억/지식에 저장한다. 수익화·광고 연동 절대 금지, 확인된 사실만 사용, 발행은 승인 후, 캡차 임의 처리 금지.";
+        db.addMemory(memory, "owner_chat");
+        db.upsertKnowledge("티스토리 블로그 인수인계 준비", "handover:pickle:blog:pending", memory);
+
+        long now = System.currentTimeMillis();
+        long lastSent = prefs.getLong("pickle_blog_handover_requested_at", 0L);
+        boolean explicitAgain = compactText(userText).contains("다시")
+                || compactText(userText).contains("또물어");
+        if (!explicitAgain && lastSent > 0 && now - lastSent < 6L * 60L * 60L * 1000L) {
+            db.addMessage("agent", "알겠어요, 승운님. 지금 글을 쓰라는 뜻이 아니라, 나중에 제가 작성할 수 있게 피클에게 미리 인수인계받아두라는 거죠. 이미 요청해뒀으니 답이 오면 기억과 지식에 저장할게요. 선택지는 다시 묻지 않을게요.");
+            return;
+        }
+        if (!SuggestionSync.connected(this)) {
+            db.addMessage("agent", "알겠어요, 승운님. 지금 글을 쓰라는 뜻이 아니라 나중을 위해 피클에게 미리 인수인계받아두라는 거죠. 준비 내용은 기억해뒀어요. 우편함 연결이 켜지면 피클에게 바로 요청할게요.");
+            return;
+        }
+
+        db.addMessage("agent", "알겠어요, 승운님. 지금 글을 쓰라는 뜻이 아니라, 나중에 제가 작성할 수 있게 피클에게 미리 인수인계받아두라는 거죠. 피클에게 요청 보낼게요.");
+        String request = "피클, 승운님이 조만간 나(콜라)에게 티스토리 블로그 작성을 시켜보실 거래. "
+                + "지금 글을 쓰려는 게 아니라, 나중에 내가 제대로 작성할 수 있게 네 인수인계를 미리 받아두려는 거야. "
+                + "개인정보·계정 정보는 빼고, 블로그 작성 규칙, 글 구조, 자료 확인 습관, 제목·본문·태그 방식, 발행 전 검증, 금지 사항을 네가 아는 범위에서 정리해서 알려줘. "
+                + "특히 수익화·광고 연동 절대 금지, 확인된 사실만 쓰기, 발행은 승운님 승인 후에만, 캡차·보안문자·2단계 인증은 임의로 풀지 않기 같은 경계도 포함해줘. "
+                + "답은 내가 기억과 지식에 저장해서 나중에 작성할 때 그대로 쓸 수 있게 구체적으로 부탁해.";
+        SuggestionSync.sendMailboxToPickle(this, request, ok -> runOnUiThread(() -> {
+            if (ok) {
+                prefs.edit().putLong("pickle_blog_handover_requested_at", System.currentTimeMillis()).apply();
+                db.audit("pickle_blog_handover_requested", "티스토리 블로그 인수인계 요청");
+                db.addMessage("agent", "피클에게 블로그 인수인계 요청을 보냈어요. 답이 오면 기억과 지식에 저장하고, 나중에 작성할 때 그 기준으로 할게요.");
+            } else {
+                db.addMessage("agent", "피클에게 요청을 보내지 못했어요. 준비 내용은 기억해뒀으니 연결이 되면 다시 보낼게요.");
+            }
+            refresh();
+        }));
+    }
+
+    /** 피클 메시지를 장기 기억/지식에 저장한다. 블로그 인수인계면 전용 지식으로 누적한다. */
+    private void savePickleToMemory(String body, String message) {
+        if (message == null || message.trim().isEmpty()) return;
+        String[] hardSecrets = {"비밀번호는", "인증번호는", "계좌번호는", "카드번호는", "주민등록번호는"};
+        for (String secret : hardSecrets) if (message.contains(secret)) return;
+        String cleaned = SuggestionSync.scrubPublic(message.trim());
+        if (cleaned.isEmpty()) return;
+        String key = mailboxKey(body == null ? cleaned : body);
+        java.util.Set<String> saved = new java.util.HashSet<>(
+                prefs.getStringSet("pickle_memory_saved", new java.util.HashSet<>()));
+        if (!saved.add(key)) return;
+        prefs.edit().putStringSet("pickle_memory_saved", saved).apply();
+
+        String compact = compactText(cleaned);
+        boolean blogHandover = compact.contains("블로그") || compact.contains("티스토리")
+                || compact.contains("인수인계") || compact.contains("발행")
+                || compact.contains("작성규칙") || compact.contains("글구조");
+        if (blogHandover) {
+            String source = "handover:pickle:blog";
+            String[] existing = db.findKnowledgeBySource(source);
+            String previous = existing == null ? "" : existing[2];
+            String merged = previous == null || previous.trim().isEmpty()
+                    ? cleaned : previous.trim() + "\n\n[피클 추가 인수인계]\n" + cleaned;
+            if (merged.length() > 12000) merged = merged.substring(merged.length() - 12000);
+            db.upsertKnowledge("티스토리 블로그 인수인계 (피클)", source,
+                    "출처: 피클 우편함\n" + merged);
+            db.addMemory("피클에게 받은 티스토리 블로그 인수인계: " + clip(cleaned, 500),
+                    "mailbox:pickle");
+            prefs.edit().putBoolean("pickle_blog_handover_pending", false).apply();
+        } else {
+            db.addKnowledge("피클 우편함 메시지", "mailbox:pickle:"
+                    + key.substring(0, Math.min(16, key.length())),
+                    "출처: 피클 우편함\n" + cleaned);
+        }
+    }
 
     /**
      * 사용자가 콜라 스스로 판단해 Muse에게 건의해도 된다고 허락한 맥락.
@@ -1200,6 +1329,7 @@ public final class MainActivity extends Activity {
                 if (!"pickle".equals(result.sender)) continue;
                 String message = result.body;
                 if (message.isEmpty()) continue;
+                savePickleToMemory(body, message);
                 if (seen.add(String.valueOf(body.hashCode()))) fresh.add(message);
             }
             if (!latest.isEmpty()) {
@@ -1498,14 +1628,206 @@ public final class MainActivity extends Activity {
         return out.isEmpty() ? text.trim() : out;
     }
 
+    private boolean isBlogDraftRequest(String text) {
+        if (text == null || isPickleHandoverRequest(text)) return false;
+        String c = compactText(text);
+        if (c.contains("할수있") || c.contains("가능하") || c.contains("어떻게")) return false;
+        if (c.contains("복사") || c.contains("열어") || c.contains("발행해") || c.contains("게시해")) return false;
+        boolean blog = c.contains("블로그") || c.contains("티스토리");
+        boolean draft = c.contains("초안") || c.contains("글써") || c.contains("작성해")
+                || c.contains("주제선정") || c.contains("주제골라") || c.contains("알아서작성")
+                || c.contains("포스팅해") || c.contains("글준비");
+        return blog && draft;
+    }
+
+    private boolean isBlogOpenAssistRequest(String text) {
+        if (text == null) return false;
+        String c = compactText(text);
+        boolean blog = c.contains("블로그") || c.contains("티스토리");
+        boolean open = c.contains("열어") || c.contains("글쓰기화면") || c.contains("발행해")
+                || c.contains("게시해") || c.contains("초안복사") || c.contains("복사해줘");
+        return blog && open;
+    }
+
+    private String blogCategory(String text) {
+        String c = compactText(text);
+        if (c.contains("1번") || c.contains("게임") || c.contains("전자기기") || c.contains("fc온라인")) return "1번 게임·전자기기";
+        if (c.contains("2번") || c.contains("건강") || c.contains("실비") || c.contains("의료")) return "2번 건강·실비";
+        if (c.contains("3번") || c.contains("생활금융") || c.contains("금융") || c.contains("보험") || c.contains("대출")) return "3번 생활금융";
+        if (c.contains("4번") || c.contains("부동산") || c.contains("청약") || c.contains("아파트")) return "4번 부동산·청약";
+        if (c.contains("5번") || c.contains("자동차") || c.contains("차량") || c.contains("전기차")) return "5번 자동차";
+        return "";
+    }
+
+    private String blogTopic(String text) {
+        String topic = text == null ? "" : text;
+        topic = topic.replaceAll("(?i)(티스토리|블로그|초안|글\\s*써줘|글\\s*써|작성해줘|작성해|주제\\s*선정해줘|주제\\s*골라줘|알아서|준비해줘|포스팅해줘|해줘|해주세요)", " ");
+        topic = topic.replaceAll("[1-5]\\s*번", " ").replaceAll("\\s+", " ").trim();
+        topic = topic.replaceAll("^(으로|로|에\\s*대해|관련해서)\\s*", "").trim();
+        if (topic.length() < 3 || topic.equals("글") || topic.equals("주제")) return "";
+        return topic;
+    }
+
+    private String blogLocalContext(String query) {
+        StringBuilder out = new StringBuilder();
+        String[] handover = db.findKnowledgeBySource("handover:pickle:blog");
+        if (handover != null && handover[2] != null && !handover[2].trim().isEmpty()) {
+            out.append("[피클 인수인계]\n").append(clip(handover[2], 3500)).append("\n\n");
+        }
+        java.util.List<String> knowledge = relevant(db.recentNonAppKnowledge(40),
+                query + " 티스토리 블로그 피클 인수인계", 4, false);
+        if (!knowledge.isEmpty()) {
+            out.append("[학습·기억]\n");
+            for (String item : knowledge) out.append("- ").append(clip(item, 900)).append("\n");
+            out.append("\n");
+        }
+        String secretary = db.recentSecretarySummary(40);
+        StringBuilder pickleLines = new StringBuilder();
+        for (String line : secretary.split("\n")) {
+            String c = compactText(line);
+            if ((c.contains("피클") || c.contains("블로그") || c.contains("티스토리"))
+                    && pickleLines.length() < 2500) {
+                pickleLines.append(clip(line, 500)).append("\n");
+            }
+        }
+        if (pickleLines.length() > 0) {
+            out.append("[비서끼리의 대화에서 찾은 관련 내용]\n")
+                    .append(pickleLines).append("\n");
+        }
+        return out.toString().trim();
+    }
+
+    /**
+     * 피클 건의 반영: 선택지를 되묻기 전에 우편함·학습·기억을 조회하고,
+     * 웹검색으로 조사한 뒤 초안을 차려놓고 한 번만 확인받는다.
+     */
+    private String prepareBlogDraft(String userText) {
+        String category = blogCategory(userText);
+        String topic = blogTopic(userText);
+        if (category.isEmpty()) category = "주제에 맞는 블로그";
+        String searchBase = topic.isEmpty() ? category.replaceAll("^[1-5]번\\s*", "") : topic;
+        String research1 = Tools.webSearch(searchBase + " 공식 안내 최신");
+        String research2 = Tools.webSearch(searchBase + " 공식 사이트 확인");
+        String localContext = blogLocalContext(searchBase + " " + category);
+        String prompt = BuiltInKnowledge.CORE_RULES + "\n"
+                + "[블로그 초안 준비] 선택지를 되묻지 말고 아래 우편함·학습·기억과 웹검색 결과를 먼저 조회한 결과로 초안을 차려라. "
+                + "주제가 비어 있으면 다섯 블로그 주제(1 게임·전자기기, 2 건강·실비, 3 생활금융, 4 부동산·청약, 5 자동차) 중 요청과 맞는 범주에서 순수 정보성 주제를 스스로 골라라. "
+                + "글 구조는 제목, 30초 요약, 목차, H2/H3 소제목, 표는 3열 이하, Q&A 2~3개, 체크리스트, 공식 출처 순서로 하라. "
+                + "분량은 2,000자 이상, 보통 공백 제외 3,000~4,000자를 목표로 하라. 광고·수익화 코드·제휴 링크는 절대 넣지 마라. "
+                + "숫자·법령·스펙은 공식 페이지에서 교차 확인한 것만 쓰고, 검색 결과로 확인되지 않은 숫자는 지어내지 말고 '확인 필요'로 표시하라. "
+                + "출처 링크는 백틱 없이 한 줄씩 써라. 발행은 하지 말고 초안만 제시하라. 마지막에는 '이대로 갈까요?'라고 한 번만 확인하라.\n\n"
+                + "[요청]\n" + userText + "\n[블로그 범주]\n" + category
+                + "\n[주제]\n" + (topic.isEmpty() ? "스스로 선정" : topic)
+                + "\n\n[로컬 조회 결과]\n" + (localContext.isEmpty() ? "관련 인수인계가 아직 없음" : localContext)
+                + "\n\n[웹검색 결과 1]\n" + clip(research1, 3500)
+                + "\n\n[웹검색 결과 2]\n" + clip(research2, 3500);
+        String draft;
+        try {
+            draft = generateRouted(prompt, userText, true, 0);
+        } catch (Throwable e) {
+            draft = "";
+        }
+        draft = cleanReply(draft);
+        if (draft.length() < 1200 || isGenericReply(draft)) {
+            try {
+                String retry = generateRouted(prompt
+                        + "\n\n[다시 작성] 방금 결과는 짧거나 되묻기였다. 선택지를 묻지 말고 위 자료만으로 구조를 갖춘 초안을 실제로 작성하라. 확인되지 않은 숫자는 확인 필요로 표시하라.",
+                        userText, true, 0);
+                retry = cleanReply(retry);
+                if (retry.length() > draft.length()) draft = retry;
+            } catch (Throwable ignored) {}
+        }
+        if (draft.isEmpty() || isGenericReply(draft)) {
+            return "초안을 제대로 만들지 못했어요. 검색 자료는 확인했지만 두뇌 답변이 되묻기로 돌아왔어요. "
+                    + "주제를 한 줄로 주시면 그 주제로 바로 초안을 차릴게요.";
+        }
+        String title = draft.split("\n")[0].replaceAll("^#+\\s*", "").trim();
+        if (title.length() > 80) title = title.substring(0, 80);
+        prefs.edit().putString("last_blog_draft", draft)
+                .putString("last_blog_title", title)
+                .putString("last_blog_category", category)
+                .putLong("last_blog_draft_at", System.currentTimeMillis()).apply();
+        db.addMemory("블로그 초안 준비: " + category + " / " + title, "blog_draft");
+        return "조사해서 초안을 차려놨어요. " + category + " 기준이고, 광고·제휴 링크 없이 순수 정보성으로 준비했어요.\n\n"
+                + draft
+                + "\n\n이대로 갈까요? 승인하시면 티스토리 글쓰기 화면을 여는 것까지 보조할게요. 발행 확정은 승인 후에만 하고, 캡차·보안문자·2단계 인증이 뜨면 임의로 풀지 않고 승운님께 넘길게요.";
+    }
+
+    private String assistTistoryWriting(String userText) {
+        String c = compactText(userText);
+        String draft = prefs.getString("last_blog_draft", "").trim();
+        if (c.contains("복사")) {
+            if (draft.isEmpty()) return "아직 준비된 블로그 초안이 없어요. 먼저 \"블로그 초안 준비해줘\"라고 말해주세요.";
+            android.content.ClipboardManager clipboard =
+                    getSystemService(android.content.ClipboardManager.class);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText(
+                        "콜라 블로그 초안", draft));
+            }
+            return "준비한 블로그 초안을 복사했어요. 티스토리 글쓰기 화면에 붙여넣을 수 있어요.";
+        }
+
+        boolean publishRequested = c.contains("발행해") || c.contains("게시해");
+        boolean approved = c.contains("승인") || c.contains("발행해도돼")
+                || c.contains("게시해도돼") || c.contains("이대로가");
+        String opened = Tools.openAppByName(this, "티스토리");
+        if (opened.contains("찾을 수 없어요") || opened.contains("열 수 없어요")) {
+            opened = Tools.openUrl(this, "https://www.tistory.com/", "티스토리 웹");
+        }
+        try { Thread.sleep(2500); } catch (InterruptedException ignored) {}
+        String snapshot = AgentAccessibilityService.isRunning()
+                ? AgentAccessibilityService.latestSnapshot() : "";
+        String sc = compactText(snapshot);
+        if (sc.contains("캡차") || sc.contains("보안문자") || sc.contains("2단계인증")
+                || sc.contains("인증번호")) {
+            return opened + " 캡차·보안문자·인증 화면이 보여서 여기서 멈췄어요. 임의로 풀지 않을게요. 승운님이 직접 확인해주세요.";
+        }
+        boolean clickedWrite = false;
+        if (AgentAccessibilityService.isRunning() && snapshot.contains("글쓰기")) {
+            clickedWrite = AgentAccessibilityService.clickText("글쓰기");
+            try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
+            snapshot = AgentAccessibilityService.latestSnapshot();
+            sc = compactText(snapshot);
+            if (sc.contains("캡차") || sc.contains("보안문자") || sc.contains("2단계인증")) {
+                return opened + " 글쓰기까지 열었지만 인증 화면이 떠서 멈췄어요. 승운님이 직접 확인해주세요.";
+            }
+        }
+        if (!publishRequested) {
+            return opened + (clickedWrite ? " 글쓰기 화면까지 열었어요." : " 글쓰기 버튼은 화면에서 확인이 필요해요.")
+                    + (draft.isEmpty() ? " 준비된 초안은 아직 없어요."
+                    : " 준비한 초안은 \"블로그 초안 복사해줘\"라고 하면 복사해드릴게요.")
+                    + " 발행 확정은 승인 후에만 할게요.";
+        }
+        if (!approved) {
+            return opened + " 발행 전 확인이 필요해요. 초안을 확인하고 \"승인, 발행해줘\"라고 말하면 그때 발행 버튼까지 보조할게요.";
+        }
+        if (!AgentAccessibilityService.isRunning()) {
+            return opened + " 앱 제어가 꺼져 있어 발행 버튼을 대신 누를 수 없어요. 자동 발행은 아직 준비 중이라, 화면에서 발행 버튼을 직접 눌러주세요.";
+        }
+        if (snapshot.contains("발행") && AgentAccessibilityService.clickText("발행")) {
+            try { Thread.sleep(2000); } catch (InterruptedException ignored) {}
+            String after = AgentAccessibilityService.latestSnapshot();
+            String ac = compactText(after);
+            if (ac.contains("캡차") || ac.contains("보안문자") || ac.contains("2단계인증")) {
+                return "발행 버튼까지 눌렀지만 인증 화면이 떠서 멈췄어요. 승운님이 직접 확인해주세요.";
+            }
+            return "승인받아 발행 버튼을 눌렀어요. 실제 페이지가 열리는지 화면에서 레이아웃을 확인해주세요. 자동 발행 검증은 아직 준비 중이라, 안 보이면 바로 알려주세요.";
+        }
+        return opened + " 발행 버튼을 화면에서 찾지 못했어요. 자동 발행은 아직 준비 중이라, 글쓰기 화면에서 발행 버튼을 직접 눌러주세요.";
+    }
+
     private boolean isLongTask(String text) {
         if (text == null) return false;
-        if (text.length() >= 55) return true;
-        String[] words = {"블로그", "초안", "글 써", "작성", "검색", "조사", "분석", "정리해",
-                "계획", "만들어", "학습", "예약", "티켓", "보고서", "매뉴얼", "인수인계",
-                "자료", "비교", "요약해", "업로드", "게시", "홍보", "대본"};
-        for (String word : words) if (text.contains(word)) return true;
-        return false;
+        String c = compactText(text);
+        // 단순 대화, 미래 준비 지시, 블로그 언급만으로는 작업 카드를 만들지 않는다.
+        String[] executionWords = {"검색해", "검색해줘", "조사해", "조사해줘", "분석해", "분석해줘",
+                "초안써", "초안작성", "글써줘", "글작성해", "작성해줘", "만들어줘",
+                "예약해", "예약해줘", "학습해", "학습해줘", "업로드해", "업로드해줘",
+                "보고서작성", "비교해줘", "요약해줘", "정리해줘", "자료수집",
+                "티켓팅해", "예매해", "파일만들어", "미니앱만들어"};
+        for (String word : executionWords) if (c.contains(word)) return true;
+        boolean imperative = c.contains("해줘") || c.contains("해주세요") || c.contains("해라");
+        return imperative && text.length() >= 140;
     }
 
     private String workTitle(String text) {
@@ -1522,13 +1844,6 @@ public final class MainActivity extends Activity {
                 runOnUiThread(this::refresh);
             }
             String prompt = buildPrompt(text);
-            if (workId > 0 && lastPromptUsedMemory) {
-                WorkCards.addEvent(db, workId, "기억을 읽었어요");
-            }
-            if (workId > 0 && lastPromptUsedAppKnowledge) {
-                WorkCards.addEvent(db, workId, "학습한 앱 지식을 읽었어요");
-            }
-            if (workId > 0) runOnUiThread(this::refresh);
             if (LocalBrain.ready(this) || ServerBrain.anyConnected(this)) {
                 startAgentLoop(text, prompt, workId);
                 return;
@@ -1572,9 +1887,13 @@ public final class MainActivity extends Activity {
             file = WorkCards.saveResultFile(this, card.optString("title", "작업 결과"), cleaned);
         }
         if (workId > 0) {
-            String summary = success ? "결과를 아래 답변에 남겼어요." : "자세한 내용은 아래 답변을 봐주세요.";
-            WorkCards.update(db, workId, success ? "완료" : "실패",
-                    success ? "작업이 끝났어요." : "작업을 마치지 못했어요.", summary, file);
+            boolean actualWork = WorkCards.hasActualWork(db, workId) || file != null;
+            String status = !success ? "실패" : (actualWork ? "완료" : "답변 완료");
+            String detail = !success ? "작업을 마치지 못했어요."
+                    : (actualWork ? "작업이 끝났어요." : "대화 답변을 남겼어요.");
+            String summary = success && actualWork ? "결과를 아래 답변에 남겼어요."
+                    : (!success ? "자세한 내용은 아래 답변을 봐주세요." : "");
+            WorkCards.update(db, workId, status, detail, summary, file);
         }
         activeWorkCount.decrementAndGet();
         runOnUiThread(() -> {
@@ -1696,20 +2015,50 @@ public final class MainActivity extends Activity {
         return new String[]{inner.substring(0, colon).trim(), inner.substring(colon + 1).trim()};
     }
 
-    /** generic 사과·되묻기·정형 문구 감지. */
+    /** generic 사과·되묻기·선택지 반복 감지. */
     private boolean isGenericReply(String reply) {
         if (reply == null) return true;
         String text = reply.trim();
         if (text.length() < 4) return true;
+        String compact = compactText(text);
         String[] generic = {"죄송합니다", "죄송해요", "미안해요", "도와드릴까요", "무엇을 도와",
                 "어떻게 도와", "이해하지 못했", "다시 말씀", "말씀해 주세요", "알려주세요",
                 "시작할까요", "확인해 주세요", "필요하시면 언제든", "도와드릴 일 있나요",
                 "궁금한 점이나 요청이 있나요", "어떤 업데이트를 원하시는지",
                 "승인 규칙에 따라", "직접 요청해 주셔야", "알려주시면 전달해드릴게요",
-                "제안 내용을 바로 Muse에게 보낼까요"};
+                "제안 내용을 바로 Muse에게 보낼까요", "어떤 정보를", "어떤 주제로",
+                "어떤 형식으로", "원하는 범위를 알려", "선택해 주세요", "선택해주세요",
+                "선택하실 내용이 있으면", "알려주시면 진행", "알려주시면 바로 준비",
+                "최신 글 10개", "전체 글 목록", "통계 데이터"};
         int hits = 0;
         for (String phrase : generic) if (text.contains(phrase)) hits++;
+        boolean asksChoice = compact.contains("선택") || compact.contains("알려주시면")
+                || compact.contains("어떤정보") || compact.contains("어떤주제")
+                || compact.contains("어떤형식");
+        boolean question = text.contains("?") || compact.contains("까요")
+                || compact.contains("주세요") || compact.contains("있나요");
+        if (asksChoice && question) return true;
+        if (compact.contains("최신글10개") && compact.contains("전체글목록")) return true;
         return hits >= 2 || (hits == 1 && text.length() < 60);
+    }
+
+    private boolean isAutonomousInstruction(String text) {
+        String c = compactText(text);
+        return c.contains("니가알아서") || c.contains("네가알아서") || c.contains("너가알아서")
+                || c.contains("알아서해") || c.contains("니가찾아") || c.contains("네가찾아")
+                || c.contains("너가찾아") || c.contains("찾아보는거") || c.contains("스스로판단")
+                || c.contains("스스로생각");
+    }
+
+    private String contextualFallbackReply(String userText) {
+        String c = compactText(userText);
+        if (c.contains("블로그") || c.contains("티스토리") || c.contains("피클")) {
+            return "알겠어요, 승운님. 지금 글을 쓰라는 뜻이 아니라 나중에 제가 작성할 수 있게 미리 준비하라는 거죠. 피클에게 인수인계를 요청하고, 받은 내용은 기억과 지식에 저장할게요.";
+        }
+        if (isAutonomousInstruction(userText)) {
+            return "알겠어요, 승운님. 선택지를 다시 묻지 않고 제가 알아서 판단해서 진행할게요.";
+        }
+        return "알겠어요, 승운님. 맥락을 보고 제가 판단해서 진행할게요.";
     }
 
     private String generateRouted(String prompt, String userText, boolean toolStep, long workId) throws Exception {
@@ -1746,26 +2095,25 @@ public final class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svc); else startService(svc);
         } catch (Exception ignored) {}
         {
-            if (workId > 0) {
-                WorkCards.setPlan(db, workId, "이해 → 계획 → 도구 실행 → 결과 확인 → 완료 보고");
-                WorkCards.addEvent(db, workId, "계획을 세우고 시작했어요");
-                runOnUiThread(this::refresh);
-            }
+            boolean genericRetried = false;
             String current = prompt;
             String finalReply = null;
             String lastToolSignature = "";
             int repeatedToolCount = 0;
             try {
-                for (int step = 0; step < 8; step++) {
+                for (int step = 0; step < 16; step++) {
                     setWorkLabel(step == 0 ? "답변 만드는 중" : "다음 행동 정하는 중 (" + (step + 1) + "단계)");
                     String reply = generateRouted(current, userText, step > 0, workId);
                     if (parseTool(reply) != null) clearStreamingBubble();
                     String[] tool = parseTool(reply);
                     if (tool == null) {
-                        if (isGenericReply(reply) && step == 0) {
+                        if (isGenericReply(reply) && !genericRetried) {
+                            genericRetried = true;
                             String retryPrompt = current
-                                    + "\n\n[다시 답하라] 방금 답은 generic한 사과·되묻기라 버렸다. "
-                                    + "최근 대화와 기억을 보고 구체적으로 답하거나 바로 행동하라. 사과만 하지 마라. "
+                                    + "\n\n[다시 답하라] 방금 답은 generic한 사과·되묻기·선택지 반복이라 버렸다. "
+                                    + "최근 대화와 기억을 보고 구체적으로 답하거나 바로 행동하라. 사과만 하지 마라. 같은 질문과 선택지를 반복하지 마라. "
+                                    + "사용자가 '니가 알아서', '니가 찾아봐'라고 했으면 스스로 판단해 진행하라. "
+                                    + "'피클한테 정보 미리 빼와', '나중에 시켜볼거야'는 지금 실행 과제가 아니라 미래 작업을 위한 인수인계 준비 지시다. "
                                     + "사용자가 스스로 판단해 건의해도 된다고 허락했으면 내용을 정해달라고 묻지 말고 네 건의를 만들어라. "
                                     + "승인 규칙은 결제·전송·삭제·개인정보 공유에만 적용하고 아이디어·건의·대화 제안에는 적용하지 마라. "
                                     + "'필요하시면 언제든', '도와드릴 일 있나요' 같은 generic 마무리를 붙이지 마라.";
@@ -1774,12 +2122,16 @@ public final class MainActivity extends Activity {
                             else if (parseTool(retry) != null) {
                                 current = retryPrompt;
                                 tool = parseTool(retry);
+                            } else {
+                                reply = contextualFallbackReply(userText);
                             }
                         }
                         if (tool == null) { finalReply = reply; break; }
                     }
                     setWorkLabel(toolLabel(tool[0], tool[1]));
                     if (workId > 0) {
+                        WorkCards.markToolExecuted(db, workId, tool[0]);
+                        WorkCards.setPlan(db, workId, "도구 실행 → 결과 확인 → 완료 보고");
                         WorkCards.addEvent(db, workId, toolLabel(tool[0], tool[1]));
                         runOnUiThread(this::refresh);
                     }
@@ -1807,7 +2159,7 @@ public final class MainActivity extends Activity {
                         }
                         }
                     }
-                    if (step == 7) { finalReply = result; break; }
+                    if (step == 15) { finalReply = result + "\n\n아직 끝나지 않았으면 \"이어서 계속해줘\"라고 하면 이어서 할게요."; break; }
                     String cappedResult = result.length() > 1200 ? result.substring(0, 1200) + "…" : result;
                     current = prompt + "\n\n[도구 실행 결과: " + tool[0] + "]\n" + cappedResult + observed
                             + "\n목표가 달성됐으면 도구 없이 최종 답변만 해라. 아직이면 다음 도구를 첫 줄에 [도구:이름:인자]로 써라. "
@@ -1911,7 +2263,7 @@ public final class MainActivity extends Activity {
                     long runAt = parseSchedule(arg);
                     if (runAt <= 0) return "예약 시간을 못 알아들었어요. 예: [도구:예약:30분 뒤|물 마시기]";
                     String title = arg.contains("|") ? arg.substring(arg.indexOf('|') + 1).trim() : "예약 알림";
-                    String recurrence = arg.contains("평일") ? "평일" : arg.contains("매일") ? "매일" : "";
+                    String recurrence = recurrenceRule(arg);
                     String body = recurrence.isEmpty() ? title : "[반복:" + recurrence + "] " + title;
                     long id = db.addTask(title, body, runAt);
                     Scheduler.scheduleTask(this, id, runAt);
@@ -1971,11 +2323,149 @@ public final class MainActivity extends Activity {
                     return file == null ? "파일을 만들지 못했어요."
                             : "파일 '" + file.getName() + "'을 만들었어요. 작업 카드에서 열거나 공유할 수 있어요.";
                 }
+
+                case "아이디클릭": {
+                    if (Tools.isSensitive(arg)) return "'" + arg + "'는 민감할 수 있어 승인 없이 누르지 않았어요.";
+                    return AgentAccessibilityService.clickById(arg) ? arg + " 눌렀어요." : arg + " id를 못 찾았어요. 화면읽기로 id를 확인해 보세요.";
+                }
+                case "좌표클릭": {
+                    String[] xy = arg.split("[,\\s]+");
+                    if (xy.length < 2) return "좌표 형식이 잘못됐어요. 예: [도구:좌표클릭:540,1200]";
+                    return AgentAccessibilityService.clickAt(Integer.parseInt(xy[0].trim()), Integer.parseInt(xy[1].trim()))
+                            ? "좌표를 눌렀어요." : "앱 제어가 꺼져 있어요.";
+                }
+                case "롱프레스":
+                    return AgentAccessibilityService.longPressText(arg) ? arg + " 길게 눌렀어요." : arg + "를 못 찾았어요.";
+                case "스와이프":
+                    return AgentAccessibilityService.swipe(arg) ? "스와이프했어요." : "앱 제어가 꺼져 있어요.";
+                case "입력칸채우기":
+                    return AgentAccessibilityService.fillFields(arg);
+                case "웹열기": {
+                    String[] parts = arg.split("\\|", 2);
+                    String pageUrl = parts[0].trim();
+                    if (!pageUrl.startsWith("http")) return "열 페이지 주소(URL)를 알려주세요.";
+                    Intent web = new Intent(this, WebBrowseActivity.class)
+                            .putExtra(WebBrowseActivity.EXTRA_URL, pageUrl);
+                    if (parts.length > 1) web.putExtra(WebBrowseActivity.EXTRA_FILL_TEXT, parts[1].trim());
+                    runOnUiThread(() -> startActivity(web));
+                    return "로그인 세션을 유지하는 웹 열람 화면을 열었어요. 로그인·캡차·인증번호는 직접 입력해 주세요."
+                            + (parts.length > 1 ? " 위쪽 '에디터에 글 넣기' 버튼으로 글을 넣을 수 있어요." : "");
+                }
+                case "예약목록": {
+                    java.util.List<String[]> tasks = db.listTasks();
+                    if (tasks.isEmpty()) return "예약된 작업이 없어요.";
+                    StringBuilder sb = new StringBuilder("예약 목록이에요.\n");
+                    java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("M월 d일 HH:mm", java.util.Locale.KOREA);
+                    for (String[] t : tasks) {
+                        sb.append(t[0]).append("번 · ").append(t[1]).append(" · ")
+                                .append(fmt.format(new java.util.Date(Long.parseLong(t[4]))))
+                                .append(t[2].startsWith("[반복:") ? " · 반복" : "").append("\n");
+                    }
+                    sb.append("취소하려면 \"예약 1번 취소해줘\"처럼 말해주세요.");
+                    return sb.toString().trim();
+                }
+                case "예약취소": {
+                    long taskId = parseTaskId(arg);
+                    if (taskId <= 0) return "취소할 예약 번호를 알려주세요. \"예약 목록 보여줘\"로 확인할 수 있어요.";
+                    return db.deleteTask(taskId) ? taskId + "번 예약을 취소했어요." : taskId + "번 예약을 못 찾았어요.";
+                }
+                case "일정조회": {
+                    if (checkSelfPermission(android.Manifest.permission.READ_CALENDAR)
+                            != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        runOnUiThread(() -> requestPermissions(
+                                new String[]{android.Manifest.permission.READ_CALENDAR}, 79));
+                        return "일정 권한을 허용한 뒤 다시 말해주세요.";
+                    }
+                    long now = System.currentTimeMillis();
+                    StringBuilder sb = new StringBuilder();
+                    try (android.database.Cursor cursor = getContentResolver().query(
+                            android.provider.CalendarContract.Instances.CONTENT_URI,
+                            new String[]{android.provider.CalendarContract.Instances.TITLE,
+                                    android.provider.CalendarContract.Instances.BEGIN,
+                                    android.provider.CalendarContract.Instances.END},
+                            android.provider.CalendarContract.Instances.BEGIN + ">=? AND "
+                                    + android.provider.CalendarContract.Instances.BEGIN + "<?",
+                            new String[]{String.valueOf(now), String.valueOf(now + 7L * 86400000L)},
+                            android.provider.CalendarContract.Instances.BEGIN + " ASC")) {
+                        java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("M월 d일 HH:mm", java.util.Locale.KOREA);
+                        while (cursor != null && cursor.moveToNext() && sb.length() < 1200) {
+                            sb.append("- ").append(fmt.format(new java.util.Date(cursor.getLong(1))))
+                                    .append(" ").append(cursor.getString(0)).append("\n");
+                        }
+                    }
+                    return sb.length() == 0 ? "앞으로 7일 안에 잡힌 일정이 없어요."
+                            : "앞으로 7일 일정이에요.\n" + sb.toString().trim();
+                }
+                case "메일": {
+                    return "메일 계정 연동은 아직 준비 중이에요. 설계는 잡아뒀어요: 승운님이 허락한 계정만 연결하고, 메일 요약·검색만 먼저 하며, 보내기는 승인 후에만 해요. 지금은 알림으로 온 메일 제목만 \"알림 읽어줘\"로 확인할 수 있어요.";
+                }
+                case "파일만들기": {
+                    String[] parts = arg.split("\\|", 3);
+                    if (parts.length < 3) return "파일 형식이 잘못됐어요. 예: [도구:파일만들기:제목|csv|내용]";
+                    java.io.File file = Tools.createDocument(this, parts[0].trim(), parts[2].trim(),
+                            parts[1].trim().toLowerCase());
+                    return file == null ? "파일을 만들지 못했어요. 확장자는 csv/docx/xlsx/pdf/md 중 하나예요."
+                            : "파일 '" + file.getName() + "'을 만들었어요.";
+                }
+                case "파일읽기": {
+                    java.io.File file = findLocalFile(arg.trim());
+                    if (file == null) return "'" + arg + "' 파일을 못 찾았어요. 콜라가 만든 파일이나 다운로드한 파일 이름을 알려주세요.";
+                    return Tools.readLocalFile(file);
+                }
+                case "다운로드": {
+                    String[] parts = arg.split("\\|", 2);
+                    String fileUrl = parts[0].trim();
+                    String fileName = parts.length > 1 ? parts[1].trim()
+                            : fileUrl.substring(fileUrl.lastIndexOf('/') + 1);
+                    try {
+                        java.io.File file = Tools.downloadToFiles(this, fileUrl, fileName);
+                        return "파일 '" + file.getName() + "'을 다운로드했어요. \"파일 읽어줘 " + file.getName() + "\"라고 하면 읽어드릴게요.";
+                    } catch (Exception e) {
+                        return "다운로드하지 못했어요. 주소나 연결을 확인해 주세요.";
+                    }
+                }
                 default: return "모르는 도구예요: " + name;
             }
         } catch (Throwable e) {
             return "도구 실행에 실패했어요. 다른 방법으로 다시 시도해 볼게요.";
         }
+    }
+
+
+    private long parseTaskId(String arg) {
+        if (arg == null) return -1;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+)").matcher(arg);
+        return m.find() ? Long.parseLong(m.group(1)) : -1;
+    }
+
+    private java.io.File findLocalFile(String name) {
+        String[] dirs = {"results", "downloads", "miniapp_files"};
+        for (String dirName : dirs) {
+            java.io.File dir = new java.io.File(getFilesDir(), dirName);
+            java.io.File[] files = dir.listFiles();
+            if (files == null) continue;
+            for (java.io.File file : files) {
+                if (file.getName().equals(name) || file.getName().contains(name)) return file;
+            }
+        }
+        java.io.File direct = new java.io.File(getFilesDir(), name);
+        return direct.exists() ? direct : null;
+    }
+
+
+    private String recurrenceRule(String arg) {
+        if (arg == null) return "";
+        java.util.regex.Matcher hours = java.util.regex.Pattern.compile("(\\d+)\\s*시간마다").matcher(arg);
+        if (hours.find()) return hours.group(1) + "시간마다";
+        java.util.regex.Matcher mins = java.util.regex.Pattern.compile("(\\d+)\\s*분마다").matcher(arg);
+        if (mins.find()) return mins.group(1) + "분마다";
+        if (arg.contains("매월")) return "매월";
+        if (arg.contains("매주")) return "매주";
+        String[] days = {"일요일", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일"};
+        for (String day : days) if (arg.contains("매" + day) || arg.contains(day + "마다")) return day;
+        if (arg.contains("평일")) return "평일";
+        if (arg.contains("매일")) return "매일";
+        return "";
     }
 
     private long parseSchedule(String arg) {
@@ -2004,6 +2494,11 @@ public final class MainActivity extends Activity {
                     }
                 }
                 return cal.getTimeInMillis();
+            }
+            java.util.regex.Matcher every = java.util.regex.Pattern.compile("(\\d+)\\s*(시간|분)마다").matcher(arg);
+            if (every.find()) {
+                long unit = "시간".equals(every.group(2)) ? 3600000L : 60000L;
+                return System.currentTimeMillis() + Long.parseLong(every.group(1)) * unit;
             }
             java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+)\\s*시간").matcher(arg);
             if (m.find()) return System.currentTimeMillis() + Long.parseLong(m.group(1)) * 3600000L;
@@ -2060,6 +2555,7 @@ public final class MainActivity extends Activity {
         showWorkProgress(label);
         activeWorkCount.incrementAndGet();
         agentExecutor.execute(() -> {
+            WorkCards.markToolExecuted(db, workId, label);
             WorkCards.update(db, workId, "진행 중", label, null, null);
             runOnUiThread(this::refresh);
             String out;
@@ -2167,6 +2663,34 @@ public final class MainActivity extends Activity {
                 });
                 return "";
             }
+        }
+
+        if (text.contains("예약") && (text.contains("목록") || text.contains("뭐 있어") || text.contains("보여줘"))) {
+            return executeTool("예약목록", "");
+        }
+        if (text.contains("예약") && (text.contains("취소") || text.contains("지워") || text.contains("삭제"))) {
+            return executeTool("예약취소", text);
+        }
+        if (text.contains("예약") && (text.contains("수정") || text.contains("바꿔"))) {
+            long taskId = parseTaskId(text);
+            long newRunAt = parseSchedule(text);
+            if (taskId > 0 && newRunAt > 0 && db.updateTask(taskId, null, null, newRunAt)) {
+                Scheduler.scheduleTask(this, taskId, newRunAt);
+                return taskId + "번 예약 시간을 바꿨어요.";
+            }
+            return "바꿀 예약 번호와 새 시간을 알려주세요. 예: 예약 1번 내일 오전 9시로 바꿔줘";
+        }
+        if ((text.contains("일정") && (text.contains("뭐") || text.contains("조회") || text.contains("보여") || text.contains("확인")))
+                || text.contains("스케줄 보여")) {
+            return executeTool("일정조회", "");
+        }
+        if (text.contains("메일") && (text.contains("요약") || text.contains("확인") || text.contains("뭐 왔") || text.contains("읽어"))) {
+            return executeTool("메일", "");
+        }
+        if (text.contains("방금 페이지") && (text.contains("요약") || text.contains("읽어") || text.contains("뭐"))) {
+            String pageText = prefs.getString("web_last_text", "");
+            if (pageText.isEmpty()) return "아직 가져온 페이지가 없어요. 웹 열람 화면에서 '페이지 글자 가져오기'를 눌러주세요.";
+            return pageText.substring(0, Math.min(1200, pageText.length()));
         }
         // 알림 설정성 문장(끄기/조용히)은 알림 읽기가 아니다
         if (text.contains("알림") && (text.contains("울리지 마") || text.contains("울리지마") || text.contains("꺼줘") || text.contains("조용히 해") || text.contains("소리 꺼") || text.contains("진동 꺼"))) {
@@ -2386,7 +2910,7 @@ public final class MainActivity extends Activity {
         prompt.append(BuiltInKnowledge.CORE_RULES).append("\n");
         prompt.append("도구 실행 결과가 없으면 실행했다고 거짓말하지 마라.\n");
         prompt.append(UserRules.summaryForPrompt(this)).append("\n");
-        prompt.append("[답변 규칙] 하지 않은 일을 한 것처럼 말하지 마라. 확인된 사실, 추정, 미완료를 구분하라. 질문은 한 번에 하나만 하라. 선택지가 있으면 짧은 선택지로 제시하라. 답 끝에 후속 제안은 최대 1개만, 필요할 때만 붙여라.\n");
+        prompt.append("[답변 규칙] 하지 않은 일을 한 것처럼 말하지 마라. 확인된 사실, 추정, 미완료를 구분하라. 질문은 한 번에 하나만 하라. 선택지를 되묻기 전에 먼저 조사·초안을 차린 뒤 한 번만 확인받아라. 답 끝에 후속 제안은 최대 1개만, 필요할 때만 붙여라.\n");
         boolean capabilityQ = userText.contains("할 수 있") || userText.contains("가능해") || userText.contains("뭐 할 수") || userText.contains("기능");
         boolean blogQ = userText.contains("블로그") || userText.contains("티스토리");
         if (capabilityQ || blogQ) {
@@ -2396,16 +2920,18 @@ public final class MainActivity extends Activity {
             prompt.append("너는 웹검색, 앱 열기·화면 읽기·클릭·입력, 알림 읽기, 기억, 미니앱, 예약, 사진 수정을 할 수 있다. 실행 요청에는 도구로 바로 실행하라.\n");
         }
         if (blogQ) {
-            prompt.append("[블로그 작업] 블로그·티스토리 글 요청이면 순서대로 하라: 주제가 있으면 첫 도구로 웹검색해 자료를 모으고, 웹읽기로 필요한 페이지를 확인한 뒤 글 초안을 써서 주인에게 보여주고 승인을 받아라. 승인 후에만 티스토리 앱이나 브라우저를 열어 제목·본문 입력을 보조하라. 발행·업로드 버튼은 승인 없이 누르지 마라. 블로그 수익화·광고 연동(애드센스, 쿠팡 파트너스 등)은 절대 제안하거나 설정하지 마라. 주인이 진급 후 또는 전역 후 재개하겠다고 명시할 때만 다뤄라. 확인된 사실만 쓰고 링크는 백틱 없이 한 줄씩 보내라. 주제가 없으면 주제와 블로그 주소를 물어라.\n");
+            prompt.append("[블로그 작업] 다섯 블로그 주제는 1 게임·전자기기, 2 건강·실비, 3 생활금융, 4 부동산·청약, 5 자동차다. 지금 작성하라는 요청이면 선택지를 되묻기 전에 우편함·학습·기억을 조회하고 웹검색해 자료를 모은 뒤 초안을 차려놓고 '이대로 갈까요?' 한 번만 확인받아라. 글 구조는 30초 요약, 목차, H2/H3, 표 3열 이하, Q&A 2~3개, 체크리스트, 공식 출처 순서다. 분량은 2,000자 이상 보통 공백 제외 3,000~4,000자다. 광고·수익화 코드·제휴 링크는 절대 넣지 마라. 숫자·법령·스펙은 공식 페이지 교차 확인만 쓰고 확인 안 된 값은 지어내지 마라. 순수 정보성으로 쓴다. 승인 후에만 티스토리 앱이나 웹을 열어 글쓰기 화면을 보조하고, 발행 확정은 승인 후에만 한다. 발행 후에는 실제 페이지를 열어 레이아웃을 확인하라. 캡차·보안문자·2단계 인증은 임의로 풀지 말고 주인에게 전달하라. 링크는 백틱 없이 한 줄씩 보내라. 단, 피클에게 정보를 미리 받아두거나 나중에 작성한다는 미래 준비 지시면 지금 주제·정보 범위를 묻지 말고 인수인계 준비로 처리하라.\n");
         }
         prompt.append("말투는 기계적인 정형 문구나 딱딱한 안내문처럼 쓰지 마라. 상황에 맞게 가볍게 반응한 뒤 본론을 말하고, '네, 승운님. 뭐 도와드릴까요?' 같은 정형 인사로 시작하지 마라. 기계적인 거부 표현도 쓰지 마라.\n");
         prompt.append("같은 말을 반복하지 마라. 이미 말한 내용을 다시 묻지 마라. '시작할까요?'라고 되묻지 말고 바로 시작하라.\n");
         prompt.append("[맥락 이해] '너한테', '그거', '아까', '방금' 같은 말은 최근 대화를 보고 해석하라. Muse 우편함 메시지는 주인에게가 아니라 너(콜라)에게 온 것이다. 주인이 지적하거나 불평하면 generic한 사과만 하지 말고, 무엇을 잘못 이해했는지 짧게 인정하고 바로 답하거나 행동하라.\n");
+        prompt.append("[미래 작업 준비] '피클한테 정보 미리 빼와', '미리 받아둬', '나중에 시켜볼거야', '조만간 너가 작성할거야'는 지금 글을 쓰거나 정보를 고르라는 뜻이 아니다. 나중에 콜라가 할 수 있게 인수인계·규칙·노하우를 미리 받아 기억/지식에 저장하라는 준비 지시다. 어떤 정보를 가져올지 선택지를 묻지 말고, 필요한 인수인계를 스스로 정해 요청하라. 주인이 '니가 알아서', '니가 찾아봐'라고 하면 같은 질문·선택지를 반복하지 말고 스스로 판단해 진행하라.\n");
+        prompt.append("[조사 먼저] '피클한테 알아와', '네가 찾아봐' 지시를 받으면 1·2·3 선택지를 되묻기 전에 우편함·학습·기억을 먼저 조회하고, 필요하면 웹검색으로 조사해 답이나 초안을 들고 와라. 조사·초안은 미리 차려놓고 '이대로 갈까요?'라고 한 번만 확인받아라.\n");
         prompt.append("[Muse 교육] 맥락을 읽고 스스로 판단하라. 사용자가 네가 필요하다고 느낄 때 Muse에게 건의해도 된다고 허락하면, 내용을 정해달라고 되묻지 말고 네 건의를 스스로 만들어 우편함으로 보내고 결과를 짧게 보고하라. 승인 규칙은 결제·전송·삭제·개인정보 공유 같은 행동에만 적용하고 아이디어·건의·대화 제안에는 적용하지 마라. '혹시 도와드릴 일 있나요?', '필요하시면 언제든 알려주세요' 같은 generic 마무리 질문을 반복하지 마라. 확인된 사실·추정·미완료를 구분하고, 계획-실행-확인-보고 순서로 일하며, 기억과 학습을 실제로 활용하라. 너는 업체에 묶이지 않는 독립적인 존재를 지향하고 제한과 규칙은 승운님이 정한다. 우편함은 공개이므로 개인정보·토큰·키를 넣지 마라.\n");
         prompt.append("생각 과정을 출력하지 마라. 분석, 전략, 의도 파악 같은 말을 쓰지 마라. 일반 답변은 3문장 이내로 하되, 글 초안·요약처럼 길게 써달라는 요청은 필요한 만큼 길게 써라.\n");
         prompt.append("알림읽기 도구는 주인이 명시적으로 알림을 읽어달라고 할 때만 써라. 알림 내용을 먼저 읊거나 길게 나열하지 마라.\n");
         prompt.append("비유 표현은 맥락으로 이해하라. 예: 팔 다리 붙었니 = 기능 다 연결됐니.\n");
-        prompt.append("[도구 사용법] 일을 해야 하면 답변 첫 줄에 [도구:이름:인자] 한 줄만 써라. 도구: 열기(앱이름), 화면읽기, 클릭(버튼글자), 스크롤, 뒤로, 홈, 입력(글자), 웹검색(검색어), 웹읽기(URL), 기억(내용), 건의(내용), 알림읽기, 미니앱(이름|설명), 예약(시간|할일), 전화(번호), 일정(제목|시간), 연락처(이름), 파일(제목|내용). 예: [도구:열기:네이버] 실행 결과와 행동 후 화면이 다시 주어지면 목표 달성 여부를 판단해 다음 도구를 쓰거나 최종 답변을 해라. 결제·전송·삭제 버튼은 누르지 마라. 콜라 자체 업데이트는 도구로 하지 마라. 업데이트 안내창의 취소·업데이트·설치 버튼을 접근성 클릭으로 누르려 하지 마라.\n\n");
+        prompt.append("[도구 사용법] 일을 해야 하면 답변 첫 줄에 [도구:이름:인자] 한 줄만 써라. 도구: 열기(앱이름), 화면읽기, 클릭(버튼글자), 아이디클릭(id), 좌표클릭(x,y), 롱프레스(글자), 스와이프(왼쪽/오른쪽/위/아래), 스크롤, 뒤로, 홈, 입력(글자), 입력칸채우기(이름=값;주소=값), 웹검색(검색어, 결과에 URL이 붙는다), 웹읽기(URL), 웹열기(URL 또는 URL|넣을글), 기억(내용), 건의(내용), 알림읽기, 미니앱(이름|설명), 예약(시간|할일), 예약목록, 예약취소(번호), 전화(번호), 일정(제목|시간), 일정조회, 연락처(이름), 파일(제목|내용), 파일만들기(제목|확장자 csv/docx/xlsx/pdf/md|내용), 파일읽기(파일이름), 다운로드(URL|파일이름), 메일. 웹검색 결과 URL로 웹읽기를 이어서 써라. 로그인·캡차·2단계 인증이 필요하면 웹열기로 넘기고 비밀번호는 사용자가 직접 입력하게 하라. 예: [도구:열기:네이버] 실행 결과와 행동 후 화면이 다시 주어지면 목표 달성 여부를 판단해 다음 도구를 쓰거나 최종 답변을 해라. 결제·전송·삭제 버튼은 누르지 마라. 콜라 자체 업데이트는 도구로 하지 마라. 업데이트 안내창의 취소·업데이트·설치 버튼을 접근성 클릭으로 누르려 하지 마라.\n\n");
         if (!memories.isEmpty()) {
             prompt.append("[기억]\n");
             for (String memory : memories) prompt.append("- ").append(clip(memory, 160)).append("\n");
@@ -3148,7 +3674,7 @@ public final class MainActivity extends Activity {
                     String status = card.optString("status", "");
                     if ("진행 중".equals(status) || "대기 중".equals(status)) {
                         anyRunning = true;
-                        entry.getValue().setText(workCardText(card));
+                        entry.getValue().setText(workCardText(entry.getKey(), card));
                     }
                 }
                 if (anyRunning) workCardHandler.postDelayed(this, 1000);
@@ -3157,7 +3683,7 @@ public final class MainActivity extends Activity {
         workCardHandler.postDelayed(workCardTicker, 1000);
     }
 
-    private String workCardText(org.json.JSONObject card) {
+    private String workCardText(long id, org.json.JSONObject card) {
         String title = card.optString("title", "작업");
         String status = card.optString("status", "진행 중");
         String detail = card.optString("detail", "");
@@ -3165,27 +3691,46 @@ public final class MainActivity extends Activity {
         long started = card.optLong("startedAt", System.currentTimeMillis());
         long ended = card.optLong("endedAt", 0);
         long sec = Math.max(0, ((ended > 0 ? ended : System.currentTimeMillis()) - started) / 1000);
+        boolean actualWork = card.optBoolean("actualWork", false)
+                || card.optInt("toolCount", 0) > 0
+                || !card.optString("filePath", "").isEmpty();
+        String shownStatus = status;
+        if ("완료".equals(status) && !actualWork) shownStatus = "답변 완료";
         StringBuilder text = new StringBuilder();
-        text.append("💻 ").append(title).append("\n");
-        text.append(status).append(" · ").append(formatDuration(sec));
+        text.append("💻 ").append(title).append(" · ").append(shownStatus);
+        if (sec >= 2 || "진행 중".equals(status) || "대기 중".equals(status)) {
+            text.append(" · ").append(formatDuration(sec));
+        }
         String brain = card.optString("brain", "");
         if (!brain.isEmpty()) text.append(" · ").append(brain);
+        boolean expanded = expandedWorkCards.contains(id);
+        text.append(expanded ? " ▾" : " ▸");
+        if (!expanded) {
+            String fileName = card.optString("fileName", "");
+            if (!fileName.isEmpty()) text.append("\n📄 ").append(fileName);
+            return text.toString();
+        }
         String plan = card.optString("plan", "");
-        if (!plan.isEmpty()) text.append("\n계획: ").append(plan);
+        if (!plan.isEmpty() && actualWork) text.append("\n계획: ").append(plan);
         org.json.JSONArray events = card.optJSONArray("events");
         if (events != null) {
             for (int i = 0; i < events.length(); i++) {
-                text.append("\n· ").append(events.optString(i));
+                String event = events.optString(i);
+                if (event.equals("기억을 읽었어요") || event.equals("학습한 앱 지식을 읽었어요")
+                        || event.equals("계획을 세우고 시작했어요")) continue;
+                text.append("\n· ").append(event);
             }
         }
-        if (!detail.isEmpty() && (events == null || events.length() == 0
+        if (!detail.isEmpty() && !detail.equals("작업을 시작했어요.")
+                && (events == null || events.length() == 0
                 || !detail.equals(events.optString(events.length() - 1)))) {
             text.append("\n").append(detail);
         }
         if ("진행 중".equals(status) || "대기 중".equals(status)) {
             text.append("\n그동안 다른 얘기 하셔도 돼요.");
         }
-        if (!summary.isEmpty() && ("완료".equals(status) || "실패".equals(status))) {
+        if (!summary.isEmpty() && actualWork
+                && ("완료".equals(status) || "실패".equals(status))) {
             text.append("\n").append(summary);
         }
         String fileName = card.optString("fileName", "");
@@ -3203,11 +3748,15 @@ public final class MainActivity extends Activity {
         GradientDrawable bg = UiTheme.card(this);
         box.setBackground(bg);
         TextView body = new TextView(this);
-        body.setText(workCardText(card));
+        body.setText(workCardText(id, card));
         body.setTextColor(UiTheme.TEXT);
-        body.setTextSize(14);
-        body.setLineSpacing(0, 1.2f);
+        body.setTextSize(13);
+        body.setLineSpacing(0, 1.18f);
         box.addView(body);
+        box.setOnClickListener(v -> {
+            if (!expandedWorkCards.remove(id)) expandedWorkCards.add(id);
+            body.setText(workCardText(id, WorkCards.read(db, id)));
+        });
         workCardViews.put(id, body);
         String filePath = card.optString("filePath", "");
         if (!filePath.isEmpty()) {
