@@ -1,0 +1,7 @@
+{
+  "versionCode": 12,
+  "versionName": "0.2.8",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk",
+  "sha256": "63c4f7fc6918141f001623e8ae2a089b909e74c52b0cd7b62f2dbfe378517932",
+  "notes": "어두운 화면 통일, 채팅 새로고침 수정"
+}
