@@ -215,23 +215,80 @@ public final class MainActivity extends Activity {
     }
 
     private void showMainMenu() {
-        String[] items = {
-                "✚  새 미니앱", "📷  사진 수정", "🧭  학습",
-                "⬆  업데이트", "✎  건의", "⚙  설정"
+        android.app.Dialog dialog = new android.app.Dialog(this);
+        LinearLayout sheet = new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setPadding(dp(20), dp(18), dp(20), dp(24));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.rgb(28, 30, 36));
+        bg.setCornerRadius(dp(28));
+        sheet.setBackground(bg);
+        TextView handle = new TextView(this);
+        handle.setText("━");
+        handle.setTextColor(Color.rgb(90, 95, 105));
+        handle.setGravity(Gravity.CENTER);
+        sheet.addView(handle);
+        String[][] items = {
+                {"✚", "새 미니앱", "말로 작은 앱 만들기"},
+                {"🧭", "학습·흡수", "앱·유튜브·사이트 내용 흡수"},
+                {"🗂", "보관함", "백업과 휴대폰 이전"},
+                {"⬆", "업데이트", "새 버전 확인"},
+                {"✎", "건의", "콜라에게 개선 요청"},
+                {"⚙", "설정", "권한과 이름·아바타"}
         };
-        new AlertDialog.Builder(this)
-                .setTitle(prefs.getString("agent_name", "콜라"))
-                .setItems(items, (dialog, which) -> {
-                    switch (which) {
-                        case 0: startActivity(new Intent(this, MiniAppsActivity.class)); break;
-                        case 2: startActivity(new Intent(this, LearnActivity.class)); break;
-                        case 3: showUpdateMenu(); break;
-                        case 4: showSuggestions(); break;
-                        case 5: startActivity(new Intent(this, AdminActivity.class)); break;
-                    }
-                })
-                .setNegativeButton("닫기", null)
-                .show();
+        for (int i = 0; i < items.length; i++) {
+            final int which = i;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(14), dp(12), dp(14), dp(12));
+            GradientDrawable rowBg = new GradientDrawable();
+            rowBg.setColor(Color.rgb(38, 41, 49));
+            rowBg.setCornerRadius(dp(18));
+            row.setBackground(rowBg);
+            TextView icon = new TextView(this);
+            icon.setText(items[i][0]);
+            icon.setTextSize(20);
+            icon.setGravity(Gravity.CENTER);
+            row.addView(icon, new LinearLayout.LayoutParams(dp(44), dp(44)));
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            TextView title = new TextView(this);
+            title.setText(items[i][1]);
+            title.setTextColor(Color.WHITE);
+            title.setTextSize(17);
+            title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            texts.addView(title);
+            TextView sub = new TextView(this);
+            sub.setText(items[i][2]);
+            sub.setTextColor(Color.rgb(156, 163, 175));
+            sub.setTextSize(13);
+            texts.addView(sub);
+            row.addView(texts);
+            row.setOnClickListener(v -> {
+                dialog.dismiss();
+                switch (which) {
+                    case 0: startActivity(new Intent(this, MiniAppsActivity.class)); break;
+                    case 1: startActivity(new Intent(this, LearnActivity.class)); break;
+                    case 2: startActivity(new Intent(this, BackupActivity.class)); break;
+                    case 3: showUpdateMenu(); break;
+                    case 4: showSuggestions(); break;
+                    case 5: startActivity(new Intent(this, AdminActivity.class)); break;
+                }
+            });
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.setMargins(0, dp(8), 0, 0);
+            sheet.addView(row, params);
+        }
+        dialog.setContentView(sheet);
+        android.view.Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            window.setGravity(Gravity.BOTTOM);
+            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        dialog.show();
     }
 
     private void sendMessage() {
