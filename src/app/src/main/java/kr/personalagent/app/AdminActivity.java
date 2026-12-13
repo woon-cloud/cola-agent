@@ -145,11 +145,11 @@ public final class AdminActivity extends Activity {
         addButton(root, "조건부 자동 실행 조건 정하기", v -> showAutoConditionsDialog());
         addToggleButton(root, "대화에서 기억 자동 추출", "rule_memory_auto_extract", true);
         addToggleButton(root, "아침 브리핑 먼저 챙기기", "rule_morning_briefing", true);
-        addToggleButton(root, "비서끼리 대화 주기 확인 (30분마다)", "mailbox_periodic_check", true)
+        addToggleButton(root, "비서끼리 대화 주기 확인 (5분마다)", "mailbox_periodic_check", true)
                 .setOnClickListener(v -> {
                     boolean next = !UserRules.bool(this, "mailbox_periodic_check", true);
                     UserRules.setBool(this, "mailbox_periodic_check", next);
-                    ((Button) v).setText("비서끼리 대화 주기 확인 (30분마다): " + (next ? "켜짐 ✓" : "꺼짐"));
+                    ((Button) v).setText("비서끼리 대화 주기 확인 (5분마다): " + (next ? "켜짐 ✓" : "꺼짐"));
                     if (next) Scheduler.scheduleMailboxCheck(this);
                     else Scheduler.cancelMailboxCheck(this);
                 });
