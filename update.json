@@ -1,7 +1,7 @@
 {
-  "versionCode": 48,
-  "versionName": "0.7.0",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=48",
-  "sha256": "316574cfcc7614b610f3020d1f5f3d1a8d73357b7b683747a3344db6db22870b",
-  "notes": "사람처럼 일하기: 도구 루프(최대 8단계, 행동 후 화면 관찰), 웹검색·페이지 요약, 아무 앱 열기, 알림 읽기, 미니앱 생성, 예약, 음성 입력, 단계별 상단바 표시."
+  "versionCode": 49,
+  "versionName": "0.7.1",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=49",
+  "sha256": "f2eebc69f8da2e542e4cbad238415dfe4dfb0f0b32d68d9a3318a172a625d629",
+  "notes": "두뇌 Qwen3.5-9B 교체(설정에서 약 5.7GB 받기, 없으면 4B 사용), 업데이트 창 닫힘 수정, 작업 시간 표기 개선, 생각 과정 출력 제거."
 }
