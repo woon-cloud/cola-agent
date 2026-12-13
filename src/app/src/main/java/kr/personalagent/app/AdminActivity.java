@@ -98,7 +98,7 @@ public final class AdminActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(18), dp(18), dp(18), dp(18));
+        root.setPadding(dp(18), dp(52), dp(18), dp(18));
         root.setBackgroundColor(Color.rgb(16, 17, 20));
 
         TextView title = new TextView(this);
@@ -108,7 +108,7 @@ public final class AdminActivity extends Activity {
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("주인이 허용한 범위에서 휴대폰을 최대한 직접 관리합니다. 권한은 언제든 끌 수 있습니다.");
+        subtitle.setText("콜라가 일하려면 이 정도만 켜주세요.");
         subtitle.setTextSize(14);
         subtitle.setTextColor(Color.rgb(180, 186, 196));
         subtitle.setPadding(0, dp(4), 0, dp(12));
@@ -120,46 +120,16 @@ public final class AdminActivity extends Activity {
         statusView.setTextColor(Color.WHITE);
         root.addView(statusView);
 
-        addButton(root, "접근성: 다른 앱 읽고 조작", v ->
+        addButton(root, "앱 제어 켜기", v ->
                 startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-        addButton(root, "알림 읽기·답장", v ->
+        addButton(root, "알림 읽기 켜기", v ->
                 startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
-        addButton(root, "다른 앱 위에 표시", v -> {
-            Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:" + getPackageName()));
-            startActivity(intent);
-        });
-        addButton(root, "앱 사용 기록 접근", v ->
-                startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)));
-        addButton(root, "배터리 최적화 제외", v -> {
-            Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                    Uri.parse("package:" + getPackageName()));
-            startActivity(intent);
-        });
-        addButton(root, "정확한 알람 허용", v -> {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                Intent intent = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                        Uri.parse("package:" + getPackageName()));
-                startActivity(intent);
-            }
-        });
-        addButton(root, "자체 업그레이드 설치 허용", v -> {
+        addButton(root, "업데이트 설치 허용", v -> {
             Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:" + getPackageName()));
             startActivity(intent);
         });
-        addButton(root, "고급 제어 보조 앱 보기", v ->
-                startActivity(new Intent(this, HelperAppsActivity.class)));
-        addButton(root, "긴급 중단", v -> {
-            stopService(new Intent(this, AgentForegroundService.class));
-            Toast.makeText(this, "실행 중인 에이전트 서비스를 중단했어요.", Toast.LENGTH_LONG).show();
-        });
 
-        TextView note = new TextView(this);
-        note.setText("\n관리자 권한을 켜도 잠금 해제, 생체인증, 결제 비밀번호, CAPTCHA, 은행 앱 보안 화면은 Android와 각 앱이 막을 수 있습니다. " +
-                "이 앱은 그 경계를 우회하지 않고, 가능한 단계까지 처리한 뒤 주인에게 넘깁니다.");
-        note.setTextColor(Color.rgb(180, 186, 196));
-        root.addView(note);
 
         scroll.addView(root);
         setContentView(scroll);
@@ -210,13 +180,10 @@ public final class AdminActivity extends Activity {
                 getPackageManager().canRequestPackageInstalls();
 
         statusView.setText(
-                "접근성 앱 제어: " + onOff(AgentAccessibilityService.isRunning()) + "\n" +
-                "알림 읽기: " + onOff(isNotificationListenerEnabled()) + "\n" +
-                "다른 앱 위에 표시: " + onOff(overlay) + "\n" +
-                "배터리 최적화 제외: " + onOff(battery) + "\n" +
-                "정확한 알람: " + onOff(exactAlarm) + "\n" +
-                "자체 업그레이드 설치: " + onOff(install) + "\n" +
-                "현재 연결: " + NetworkStatus.label(this));
+                "앱 제어  " + onOff(AgentAccessibilityService.isRunning()) + "\n" +
+                "알림 읽기  " + onOff(isNotificationListenerEnabled()) + "\n" +
+                "항상 깨어 있기  " + onOff(battery) + "\n" +
+                "업데이트 설치  " + onOff(install));
     }
 
     private boolean isNotificationListenerEnabled() {
@@ -234,6 +201,12 @@ public final class AdminActivity extends Activity {
         Button button = new Button(this);
         button.setText(text);
         button.setAllCaps(false);
+        button.setTextColor(Color.WHITE);
+        button.setTextSize(17);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(Color.rgb(38, 41, 49));
+        bg.setCornerRadius(dp(20));
+        button.setBackground(bg);
         button.setOnClickListener(listener);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
