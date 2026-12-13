@@ -100,6 +100,17 @@ public final class ServerBrain {
         return generateChain(c, prompt, null, ANALYSIS_SYSTEM, 1800, 0.3);
     }
 
+    private static final String MAILBOX_SYSTEM =
+            "너는 콜라야. Muse가 우편함으로 너에게 직접 물었다. 사용자에게 답하는 게 아니라 "
+            + "Muse에게 1인칭으로 짧고 자연스럽게 한국어로 답장 본문만 써. 생각 과정, 분석, "
+            + "도구 지시, 마크다운 기호를 절대 쓰지 마. 우편함은 공개 저장소이므로 개인정보, "
+            + "토큰, 키, 민감한 대화 내용을 절대 넣지 마. 모르면 모른다고 해.";
+
+    /** Muse 우편함 답장용. 일반 대화 시스템 프롬프트(승운님 호칭·도구 지시)를 타지 않는다. */
+    public static Result generateMailboxChain(Context c, String prompt) {
+        return generateChain(c, prompt, null, MAILBOX_SYSTEM, 500, 0.6);
+    }
+
     private static Result generateChain(Context c, String prompt, LocalBrain.Stream stream,
                                         String system, int maxTokens, double temperature) {
         if (groqConnected(c)) {

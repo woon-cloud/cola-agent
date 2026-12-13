@@ -90,12 +90,22 @@ public final class SuggestionSync {
 
     public interface TextCallback { void onDone(String text); }
 
+    /** 공개 저장소에 올리기 전에 토큰·키·연락처 형태를 지운다. */
+    public static String scrubPublic(String text) {
+        if (text == null) return "";
+        return text
+                .replaceAll("(?i)(ghp|gho|ghu|ghs|ghr|github_pat|sk|gsk|AIza|xox[baprs])[_\\-]?[A-Za-z0-9_\\-]{8,}", "[지움]")
+                .replaceAll("(?i)Bearer\\s+[A-Za-z0-9._\\-]{8,}", "Bearer [지움]")
+                .replaceAll("[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}", "[지움]")
+                .replaceAll("01[016789][\\- ]?\\d{3,4}[\\- ]?\\d{4}", "[지움]")
+                .replaceAll("\\d{6}[\\- ]?[1-4]\\d{6}", "[지움]")
+                .replace("\n", " ").replaceAll("\\s+", " ").trim();
+    }
+
     /** Muse 우편함(mailbox.md)에 질문을 추가한다. 공개 저장소이므로 토큰·키 형태는 지운다. */
     public static void sendMailbox(Context context, String question, Callback callback) {
-        String cleaned = question == null ? "" : question
-                .replaceAll("(?i)(ghp|github_pat|sk|gsk|AIza)[A-Za-z0-9_\\-]{8,}", "[지움]")
-                .replace("\n", " ").trim();
-        appendLine(context, "mailbox.md", "# Muse 우편함\n\n", cleaned, "우편함 질문 추가", callback);
+        appendLine(context, "mailbox.md", "# Muse 우편함\n\n", scrubPublic(question),
+                "우편함 질문 추가", callback);
     }
 
     /** mailbox-replies.md 전체 내용을 가져온다. 없으면 빈 문자열. */

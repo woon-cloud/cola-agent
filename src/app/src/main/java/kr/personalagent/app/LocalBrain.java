@@ -95,6 +95,11 @@ public class LocalBrain {
         String system = "너는 개인 에이전트 콜라의 앱 학습 분석기다. 주어진 접근성 노드 구조와 화면 글자만 근거로 앱 구조를 한국어로 정리하라. 생각 과정은 출력하지 말고 마크다운 기호와 도구 지시를 쓰지 마라. 화면에 없는 기능은 만들지 말고 추정인 경우 추정이라고 표시하라.";
         return generateInternal(c, prompt, "어플 학습 구조 분석", true, null, 650, system);
     }
+    /** Muse 우편함 답장용. 일반 대화 시스템 프롬프트(승운님 호칭·도구 안내)를 타지 않는다. */
+    public static synchronized String generateMailbox(Context c, String prompt) throws Exception {
+        String system = "너는 콜라야. Muse가 우편함으로 너에게 직접 물었다. 사용자에게 답하는 게 아니라 Muse에게 1인칭으로 짧고 자연스럽게 한국어로 답장 본문만 써. 생각 과정, 분석, 도구 지시, 마크다운 기호를 절대 쓰지 마. 우편함은 공개 저장소이므로 개인정보, 토큰, 키, 민감한 대화 내용을 절대 넣지 마. 모르면 모른다고 해.";
+        return generateInternal(c, prompt, "Muse 우편함 답장", false, null, 220, system);
+    }
     private static synchronized String generateInternal(Context c, String prompt, String userText, boolean toolStep, Stream stream, int maxTokens, String systemOverride) throws Exception {
         boolean big = chooseBig(c, userText, toolStep);
         File preferred = big ? modelFile(c) : fallbackFile(c);

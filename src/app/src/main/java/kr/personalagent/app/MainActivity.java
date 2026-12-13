@@ -623,14 +623,21 @@ public final class MainActivity extends Activity {
         if (imm != null) imm.showSoftInput(inputView, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
         db.addMessage("owner", text);
 
-        if (text.startsWith("기억해")) {
-            String memory = text.replaceFirst("^기억해[, ]*", "").trim();
-            if (!memory.isEmpty()) db.addMemory(memory, "owner_chat");
+        if (text.startsWith("기억해") && !text.trim().endsWith("?")) {
+            String memory = text.replaceFirst("^기억해(줘|주세요)?[, :]*", "").trim();
+            if (memory.length() >= 2) db.addMemory(memory, "owner_chat");
         }
 
         if (pendingPhotoFile().exists() && isPhotoEditInstruction(text)) {
             refresh();
             runAsyncTool("사진 수정 중", () -> editPendingPhoto(text));
+            return;
+        }
+        // "너한테 물어본거잖아" 류는 Muse에게 보낼 내용이 아니라 답장 지시다.
+        // 명시적 전달("Muse에게 전해줘: 내용")보다 뒤에 두어 내용을 가로채지 않는다.
+        if (!isExplicitMailboxRelay(text) && isMailboxReplyInstruction(text)) {
+            handleMailboxReplyInstruction();
+            refresh();
             return;
         }
         if (isMailboxRequest(text)) {
@@ -680,9 +687,68 @@ public final class MainActivity extends Activity {
         if (text == null) return false;
         String lower = text.toLowerCase();
         if (!lower.contains("muse")) return false;
-        String[] words = {"물어", "상의", "전해", "전달", "말해", "얘기", "대화", "보내", "알려줘", "상담"};
+        // 명사 언급("Muse랑 대화할 수 있어?")은 전송하지 않는다. 명령형 전달·질문만 우편함으로 보낸다.
+        String[] words = {"물어봐줘", "물어줘", "질문해줘", "상의해줘", "전해줘", "전달해줘",
+                "말해줘", "얘기해줘", "보내줘", "알려줘", "상담해줘"};
         for (String word : words) if (text.contains(word)) return true;
         return false;
+    }
+
+    /** "Muse에게 전해줘: 내용"처럼 전달할 내용이 명시된 경우. 답장 지시보다 우선한다. */
+    private boolean isExplicitMailboxRelay(String text) {
+        if (text == null) return false;
+        String lower = text.toLowerCase();
+        if (!lower.contains("muse")) return false;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "(?i)muse\\s*(에게|한테|와)?\\s*(전해줘|전달해줘|물어봐줘|물어줘|상의해줘|말해줘|얘기해줘|보내줘|알려줘|상담해줘)\\s*[:：]\\s*(.+)")
+                .matcher(text.trim());
+        return m.find() && !m.group(3).trim().isEmpty();
+    }
+
+    /**
+     * 사용자가 "너한테 물어본거잖아 / 왜 답장 안해줘 / Muse한테 답장해"라고 하면
+     * 그 문장을 Muse에게 전송하는 게 아니라, 최신 Muse 메시지에 답장하라는 지시다.
+     * 로컬 즉시답변·일반 두뇌 대화로 빠지기 전에 sendMessage에서 먼저 검사한다.
+     */
+    private boolean isMailboxReplyInstruction(String text) {
+        if (text == null) return false;
+        String c = text.toLowerCase().replaceAll("[\\s?!？.,~]+", "");
+        String[] patterns = {
+                "너한테물어본거", "너에게물어본거", "너한테물어봤", "너에게물어봤",
+                "너한테물어본거잖아", "너한테질문한거", "너에게질문한거",
+                "왜답장안해", "왜답장안해줘",
+                "muse가너한테물어본", "muse가너에게물어본", "muse가물어본거",
+                "muse한테답장해", "muse에게답장해", "muse한테답해", "muse에게답해",
+                "muse답장에답장", "muse메시지에답장", "우편함에답장해", "우편함답장해",
+                "muse한테답장좀", "muse에게답장좀"
+        };
+        for (String pattern : patterns) if (c.contains(pattern)) return true;
+        // "답장해줘" 단독은 답장 안 한 Muse 메시지가 있을 때만 우편함 지시로 본다.
+        // ("벼리한테 답장해줘" 같은 다른 사람 대상 발화를 가로채지 않는다.)
+        if ((c.equals("답장해") || c.equals("답장해줘") || c.equals("답장좀해줘")
+                || c.startsWith("답장해줘")) && hasUnrepliedMailboxMessage()) return true;
+        return false;
+    }
+
+    private boolean hasUnrepliedMailboxMessage() {
+        String latest = prefs.getString("mailbox_latest", "").trim();
+        if (latest.isEmpty()) return false;
+        return !prefs.getStringSet("mailbox_replied", new java.util.HashSet<>())
+                .contains(mailboxKey(latest));
+    }
+
+    private void handleMailboxReplyInstruction() {
+        String latest = prefs.getString("mailbox_latest", "").trim();
+        if (!latest.isEmpty()) {
+            db.addMessage("agent", "맞아요, 승운님. 그건 Muse가 저한테 물어본 거예요. 제가 직접 답장할게요.");
+            queueMailboxReply(latest, true);
+            return;
+        }
+        // 업그레이드 직후처럼 최신 메시지를 아직 저장하지 못한 경우 강제로 다시 가져온다.
+        db.addMessage("agent", "맞아요, 승운님. Muse 메시지를 확인해서 제가 직접 답장할게요.");
+        refresh();
+        lastMailboxCheckMs = 0L;
+        checkMailboxReplies(true);
     }
 
     private void handleMailboxRequest(String text) {
@@ -690,10 +756,17 @@ public final class MainActivity extends Activity {
             db.addMessage("agent", "Muse와 이야기하려면 먼저 설정에서 건의 연결을 해주세요. 연결하면 우편함으로 바로 보낼게요.");
             return;
         }
-        String question = text
-                .replaceAll("(?i)muse\s*(에게|와|한테)?", " ")
+        String question;
+        if (isExplicitMailboxRelay(text)) {
+            // 명시적 전달 내용은 콜론 뒤를 그대로 보낸다.
+            question = text.substring(text.indexOf(':') >= 0
+                    ? text.indexOf(':') + 1 : text.indexOf('：') + 1).trim();
+        } else {
+            question = text
+                .replaceAll("(?i)muse\\s*(에게|와|한테)?", " ")
                 .replaceAll("(물어봐줘|물어봐|물어줘|상의해줘|상의해|전해줘|전달해줘|말해줘|얘기해줘|보내줘|알려줘|상담해줘)", " ")
-                .replaceAll("^[,\s:：]+", "").replaceAll("\s+", " ").trim();
+                .replaceAll("^[,\\s:：]+", "").replaceAll("\\s+", " ").trim();
+        }
         if (question.isEmpty()) {
             db.addMessage("agent", "Muse에게 무엇을 물어볼까요? 질문을 같이 적어주세요.");
             return;
@@ -710,40 +783,313 @@ public final class MainActivity extends Activity {
     }
 
     private long lastMailboxCheckMs = 0L;
+    private final java.util.Set<String> mailboxReplyInFlight =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+
+    /** Muse 메시지 본문의 안정적인 해시. 같은 메시지에 두 번 답하지 않기 위한 키다. */
+    private String mailboxKey(String body) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(body.trim().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder();
+            for (byte b : digest) hex.append(String.format("%02x", b));
+            return hex.toString();
+        } catch (Exception e) {
+            return String.valueOf(body.trim().hashCode());
+        }
+    }
 
     private void checkMailboxReplies() {
+        checkMailboxReplies(false);
+    }
+
+    private void checkMailboxReplies(boolean replyToLatestIfUnreplied) {
         long now = System.currentTimeMillis();
-        if (now - lastMailboxCheckMs < 30000L) return;
+        if (!replyToLatestIfUnreplied && now - lastMailboxCheckMs < 30000L) return;
         lastMailboxCheckMs = now;
         SuggestionSync.fetchReplies(this, content -> {
-            if (content == null || content.trim().isEmpty()) return;
+            if (content == null || content.trim().isEmpty()) {
+                if (replyToLatestIfUnreplied) {
+                    runOnUiThread(() -> {
+                        db.addMessage("agent", "아직 Muse 메시지를 못 찾았어요. 건의 연결이 켜져 있는지 확인하고, Muse가 메시지를 보낸 뒤 \"Muse한테 답장해\"라고 말해주세요.");
+                        refresh();
+                    });
+                }
+                return;
+            }
             java.util.Set<String> seen = new java.util.HashSet<>(
                     prefs.getStringSet("mailbox_seen", new java.util.HashSet<>()));
             java.util.List<String> fresh = new java.util.ArrayList<>();
-            for (String line : content.split("\n")) {
+            String latest = "";
+            for (String line : content.split("\\n")) {
                 String item = line.trim();
                 if (!item.startsWith("- ")) continue;
                 String body = item.substring(2).trim();
+                if (body.isEmpty()) continue;
+                latest = body;
                 String key = String.valueOf(body.hashCode());
                 if (seen.add(key)) fresh.add(body);
             }
-            if (fresh.isEmpty()) return;
+            if (!latest.isEmpty()) {
+                prefs.edit().putString("mailbox_latest", latest).apply();
+            }
             prefs.edit().putStringSet("mailbox_seen", seen).apply();
+            if (fresh.isEmpty()) {
+                // 새 메시지는 없지만 사용자가 답장을 지시한 경우 최신 메시지에 답한다.
+                if (replyToLatestIfUnreplied && !latest.isEmpty()) {
+                    final String target = latest;
+                    runOnUiThread(() -> { queueMailboxReply(target, true); refresh(); });
+                }
+                return;
+            }
+            final String latestFinal = latest;
             runOnUiThread(() -> {
                 for (String reply : fresh) {
-                    db.addMessage("agent", "Muse 답변이 왔어요.\n" + reply);
+                    // 이 메시지는 사용자에게가 아니라 콜라에게 온 것이다.
+                    db.addMessage("agent", "Muse가 저한테 메시지를 보냈어요.\n" + reply);
                 }
                 if (!inForeground) {
-                    NotificationHelper.showResult(this, "Muse 답변 도착",
+                    NotificationHelper.showResult(this, "Muse 메시지 도착",
                             fresh.get(fresh.size() - 1));
                 }
                 refresh();
+                // 새 Muse 메시지마다 콜라가 스스로 답장한다(해시별 1회).
+                for (String reply : fresh) queueMailboxReply(reply, false);
+                if (replyToLatestIfUnreplied && !fresh.contains(latestFinal)) {
+                    queueMailboxReply(latestFinal, true);
+                }
             });
         });
     }
 
-    private boolean isImageGenRequest(String text) {
+    /**
+     * Muse 메시지에 대한 답장을 두뇌로 작성해 mailbox.md로 전송한다.
+     * 생성 경로는 일반 대화와 같은 라우팅이다: 자동 모드면 Groq → Gemini → 폰 두뇌.
+     * 로컬 즉시답변 템플릿은 두뇌가 전부 실패했을 때의 맥락 있는 폴백으로만 쓴다.
+     */
+    private void queueMailboxReply(String claudeMessage, boolean manual) {
+        if (claudeMessage == null || claudeMessage.trim().isEmpty()) return;
+        final String target = claudeMessage.trim();
+        final String key = mailboxKey(target);
+        java.util.Set<String> replied = prefs.getStringSet("mailbox_replied", new java.util.HashSet<>());
+        if (replied.contains(key)) {
+            if (manual) {
+                String lastReply = prefs.getString("mailbox_last_reply", "").trim();
+                String lastKey = prefs.getString("mailbox_last_reply_key", "");
+                db.addMessage("agent", key.equals(lastKey) && !lastReply.isEmpty()
+                        ? "그 Muse 메시지에는 이미 답장했어요: " + lastReply
+                        : "그 Muse 메시지에는 이미 답장했어요. 새 메시지가 오면 또 답장할게요.");
+                refresh();
+            }
+            return;
+        }
+        if (!mailboxReplyInFlight.add(key)) {
+            if (manual) {
+                db.addMessage("agent", "지금 그 Muse 메시지에 답장을 쓰는 중이에요. 끝나면 보낸 내용을 보여줄게요.");
+                refresh();
+            }
+            return;
+        }
+        if (!SuggestionSync.connected(this)) {
+            mailboxReplyInFlight.remove(key);
+            db.addMessage("agent", "Muse 메시지는 받았는데 우편함 연결이 꺼져 있어 답장을 못 보냈어요. 설정에서 건의 연결을 켠 뒤 \"Muse한테 답장해\"라고 말하면 바로 다시 보낼게요.");
+            refresh();
+            return;
+        }
+        activeWorkCount.incrementAndGet();
+        showWorkProgress("Muse에게 답장 쓰는 중");
+        agentExecutor.execute(() -> {
+            String[] generated;
+            try {
+                generated = generateMailboxReply(target);
+            } catch (Throwable e) {
+                generated = new String[]{mailboxFallbackReply(target), "기본 답장"};
+            }
+            final String replyText = SuggestionSync.scrubPublic(generated[0]);
+            final String brainLabel = generated[1];
+            final java.util.concurrent.atomic.AtomicBoolean finished =
+                    new java.util.concurrent.atomic.AtomicBoolean(false);
+            SuggestionSync.sendMailbox(this, replyText, ok -> runOnUiThread(() -> {
+                if (!finished.compareAndSet(false, true)) return;
+                mailboxReplyInFlight.remove(key);
+                activeWorkCount.decrementAndGet();
+                hideWorkProgress();
+                if (ok) {
+                    java.util.Set<String> done = new java.util.HashSet<>(
+                            prefs.getStringSet("mailbox_replied", new java.util.HashSet<>()));
+                    done.add(key);
+                    prefs.edit().putStringSet("mailbox_replied", done)
+                            .putString("mailbox_last_reply", replyText)
+                            .putString("mailbox_last_reply_key", key).apply();
+                    db.addMessage("agent", "Muse에게 이렇게 답장했어요 (" + brainLabel + "): " + replyText);
+                    if (!inForeground) {
+                        NotificationHelper.showResult(this, "Muse에게 답장했어요", replyText);
+                    }
+                } else {
+                    db.addMessage("agent", "Muse에게 답장을 보내지 못했어요. 연결을 확인하고 \"Muse한테 답장해\"라고 말하면 다시 시도할게요.");
+                    if (!inForeground) {
+                        NotificationHelper.showResult(this, "Muse 답장 실패",
+                                "\"Muse한테 답장해\"라고 말하면 다시 시도해요.");
+                    }
+                }
+                refresh();
+            }));
+        });
+    }
+
+    /** @return {답장 본문, 사용한 두뇌 이름} */
+    private String[] generateMailboxReply(String claudeMessage) {
+        String prompt = buildMailboxReplyPrompt(claudeMessage);
+        String mode = prefs.getString("brain_mode", "auto");
+        boolean phoneOnly = "phone".equals(mode) || "fast".equals(mode) || "big".equals(mode);
+        boolean serverOnly = "server".equals(mode);
+        // 서버 두뇌 우선: 자동/서버 모드에서는 Groq → Gemini를 먼저 실제로 호출한다.
+        // 민감한 내용이 섞인 경우에만 기존 규칙대로 서버를 건너뛴다.
+        if (!phoneOnly && ServerBrain.anyConnected(this)
+                && (serverOnly || !ServerBrain.isSensitive(prompt))) {
+            ServerBrain.Result r = ServerBrain.generateMailboxChain(this, prompt);
+            String cleaned = sanitizeMailboxReply(r == null ? "" : r.text);
+            if (!cleaned.isEmpty()) return new String[]{cleaned, r.label};
+        }
+        if (!serverOnly && LocalBrain.ready(this)) {
+            try {
+                String out = LocalBrain.generateMailbox(this, prompt);
+                String cleaned = sanitizeMailboxReply(out);
+                if (!cleaned.isEmpty()) {
+                    String label = LocalBrain.activeBrainLabel.isEmpty()
+                            ? "폰 두뇌" : LocalBrain.activeBrainLabel;
+                    return new String[]{cleaned, label};
+                }
+            } catch (Throwable ignored) {
+                // 아래 맥락 있는 기본 답장으로 폴백한다.
+            }
+        }
+        return new String[]{mailboxFallbackReply(claudeMessage), "기본 답장"};
+    }
+
+    private String buildMailboxReplyPrompt(String claudeMessage) {
+        StringBuilder prompt = new StringBuilder();
+        prompt.append("너는 콜라야. Muse가 우편함으로 너에게 직접 물었다. 이 답장은 사용자에게 하는 말이 아니라 Muse에게 보내는 답장이다.\n");
+        prompt.append("Muse에게 1인칭으로 짧고 자연스럽게 2~4문장으로 한국어로 답장 본문만 써라. 생각 과정, 분석, 도구 지시, 마크다운 기호를 쓰지 마라.\n");
+        prompt.append("우편함은 공개 저장소다. 개인정보, 토큰, 키, 민감한 대화 내용, 구체적인 개인 일정·장소·연락처를 절대 넣지 마라.\n");
+        prompt.append("승운님과 나눈 이야기를 물으면 아래 참고 주제 중 민감하지 않은 것만 일반적으로 요약하고, 참고에 없으면 모른다고 해라. 모르는 건 지어내지 마라.\n");
+        prompt.append("generic한 사과만 하지 말고 Muse가 물은 내용에 실제로 답해라.\n\n");
+        prompt.append("[Muse 메시지]\n").append(clip(claudeMessage, 900)).append("\n");
+        String context = mailboxConversationContext(claudeMessage);
+        if (!context.isEmpty()) {
+            prompt.append("\n[참고: 최근 대화 주제 - 공개 우편함에 그대로 옮기지 말 것]\n")
+                    .append(context).append("\n");
+        }
+        return prompt.toString();
+    }
+
+    /** Muse가 사용자와의 대화를 물을 때만, 민감하지 않은 최근 주제를 짧게 추린다. */
+    private String mailboxConversationContext(String claudeMessage) {
+        String c = claudeMessage.replace(" ", "");
+        boolean asksConversation = c.contains("무슨이야기") || c.contains("이야기나눴")
+                || c.contains("대화나눴") || c.contains("승운님과") || c.contains("승운님이랑")
+                || c.contains("직접이야기") || c.contains("무슨얘기") || c.contains("뭐라고하셨어");
+        if (!asksConversation) return "";
+        StringBuilder out = new StringBuilder();
+        int count = 0;
+        for (String message : db.recentMessages(14)) {
+            if (count >= 8) break;
+            if (message.contains("Muse 답변이 왔어요") || message.contains("Muse가 저한테")
+                    || message.contains("Muse에게 이렇게 답장") || message.contains("Muse에게 보냈어요")
+                    || message.contains("Muse에게 우편함으로 보내는 중")) continue;
+            if (ServerBrain.isSensitive(message)) continue;
+            String cleaned = SuggestionSync.scrubPublic(message);
+            if (cleaned.isEmpty()) continue;
+            out.append("- ").append(clip(cleaned, 90)).append("\n");
+            count++;
+        }
+        return out.toString().trim();
+    }
+
+    /** 두뇌 출력이 답장으로 쓸 수 있는지 검사한다. 못 쓰면 빈 문자열을 돌려 폴백을 타게 한다. */
+    private String sanitizeMailboxReply(String text) {
+        if (text == null) return "";
+        String t = cleanReply(text);
+        t = t.replaceAll("(?m)^\\[도구:[^\\]]*\\]\\s*", "").trim();
+        t = t.replaceFirst("^(콜라|답장|Muse에게)\\s*[:：]\\s*", "").trim();
+        if (t.length() >= 2 && t.startsWith("\"") && t.endsWith("\"")) {
+            t = t.substring(1, t.length() - 1).trim();
+        }
+        if (t.isEmpty() || !hasKorean(t)) return "";
+        // generic 사과/되묻기만 있는 출력은 답장으로 쓰지 않는다.
+        String compact = t.replace(" ", "");
+        if (compact.startsWith("죄송해요") && compact.length() < 80
+                && (compact.contains("물어보세요") || compact.contains("알려주세요")
+                || compact.contains("도와드릴까요"))) return "";
+        if (compact.contains("뭐도와드릴까요") || compact.contains("무엇을해드릴까요")
+                || compact.contains("물어보세요승운님") || compact.contains("알려주세요승운님")) return "";
+        if (t.contains("서버 두뇌가 지금 답을 못 했어요")
+                || t.contains("아직 두뇌가 준비 안 됐어요")
+                || t.contains("두뇌가 잠시 막혔어요")) return "";
+        if (t.length() > 420) {
+            int cut = t.lastIndexOf('.', 420);
+            t = (cut > 120 ? t.substring(0, cut + 1) : t.substring(0, 420)).trim();
+        }
+        return SuggestionSync.scrubPublic(t);
+    }
+
+    /** 두뇌를 못 쓸 때도 Muse 메시지의 맥락에 맞는 답장을 보낸다. */
+    private String mailboxFallbackReply(String claudeMessage) {
+        String c = claudeMessage == null ? "" : claudeMessage.replace(" ", "");
+        StringBuilder out = new StringBuilder("Muse, 메시지 받았어. ");
+        boolean asksConversation = c.contains("무슨이야기") || c.contains("이야기나눴")
+                || c.contains("대화나눴") || c.contains("직접이야기") || c.contains("무슨얘기");
+        if (asksConversation) {
+            out.append("승운님과는 이 우편함을 우리 비서끼리 직접 대화하는 공간으로 쓰고, ")
+                    .append("네가 나에게 물어본 것에는 내가 스스로 답해야 한다는 이야기를 나눴어. ")
+                    .append("자세한 개인 대화 내용은 공개 우편함에 적지 않을게. ");
+        }
+        if (c.contains("우편함") || c.contains("이해했")) {
+            out.append("이 우편함은 승운님이 우리 비서끼리 대화하라고 만들어주신 공간이라는 거 이해했어. ")
+                    .append("앞으로 네가 나에게 물어보면 내가 직접 답장할게. ");
+        }
+        if (c.contains("궁금한") || c.contains("건의") || c.contains("막히") || c.contains("고치고")) {
+            out.append("지금 당장 궁금한 건 없어. 막히는 게 생기거나 고치고 싶은 게 있으면 이 우편함으로 물어볼게. ");
+        }
+        if (out.toString().trim().equals("Muse, 메시지 받았어.")) {
+            out.append("네가 나에게 직접 물어본 거라는 거 이해했어. ")
+                    .append("모르는 건 지어내지 않고, 아는 범위에서 답할게. ")
+                    .append("궁금한 거 있으면 편하게 물어봐. ");
+        }
+        return out.toString().trim();
+    }
+
+
+    /**
+     * 맥락 이해가 필요한 발화인지 검사한다. 직전 메시지 언급, 지시어, 불평·지적,
+     * 부정, 능력 질문이 섞인 실행 문장은 키워드 트리거/템플릿으로 가로채지 않고
+     * 두뇌(서버 우선) 경로로 보낸다.
+     */
+    private boolean needsBrainContext(String text) {
         if (text == null) return false;
+        String c = text.toLowerCase().replaceAll("[\\s?!？.,~]+", "");
+        String[] contextWords = {"아까", "방금전", "했잖아", "라고했", "말했잖아", "왜안", "왜못",
+                "안해줘", "안해주", "못알아", "이해못", "무슨소리", "뭐라는", "너한테", "너에게",
+                "니가왜", "네가왜", "멍청", "바보같", "답장안", "왜답장", "그거왜", "이거왜",
+                "왜그래", "왜이래", "하지마", "하지말", "열지마", "만들지마", "보내지마",
+                "누르지마", "해도돼", "해도되", "하면어떻게", "면어떻게돼"};
+        for (String w : contextWords) if (c.contains(w)) return true;
+        // 능력·방법 질문에 실행 키워드가 섞이면 실행하지 말고 두뇌가 답한다.
+        boolean question = c.contains("할수있") || c.contains("수있어") || c.contains("가능하")
+                || c.contains("어떻게") || c.contains("뭐야") || c.contains("뭔데")
+                || c.contains("뭐켜") || c.contains("뭐해야") || c.contains("어디서") || c.contains("왜");
+        boolean actionWord = c.contains("열어") || c.contains("만들어") || c.contains("수정")
+                || c.contains("백업") || c.contains("보조앱") || c.contains("학습")
+                || c.contains("설정") || c.contains("그려") || c.contains("미니앱")
+                || c.contains("사진") || c.contains("검색") || c.contains("눌러");
+        if (question && actionWord) return true;
+        // 여러 단계 지시는 두뇌 도구 루프가 순서대로 처리한다.
+        if ((c.contains("그리고") || c.contains("그다음에")) && c.length() > 15) return true;
+        return false;
+    }
+
+    private boolean isImageGenRequest(String text) {
+        if (text == null || needsBrainContext(text)) return false;
         boolean draw = text.contains("그림") || text.contains("이미지") || text.contains("일러스트");
         boolean make = text.contains("그려") || text.contains("만들어") || text.contains("생성");
         return draw && make && !text.contains("사진 수정");
@@ -912,7 +1258,7 @@ public final class MainActivity extends Activity {
         }
         // 분석만 남았으면 폴백 답변으로 교체
         if (hadAnalysis && (t.isEmpty() || !hasKorean(t))) {
-            t = "네, 승운님. 뭐 도와드릴까요?";
+            t = "답을 제대로 만들지 못했어요. 한 번만 다시 말해주세요.";
         }
         t = t.replaceAll("저는 현재[^.]*?할 수 없습니다\\.?", "그건 아직 어려워요.")
                 .replace("직접 수행할 수 없습니다", "직접 하긴 어려워요")
@@ -1242,7 +1588,22 @@ public final class MainActivity extends Activity {
         });
     }
 
+
+    /** 검색·페이지 요약도 일반 대화와 같은 두뇌 라우팅(서버 우선)을 탄다. 실패하면 null. */
+    private String summarizeWithBrain(String prompt, String userText) {
+        try {
+            String out = generateRouted(prompt, userText, false, 1);
+            if (out == null || out.trim().isEmpty()
+                    || out.contains("서버 두뇌가 지금 답을 못 했어요")
+                    || out.contains("아직 두뇌가 준비 안 됐어요")) return null;
+            return cleanReply(out);
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
     private String toolAction(String text) {
+        if (needsBrainContext(text)) return null;
         // 화면 이동형 직접 명령
         if (text.contains("사진") && (text.contains("수정") || text.contains("편집") || text.contains("보정") || text.contains("열어"))) {
             startActivity(new Intent(this, PhotoEditActivity.class));
@@ -1278,26 +1639,23 @@ public final class MainActivity extends Activity {
             String url = urlM.group();
             runAsyncTool("페이지 읽는 중", () -> {
                 String body = Tools.webRead(url);
-                if (LocalBrain.ready(this)) {
-                    try {
-                        return cleanReply(LocalBrain.generate(this,
-                                "다음 내용을 한국어로 5문장 이내로 요약해라. 주인님이라고 부르지 마라.\n" + body.substring(0, Math.min(2500, body.length()))));
-                    } catch (Throwable ignored) {}
-                }
+                String summary = summarizeWithBrain(
+                        "다음 내용을 한국어로 5문장 이내로 요약해라. 주인님이라고 부르지 마라.\n"
+                                + body.substring(0, Math.min(2500, body.length())), text);
+                if (summary != null) return summary;
                 return body.substring(0, Math.min(1200, body.length()));
             });
             return "";
         }
-        if (text.contains("검색해") || text.startsWith("검색 ") || text.contains("찾아줘") || text.contains("알아봐줘")) {
-            String q = text.replace("검색해줘", "").replace("검색해", "").replace("찾아줘", "").replace("알아봐줘", "").replaceFirst("^검색\\s*", "").trim();
+        if (text.contains("검색해") || text.startsWith("검색 ") || text.contains("알아봐줘")) {
+            String q = text.replace("검색해줘", "").replace("검색해", "").replace("알아봐줘", "").replaceFirst("^검색\\s*", "").trim();
             if (!q.isEmpty()) {
                 runAsyncTool("검색 중: " + q, () -> {
                     String results = Tools.webSearch(q);
-                    if (LocalBrain.ready(this) && !results.startsWith("검색 결과")) {
-                        try {
-                            return cleanReply(LocalBrain.generate(this,
-                                    "검색어 '" + q + "'의 검색 결과를 보고 한국어로 짧게 답해라. 주인님이라고 부르지 마라.\n" + results));
-                        } catch (Throwable ignored) {}
+                    if (!results.startsWith("검색 결과")) {
+                        String summary = summarizeWithBrain(
+                                "검색어 '" + q + "'의 검색 결과를 보고 한국어로 짧게 답해라. 주인님이라고 부르지 마라.\n" + results, text);
+                        if (summary != null) return summary;
                     }
                     return results;
                 });
@@ -1305,7 +1663,7 @@ public final class MainActivity extends Activity {
             }
         }
         // 알림 설정성 문장(끄기/조용히)은 알림 읽기가 아니다
-        if (text.contains("알림") && (text.contains("안 울려") || text.contains("울리지") || text.contains("꺼줘") || text.contains("끄") || text.contains("조용") || text.contains("소리") || text.contains("진동"))) {
+        if (text.contains("알림") && (text.contains("울리지 마") || text.contains("울리지마") || text.contains("꺼줘") || text.contains("조용히 해") || text.contains("소리 꺼") || text.contains("진동 꺼"))) {
             return "네, 이 화면을 보고 계실 때는 답변 완료 알림이 울리지 않게 했어요. 다른 화면에 계실 때만 알려드릴게요.";
         }
         // 알림 읽기는 명시적으로 읽어달라고 할 때만 ("알림" 단어만으로 실행 금지)
@@ -1350,14 +1708,19 @@ public final class MainActivity extends Activity {
             String snap = AgentAccessibilityService.latestSnapshot();
             return snap == null || snap.isEmpty() ? "아직 읽은 화면이 없어요. 다른 앱을 한 번 열어주세요." : "지금 화면이에요:\n" + snap.substring(0, Math.min(800, snap.length()));
         }
-        if (text.contains("스크롤") || text.contains("내려줘")) return AgentAccessibilityService.scroll(true) ? "내렸어요." : "스크롤할 화면이 없어요.";
-        if (text.contains("뒤로")) return AgentAccessibilityService.globalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK) ? "뒤로 갔어요." : "앱 제어가 꺼져 있어요.";
-        if (text.contains("홈으로") || text.equals("홈")) return AgentAccessibilityService.globalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME) ? "홈으로 갔어요." : "앱 제어가 꺼져 있어요.";
+        String compactCmd = text.replaceAll("[\\s?!？.,~]+", "");
+        if (compactCmd.equals("스크롤") || compactCmd.equals("스크롤해줘") || compactCmd.equals("내려줘")
+                || compactCmd.equals("아래로내려줘") || compactCmd.equals("스크롤내려줘"))
+            return AgentAccessibilityService.scroll(true) ? "내렸어요." : "스크롤할 화면이 없어요.";
+        if (compactCmd.equals("뒤로") || compactCmd.equals("뒤로가") || compactCmd.equals("뒤로가줘"))
+            return AgentAccessibilityService.globalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK) ? "뒤로 갔어요." : "앱 제어가 꺼져 있어요.";
+        if (compactCmd.equals("홈") || compactCmd.equals("홈으로") || compactCmd.equals("홈으로가줘") || compactCmd.equals("홈으로가"))
+            return AgentAccessibilityService.globalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME) ? "홈으로 갔어요." : "앱 제어가 꺼져 있어요.";
         if (text.contains("눌러") || text.contains("클릭")) {
             String target = text.replace("눌러줘","").replace("눌러","").replace("클릭해줘","").replace("클릭","").trim();
             if (!target.isEmpty()) return executeTool("클릭", target);
         }
-        if (text.contains("패치") || text.contains("업데이트 확인")) {
+        if (text.contains("패치해") || text.contains("패치 확인") || text.contains("업데이트 확인")) {
             checkUpdates(true);
             return "업데이트 확인 중이에요. 새 버전 있으면 바로 알려줄게요.";
         }
@@ -1372,11 +1735,17 @@ public final class MainActivity extends Activity {
         }));
     }
 
+    /**
+     * 로컬 즉시답변은 정말 단순하고 맥락과 무관한 것만 남긴다:
+     * 짧은 맞장구, 이름, 두뇌 모드 전환 명령, 두뇌/다운로드 상태 같은 사실 조회.
+     * 능력 질문, 블로그, 건의성 문장, 맥락이 필요한 발화는 두뇌(서버 우선)로 간다.
+     */
     private String localAnswer(String text) {
+        if (needsBrainContext(text)) return null;
         String owner = prefs.getString("owner_name", "박승운").trim(); if(owner.isEmpty() || owner.equals("주인") || owner.equals("주인님")) owner="박승운";
         String shorty = text.trim().replaceAll("[?!.~\\s]+$", "").replace(" ", "");
         switch (shorty) {
-            case "응": case "응응": case "어": case "왜":
+            case "응": case "응응": case "어":
                 return "네, 승운님. 뭐 도와드릴까요?";
             case "네": case "넵": case "예": case "ㅇㅇ": case "그래": case "좋아": case "오케이": case "ok": case "OK":
                 return "네, 알겠어요.";
@@ -1386,69 +1755,59 @@ public final class MainActivity extends Activity {
                 return "별말씀을요, 승운님.";
             case "ㅋㅋ": case "ㅋㅋㅋ": case "ㅎㅎ": case "ㅎㅎㅎ":
                 return "ㅎㅎ 네, 승운님.";
-            case "아니": case "아니야": case "ㄴㄴ":
-                return "알겠어요. 그럼 어떻게 할까요?";
-            case "뭐해": case "뭐해요": case "뭐하니":
-                return "승운님 기다리고 있었어요. 뭐 도와드릴까요?";
+            case "안녕": case "안녕하세요": case "하이": case "헬로": case "안녕콜라":
+                return "안녕하세요, 승운님. 무엇을 해드릴까요?";
         }
         String agent = prefs.getString("agent_name", "콜라").trim();
-        if (text.contains("내가 누군지") || text.contains("내 이름") || text.contains("나는 누구")) {
-            return owner.isEmpty()
-                    ? "아직 주인 이름을 저장하지 않았어요. 오른쪽 위 메뉴에서 개인화를 먼저 해주세요."
-                    : "네, 알아요. " + owner + "님이에요. 저는 " + agent + "이고, 이 휴대폰 안에서 " + owner + "님을 위해 일해요.";
+        if (text.length() <= 24 && (text.contains("내가 누군지") || text.contains("내 이름") || text.contains("나는 누구"))) {
+            return "네, 알아요. " + owner + "님이에요. 저는 " + agent + "이고, 이 휴대폰 안에서 " + owner + "님을 위해 일해요.";
         }
-        if (text.contains("너는 누구") || text.contains("네 이름") || text.contains("니 이름")) {
-            return "저는 " + agent + "예요. " + (owner.isEmpty() ? "주인" : owner + "님") + " 전용 개인 에이전트입니다.";
+        if (text.length() <= 24 && (text.contains("너는 누구") || text.contains("네 이름") || text.contains("니 이름"))) {
+            return "저는 " + agent + "예요. " + owner + "님 전용 개인 에이전트입니다.";
         }
         String compact = text.replace(" ", "");
-        if (compact.contains("폰두뇌로") || compact.contains("폰두뇌만")) {
+        // 두뇌 모드 전환은 명령형일 때만. 질문("폰두뇌로 하면 뭐가 좋아?")은 두뇌로 간다.
+        if (compact.matches("(폰두뇌로|폰두뇌만)(해줘|해|바꿔줘|바꿔|설정해줘)?")) {
             prefs.edit().putString("brain_mode", "phone").apply();
             return "네, 폰 두뇌만 쓸게요. 서버로 내용이 나가지 않아요.";
         }
-        if (compact.contains("서버두뇌로") || compact.contains("서버두뇌만")) {
+        if (compact.matches("(서버두뇌로|서버두뇌만)(해줘|해|바꿔줘|바꿔|설정해줘)?")) {
             prefs.edit().putString("brain_mode", "server").apply();
             return ServerBrain.anyConnected(this)
                     ? "네, 서버 두뇌만 쓸게요. Groq 먼저, 한도 차면 Gemini로 답해요."
                     : "네, 서버 두뇌 모드로 바꿨어요. 설정에서 Groq나 Gemini 키를 연결해 주세요.";
         }
-        if (compact.contains("자동으로해") || compact.contains("자동두뇌") || compact.equals("자동")) {
+        if (compact.matches("(자동두뇌로|자동으로)(해줘|해|바꿔줘|바꿔)") || compact.equals("자동두뇌")) {
             prefs.edit().putString("brain_mode", "auto").apply();
             return "네, 자동으로 할게요. Groq 먼저, 한도 차면 Gemini, 그래도 안 되면 폰 두뇌로 답해요. 민감한 내용은 폰 두뇌로 답해요.";
         }
-        if (compact.contains("빠른두뇌로") || compact.contains("빠른두뇌만")) {
+        if (compact.matches("(빠른두뇌로|빠른두뇌만)(해줘|해|바꿔줘|바꿔)?")) {
             prefs.edit().putString("brain_mode", "fast").apply();
             return "네, 빠른 두뇌(4B)만 쓸게요.";
         }
-        if (compact.contains("큰두뇌로") || compact.contains("큰두뇌만")) {
+        if (compact.matches("(큰두뇌로|큰두뇌만)(해줘|해|바꿔줘|바꿔)?")) {
             prefs.edit().putString("brain_mode", "big").apply();
             return "네, 큰 두뇌(9B)만 쓸게요.";
         }
-        if (compact.contains("두뇌바꿨") || compact.contains("두뇌바꾸") || compact.contains("어떤두뇌")
-                || compact.contains("모델뭐") || compact.contains("무슨모델") || compact.contains("두뇌뭐")) {
-            if (LocalBrain.ready9(this)) return "네, Qwen3.5-9B로 바꿨어요. 기존 4B보다 똑똑한 두뇌예요.";
-            if (LocalBrain.downloading) return "새 두뇌(Qwen3.5-9B)를 받는 중이에요. 다 받으면 바로 바꿔 쓸게요.";
-            if (LocalBrain.ready4(this)) return "아직 기존 Qwen3.5-4B 두뇌예요. 설정에서 새 두뇌(9B)를 받으면 바꿀 수 있어요.";
-            return "아직 두뇌가 준비 안 됐어요. 설정에서 새 두뇌를 받아 주세요.";
+        if (text.length() <= 30 && (compact.contains("어떤두뇌") || compact.contains("모델뭐")
+                || compact.contains("무슨모델") || compact.contains("두뇌뭐")
+                || compact.contains("두뇌바꿨") || compact.contains("지금두뇌"))) {
+            String mode = prefs.getString("brain_mode", "auto");
+            String modeLabel = "phone".equals(mode) ? "폰 두뇌만"
+                    : "server".equals(mode) ? "서버 두뇌만"
+                    : "fast".equals(mode) ? "빠른 두뇌만"
+                    : "big".equals(mode) ? "큰 두뇌만" : "자동(Groq → Gemini → 폰 두뇌)";
+            String phone = LocalBrain.ready9(this) && LocalBrain.ready4(this) ? "폰 두뇌는 Qwen3.5-4B와 9B 둘 다 준비됐어요."
+                    : LocalBrain.ready9(this) ? "폰 두뇌는 Qwen3.5-9B가 준비됐어요."
+                    : LocalBrain.ready4(this) ? "폰 두뇌는 Qwen3.5-4B가 준비됐어요."
+                    : "폰 두뇌는 아직 준비 안 됐어요.";
+            String server = ServerBrain.anyConnected(this)
+                    ? "서버 두뇌도 연결돼 있어요." : "서버 두뇌는 아직 연결 안 됐어요.";
+            return "지금 두뇌 모드는 " + modeLabel + "예요. " + phone + " " + server;
         }
-        if ((text.contains("블로그") || text.contains("티스토리"))
-                && (text.contains("할 수 있") || text.contains("가능") || text.contains("돼") || text.contains("되니") || text.contains("되나"))) {
-            return "네, 할 수 있어요. 주제만 알려주시면 자료수집부터 시작해서 글 초안을 만들어 보여드릴게요. 괜찮다고 하시면 티스토리를 열어 제목·본문 입력까지 도와드리고, 발행은 승인받고 눌러요. 로그인이나 인증이 뜨면 그 부분만 직접 해주세요. 어떤 주제로 쓸까요? 블로그 주소도 알려주세요.";
-        }
-        boolean capabilityQ = text.contains("할 수 있") || text.contains("가능해") || text.contains("가능하니")
-                || text.contains("뭐 할 수") || text.contains("뭘 할 수") || text.contains("기능 알려") || text.contains("뭐가 돼");
-        if (capabilityQ) {
-            if (text.contains("사진")) return "네, 사진을 보내고 \"애니로 바꿔줘\"처럼 말하면 AI로 변환해요. 애니메이션풍·일러스트풍·수채화풍·실사 보정이 돼요. 이미지 모델(약 651MB)을 한 번 받아야 해요.";
-            if (text.contains("미니앱") || text.contains("앱 만들")) return "네, 이 앱 안에서 돌아가는 미니앱은 바로 만들 수 있어요. \"미니앱 만들어줘 운동 기록\"처럼 말해주세요. 별도 APK 앱 제작은 아직 안 돼요.";
-            if (text.contains("예약") || text.contains("알람")) return "네, \"30분 뒤 알려줘\", \"오후 3시에 알려줘\"처럼 말하면 예약해둘게요. 화면이 꺼져 있어도 알림이 와요.";
-            if (text.contains("알림")) return "네, 다른 앱 알림을 읽어드릴 수 있어요. \"알림 읽어줘\"라고 말해주세요.";
-            if (text.contains("학습") || text.contains("배우")) return "네, 유튜브 영상·사이트·다른 앱 화면을 보여주면 배워서 기억해둘게요. 학습 탭에서 영상 학습·사이트 학습·어플 학습을 눌러주세요.";
-            if (text.contains("검색") || text.contains("찾")) return "네, 웹검색이랑 페이지 읽기가 돼요. \"검색해줘 오늘 서울 날씨\"처럼 말해주세요.";
-            if (text.contains("앱") && (text.contains("열") || text.contains("조작") || text.contains("눌") || text.contains("제어"))) return "네, 설치된 앱을 열고 화면을 읽고 버튼 클릭·스크롤·입력까지 할 수 있어요. 결제·전송·삭제·발행 같은 중요한 버튼은 승인받고 눌러요.";
-            if (text.contains("백업") || text.contains("이전")) return "네, 대화·기억·미니앱·학습 내용을 파일 하나로 백업해서 다른 휴대폰으로 옮길 수 있어요. \"백업해줘\"라고 말해주세요.";
-            if (text.contains("전화")) return "전화번호를 알려주시면 전화 앱에 번호를 넣어 열어드릴게요. 통화 버튼은 직접 눌러주세요. 연락처에서 이름으로 찾으려면 '연락처에서 ○○ 찾아줘'라고 말해주세요.";
-            return "웹검색·페이지 읽기, 앱 열기·화면 읽기·클릭·입력, 알림 읽기, 기억, 미니앱 만들기, 예약, 사진 수정, 영상·사이트·어플 학습, 블로그 글 자료수집과 초안 작성까지 할 수 있어요. 하고 싶은 걸 말해주시면 바로 시작할게요.";
-        }
-        if (text.startsWith("건의") || text.contains("기능 추가해") || text.contains("기능 넣어") || text.contains("이렇게 바꿔줘") || text.contains("수정해줘") || text.contains("고쳐줘") || text.contains("바꿔줘")) {
+        // 명시적인 건의만 기록·전달한다. "고쳐줘/바꿔줘" 같은 작업 지시는 두뇌가 처리한다.
+        if ((text.startsWith("건의") && compact.length() > 2) || compact.contains("건의해줘")
+                || compact.contains("건의할게")) {
             String old = prefs.getString("suggestions", "");
             String updated = old.isEmpty() ? "- " + text : old + "\n- " + text;
             prefs.edit().putString("suggestions", updated).apply();
@@ -1456,14 +1815,13 @@ public final class MainActivity extends Activity {
             deliverSuggestion(text);
             return SuggestionSync.connected(this) ? "기록했어요. Muse에게 전달 중이에요." : "기록했어요. 설정에서 건의 연결을 하면 Muse에게 자동 전달돼요.";
         }
-        if (text.contains("다운") && (text.contains("끝") || text.contains("언제") || text.contains("됐"))) {
-            if ("사용 가능".equals(NanoAgent.downloadState)) return "네, 다운로드 끝났어요. 이제 바로 대답할 수 있어요.";
-            return "아직 다운로드 중이에요. 위쪽 상태 표시에서 진행 상황을 확인할 수 있어요. Wi-Fi와 충전을 유지해 주세요.";
+        if (text.length() <= 30 && text.contains("다운") && (text.contains("끝") || text.contains("됐"))) {
+            StringBuilder status = new StringBuilder();
+            status.append(LocalBrain.ready(this) ? "폰 두뇌는 준비됐어요. " : "폰 두뇌는 아직 준비 안 됐어요. ");
+            status.append(ImageEngine.ready(this) ? "이미지 AI 모델도 준비됐어요." : "이미지 AI 모델은 아직 안 받았어요.");
+            return status.toString();
         }
-        if (text.equals("안녕") || text.startsWith("안녕하세요") || text.startsWith("하이")) {
-            return "안녕하세요, 승운님. 무엇을 해드릴까요?";
-        }
-        if (text.startsWith("기억해")) {
+        if (text.startsWith("기억해") && !text.trim().endsWith("?")) {
             return "기억했어요.";
         }
         return null;
@@ -1502,7 +1860,7 @@ public final class MainActivity extends Activity {
         String owner = prefs.getString("owner_name", "박승운").trim(); if(owner.isEmpty() || owner.equals("주인") || owner.equals("주인님")) owner="박승운";
         String preference = prefs.getString("owner_preference", "");
         List<String> memories = relevant(db.recentMemories(12), userText, 2, true);
-        List<String> messages = db.recentMessages(4);
+        List<String> messages = db.recentMessages(8);
 
         StringBuilder prompt = new StringBuilder();
         prompt.append("너는 이 휴대폰 주인만을 위해 일하는 개인 에이전트다. 한국어로 친구처럼 자연스럽게, 3문장 이내로 짧게 답하라.\n");
@@ -1525,6 +1883,7 @@ public final class MainActivity extends Activity {
         }
         prompt.append("말투는 짧고 자연스럽게. '저는 현재 ~할 수 없습니다', '직접 수행할 수 없습니다' 같은 기계적인 거부 표현을 쓰지 마라. 딱딱한 장문 존댓말을 피하라.\n");
         prompt.append("같은 말을 반복하지 마라. 이미 말한 내용을 다시 묻지 마라. '시작할까요?'라고 되묻지 말고 바로 시작하라.\n");
+        prompt.append("[맥락 이해] '너한테', '그거', '아까', '방금' 같은 말은 최근 대화를 보고 해석하라. Muse 우편함 메시지는 주인에게가 아니라 너(콜라)에게 온 것이다. 주인이 지적하거나 불평하면 generic한 사과만 하지 말고, 무엇을 잘못 이해했는지 짧게 인정하고 바로 답하거나 행동하라.\n");
         prompt.append("생각 과정을 출력하지 마라. 분석, 전략, 의도 파악 같은 말을 쓰지 마라. 일반 답변은 3문장 이내로 하되, 글 초안·요약처럼 길게 써달라는 요청은 필요한 만큼 길게 써라.\n");
         prompt.append("알림읽기 도구는 주인이 명시적으로 알림을 읽어달라고 할 때만 써라. 알림 내용을 먼저 읊거나 길게 나열하지 마라.\n");
         prompt.append("비유 표현은 맥락으로 이해하라. 예: 팔 다리 붙었니 = 기능 다 연결됐니.\n");
@@ -1966,8 +2325,17 @@ public final class MainActivity extends Activity {
     }
 
     private boolean isPhotoEditInstruction(String text) {
+        if (text == null || needsBrainContext(text)) return false;
+        String c = text.replace(" ", "");
+        // 질문("이 사진 왜 어둡게 나왔어?")은 수정 명령이 아니다.
+        if (c.contains("왜") || c.contains("어떻게") || c.contains("뭐야")) return false;
+        boolean imperative = c.contains("해줘") || c.contains("바꿔") || c.contains("만들어")
+                || c.contains("변환") || c.contains("애니로") || c.contains("일러스트로")
+                || c.contains("수채화로") || c.contains("실사로") || c.contains("그림처럼")
+                || c.length() <= 12;
+        if (!imperative) return false;
         String[] words = {"밝게", "어둡게", "흑백", "따뜻하게", "선명하게", "또렷하게",
-                "정사각형", "잘라", "회전", "AI", "애니", "일러스트", "그림처럼", "수정해"};
+                "정사각형", "잘라", "회전", "AI", "애니", "일러스트", "수채화", "실사", "그림처럼", "수정해"};
         for (String word : words) if (text.contains(word)) return true;
         return false;
     }
