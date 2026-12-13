@@ -150,6 +150,12 @@ public final class AdminActivity extends Activity {
         addButton(root, "모드 전환: " + UserRules.agentMode(this), v -> showModeSwitcher());
         addButton(root, "사용자 모드 지시 적기", v -> showCustomModeDialog());
         addGroup(root, "데이터");
+        addButton(root, "업데이트 확인", v -> {
+            prefs.edit().putBoolean("manual_update_check_requested", true).apply();
+            Intent intent = new Intent(this, MainActivity.class);
+            intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            startActivity(intent);
+        });
         addButton(root, "백업·휴대폰 이전", v -> startActivity(new Intent(this, BackupActivity.class)));
         addButton(root, "업데이트 설치 허용", v -> {
             Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
