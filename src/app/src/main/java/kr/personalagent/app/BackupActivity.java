@@ -127,6 +127,11 @@ public final class BackupActivity extends Activity {
             Object value = entry.getValue();
             if (value instanceof String || value instanceof Number || value instanceof Boolean) {
                 preferences.put(entry.getKey(), value);
+            } else if (value instanceof java.util.Set) {
+                // 우편함 확인·답장 기록 같은 집합도 이전한다(토큰·키는 secrets에 있어 제외).
+                org.json.JSONArray array = new org.json.JSONArray();
+                for (Object item : (java.util.Set<?>) value) array.put(String.valueOf(item));
+                preferences.put(entry.getKey(), array);
             }
         }
         backup.put("preferences", preferences);
@@ -145,6 +150,14 @@ public final class BackupActivity extends Activity {
                 backup.put("voice_sample_base64",
                         Base64.encodeToString(input.readAllBytes(), Base64.NO_WRAP));
             }
+        }
+
+        // 미니앱 큰 파일(카톡 통합본·캡처 등)도 휴대폰 이전에 포함한다.
+        java.io.File miniDir = new java.io.File(getFilesDir(), "miniapp_files");
+        if (miniDir.exists()) {
+            JSONObject files = new JSONObject();
+            collectFiles(miniDir, miniDir, files);
+            backup.put("miniapp_files", files);
         }
 
         try (OutputStream output = getContentResolver().openOutputStream(uri, "wt")) {
@@ -174,7 +187,12 @@ public final class BackupActivity extends Activity {
             while (keys.hasNext()) {
                 String key = keys.next();
                 Object value = preferences.get(key);
-                if (value instanceof String) editor.putString(key, (String) value);
+                if (value instanceof org.json.JSONArray) {
+                    java.util.Set<String> set = new java.util.HashSet<>();
+                    org.json.JSONArray array = (org.json.JSONArray) value;
+                    for (int i = 0; i < array.length(); i++) set.add(array.optString(i));
+                    editor.putStringSet(key, set);
+                } else if (value instanceof String) editor.putString(key, (String) value);
                 else if (value instanceof Boolean) editor.putBoolean(key, (Boolean) value);
                 else if (value instanceof Integer) editor.putInt(key, (Integer) value);
                 else if (value instanceof Long) editor.putLong(key, (Long) value);
@@ -191,11 +209,41 @@ public final class BackupActivity extends Activity {
             }
         }
 
+        JSONObject miniFiles = backup.optJSONObject("miniapp_files");
+        if (miniFiles != null) {
+            java.io.File miniDir = new java.io.File(getFilesDir(), "miniapp_files");
+            java.util.Iterator<String> paths = miniFiles.keys();
+            while (paths.hasNext()) {
+                String path = paths.next();
+                if (path.contains("..")) continue;
+                java.io.File target = new java.io.File(miniDir, path);
+                if (target.getParentFile() != null) target.getParentFile().mkdirs();
+                try (FileOutputStream output = new FileOutputStream(target)) {
+                    output.write(Base64.decode(miniFiles.optString(path, ""), Base64.DEFAULT));
+                }
+            }
+        }
+
         String avatarBase64 = backup.optString("avatar_base64", "");
         if (!avatarBase64.isEmpty()) {
             byte[] bytes = Base64.decode(avatarBase64, Base64.DEFAULT);
             try (OutputStream output = new FileOutputStream(new File(getFilesDir(), "agent_avatar"))) {
                 output.write(bytes);
+            }
+        }
+    }
+
+    private void collectFiles(java.io.File root, java.io.File dir, JSONObject out) throws Exception {
+        java.io.File[] children = dir.listFiles();
+        if (children == null) return;
+        for (java.io.File child : children) {
+            if (child.isDirectory()) {
+                collectFiles(root, child, out);
+            } else {
+                String path = root.toURI().relativize(child.toURI()).getPath();
+                try (InputStream input = new FileInputStream(child)) {
+                    out.put(path, Base64.encodeToString(input.readAllBytes(), Base64.NO_WRAP));
+                }
             }
         }
     }
