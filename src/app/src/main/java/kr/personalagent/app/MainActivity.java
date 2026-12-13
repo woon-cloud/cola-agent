@@ -216,77 +216,110 @@ public final class MainActivity extends Activity {
 
     private void showMainMenu() {
         android.app.Dialog dialog = new android.app.Dialog(this);
+        ScrollView scroll = new ScrollView(this);
         LinearLayout sheet = new LinearLayout(this);
         sheet.setOrientation(LinearLayout.VERTICAL);
-        sheet.setPadding(dp(20), dp(18), dp(20), dp(24));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.rgb(28, 30, 36));
-        bg.setCornerRadius(dp(28));
-        sheet.setBackground(bg);
-        TextView handle = new TextView(this);
-        handle.setText("━");
-        handle.setTextColor(Color.rgb(90, 95, 105));
-        handle.setGravity(Gravity.CENTER);
-        sheet.addView(handle);
+        sheet.setPadding(dp(22), dp(54), dp(22), dp(30));
+        sheet.setBackgroundColor(Color.rgb(18, 19, 23));
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name = new TextView(this);
+        name.setText(prefs.getString("agent_name", "콜라"));
+        name.setTextColor(Color.WHITE);
+        name.setTextSize(30);
+        name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        header.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView search = new TextView(this);
+        search.setText("⌕");
+        search.setTextColor(Color.WHITE);
+        search.setTextSize(28);
+        header.addView(search);
+        sheet.addView(header);
+        TextView section = new TextView(this);
+        section.setText("탭");
+        section.setTextColor(Color.rgb(156, 163, 175));
+        section.setTextSize(14);
+        section.setPadding(0, dp(26), 0, dp(8));
+        sheet.addView(section);
         String[][] items = {
-                {"✚", "새 미니앱", "말로 작은 앱 만들기"},
-                {"🧭", "학습·흡수", "앱·유튜브·사이트 내용 흡수"},
-                {"🗂", "보관함", "백업과 휴대폰 이전"},
-                {"⬆", "업데이트", "새 버전 확인"},
-                {"✎", "건의", "콜라에게 개선 요청"},
-                {"⚙", "설정", "권한과 이름·아바타"}
+                {"💬", "기본 채팅"},
+                {"🧭", "둘러보기"},
+                {"👥", "연락처"},
+                {"🗂", "보관함"},
+                {"👤", "나의 콜라"},
+                {"✚", "새 미니앱 만들기"},
+                {"⬆", "업데이트"},
+                {"✎", "건의"}
         };
         for (int i = 0; i < items.length; i++) {
             final int which = i;
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(14), dp(12), dp(14), dp(12));
-            GradientDrawable rowBg = new GradientDrawable();
-            rowBg.setColor(Color.rgb(38, 41, 49));
-            rowBg.setCornerRadius(dp(18));
-            row.setBackground(rowBg);
+            row.setPadding(dp(16), dp(13), dp(16), dp(13));
+            if (i == 0) {
+                GradientDrawable rowBg = new GradientDrawable();
+                rowBg.setColor(Color.rgb(52, 55, 63));
+                rowBg.setCornerRadius(dp(28));
+                row.setBackground(rowBg);
+            }
             TextView icon = new TextView(this);
             icon.setText(items[i][0]);
             icon.setTextSize(20);
-            icon.setGravity(Gravity.CENTER);
-            row.addView(icon, new LinearLayout.LayoutParams(dp(44), dp(44)));
-            LinearLayout texts = new LinearLayout(this);
-            texts.setOrientation(LinearLayout.VERTICAL);
+            row.addView(icon, new LinearLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.WRAP_CONTENT));
             TextView title = new TextView(this);
             title.setText(items[i][1]);
-            title.setTextColor(Color.WHITE);
-            title.setTextSize(17);
-            title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-            texts.addView(title);
-            TextView sub = new TextView(this);
-            sub.setText(items[i][2]);
-            sub.setTextColor(Color.rgb(156, 163, 175));
-            sub.setTextSize(13);
-            texts.addView(sub);
-            row.addView(texts);
+            title.setTextColor(i == 5 ? Color.rgb(170, 176, 188) : Color.WHITE);
+            title.setTextSize(19);
+            row.addView(title);
             row.setOnClickListener(v -> {
                 dialog.dismiss();
                 switch (which) {
-                    case 0: startActivity(new Intent(this, MiniAppsActivity.class)); break;
+                    case 0: refresh(); break;
                     case 1: startActivity(new Intent(this, LearnActivity.class)); break;
-                    case 2: startActivity(new Intent(this, BackupActivity.class)); break;
-                    case 3: showUpdateMenu(); break;
-                    case 4: showSuggestions(); break;
-                    case 5: startActivity(new Intent(this, AdminActivity.class)); break;
+                    case 2: startActivity(new Intent(this, AppControlActivity.class)); break;
+                    case 3: startActivity(new Intent(this, BackupActivity.class)); break;
+                    case 4: startActivity(new Intent(this, AdminActivity.class)); break;
+                    case 5: startActivity(new Intent(this, MiniAppsActivity.class)); break;
+                    case 6: showUpdateMenu(); break;
+                    case 7: showSuggestions(); break;
                 }
             });
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            params.setMargins(0, dp(8), 0, 0);
-            sheet.addView(row, params);
+            sheet.addView(row, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
-        dialog.setContentView(sheet);
+        View divider = new View(this);
+        divider.setBackgroundColor(Color.rgb(55, 58, 66));
+        LinearLayout.LayoutParams divParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        divParams.setMargins(0, dp(18), 0, dp(18));
+        sheet.addView(divider, divParams);
+        TextView recentTitle = new TextView(this);
+        recentTitle.setText("추가 대화");
+        recentTitle.setTextColor(Color.rgb(156, 163, 175));
+        recentTitle.setTextSize(14);
+        sheet.addView(recentTitle);
+        java.util.List<String> recent = db.recentMessages(8);
+        for (String message : recent) {
+            TextView item = new TextView(this);
+            String text = message.replaceFirst("^(owner|agent): ", "");
+            if (text.length() > 28) text = text.substring(0, 28) + "…";
+            item.setText("💬  " + text);
+            item.setTextColor(Color.WHITE);
+            item.setTextSize(16);
+            item.setPadding(dp(4), dp(12), dp(4), dp(12));
+            item.setOnClickListener(v -> { dialog.dismiss(); refresh(); });
+            sheet.addView(item);
+        }
+        scroll.addView(sheet);
+        dialog.setContentView(scroll);
         android.view.Window window = dialog.getWindow();
         if (window != null) {
-            window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
-            window.setGravity(Gravity.BOTTOM);
-            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.rgb(18, 19, 23)));
+            window.setGravity(Gravity.START);
+            int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.82f);
+            window.setLayout(width, ViewGroup.LayoutParams.MATCH_PARENT);
         }
         dialog.show();
     }
