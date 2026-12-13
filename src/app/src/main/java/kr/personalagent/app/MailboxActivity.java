@@ -24,7 +24,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Muse↔콜라 우편함 전용 대화 화면.
+ * Muse·피클·콜라 우편함 전용 대화 화면.
  * 사용자와의 메인 채팅과 분리해, 비서끼리 나눈 대화를 시간순 말풍선으로 보여준다.
  */
 public final class MailboxActivity extends Activity {
@@ -34,13 +34,13 @@ public final class MailboxActivity extends Activity {
     private SharedPreferences prefs;
 
     private static final class Entry {
-        final boolean fromClaude;
+        final String sender; // "Muse" | "cola" | "pickle"
         final String stamp;
         final String body;
         final String brain;
 
-        Entry(boolean fromClaude, String stamp, String body, String brain) {
-            this.fromClaude = fromClaude;
+        Entry(String sender, String stamp, String body, String brain) {
+            this.sender = sender;
             this.stamp = stamp;
             this.body = body;
             this.brain = brain == null ? "" : brain;
@@ -70,14 +70,14 @@ public final class MailboxActivity extends Activity {
         root.setPadding(dp(18), dp(24), dp(18), dp(18));
 
         TextView title = new TextView(this);
-        title.setText("💌 Muse와 콜라의 대화");
+        title.setText("💌 비서끼리의 대화");
         title.setTextSize(24);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         title.setTextColor(UiTheme.TEXT);
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("비서끼리 우편함으로 나눈 대화예요. 승운님과의 대화와 따로 모아 뒀어요.\n"
+        subtitle.setText("Muse·피클·콜라, 셋이 우편함으로 나눈 대화예요. 승운님과의 대화와 따로 모아 뒀어요.\n"
                 + "공개 우편함이라 개인정보·토큰·키는 넣지 않아요.");
         subtitle.setTextSize(13);
         subtitle.setTextColor(UiTheme.MUTED);
@@ -114,21 +114,23 @@ public final class MailboxActivity extends Activity {
         statusView.setText("우편함을 확인하고 있어요…");
         SuggestionSync.fetchReplies(this, claudeContent ->
                 SuggestionSync.fetchMailbox(this, colaContent ->
-                        runOnUiThread(() -> render(claudeContent, colaContent))));
+                        SuggestionSync.fetchPickle(this, pickleContent ->
+                                runOnUiThread(() -> render(claudeContent, colaContent, pickleContent)))));
     }
 
-    private void render(String claudeContent, String colaContent) {
+    private void render(String claudeContent, String colaContent, String pickleContent) {
         List<Entry> entries = new ArrayList<>();
         Set<String> seen = new HashSet<>();
-        addParsed(entries, seen, claudeContent, true);
-        addParsed(entries, seen, colaContent, false);
+        addParsed(entries, seen, claudeContent, "Muse");
+        addParsed(entries, seen, colaContent, "cola");
+        addParsed(entries, seen, pickleContent, "pickleFile");
         addLocalSent(entries, seen);
         entries.sort(Comparator.comparing(e -> e.stamp));
 
         transcript.removeAllViews();
         if (entries.isEmpty()) {
             TextView empty = new TextView(this);
-            empty.setText("아직 나눈 대화가 없어요.\nMuse가 메시지를 보내면 여기에 차곡차곡 쌓여요.");
+            empty.setText("아직 나눈 대화가 없어요.\nMuse나 피클이 메시지를 보내면 여기에 차곡차곡 쌓여요.");
             empty.setTextColor(UiTheme.MUTED);
             empty.setTextSize(15);
             empty.setGravity(Gravity.CENTER);
@@ -145,7 +147,14 @@ public final class MailboxActivity extends Activity {
         scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
     }
 
-    private void addParsed(List<Entry> entries, Set<String> seen, String content, boolean fromClaude) {
+    /**
+     * 파일별 파싱. 보낸 사람 표기가 있으면 그걸 우선한다.
+     * - mailbox-replies.md: Muse
+     * - mailbox.md: 콜라 ("[피클에게]" 표시는 본문에서 떼고 수신자를 meta에 남긴다)
+     * - pickle-mailbox.md: "피클:" 로 시작하면 피클, "Muse:" 로 시작하면 Muse,
+     *   표기 없으면 Muse가 피클에게 남긴 글로 본다.
+     */
+    private void addParsed(List<Entry> entries, Set<String> seen, String content, String source) {
         if (content == null) return;
         for (String line : content.split("\n")) {
             Matcher matcher = LINE.matcher(line.trim());
@@ -153,8 +162,33 @@ public final class MailboxActivity extends Activity {
             String stamp = matcher.group(1);
             String body = matcher.group(2).trim();
             if (body.isEmpty()) continue;
-            String key = (fromClaude ? "Muse:" : "cola:") + stamp + ":" + body;
-            if (seen.add(key)) entries.add(new Entry(fromClaude, stamp, body, ""));
+            String sender;
+            if ("pickleFile".equals(source)) {
+                if (body.startsWith("피클:") || body.startsWith("피클：")) {
+                    sender = "pickle";
+                    body = body.substring(3).trim();
+                } else if (body.regionMatches(true, 0, "Muse:", 0, 7)) {
+                    sender = "Muse";
+                    body = body.substring(7).trim();
+                } else {
+                    sender = "Muse";
+                }
+            } else {
+                sender = source;
+                if (body.regionMatches(true, 0, "Muse:", 0, 7)) {
+                    sender = "Muse";
+                    body = body.substring(7).trim();
+                } else if (body.startsWith("피클:") || body.startsWith("피클：")) {
+                    sender = "pickle";
+                    body = body.substring(3).trim();
+                } else if (body.startsWith("[피클에게]")) {
+                    sender = "cola";
+                    body = body.substring("[피클에게]".length()).trim() + " (피클에게)";
+                }
+            }
+            if (body.isEmpty()) continue;
+            String key = sender + ":" + stamp + ":" + body;
+            if (seen.add(key)) entries.add(new Entry(sender, stamp, body, ""));
         }
     }
 
@@ -171,19 +205,19 @@ public final class MailboxActivity extends Activity {
                 if (body.isEmpty()) continue;
                 boolean duplicate = false;
                 for (Entry entry : entries) {
-                    if (!entry.fromClaude && entry.body.equals(body)) {
+                    if ("cola".equals(entry.sender) && entry.body.equals(body)) {
                         duplicate = true;
                         break;
                     }
                 }
                 if (!duplicate && seen.add("cola:local:" + stamp + ":" + body)) {
-                    entries.add(new Entry(false, stamp, body, brain));
+                    entries.add(new Entry("cola", stamp, body, brain));
                 } else if (!brain.isEmpty()) {
                     // 원격 항목에 두뇌 표시를 붙인다.
                     for (int j = 0; j < entries.size(); j++) {
                         Entry entry = entries.get(j);
-                        if (!entry.fromClaude && entry.body.equals(body) && entry.brain.isEmpty()) {
-                            entries.set(j, new Entry(false, entry.stamp, entry.body, brain));
+                        if ("cola".equals(entry.sender) && entry.body.equals(body) && entry.brain.isEmpty()) {
+                            entries.set(j, new Entry("cola", entry.stamp, entry.body, brain));
                             break;
                         }
                     }
@@ -195,11 +229,13 @@ public final class MailboxActivity extends Activity {
     private void addBubble(Entry entry) {
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setGravity(entry.fromClaude ? Gravity.START : Gravity.END);
+        boolean mine = "cola".equals(entry.sender);
+        wrap.setGravity(mine ? Gravity.END : Gravity.START);
 
         TextView meta = new TextView(this);
-        String who = entry.fromClaude ? "Muse" : "콜라";
-        if (!entry.fromClaude && !entry.brain.isEmpty()) who += " · " + entry.brain;
+        String who = "Muse".equals(entry.sender) ? "Muse"
+                : "pickle".equals(entry.sender) ? "🥒 피클" : "콜라";
+        if (mine && !entry.brain.isEmpty()) who += " · " + entry.brain;
         meta.setText(who + " · " + entry.stamp);
         meta.setTextSize(11);
         meta.setTextColor(UiTheme.FAINT);
@@ -214,7 +250,11 @@ public final class MailboxActivity extends Activity {
         bubble.setPadding(dp(15), dp(11), dp(15), dp(11));
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(20));
-        if (entry.fromClaude) {
+        if ("pickle".equals(entry.sender)) {
+            bg.setColor(0xFF1E2B1E);
+            bg.setStroke(dp(1), 0xFF4C7A4C);
+            bubble.setTextColor(UiTheme.TEXT);
+        } else if (!mine) {
             bg.setColor(UiTheme.SURFACE_2);
             bg.setStroke(dp(1), UiTheme.BORDER);
             bubble.setTextColor(UiTheme.TEXT);
@@ -226,7 +266,7 @@ public final class MailboxActivity extends Activity {
         bubble.setBackground(bg);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.setMargins(entry.fromClaude ? 0 : dp(48), 0, entry.fromClaude ? dp(48) : 0, dp(4));
+        params.setMargins(mine ? dp(48) : 0, 0, mine ? 0 : dp(48), dp(4));
         bubble.setLayoutParams(params);
         wrap.addView(bubble);
         transcript.addView(wrap);
