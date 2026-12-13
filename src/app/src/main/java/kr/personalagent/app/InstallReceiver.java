@@ -31,8 +31,15 @@ public final class InstallReceiver extends BroadcastReceiver {
 
         if (status == PackageInstaller.STATUS_SUCCESS) {
             db.audit("update_install_success", "");
-            db.addMessage("agent", "업데이트 설치가 완료됐어요. 기존 기억과 작업은 그대로 유지됩니다.");
-            NotificationHelper.showResult(context, "업데이트 완료", "새 버전 설치가 끝났어요.");
+            // 같은 설치 완료가 여러 번 와도 한 줄 알약 하나로만 남긴다.
+            android.content.SharedPreferences prefs =
+                    context.getSharedPreferences("owner", Context.MODE_PRIVATE);
+            long now = System.currentTimeMillis();
+            if (now - prefs.getLong("last_install_success_notice", 0) > 10 * 60 * 1000L) {
+                prefs.edit().putLong("last_install_success_notice", now).apply();
+                db.addMessage("system", "업데이트 설치 완료 · 기억과 작업은 그대로예요");
+                NotificationHelper.showResult(context, "업데이트 완료", "새 버전 설치가 끝났어요.");
+            }
         } else {
             String message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
             db.audit("update_install_failed", message == null ? String.valueOf(status) : message);
