@@ -68,8 +68,17 @@ jobs:
 
       - name: Prepare agent.apk and update.json
         run: |
-          cp src/app/build/outputs/apk/debug/app-debug.apk agent.apk
           VERSION_CODE=$(grep -oP 'versionCode\s*=\s*\K[0-9]+' src/app/build.gradle.kts | head -1)
+          EXISTING_CODE=0
+          if [ -f update.json ]; then
+            EXISTING_CODE=$(grep -oP '"versionCode"\s*:\s*\K[0-9]+' update.json | head -1 || echo 0)
+          fi
+          if [ "$EXISTING_CODE" -ge "$VERSION_CODE" ]; then
+            echo "Existing release $EXISTING_CODE >= built $VERSION_CODE; not overwriting manual release."
+            echo "SKIP_RELEASE=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          cp src/app/build/outputs/apk/debug/app-debug.apk agent.apk
           VERSION_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' src/app/build.gradle.kts | head -1)
           SHA256=$(sha256sum agent.apk | cut -d' ' -f1)
           cat > update.json <<EOF
@@ -84,6 +93,7 @@ jobs:
           cat update.json
 
       - name: Commit agent.apk and update.json
+        if: env.SKIP_RELEASE != '1'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
