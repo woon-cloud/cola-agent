@@ -5,12 +5,14 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.ListView;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -20,7 +22,7 @@ import java.util.List;
 public final class MiniAppsActivity extends Activity {
     private AgentDb db;
     private NanoAgent nanoAgent;
-    private ListView listView;
+    private LinearLayout listBox;
     private List<String[]> miniApps = new ArrayList<>();
 
     @Override
@@ -42,52 +44,228 @@ public final class MiniAppsActivity extends Activity {
     private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        UiInsets.apply(root, 18, 28, 18, 32);
         root.setBackgroundColor(UiTheme.BG);
+        UiInsets.apply(root, 0, 0, 0, 0);
 
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(18), dp(18), dp(18), dp(18));
+        scroll.addView(content);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout heading = new LinearLayout(this);
+        heading.setOrientation(LinearLayout.VERTICAL);
         TextView title = new TextView(this);
         title.setText("미니앱");
-        title.setTextSize(28);
+        title.setTextSize(22);
+        title.setTextColor(UiTheme.TEXT);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        root.addView(title);
-
+        heading.addView(title);
         TextView subtitle = new TextView(this);
-        subtitle.setText("말로 설명하면 에이전트가 이 앱 안에서 실행되는 작은 앱을 만듭니다.");
-        subtitle.setTextSize(14);
+        subtitle.setText("말로 설명하면 콜라가 작은 앱을 만들어요.");
+        subtitle.setTextSize(13);
         subtitle.setTextColor(UiTheme.MUTED);
-        subtitle.setPadding(0, dp(4), 0, dp(12));
-        root.addView(subtitle);
+        subtitle.setPadding(0, dp(3), dp(10), 0);
+        heading.addView(subtitle);
+        header.addView(heading, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         Button create = new Button(this);
-        create.setText("새 미니앱 만들기");
-        UiTheme.primary(create);
+        create.setText("+ 만들기");
+        create.setAllCaps(false);
+        create.setTextSize(13);
+        create.setTextColor(UiTheme.TEXT);
+        android.graphics.drawable.GradientDrawable createBg =
+                UiTheme.rounded(this, UiTheme.SURFACE_2, 999);
+        createBg.setStroke(dp(1), UiTheme.BORDER);
+        create.setBackground(createBg);
+        create.setPadding(dp(14), dp(7), dp(14), dp(7));
+        create.setStateListAnimator(null);
         create.setOnClickListener(v -> showCreateDialog());
-        root.addView(create);
+        header.addView(create, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
+        content.addView(header);
 
-        listView = new ListView(this);
-        listView.setOnItemClickListener((parent, view, position, id) -> openMiniApp(position));
-        listView.setOnItemLongClickListener((parent, view, position, id) -> {
-            showMiniAppActions(position);
-            return true;
-        });
-        root.addView(listView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        TextView section = new TextView(this);
+        section.setText("내 미니앱");
+        UiTheme.section(section);
+        section.setPadding(dp(2), dp(20), 0, dp(10));
+        content.addView(section);
+
+        listBox = new LinearLayout(this);
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        content.addView(listBox);
+
+        LinearLayout nav = new LinearLayout(this);
+        nav.setOrientation(LinearLayout.HORIZONTAL);
+        nav.setPadding(dp(6), 0, dp(6), dp(4));
+        nav.setBackgroundColor(UiTheme.BG);
+        nav.addView(navItem("💬\n채팅", false, v -> {
+            Intent intent = new Intent(this, MainActivity.class);
+            intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            startActivity(intent);
+            finish();
+        }));
+        nav.addView(navItem("✚\n미니앱", true, v -> refresh()));
+        nav.addView(navItem("🧭\n학습", false,
+                v -> startActivity(new Intent(this, LearnActivity.class))));
+        nav.addView(navItem("⚙\n설정", false,
+                v -> startActivity(new Intent(this, AdminActivity.class))));
+        root.addView(nav, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         setContentView(root);
     }
 
+    private Button navItem(String text, boolean active, View.OnClickListener listener) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextSize(10);
+        b.setLineSpacing(0, 1.05f);
+        b.setPadding(0, dp(2), 0, dp(2));
+        b.setTextColor(active ? UiTheme.TEXT : UiTheme.FAINT);
+        b.setBackgroundColor(Color.TRANSPARENT);
+        b.setStateListAnimator(null);
+        b.setOnClickListener(listener);
+        b.setLayoutParams(new LinearLayout.LayoutParams(0, dp(40), 1f));
+        return b;
+    }
+
     private void refresh() {
-        if (db == null || listView == null) return;
+        if (db == null || listBox == null) return;
         miniApps = db.listMiniApps();
-        List<String> labels = new ArrayList<>();
+        listBox.removeAllViews();
         if (miniApps.isEmpty()) {
-            labels.add("아직 미니앱이 없어요.\n‘새 미니앱 만들기’를 눌러 보세요.");
-        } else {
-            for (String[] app : miniApps) {
-                labels.add(app[1] + "  ·  v" + app[3] + "\n" + app[2]);
-            }
+            listBox.addView(emptyCard());
+            return;
         }
-        listView.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, labels));
+        for (int i = 0; i < miniApps.size(); i++) {
+            final int position = i;
+            View card = miniAppCard(miniApps.get(i));
+            card.setOnClickListener(v -> openMiniApp(position));
+            card.setOnLongClickListener(v -> {
+                showMiniAppActions(position);
+                return true;
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = dp(10);
+            listBox.addView(card, lp);
+        }
+    }
+
+    private View miniAppCard(String[] app) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(UiTheme.card(this));
+        card.setPadding(dp(14), dp(14), dp(12), dp(14));
+        card.setClickable(true);
+        card.setFocusable(true);
+
+        TextView icon = new TextView(this);
+        icon.setText(iconFor(app[1]));
+        icon.setTextSize(23);
+        icon.setGravity(Gravity.CENTER);
+        android.graphics.drawable.GradientDrawable iconBg =
+                UiTheme.rounded(this, UiTheme.SURFACE_2, 16);
+        iconBg.setStroke(dp(1), UiTheme.BORDER);
+        icon.setBackground(iconBg);
+        card.addView(icon, new LinearLayout.LayoutParams(dp(50), dp(50)));
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setPadding(dp(13), 0, dp(8), 0);
+        TextView name = new TextView(this);
+        name.setText(app[1]);
+        name.setTextSize(16);
+        name.setTextColor(UiTheme.TEXT);
+        name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(name);
+        TextView description = new TextView(this);
+        description.setText(app[2] == null || app[2].trim().isEmpty()
+                ? "눌러서 열어보세요." : app[2].trim());
+        description.setTextSize(13);
+        description.setTextColor(UiTheme.MUTED);
+        description.setSingleLine(true);
+        description.setEllipsize(TextUtils.TruncateAt.END);
+        description.setPadding(0, dp(3), 0, 0);
+        texts.addView(description);
+        card.addView(texts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView version = new TextView(this);
+        version.setText("v" + app[3]);
+        version.setTextSize(11);
+        version.setTextColor(UiTheme.FAINT);
+        version.setGravity(Gravity.CENTER);
+        android.graphics.drawable.GradientDrawable versionBg =
+                UiTheme.rounded(this, UiTheme.SURFACE_2, 999);
+        versionBg.setStroke(dp(1), UiTheme.BORDER);
+        version.setBackground(versionBg);
+        version.setPadding(dp(8), dp(3), dp(8), dp(3));
+        card.addView(version);
+
+        TextView arrow = new TextView(this);
+        arrow.setText("›");
+        arrow.setTextSize(24);
+        arrow.setTextColor(UiTheme.FAINT);
+        arrow.setGravity(Gravity.CENTER);
+        arrow.setPadding(dp(7), 0, 0, dp(2));
+        card.addView(arrow);
+        return card;
+    }
+
+    private View emptyCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER);
+        card.setBackground(UiTheme.card(this));
+        card.setPadding(dp(20), dp(28), dp(20), dp(28));
+        TextView icon = new TextView(this);
+        icon.setText("🧩");
+        icon.setTextSize(30);
+        icon.setGravity(Gravity.CENTER);
+        card.addView(icon);
+        TextView title = new TextView(this);
+        title.setText("아직 미니앱이 없어요");
+        title.setTextSize(16);
+        title.setTextColor(UiTheme.TEXT);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(0, dp(10), 0, 0);
+        card.addView(title);
+        TextView body = new TextView(this);
+        body.setText("위 ‘+ 만들기’를 누르거나 채팅에서 말로 설명해 보세요.");
+        body.setTextSize(13);
+        body.setTextColor(UiTheme.MUTED);
+        body.setGravity(Gravity.CENTER);
+        body.setPadding(0, dp(5), 0, 0);
+        card.addView(body);
+        card.setOnClickListener(v -> showCreateDialog());
+        return card;
+    }
+
+    private String iconFor(String name) {
+        String n = name == null ? "" : name;
+        if (n.contains("벼리") || n.contains("공주")) return "👑";
+        if (n.contains("운동")) return "💪";
+        if (n.contains("물")) return "💧";
+        if (n.contains("돈") || n.contains("가계") || n.contains("지출")) return "💰";
+        if (n.contains("일정") || n.contains("달력")) return "📅";
+        if (n.contains("기록") || n.contains("메모") || n.contains("일기")) return "📝";
+        if (n.contains("사진") || n.contains("그림")) return "🎨";
+        if (n.contains("음악")) return "🎵";
+        return "🧩";
     }
 
     private void showCreateDialog() {
