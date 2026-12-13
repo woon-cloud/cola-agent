@@ -1,7 +1,7 @@
 {
-  "versionCode": 44,
-  "versionName": "0.6.6",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=44",
-  "sha256": "b76ea30a827f4cb6cfb5ff31adc46aeab3e6fc017c90da859409733d6f711aa5",
-  "notes": "새 두뇌 부품 누락 수정."
+  "versionCode": 45,
+  "versionName": "0.6.7",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=45",
+  "sha256": "0a70c575057402eb879fa4a7d980c4e400697fc0dab8bbc7bb0e9919e2d02c02",
+  "notes": "새 두뇌 부품 추가 수정."
 }
