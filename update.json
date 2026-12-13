@@ -1,7 +1,7 @@
 {
-  "versionCode": 15,
-  "versionName": "0.3.1",
+  "versionCode": 16,
+  "versionName": "0.3.2",
   "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk",
-  "sha256": "352d2dcddcd3c88dd3b53778b78f4f36ed235973163d69ef6a9bd1ba525f057f",
-  "notes": "키보드 열 때 최신 채팅으로 스크롤"
+  "sha256": "1d26bdf28c5737022f8e6fa55b690796d2f1e603fe48cab1749f335c5bd3f28a",
+  "notes": "채팅에서 건의 기록, 업데이트 안내 중복 제거"
 }
