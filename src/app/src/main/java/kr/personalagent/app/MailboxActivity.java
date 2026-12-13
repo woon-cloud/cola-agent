@@ -95,16 +95,19 @@ public final class MailboxActivity extends Activity {
         statusView = new TextView(this);
         statusView.setTextColor(UiTheme.FAINT);
         statusView.setTextSize(12);
-        statusView.setPadding(0, dp(10), 0, dp(4));
+        statusView.setPadding(0, dp(10), 0, dp(10));
         root.addView(statusView);
 
         scroll = new ScrollView(this);
+        scroll.setClipToPadding(true);
         transcript = new LinearLayout(this);
         transcript.setOrientation(LinearLayout.VERTICAL);
-        transcript.setPadding(0, dp(6), 0, dp(24));
+        transcript.setPadding(0, dp(10), 0, dp(24));
         scroll.addView(transcript);
-        root.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        scrollParams.topMargin = dp(2);
+        root.addView(scroll, scrollParams);
 
         UiInsets.apply(root, 18, 24, 18, 18);
         setContentView(root);
@@ -144,15 +147,13 @@ public final class MailboxActivity extends Activity {
         for (Entry entry : entries) addBubble(entry);
         statusView.setText("총 " + entries.size() + "개의 대화 · 방금 확인했어요");
         prefs.edit().putInt("mailbox_unread", 0).apply();
-        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+        // 레이아웃이 끝난 뒤 최신 대화(맨 아래)가 보이게 스크롤한다.
+        scroll.post(() -> scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN)));
     }
 
     /**
-     * 파일별 파싱. 보낸 사람 표기가 있으면 그걸 우선한다.
-     * - mailbox-replies.md: Muse
-     * - mailbox.md: 콜라 ("[피클에게]" 표시는 본문에서 떼고 수신자를 meta에 남긴다)
-     * - pickle-mailbox.md: "피클:" 로 시작하면 피클, "Muse:" 로 시작하면 Muse,
-     *   표기 없으면 Muse가 피클에게 남긴 글로 본다.
+     * 파일별 파싱. 보낸 사람 판정은 MailboxSender 기준을 따른다.
+     * 명시 표기([피클]/[Muse]/[콜라]) → 자기소개 → 부르는 대상 → 파일 기본값 순이다.
      */
     private void addParsed(List<Entry> entries, Set<String> seen, String content, String source) {
         if (content == null) return;
@@ -160,32 +161,11 @@ public final class MailboxActivity extends Activity {
             Matcher matcher = LINE.matcher(line.trim());
             if (!matcher.matches()) continue;
             String stamp = matcher.group(1);
-            String body = matcher.group(2).trim();
-            if (body.isEmpty()) continue;
-            String sender;
-            if ("pickleFile".equals(source)) {
-                if (body.startsWith("피클:") || body.startsWith("피클：")) {
-                    sender = "pickle";
-                    body = body.substring(3).trim();
-                } else if (body.regionMatches(true, 0, "Muse:", 0, 7)) {
-                    sender = "Muse";
-                    body = body.substring(7).trim();
-                } else {
-                    sender = "Muse";
-                }
-            } else {
-                sender = source;
-                if (body.regionMatches(true, 0, "Muse:", 0, 7)) {
-                    sender = "Muse";
-                    body = body.substring(7).trim();
-                } else if (body.startsWith("피클:") || body.startsWith("피클：")) {
-                    sender = "pickle";
-                    body = body.substring(3).trim();
-                } else if (body.startsWith("[피클에게]")) {
-                    sender = "cola";
-                    body = body.substring("[피클에게]".length()).trim() + " (피클에게)";
-                }
-            }
+            String rawBody = matcher.group(2).trim();
+            if (rawBody.isEmpty()) continue;
+            MailboxSender.Result result = MailboxSender.classify(rawBody, source);
+            String sender = result.sender;
+            String body = result.body;
             if (body.isEmpty()) continue;
             String key = sender + ":" + stamp + ":" + body;
             if (seen.add(key)) entries.add(new Entry(sender, stamp, body, ""));
@@ -238,7 +218,12 @@ public final class MailboxActivity extends Activity {
         if (mine && !entry.brain.isEmpty()) who += " · " + entry.brain;
         meta.setText(who + " · " + entry.stamp);
         meta.setTextSize(11);
-        meta.setTextColor(UiTheme.FAINT);
+        if ("pickle".equals(entry.sender)) {
+            meta.setTextColor(0xFF9CCC9C);
+            meta.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        } else {
+            meta.setTextColor(UiTheme.FAINT);
+        }
         meta.setPadding(dp(6), dp(8), dp(6), dp(3));
         wrap.addView(meta);
 
