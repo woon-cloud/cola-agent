@@ -1,0 +1,236 @@
+package kr.personalagent.app;
+
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.Executors;
+
+public final class UpdateManager {
+    public static final class UpdateInfo {
+        public long versionCode;
+        public String versionName = "";
+        public String apkUrl = "";
+        public String sha256 = "";
+        public String notes = "";
+        public boolean mandatory;
+    }
+
+    public interface Callback {
+        void onUpdate(UpdateInfo info);
+        void onNoUpdate(String message);
+        void onError(String message);
+    }
+
+    public interface InstallCallback {
+        void onStarted(String message);
+        void onError(String message);
+    }
+
+    private final Context context;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+    public UpdateManager(Context context) {
+        this.context = context.getApplicationContext();
+    }
+
+    public long currentVersionCode() {
+        try {
+            PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
+            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? info.getLongVersionCode() : info.versionCode;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    public String currentVersionName() {
+        try {
+            PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
+            return info.versionName == null ? "" : info.versionName;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    public void check(String manifestUrl, Callback callback) {
+        Executors.newSingleThreadExecutor().execute(() -> {
+            try {
+                String json = httpGetText(manifestUrl);
+                JSONObject object = new JSONObject(json);
+                UpdateInfo info = new UpdateInfo();
+                info.versionCode = object.optLong("versionCode", 0);
+                info.versionName = object.optString("versionName", "");
+                info.apkUrl = object.optString("apkUrl", "");
+                info.sha256 = object.optString("sha256", "");
+                info.notes = object.optString("notes", "");
+                info.mandatory = object.optBoolean("mandatory", false);
+
+                if (info.versionCode > currentVersionCode() && !info.apkUrl.isEmpty()) {
+                    mainHandler.post(() -> callback.onUpdate(info));
+                } else {
+                    mainHandler.post(() -> callback.onNoUpdate(
+                            "현재 버전 " + currentVersionName() + "이 최신이에요."));
+                }
+            } catch (Exception e) {
+                mainHandler.post(() -> callback.onError("업데이트 확인 실패: " + e.getMessage()));
+            }
+        });
+    }
+
+    public void downloadAndInstall(UpdateInfo info, InstallCallback callback) {
+        Executors.newSingleThreadExecutor().execute(() -> {
+            try {
+                File dir = new File(context.getCacheDir(), "updates");
+                if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("업데이트 폴더를 만들 수 없어요.");
+                File apk = new File(dir, "personal-agent-" + info.versionCode + ".apk");
+                download(info.apkUrl, apk);
+
+                if (!info.sha256.isEmpty()) {
+                    String actual = sha256(apk);
+                    if (!actual.equalsIgnoreCase(info.sha256.trim())) {
+                        throw new SecurityException("APK 해시가 일치하지 않아 설치를 중단했어요.");
+                    }
+                }
+                verifyApk(apk, info.versionCode);
+                install(apk);
+                mainHandler.post(() -> callback.onStarted(
+                        "새 버전을 검증했어요. 설치 확인 화면이 뜨면 승인해 주세요."));
+            } catch (Exception e) {
+                mainHandler.post(() -> callback.onError("업데이트 설치 실패: " + e.getMessage()));
+            }
+        });
+    }
+
+    private String httpGetText(String urlText) throws Exception {
+        HttpURLConnection connection = (HttpURLConnection) new URL(urlText).openConnection();
+        connection.setConnectTimeout(15000);
+        connection.setReadTimeout(20000);
+        connection.setRequestProperty("Accept", "application/json");
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                connection.getInputStream(), StandardCharsets.UTF_8))) {
+            StringBuilder builder = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) builder.append(line);
+            return builder.toString();
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private void download(String urlText, File destination) throws Exception {
+        HttpURLConnection connection = (HttpURLConnection) new URL(urlText).openConnection();
+        connection.setConnectTimeout(20000);
+        connection.setReadTimeout(60000);
+        connection.setInstanceFollowRedirects(true);
+        try (InputStream input = connection.getInputStream();
+             OutputStream output = new FileOutputStream(destination)) {
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private String sha256(File file) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (InputStream input = new FileInputStream(file)) {
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = input.read(buffer)) != -1) digest.update(buffer, 0, read);
+        }
+        StringBuilder builder = new StringBuilder();
+        for (byte b : digest.digest()) builder.append(String.format("%02x", b));
+        return builder.toString();
+    }
+
+    private void verifyApk(File apk, long expectedVersionCode) throws Exception {
+        PackageManager pm = context.getPackageManager();
+        int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
+        PackageInfo archive = pm.getPackageArchiveInfo(apk.getAbsolutePath(), flags);
+        if (archive == null) throw new SecurityException("APK 정보를 읽을 수 없어요.");
+        if (!context.getPackageName().equals(archive.packageName)) {
+            throw new SecurityException("패키지명이 달라 설치를 중단했어요.");
+        }
+        long archiveVersion = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ? archive.getLongVersionCode() : archive.versionCode;
+        if (archiveVersion <= currentVersionCode() || archiveVersion != expectedVersionCode) {
+            throw new SecurityException("버전 정보가 일치하지 않아 설치를 중단했어요.");
+        }
+
+        PackageInfo installed = pm.getPackageInfo(context.getPackageName(), flags);
+        Set<String> installedSignatures = signatures(installed);
+        Set<String> archiveSignatures = signatures(archive);
+        if (installedSignatures.isEmpty() || !installedSignatures.equals(archiveSignatures)) {
+            throw new SecurityException("서명이 달라 설치를 중단했어요.");
+        }
+    }
+
+    private Set<String> signatures(PackageInfo info) {
+        Set<String> result = new HashSet<>();
+        Signature[] signatures;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && info.signingInfo != null) {
+            signatures = info.signingInfo.getApkContentsSigners();
+        } else {
+            signatures = info.signatures;
+        }
+        if (signatures != null) {
+            for (Signature signature : signatures) {
+                result.add(Arrays.toString(signature.toByteArray()));
+            }
+        }
+        return result;
+    }
+
+    private void install(File apk) throws Exception {
+        PackageInstaller installer = context.getPackageManager().getPackageInstaller();
+        PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
+                PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        params.setAppPackageName(context.getPackageName());
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+        }
+
+        int sessionId = installer.createSession(params);
+        try (PackageInstaller.Session session = installer.openSession(sessionId)) {
+            try (InputStream input = new FileInputStream(apk);
+                 OutputStream output = session.openWrite("base.apk", 0, apk.length())) {
+                byte[] buffer = new byte[8192];
+                int read;
+                while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+                session.fsync(output);
+            }
+            Intent intent = new Intent(context, InstallReceiver.class)
+                    .setAction(InstallReceiver.ACTION_INSTALL_STATUS);
+            PendingIntent pendingIntent = PendingIntent.getBroadcast(
+                    context, sessionId, intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
+            session.commit(pendingIntent.getIntentSender());
+        }
+    }
+}
