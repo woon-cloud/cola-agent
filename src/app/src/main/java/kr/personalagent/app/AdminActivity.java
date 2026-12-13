@@ -145,6 +145,14 @@ public final class AdminActivity extends Activity {
         addButton(root, "조건부 자동 실행 조건 정하기", v -> showAutoConditionsDialog());
         addToggleButton(root, "대화에서 기억 자동 추출", "rule_memory_auto_extract", true);
         addToggleButton(root, "아침 브리핑 먼저 챙기기", "rule_morning_briefing", true);
+        addToggleButton(root, "비서끼리 대화 주기 확인 (30분마다)", "mailbox_periodic_check", true)
+                .setOnClickListener(v -> {
+                    boolean next = !UserRules.bool(this, "mailbox_periodic_check", true);
+                    UserRules.setBool(this, "mailbox_periodic_check", next);
+                    ((Button) v).setText("비서끼리 대화 주기 확인 (30분마다): " + (next ? "켜짐 ✓" : "꺼짐"));
+                    if (next) Scheduler.scheduleMailboxCheck(this);
+                    else Scheduler.cancelMailboxCheck(this);
+                });
         addToggleButton(root, "후속 제안·빠른 답장 칩", "rule_followup_suggest", true);
         addToggleButton(root, "자체 점검 건의를 카드로 보여주기", "rule_self_check_card", true);
         addButton(root, "모드 전환: " + UserRules.agentMode(this), v -> showModeSwitcher());
@@ -155,6 +163,13 @@ public final class AdminActivity extends Activity {
             Intent intent = new Intent(this, MainActivity.class);
             intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             startActivity(intent);
+        });
+        addButton(root, "시스템 알림 기록 정리", v -> {
+            AgentDb db = new AgentDb(this);
+            int removed = db.deleteSystemNotices();
+            db.close();
+            Toast.makeText(this, "시스템 알림 기록 " + removed
+                    + "개를 정리했어요. 대화와 기억은 그대로예요.", Toast.LENGTH_LONG).show();
         });
         addButton(root, "백업·휴대폰 이전", v -> startActivity(new Intent(this, BackupActivity.class)));
         addButton(root, "업데이트 설치 허용", v -> {
