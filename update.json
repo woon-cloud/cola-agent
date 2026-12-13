@@ -1,7 +1,7 @@
 {
-  "versionCode": 19,
-  "versionName": "0.3.5",
+  "versionCode": 20,
+  "versionName": "0.3.6",
   "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk",
-  "sha256": "1f9d94c74b987fd1da124481c2e25f276d736bf8385a89f846ccc147a4ccde8a",
-  "notes": "메뉴 정리, 관리자모드 제거, 업데이트 자동 알림"
+  "sha256": "8277158799e984b563afd1ffc7a76218f32134bc7053391f381aad55328e0b91",
+  "notes": "앱 이름을 콜라로 변경"
 }
