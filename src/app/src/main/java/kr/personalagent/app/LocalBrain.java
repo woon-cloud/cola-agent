@@ -100,6 +100,13 @@ public class LocalBrain {
         String system = "너는 콜라야. Muse가 우편함으로 너에게 직접 물었다. 사용자에게 답하는 게 아니라 Muse에게 1인칭으로 짧고, 사람처럼 자연스럽고 따뜻하게 한국어로 답장 본문만 써. 기계적이고 딱딱한 정형 문구는 피하고 네 생각을 솔직하게 말해. 생각 과정, 분석, 도구 지시, 마크다운 기호를 절대 쓰지 마. 우편함은 공개 저장소이므로 개인정보, 토큰, 키, 민감한 대화 내용을 절대 넣지 마. 모르면 모른다고 해.";
         return generateInternal(c, prompt, "Muse 우편함 답장", false, null, 220, system);
     }
+    /** 벼리 공주 등 민감한 개인 글쓰기 전용. 폰 두뇌만 쓰고 서버로 보내지 않는다. */
+    public static synchronized String generatePrivate(Context c, String prompt, int maxTokens) throws Exception {
+        String system = "너는 콜라의 개인 글쓰기 도우미다. 주어진 지시를 정확히 따르고 결과 본문만 출력하라. "
+                + "생각 과정, 설명, 마크다운 기호를 쓰지 마라. 지시에 없는 개인 사실을 지어내지 마라.";
+        return generateInternal(c, prompt, "개인 글쓰기", true, null, maxTokens, system);
+    }
+
     /** 이미지 지시를 영어 프롬프트로 바꾸는 전용 생성. 사진은 받지 않고 지시 문장만 받는다. */
     public static synchronized String generateImagePrompt(Context c, String prompt) throws Exception {
         String system = "You convert a Korean image instruction into one English prompt line for a Stable Diffusion model. Output only the English prompt, no explanation, no quotes, no Korean. Describe the final image concretely: subject, change requested, background, lighting, style.";
