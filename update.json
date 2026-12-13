@@ -1,7 +1,7 @@
 {
-  "versionCode": 52,
-  "versionName": "0.7.4",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=52",
-  "sha256": "e4d5a12cd29a6853dc9f8f1c88aa9de518075311766b63e547ac48630ede0460",
-  "notes": "업데이트 다운로드 진행 표기(퍼센트·MB·남은 시간), 두뇌 최신이면 재다운 방지, 건의 자동 전달, 진행 알림 무음."
+  "versionCode": 53,
+  "versionName": "0.7.5",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=53",
+  "sha256": "af7972a945f7c4b76725a73d5a0b9004264931196b818427e7172eb1bc745f2d",
+  "notes": "두뇌 다운로드 진행 알림 무음·무진동으로 수정."
 }
