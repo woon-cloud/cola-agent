@@ -1,7 +1,7 @@
 {
-  "versionCode": 20,
-  "versionName": "0.3.6",
+  "versionCode": 21,
+  "versionName": "0.3.7",
   "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk",
-  "sha256": "8277158799e984b563afd1ffc7a76218f32134bc7053391f381aad55328e0b91",
-  "notes": "앱 이름을 콜라로 변경"
+  "sha256": "3252a6dcf967cd6b4ac891dbb731acdd8df4d248602b1f62b73dab2eca955ba2",
+  "notes": "앱 이름 콜라, 채팅 사진 수정, 학습 흡수"
 }
