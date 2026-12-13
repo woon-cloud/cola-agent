@@ -1,7 +1,7 @@
 {
-  "versionCode": 26,
-  "versionName": "0.4.2",
+  "versionCode": 28,
+  "versionName": "0.4.4",
   "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk",
-  "sha256": "04dc4662dad4c11255c4d7e68c9ccb498e8256b54ab85cd0535ba77c2a3de7f2",
-  "notes": "자동 빌드 v0.4.2"
+  "sha256": "4b5a109981cce7cc4d2296221e7ba9882e5486451f8eac088f86a5c3aed9ab28",
+  "notes": "자동 빌드 v0.4.4"
 }
