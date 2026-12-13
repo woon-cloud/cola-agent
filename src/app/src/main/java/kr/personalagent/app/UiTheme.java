@@ -87,11 +87,11 @@ public final class UiTheme {
         Context context = button.getContext();
         button.setAllCaps(false);
         button.setTextColor(MUTED);
-        button.setTextSize(13);
+        button.setTextSize(12);
         GradientDrawable bg = rounded(context, SURFACE, 999);
         bg.setStroke(dp(context, 1), BORDER);
         button.setBackground(bg);
-        button.setPadding(dp(context, 12), dp(context, 8), dp(context, 12), dp(context, 8));
+        button.setPadding(dp(context, 10), dp(context, 5), dp(context, 10), dp(context, 5));
         button.setElevation(0);
         button.setStateListAnimator(null);
     }
