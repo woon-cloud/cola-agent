@@ -1,7 +1,7 @@
 {
-  "versionCode": 34,
-  "versionName": "0.5.0",
+  "versionCode": 35,
+  "versionName": "0.5.1",
   "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk",
-  "sha256": "69886c1c6bab78c2b9efb5e8e66f5af7cb7d0ce5f37e9cfe646aef44d0faf02a",
-  "notes": "메뉴·학습·설정 정리, 움직이는 콜라, 작업 진행바"
+  "sha256": "af08a7b696d18591660d83c093e4f3bafad546acb390a3f06883ad68914f2e94",
+  "notes": "키보드 유지, 진행바, 동그란 아바타"
 }
