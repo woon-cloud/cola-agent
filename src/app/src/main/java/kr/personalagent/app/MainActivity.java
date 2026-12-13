@@ -206,8 +206,8 @@ public final class MainActivity extends Activity {
             }
             v.setPadding(0, status, 0, Math.max(ime, navInset));
             if (transcriptScroll != null) {
-                transcriptScroll.postDelayed(() -> transcriptScroll.fullScroll(View.FOCUS_DOWN), 80);
-                transcriptScroll.postDelayed(() -> transcriptScroll.fullScroll(View.FOCUS_DOWN), 300);
+                transcriptScroll.postDelayed(() -> transcriptScroll.scrollTo(0, transcriptView.getHeight()), 80);
+                transcriptScroll.postDelayed(() -> transcriptScroll.scrollTo(0, transcriptView.getHeight()), 300);
             }
             return insets;
         });
@@ -894,7 +894,7 @@ public final class MainActivity extends Activity {
                 } else addBubble(false, message);
             }
         }
-        transcriptScroll.post(() -> transcriptScroll.fullScroll(View.FOCUS_DOWN));
+        transcriptScroll.post(() -> transcriptScroll.scrollTo(0, transcriptView.getHeight()));
     }
 
     private void addBubble(boolean mine, String text) {
