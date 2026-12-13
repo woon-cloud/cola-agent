@@ -1,7 +1,7 @@
 {
-  "versionCode": 50,
-  "versionName": "0.7.2",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=50",
+  "versionCode": 51,
+  "versionName": "0.7.3",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=51",
   "sha256": "1190d6517d5756a7ed0579c472adc9d1db5ff427136ec83f456326e254c6b964",
-  "notes": "건의 자동 전달 연결(설정에서 토큰 한 번 입력), 다운로드·작업 진행 알림 무음·무진동."
+  "notes": "건의 자동 전달 연결, 진행 알림 무음. 업데이트 재시도."
 }
