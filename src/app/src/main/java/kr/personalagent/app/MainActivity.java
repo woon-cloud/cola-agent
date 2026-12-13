@@ -42,6 +42,9 @@ public final class MainActivity extends Activity {
     private UpdateManager updateManager;
     private TextView titleView;
     private ImageView avatarView;
+    private android.widget.ProgressBar workBar;
+    private TextView workText;
+    private long workStartMs;
     private TextView statusView;
     private LinearLayout transcriptView;
     private ScrollView transcriptScroll;
@@ -138,6 +141,17 @@ public final class MainActivity extends Activity {
         invite.setOnClickListener(v -> Toast.makeText(this, "깨끗한 APK를 나눠 주면 각자 자기 휴대폰에서 개인화할 수 있어요.", Toast.LENGTH_LONG).show());
         header.addView(invite, new LinearLayout.LayoutParams(dp(72), dp(52)));
         root.addView(header, matchWrap());
+        workBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        workBar.setIndeterminate(true);
+        workBar.setVisibility(View.GONE);
+        root.addView(workBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4)));
+        workText = new TextView(this);
+        workText.setTextColor(Color.rgb(253, 224, 171));
+        workText.setTextSize(12);
+        workText.setGravity(Gravity.CENTER);
+        workText.setPadding(0, dp(4), 0, dp(4));
+        workText.setVisibility(View.GONE);
+        root.addView(workText);
         transcriptScroll = new ScrollView(this);
         transcriptView = new LinearLayout(this);
         transcriptView.setOrientation(LinearLayout.VERTICAL);
@@ -337,6 +351,29 @@ public final class MainActivity extends Activity {
         dialog.show();
     }
 
+    private void showWorkProgress(String label) {
+        workStartMs = System.currentTimeMillis();
+        if (workBar != null) workBar.setVisibility(View.VISIBLE);
+        if (workText != null) {
+            workText.setVisibility(View.VISIBLE);
+            workText.setText("💻 " + label + " · 0초 · 보통 10초 안에 끝나요");
+        }
+        android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+        handler.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (workText == null || workText.getVisibility() != View.VISIBLE) return;
+                long sec = (System.currentTimeMillis() - workStartMs) / 1000;
+                workText.setText("💻 " + label + " · " + sec + "초 지남 · 보통 10초 안에 끝나요");
+                handler.postDelayed(this, 1000);
+            }
+        }, 1000);
+    }
+
+    private void hideWorkProgress() {
+        if (workBar != null) workBar.setVisibility(View.GONE);
+        if (workText != null) workText.setVisibility(View.GONE);
+    }
+
     private void sendMessage() {
         String text = inputView.getText().toString().trim();
         if (text.isEmpty()) return;
@@ -356,6 +393,7 @@ public final class MainActivity extends Activity {
         }
         refresh();
         statusView.setText("💻 노트북으로 작업 중…");
+        showWorkProgress("답변 만드는 중");
 
         String prompt = buildPrompt(text);
         nanoAgent.generate(prompt, new NanoAgent.Callback() {
@@ -823,6 +861,7 @@ public final class MainActivity extends Activity {
             }
         }
         statusView.setText(accessibility + dl);
+        hideWorkProgress();
 
         List<String> messages = db.recentMessages(60);
         int hash = messages.hashCode();
