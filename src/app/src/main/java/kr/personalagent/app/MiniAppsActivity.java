@@ -27,6 +27,7 @@ public final class MiniAppsActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         db = new AgentDb(this);
+        ByeoriPrincess.ensureSeeded(db);
         nanoAgent = new NanoAgent(this);
         buildUi();
         refresh();
