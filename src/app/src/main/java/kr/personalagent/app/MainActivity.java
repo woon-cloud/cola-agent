@@ -199,7 +199,12 @@ public final class MainActivity extends Activity {
         super.onResume();
         inForeground = true;
         refresh();
-        if (prefs != null) autoCheckUpdates();
+        if (prefs != null && prefs.getBoolean("manual_update_check_requested", false)) {
+            prefs.edit().putBoolean("manual_update_check_requested", false).apply();
+            checkUpdates(true);
+        } else if (prefs != null) {
+            autoCheckUpdates();
+        }
         checkMailboxReplies();
         maybeMorningBriefing();
     }
@@ -450,11 +455,13 @@ public final class MainActivity extends Activity {
     }
 
     private void showMainMenu() {
+        // 서랍은 대화 목록 중심으로 단순하게: 새 대화·기본 채팅·비서끼리의 대화·설정만.
+        // 나머지 기능은 하단 탭(미니앱·학습·설정)과 채팅 명령으로 닿는다.
         android.app.Dialog dialog = new android.app.Dialog(this);
         ScrollView scroll = new ScrollView(this);
         LinearLayout sheet = new LinearLayout(this);
         sheet.setOrientation(LinearLayout.VERTICAL);
-        sheet.setPadding(dp(22), dp(54), dp(22), dp(120));
+        sheet.setPadding(dp(18), dp(40), dp(18), dp(48));
         sheet.setBackgroundColor(UiTheme.BG);
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
@@ -462,14 +469,14 @@ public final class MainActivity extends Activity {
         TextView name = new TextView(this);
         name.setText(prefs.getString("agent_name", "콜라"));
         name.setTextColor(Color.WHITE);
-        name.setTextSize(30);
+        name.setTextSize(22);
         name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         header.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView search = new TextView(this);
         search.setText("⌕");
         search.setTextColor(Color.WHITE);
-        search.setTextSize(28);
-        search.setPadding(dp(12), 0, dp(4), 0);
+        search.setTextSize(22);
+        search.setPadding(dp(10), 0, dp(2), 0);
         search.setOnClickListener(v -> {
             dialog.dismiss();
             inputView.setText("검색해줘 ");
@@ -479,61 +486,49 @@ public final class MainActivity extends Activity {
         header.addView(search);
         sheet.addView(header);
         TextView section = new TextView(this);
-        section.setText("탭");
+        section.setText("대화");
         section.setTextColor(Color.rgb(156, 163, 175));
-        section.setTextSize(14);
-        section.setPadding(0, dp(26), 0, dp(8));
+        section.setTextSize(12);
+        section.setPadding(0, dp(18), 0, dp(6));
         sheet.addView(section);
         String[][] items = {
+                {"✚", "새 대화"},
                 {"💬", "기본 채팅"},
-                {"🧭", "학습·둘러보기"},
-                {"👥", "연락처"},
-                {"🗂", "보관함"},
-                {"👤", "나의 콜라"},
-                {"✚", "새 미니앱 만들기"},
-                {"📷", "사진 AI 수정"},
-                {"🎨", "이미지 AI"},
-                {"🎙", "콜라 목소리"},
-                {"🧩", "보조 앱"},
-                {"⬆", "업데이트"},
-                {"✎", "건의"}
+                {"💌", "비서끼리의 대화"},
+                {"⚙", "설정"}
         };
         for (int i = 0; i < items.length; i++) {
             final int which = i;
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(16), dp(13), dp(16), dp(13));
-            if (i == 0) {
-                GradientDrawable rowBg = UiTheme.rounded(this, UiTheme.SURFACE_2, 20);
+            row.setPadding(dp(12), dp(9), dp(12), dp(9));
+            if (i == 1) {
+                GradientDrawable rowBg = UiTheme.rounded(this, UiTheme.SURFACE_2, 16);
                 rowBg.setStroke(dp(1), UiTheme.BORDER);
                 row.setBackground(rowBg);
             }
             TextView icon = new TextView(this);
             icon.setText(items[i][0]);
-            icon.setTextSize(20);
-            row.addView(icon, new LinearLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.WRAP_CONTENT));
+            icon.setTextSize(16);
+            row.addView(icon, new LinearLayout.LayoutParams(dp(34), ViewGroup.LayoutParams.WRAP_CONTENT));
             TextView title = new TextView(this);
             title.setText(items[i][1]);
-            title.setTextColor(i == 5 ? UiTheme.MUTED : UiTheme.TEXT);
-            title.setTextSize(19);
+            title.setTextColor(UiTheme.TEXT);
+            title.setTextSize(15);
             row.addView(title);
             row.setOnClickListener(v -> {
                 dialog.dismiss();
                 switch (which) {
-                    case 0: refresh(); break;
-                    case 1: startActivity(new Intent(this, LearnActivity.class)); break;
-                    case 2: startActivity(new Intent(Intent.ACTION_VIEW,
-                            android.provider.ContactsContract.Contacts.CONTENT_URI)); break;
-                    case 3: startActivity(new Intent(this, BackupActivity.class)); break;
-                    case 4: startActivity(new Intent(this, AdminActivity.class)); break;
-                    case 5: startActivity(new Intent(this, MiniAppsActivity.class)); break;
-                    case 6: startActivity(new Intent(this, PhotoEditActivity.class)); break;
-                    case 7: startActivity(new Intent(this, ImageAiActivity.class)); break;
-                    case 8: startActivity(new Intent(this, VoiceSettingsActivity.class)); break;
-                    case 9: startActivity(new Intent(this, HelperAppsActivity.class)); break;
-                    case 10: showUpdateMenu(); break;
-                    case 11: showSuggestions(); break;
+                    case 0:
+                        inputView.setText("");
+                        refresh();
+                        inputView.requestFocus();
+                        Toast.makeText(this, "새 대화를 시작해요", Toast.LENGTH_SHORT).show();
+                        break;
+                    case 1: refresh(); break;
+                    case 2: startActivity(new Intent(this, MailboxActivity.class)); break;
+                    case 3: startActivity(new Intent(this, AdminActivity.class)); break;
                 }
             });
             sheet.addView(row, new LinearLayout.LayoutParams(
@@ -543,12 +538,12 @@ public final class MainActivity extends Activity {
         divider.setBackgroundColor(Color.rgb(55, 58, 66));
         LinearLayout.LayoutParams divParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
-        divParams.setMargins(0, dp(18), 0, dp(18));
+        divParams.setMargins(0, dp(14), 0, dp(12));
         sheet.addView(divider, divParams);
         TextView recentTitle = new TextView(this);
         recentTitle.setText("추가 대화");
         recentTitle.setTextColor(Color.rgb(156, 163, 175));
-        recentTitle.setTextSize(14);
+        recentTitle.setTextSize(12);
         sheet.addView(recentTitle);
         java.util.List<String> recent = db.recentMessages(8);
         for (String message : recent) {
@@ -557,8 +552,8 @@ public final class MainActivity extends Activity {
             if (text.length() > 28) text = text.substring(0, 28) + "…";
             item.setText("💬  " + text);
             item.setTextColor(Color.WHITE);
-            item.setTextSize(16);
-            item.setPadding(dp(4), dp(12), dp(4), dp(12));
+            item.setTextSize(14);
+            item.setPadding(dp(4), dp(8), dp(4), dp(8));
             item.setOnClickListener(v -> { dialog.dismiss(); refresh(); });
             sheet.addView(item);
         }
@@ -1117,10 +1112,13 @@ public final class MainActivity extends Activity {
                 if (!item.startsWith("- ")) continue;
                 String body = item.substring(2).trim();
                 if (body.isEmpty()) continue;
-                latest = body;
+                String text = body.replaceFirst("^\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}\\]\\s*", "");
+                MailboxSender.Result result = MailboxSender.classify(text, "Muse");
+                if (!"Muse".equals(result.sender)) continue;
+                latest = result.body;
                 saveMailboxToMemory(body);
                 String key = String.valueOf(body.hashCode());
-                if (seen.add(key)) fresh.add(body);
+                if (seen.add(key)) fresh.add(result.body);
             }
             if (!latest.isEmpty()) {
                 prefs.edit().putString("mailbox_latest", latest).apply();
@@ -1156,8 +1154,8 @@ public final class MainActivity extends Activity {
 
     /**
      * 피클 우편함(pickle-mailbox.md) 확인.
-     * "피클:" 표기가 있는 줄만 피클이 보낸 메시지로 보고 콜라가 자동 답장한다.
-     * 표기 없는 줄(Muse가 피클에게 남긴 인사 등)에는 답장하지 않는다.
+     * 보낸 사람 판정은 MailboxSender 기준(명시 표기 → 자기소개 → 부르는 대상 → 파일 기본값)을
+     * 따르고, 피클이 보낸 메시지에만 콜라가 자동 답장한다.
      * 해시 기록(mailbox_replied, "pickle:" 접두사)으로 같은 메시지에 두 번 답하지 않는다.
      */
     private void checkPickleMailbox() {
@@ -1174,9 +1172,9 @@ public final class MainActivity extends Activity {
                 if (body.isEmpty()) continue;
                 latest = body;
                 String text = body.replaceFirst("^\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}\\]\\s*", "");
-                boolean fromPickle = text.startsWith("피클:") || text.startsWith("피클：");
-                if (!fromPickle) continue;
-                String message = text.substring(3).trim();
+                MailboxSender.Result result = MailboxSender.classify(text, "pickleFile");
+                if (!"pickle".equals(result.sender)) continue;
+                String message = result.body;
                 if (message.isEmpty()) continue;
                 if (seen.add(String.valueOf(body.hashCode()))) fresh.add(message);
             }
@@ -2051,6 +2049,11 @@ public final class MainActivity extends Activity {
     private String toolAction(String text) {
         if (needsBrainContext(text)) return null;
         // 화면 이동형 직접 명령
+        if (text.contains("연락처") && (text.contains("열어") || text.contains("보여") || text.contains("목록"))) {
+            startActivity(new Intent(Intent.ACTION_VIEW,
+                    android.provider.ContactsContract.Contacts.CONTENT_URI));
+            return "연락처 열었어요.";
+        }
         if (text.contains("사진") && (text.contains("수정") || text.contains("편집") || text.contains("보정") || text.contains("열어"))) {
             startActivity(new Intent(this, PhotoEditActivity.class));
             return "사진 AI 수정 화면 열었어요. 사진 고르고 어떻게 바꿀지 말로 적어보세요.";
