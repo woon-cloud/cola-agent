@@ -1,7 +1,7 @@
 {
-  "versionCode": 40,
-  "versionName": "0.6.2",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=40",
-  "sha256": "b96c7c7146a6991e28db56540d4c9a8ad5d2358cfa1370ba1b9c12fa66ac7376",
-  "notes": "두뇌 다운로드가 다른 앱 써도 계속되고, 상단바 알림에 퍼센트가 떠요."
+  "versionCode": 41,
+  "versionName": "0.6.3",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=41",
+  "sha256": "3ab27c8eb8d4eae39a7f6a150ffc719298b2fe0894fc6446c00b243810e6843f",
+  "notes": "알림 하나로 합치고, 상단 알림 아이콘을 콜라로 바꿨어요."
 }
