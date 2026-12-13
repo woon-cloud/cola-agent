@@ -110,6 +110,12 @@ public final class MainActivity extends Activity {
         center.setGravity(Gravity.CENTER);
         avatarView = new ImageView(this);
         avatarView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        avatarView.setClipToOutline(true);
+        avatarView.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setOval(0, 0, view.getWidth(), view.getHeight());
+            }
+        });
         avatarView.setImageResource(R.drawable.ic_launcher);
         avatarView.setOnClickListener(v -> {
             v.animate().scaleX(1.25f).scaleY(1.25f).rotation(8f).setDuration(160)
@@ -379,6 +385,9 @@ public final class MainActivity extends Activity {
         String text = inputView.getText().toString().trim();
         if (text.isEmpty()) return;
         inputView.setText("");
+        inputView.requestFocus();
+        android.view.inputmethod.InputMethodManager imm = getSystemService(android.view.inputmethod.InputMethodManager.class);
+        if (imm != null) imm.showSoftInput(inputView, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
         db.addMessage("owner", text);
 
         if (text.startsWith("기억해")) {
@@ -400,12 +409,14 @@ public final class MainActivity extends Activity {
         nanoAgent.generate(prompt, new NanoAgent.Callback() {
             @Override
             public void onResult(String result) {
-                db.addMessage("agent", result);
+                hideWorkProgress();
+                db.addMessage("agent", result.replace("주인님, ", "").replace("주인님", "승운님"));
                 refresh();
             }
 
             @Override
             public void onError(String message) {
+                hideWorkProgress();
                 String fallback = "아직 모델 준비 중이에요. " + message + "\nWi-Fi에 연결하고 충전하면서 잠시 기다려 주세요. 준비되면 바로 대답할게요.";
                 List<String> recent = db.recentMessages(1);
                 if (recent.isEmpty() || !recent.get(0).equals("agent: " + fallback)) {
@@ -427,12 +438,12 @@ public final class MainActivity extends Activity {
         if (text.contains("너는 누구") || text.contains("네 이름") || text.contains("니 이름")) {
             return "저는 " + agent + "예요. " + (owner.isEmpty() ? "주인" : owner + "님") + " 전용 개인 에이전트입니다.";
         }
-        if (text.startsWith("건의") || text.contains("기능 추가해") || text.contains("기능 넣어") || text.contains("이렇게 바꿔줘")) {
+        if (text.startsWith("건의") || text.contains("기능 추가해") || text.contains("기능 넣어") || text.contains("이렇게 바꿔줘") || text.contains("수정해줘") || text.contains("고쳐줘") || text.contains("바꿔줘")) {
             String old = prefs.getString("suggestions", "");
             String updated = old.isEmpty() ? "- " + text : old + "\n- " + text;
             prefs.edit().putString("suggestions", updated).apply();
             db.audit("suggestion_added", text);
-            return "건의를 기록했어요. 미니앱이나 설정으로 바로 되는 건 제가 처리하고, 본체 기능은 다음 업데이트에 반영할게요.";
+            return "기록했어요. 다음 업데이트에 반영할게요.";
         }
         if (text.contains("다운") && (text.contains("끝") || text.contains("언제") || text.contains("됐"))) {
             if ("사용 가능".equals(NanoAgent.downloadState)) return "네, 다운로드 끝났어요. 이제 바로 대답할 수 있어요.";
@@ -676,6 +687,7 @@ public final class MainActivity extends Activity {
 
             @Override
             public void onError(String message) {
+                hideWorkProgress();
                 if (manual) Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
                 refresh();
             }
@@ -862,7 +874,6 @@ public final class MainActivity extends Activity {
             }
         }
         statusView.setText(accessibility + dl);
-        hideWorkProgress();
 
         List<String> messages = db.recentMessages(60);
         int hash = messages.hashCode();
