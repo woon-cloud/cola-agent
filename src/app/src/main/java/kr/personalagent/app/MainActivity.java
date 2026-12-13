@@ -74,6 +74,7 @@ public final class MainActivity extends Activity {
     private android.widget.FrameLayout rootFrame;
     private ColaStageView stageView;
     private LinearLayout quickChipsRow;
+    private TextView mailboxBanner;
     private String lastUserText = "";
     private String lastBrainLabel = "";
 
@@ -296,6 +297,20 @@ public final class MainActivity extends Activity {
         });
         header.addView(invite, new LinearLayout.LayoutParams(dp(72), dp(52)));
         root.addView(header, matchWrap());
+        mailboxBanner = new TextView(this);
+        mailboxBanner.setTextSize(13);
+        mailboxBanner.setTextColor(UiTheme.TEXT);
+        mailboxBanner.setLineSpacing(0, 1.3f);
+        mailboxBanner.setPadding(dp(16), dp(12), dp(16), dp(12));
+        mailboxBanner.setBackground(UiTheme.card(this));
+        mailboxBanner.setOnClickListener(v ->
+                startActivity(new Intent(this, MailboxActivity.class)));
+        LinearLayout.LayoutParams bannerParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bannerParams.setMargins(dp(14), dp(2), dp(14), dp(8));
+        mailboxBanner.setLayoutParams(bannerParams);
+        root.addView(mailboxBanner);
+        refreshMailboxBanner();
         workBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         workBar.setIndeterminate(true);
         workBar.setVisibility(View.GONE);
@@ -1043,10 +1058,10 @@ public final class MainActivity extends Activity {
             }
             final String latestFinal = latest;
             runOnUiThread(() -> {
-                for (String reply : fresh) {
-                    // 이 메시지는 사용자에게가 아니라 콜라에게 온 것이다.
-                    db.addMessage("agent", "Muse가 저한테 메시지를 보냈어요.\n" + reply);
-                }
+                // 전체 내용은 전용 화면에 두고, 메인 채팅에는 짧은 알림만 남긴다.
+                prefs.edit().putInt("mailbox_unread",
+                        prefs.getInt("mailbox_unread", 0) + fresh.size()).apply();
+                db.addMessage("agent", "Muse와 콜라 대화에 새 메시지가 왔어요. 위 배너를 누르면 따로 볼 수 있어요.");
                 if (!inForeground) {
                     NotificationHelper.showResult(this, "Muse 메시지 도착",
                             fresh.get(fresh.size() - 1));
@@ -1120,7 +1135,21 @@ public final class MainActivity extends Activity {
                     prefs.edit().putStringSet("mailbox_replied", done)
                             .putString("mailbox_last_reply", replyText)
                             .putString("mailbox_last_reply_key", key).apply();
-                    db.addMessage("agent", "Muse에게 이렇게 답장했어요 (" + brainLabel + "): " + replyText);
+                    try {
+                        org.json.JSONArray log = new org.json.JSONArray(
+                                prefs.getString("mailbox_sent_log", "[]"));
+                        org.json.JSONObject item = new org.json.JSONObject();
+                        item.put("stamp", new java.text.SimpleDateFormat(
+                                "yyyy-MM-dd HH:mm", java.util.Locale.KOREA)
+                                .format(new java.util.Date()));
+                        item.put("body", replyText);
+                        item.put("brain", brainLabel);
+                        log.put(item);
+                        while (log.length() > 100) log.remove(0);
+                        prefs.edit().putString("mailbox_sent_log", log.toString()).apply();
+                    } catch (Exception ignored) {}
+                    db.addMessage("agent", "Muse에게 답장했어요 (" + brainLabel
+                            + "). 대화는 위 배너에서 따로 볼 수 있어요.");
                     if (!inForeground) {
                         NotificationHelper.showResult(this, "Muse에게 답장했어요", replyText);
                     }
@@ -2777,8 +2806,24 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /** Muse↔콜라 대화 배너: 최근 메시지 한 줄과 새 메시지 배지. */
+    private void refreshMailboxBanner() {
+        if (mailboxBanner == null || prefs == null) return;
+        String latest = prefs.getString("mailbox_latest", "").trim();
+        String preview = latest.replaceAll("^\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}\\]\\s*", "");
+        if (preview.length() > 42) preview = preview.substring(0, 42) + "…";
+        int unread = prefs.getInt("mailbox_unread", 0);
+        StringBuilder text = new StringBuilder("💌 Muse와 콜라의 대화");
+        if (unread > 0) text.append("  ·  새 메시지 ").append(unread);
+        text.append("\n");
+        text.append(preview.isEmpty() ? "비서끼리 나눈 대화를 따로 볼 수 있어요. 눌러서 열기"
+                : preview);
+        mailboxBanner.setText(text.toString());
+    }
+
     private void refresh() {
         if (db == null || transcriptView == null) return;
+        refreshMailboxBanner();
         if (titleView != null) titleView.setText(prefs.getString("agent_name", "콜라"));
         if (avatarView != null && !workingAvatar) {
             File avatar = avatarFile();

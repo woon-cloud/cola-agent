@@ -43,50 +43,9 @@ public final class SuggestionSync {
     }
 
     public static void send(Context context, String suggestion, Callback callback) {
-        String token = token(context);
-        if (token.isEmpty()) {
-            if (callback != null) callback.onDone(false);
-            return;
-        }
-        new Thread(() -> {
-            boolean ok = false;
-            try {
-                String existing = "";
-                String sha = null;
-                HttpURLConnection get = open(token, "GET");
-                int code = get.getResponseCode();
-                if (code == 200) {
-                    JSONObject json = new JSONObject(read(get.getInputStream()));
-                    sha = json.optString("sha", null);
-                    String content = json.optString("content", "").replace("\n", "");
-                    existing = new String(Base64.decode(content, Base64.DEFAULT), StandardCharsets.UTF_8);
-                } else if (code != 404) {
-                    throw new IllegalStateException("GET " + code);
-                }
-                String stamp = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.KOREA).format(new Date());
-                String line = "- [" + stamp + "] " + suggestion.replace("\n", " ").trim() + "\n";
-                String updated = existing.isEmpty() ? "# 콜라 건의\n\n" + line
-                        : existing + (existing.endsWith("\n") ? "" : "\n") + line;
-
-                JSONObject body = new JSONObject();
-                body.put("message", "건의 추가");
-                body.put("content", Base64.encodeToString(updated.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP));
-                if (sha != null) body.put("sha", sha);
-
-                HttpURLConnection put = open(token, "PUT");
-                put.setDoOutput(true);
-                try (OutputStream out = put.getOutputStream()) {
-                    out.write(body.toString().getBytes(StandardCharsets.UTF_8));
-                }
-                int putCode = put.getResponseCode();
-                ok = putCode == 200 || putCode == 201;
-            } catch (Exception ignored) {
-                ok = false;
-            }
-            if (callback != null) callback.onDone(ok);
-        }).start();
+        appendLine(context, "suggestions.md", "# 콜라 건의\n\n", scrubPublic(suggestion),
+                "건의 추가", callback);
     }
-
 
     public interface TextCallback { void onDone(String text); }
 
@@ -108,13 +67,22 @@ public final class SuggestionSync {
                 "우편함 질문 추가", callback);
     }
 
+    /** mailbox.md(콜라가 보낸 대화) 전체 내용을 가져온다. 없으면 빈 문자열. */
+    public static void fetchMailbox(Context context, TextCallback callback) {
+        fetchFile(context, "mailbox.md", callback);
+    }
+
     /** mailbox-replies.md 전체 내용을 가져온다. 없으면 빈 문자열. */
     public static void fetchReplies(Context context, TextCallback callback) {
+        fetchFile(context, "mailbox-replies.md", callback);
+    }
+
+    private static void fetchFile(Context context, String path, TextCallback callback) {
         String token = token(context);
         new Thread(() -> {
             String text = "";
             try {
-                HttpURLConnection get = open(token, "GET", API_BASE + "mailbox-replies.md");
+                HttpURLConnection get = open(token, "GET", API_BASE + path);
                 if (get.getResponseCode() == 200) {
                     JSONObject json = new JSONObject(read(get.getInputStream()));
                     String content = json.optString("content", "").replace("\n", "");
@@ -136,7 +104,10 @@ public final class SuggestionSync {
         }
         new Thread(() -> {
             boolean ok = false;
+            // 동시 쓰기 충돌(409/422)이면 최신 내용을 다시 읽어 최대 3번 재시도한다.
+            for (int attempt = 0; attempt < 3 && !ok; attempt++) {
             try {
+                if (attempt > 0) Thread.sleep(1200L * attempt);
                 String existing = "";
                 String sha = null;
                 HttpURLConnection get = open(token, "GET", API_BASE + path);
@@ -147,10 +118,12 @@ public final class SuggestionSync {
                     String content = json.optString("content", "").replace("\n", "");
                     existing = new String(Base64.decode(content, Base64.DEFAULT), StandardCharsets.UTF_8);
                 } else if (code != 404) {
-                    throw new IllegalStateException("GET " + code);
+                    continue;
                 }
+                String cleanText = text.replace("\n", " ").trim();
+                if (existing.contains(cleanText)) { ok = true; break; }
                 String stamp = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.KOREA).format(new Date());
-                String line = "- [" + stamp + "] " + text.replace("\n", " ").trim() + "\n";
+                String line = "- [" + stamp + "] " + cleanText + "\n";
                 String updated = existing.isEmpty() ? header + line
                         : existing + (existing.endsWith("\n") ? "" : "\n") + line;
                 JSONObject body = new JSONObject();
@@ -166,6 +139,7 @@ public final class SuggestionSync {
                 ok = putCode == 200 || putCode == 201;
             } catch (Exception ignored) {
                 ok = false;
+            }
             }
             if (callback != null) callback.onDone(ok);
         }).start();

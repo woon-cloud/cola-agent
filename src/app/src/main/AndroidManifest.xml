@@ -96,6 +96,9 @@
             android:exported="false" />
 
         <activity
+            android:name=".MailboxActivity"
+            android:exported="false" />
+        <activity
             android:name=".AdminActivity"
             android:exported="false" />
 
