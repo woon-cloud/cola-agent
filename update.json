@@ -1,8 +1,1 @@
-{
-  "versionCode": 68,
-  "versionName": "0.9.3",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=68",
-  "sha256": "f56972497326b9c3fd871f982bbdb467abfdfcb635fed9f1424867e064d31a0c",
-  "notes": "화면을 컴팩트하게 줄였어요. 헤더·배너·말풍선·입력창·하단 탭이 작아져 채팅이 훨씬 많이 보여요. 키보드가 올라오면 헤더·배너·하단 탭이 접혀 채팅 공간을 확보해요. 빠른 답장 칩은 없앴고, 복사는 메시지 길게 누르기로 해요. 배너는 '💌 비서끼리의 대화' 한 줄로 새 메시지 표기만 보여주고, 우편함 새 메시지·답장은 메인 채팅 말풍선 없이 배너로만 알려요. 피클도 우편함에 연결돼 Muse·피클·콜라 셋의 대화를 전용 화면에서 볼 수 있어요. 승운님이 스스로 건의해도 된다고 하시면 콜라가 직접 건의를 만들어 보내고, generic 마무리도 줄였어요.",
-  "mandatory": false
-}
+{"apkUrl":"https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=69","mandatory":false,"notes":"비서끼리의 대화에서 피클 메시지가 Muse로 보이던 표기를 고쳤어요. 이제 피클은 🥒 피클 라벨과 초록 말풍선으로 구분돼요. 목록 상단 겹침도 고치고 최신 대화가 보이게 했어요. 서랍 메뉴는 새 대화·기본 채팅·비서끼리의 대화·설정만 남기고 과감히 단순화했어요. 나머지 기능은 하단 탭과 설정, 채팅 명령으로 닿을 수 있어요.","sha256":"eb2239fba46c465f388ecebe56c1973c79c22c65778ade37a355f7f37f8d4047","versionCode":69,"versionName":"0.9.4"}
