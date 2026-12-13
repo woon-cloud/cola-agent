@@ -1,7 +1,7 @@
 {
-  "versionCode": 23,
-  "versionName": "0.3.9",
+  "versionCode": 24,
+  "versionName": "0.4.0",
   "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk",
-  "sha256": "733d20c4a9c388947c7f9be193ac668d845b72f15dce378b95536f593b4b4c5c",
-  "notes": "사진 탭 제거, 접근성 설정 바로 열기, 업데이트 자동 공지"
+  "sha256": "84a355bf02ebeda0ce6adeb13c97f4f247640a40813aab2f6227b5a0a93fa2ea",
+  "notes": "무료 온디바이스 이미지 AI 보조 앱 안내"
 }
