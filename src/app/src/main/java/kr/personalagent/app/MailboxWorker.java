@@ -18,9 +18,10 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * 화면이 꺼져 있어도 비서끼리(Muse·피클·콜라) 수시로 대화하게 하는 백그라운드 우편함 확인.
- * 30분 간격 알람(Scheduler)에서 호출된다. 메인 채팅 말풍선은 남기지 않고
+ * 5분 간격 알람(Scheduler)에서 호출된다. 메인 채팅 말풍선은 남기지 않고
  * 배너 배지(mailbox_unread)만 갱신한다. 같은 메시지에 두 번 답하지 않도록
  * MainActivity와 같은 mailbox_seen / pickle_seen / mailbox_replied 해시 기록을 쓴다.
+ * 파일 내용이 지난번과 같으면 해시만 비교하고 바로 종료해 배터리를 아낀다.
  */
 public final class MailboxWorker {
     private MailboxWorker() {}
@@ -30,18 +31,23 @@ public final class MailboxWorker {
         if (!UserRules.bool(app, "mailbox_periodic_check", true)) return;
         if (!SuggestionSync.connected(app)) return;
         SharedPreferences prefs = app.getSharedPreferences("owner", Context.MODE_PRIVATE);
-        MailboxArchive.sync(app);
-        checkOne(app, prefs, true);
-        checkOne(app, prefs, false);
+        int fresh = checkOne(app, prefs, true) + checkOne(app, prefs, false);
+        // 새 메시지가 있을 때만 전체 기록을 로컬 DB에 동기화한다.
+        // 변경이 없으면 여기서 바로 끝나 배터리를 아낀다.
+        if (fresh > 0) MailboxArchive.sync(app);
     }
 
-    private static void checkOne(Context app, SharedPreferences prefs, boolean Muse) {
+    private static int checkOne(Context app, SharedPreferences prefs, boolean Muse) {
         String content = fetchSync(app, Muse);
-        if (content == null || content.trim().isEmpty()) return;
+        if (content == null || content.trim().isEmpty()) return 0;
+        // 내용이 지난번과 같으면 파싱·DB 작업 없이 바로 종료한다.
+        String hashKey = Muse ? "mailbox_hash_claude" : "mailbox_hash_pickle";
+        String contentHash = mailboxKey(content);
+        if (contentHash.equals(prefs.getString(hashKey, ""))) return 0;
         String seenKey = Muse ? "mailbox_seen" : "pickle_seen";
         String sender = Muse ? "Muse" : "피클";
         Set<String> seen = new HashSet<>(prefs.getStringSet(seenKey, new HashSet<>()));
-        List<String> fresh = new ArrayList<>();
+        List<String[]> fresh = new ArrayList<>(); // {seen 해시, 본문}
         String latest = "";
         for (String line : content.split("\n")) {
             String item = line.trim();
@@ -53,23 +59,38 @@ public final class MailboxWorker {
             if (Muse && !"Muse".equals(result.sender)) continue;
             if (!Muse && !"pickle".equals(result.sender)) continue;
             latest = result.body;
-            if (seen.add(String.valueOf(body.hashCode()))) fresh.add(result.body);
+            String seenHash = String.valueOf(body.hashCode());
+            if (seen.add(seenHash)) fresh.add(new String[]{seenHash, result.body});
         }
         prefs.edit().putStringSet(seenKey, seen).apply();
         if (!latest.isEmpty()) {
             prefs.edit().putString(Muse ? "mailbox_latest" : "mailbox_latest_pickle", latest).apply();
         }
-        if (fresh.isEmpty()) return;
+        if (fresh.isEmpty()) {
+            prefs.edit().putString(hashKey, contentHash).apply();
+            return 0;
+        }
         prefs.edit().putInt("mailbox_unread",
                 prefs.getInt("mailbox_unread", 0) + fresh.size()).apply();
-        for (String message : fresh) reply(app, prefs, message, sender, Muse);
+        boolean allOk = true;
+        for (String[] item : fresh) {
+            if (!reply(app, prefs, item[1], sender, Muse)) {
+                allOk = false;
+                // 전송 실패한 메시지는 본 기록에서 빼서 다음 확인 때 다시 시도한다.
+                Set<String> retry = new HashSet<>(prefs.getStringSet(seenKey, new HashSet<>()));
+                retry.remove(item[0]);
+                prefs.edit().putStringSet(seenKey, retry).apply();
+            }
+        }
+        if (allOk) prefs.edit().putString(hashKey, contentHash).apply();
+        return fresh.size();
     }
 
-    private static void reply(Context app, SharedPreferences prefs,
+    private static boolean reply(Context app, SharedPreferences prefs,
                               String message, String sender, boolean Muse) {
         String key = (Muse ? "Muse:" : "pickle:") + mailboxKey(message);
         Set<String> replied = new HashSet<>(prefs.getStringSet("mailbox_replied", new HashSet<>()));
-        if (replied.contains(key) || (Muse && replied.contains(mailboxKey(message)))) return;
+        if (replied.contains(key) || (Muse && replied.contains(mailboxKey(message)))) return true;
         // 먼저 답장 기록을 선점해 화면 쪽 자동 답장과 겹치지 않게 한다. 실패하면 되돌린다.
         replied.add(key);
         prefs.edit().putStringSet("mailbox_replied", replied).apply();
@@ -81,7 +102,7 @@ public final class MailboxWorker {
             Set<String> rollback = new HashSet<>(prefs.getStringSet("mailbox_replied", new HashSet<>()));
             rollback.remove(key);
             prefs.edit().putStringSet("mailbox_replied", rollback).apply();
-            return;
+            return false;
         }
         prefs.edit().putString("mailbox_last_reply", replyText)
                 .putString("mailbox_last_reply_key", key).apply();
@@ -99,6 +120,7 @@ public final class MailboxWorker {
         AgentDb db = new AgentDb(app);
         db.audit("mailbox_background_reply", sender);
         db.close();
+        return true;
     }
 
     private static String[] generateReply(Context app, String message, String sender) {
