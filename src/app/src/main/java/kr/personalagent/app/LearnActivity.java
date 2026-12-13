@@ -58,7 +58,7 @@ public final class LearnActivity extends Activity {
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("보여주면 콜라가 배워요.");
+        subtitle.setText("영상, 사이트, 어플을 보여주면 배워요.");
         subtitle.setTextSize(14);
         subtitle.setTextColor(Color.rgb(180, 186, 196));
         subtitle.setPadding(0, dp(4), 0, dp(12));
@@ -70,13 +70,13 @@ public final class LearnActivity extends Activity {
         root.addView(input);
 
         LinearLayout row1 = row();
-        row1.addView(button("열어보기", v -> openInput()));
-        row1.addView(button("흡수하기", v -> learnFromInput()));
+        row1.addView(button("영상 학습", v -> learnFromInput()));
+        row1.addView(button("사이트 학습", v -> learnFromInput()));
         root.addView(row1);
 
         LinearLayout row2 = row();
-        row2.addView(button("지금 앱 흡수", v -> learnCurrentScreen()));
-        row2.addView(button("새로고침", v -> refresh()));
+        row2.addView(button("어플 학습", v -> learnCurrentScreen()));
+        row2.addView(button("열어보기", v -> openInput()));
         root.addView(row2);
 
         status = new TextView(this);
@@ -199,13 +199,13 @@ public final class LearnActivity extends Activity {
             return;
         }
         String snapshot = AgentAccessibilityService.latestSnapshot();
-        saveKnowledge("앱 내용 흡수", "접근성 화면 읽기", snapshot);
+        saveKnowledge("어플 학습", "접근성 화면 읽기", snapshot);
     }
 
     private void saveKnowledge(String title, String source, String summary) {
         db.addKnowledge(title, source, summary);
-        db.addMessage("agent", "흡수했어요: " + title);
-        status.setText("흡수 완료: " + title);
+        db.addMessage("agent", "배웠어요: " + title);
+        status.setText("학습 완료: " + title);
         refresh();
     }
 
