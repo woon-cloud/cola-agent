@@ -1,8 +1,8 @@
 {
-  "versionCode": 62,
-  "versionName": "0.8.4",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=62",
-  "sha256": "810a8379fdbb7184a3d38820f47fb646f1dc7ea50f5bf081ec4e3063c9d75724",
-  "notes": "설정 화면 맨 아래 버튼이 가려지던 문제를 고치고 모든 화면 하단 여백을 통일했어요. 설정을 권한·두뇌·연결·기능·데이터 그룹으로 정리했어요. 사진 수정은 AI 변환 중심으로 바꿨어요: 사진 선택·촬영, 애니메이션풍·일러스트풍·수채화풍·실사 보정, 강도 조절. 이미지 AI 화면에도 사진 입력이 생겼고, 채팅에서 사진을 보내고 애니로 바꿔줘 하면 AI 변환해요.",
+  "versionCode": 63,
+  "versionName": "0.8.5",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=63",
+  "sha256": "1e465f3018dbcf91abf56997b3f2dd929b4fee2d790418d537b95d1629045123",
+  "notes": "Muse 우편함을 고쳤어요. Muse가 콜라에게 메시지를 보내면 콜라가 두뇌(Groq → Gemini → 폰 두뇌)로 스스로 답장을 작성해 보내고, 보낸 내용과 사용한 두뇌를 채팅에 보여줘요. 같은 메시지에는 한 번만 답장해요. \"너한테 물어본거잖아\", \"왜 답장 안해줘\"라고 하면 그 문장을 전송하지 않고 Muse에게 답장해요. 맥락이 필요한 발화를 템플릿이나 단순 키워드로 가로채지 않고 두뇌로 보내도록 정리했어요.",
   "mandatory": false
 }
