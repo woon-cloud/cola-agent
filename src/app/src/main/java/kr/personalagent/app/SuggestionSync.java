@@ -77,6 +77,20 @@ public final class SuggestionSync {
         fetchFile(context, "mailbox-replies.md", callback);
     }
 
+    /** pickle-mailbox.md(피클 우편함) 전체 내용을 가져온다. 없으면 빈 문자열. */
+    public static void fetchPickle(Context context, TextCallback callback) {
+        fetchFile(context, "pickle-mailbox.md", callback);
+    }
+
+    /**
+     * 피클에게 보내는 콜라 답장. mailbox.md에 "[피클에게]" 표시를 붙여 남긴다.
+     * Muse 답장과 같은 파일이라 셋의 대화가 한곳에 모이고, 표시로 수신자를 구분한다.
+     */
+    public static void sendMailboxToPickle(Context context, String text, Callback callback) {
+        appendLine(context, "mailbox.md", "# Muse 우편함\n\n",
+                "[피클에게] " + scrubPublic(text), "피클에게 답장 추가", callback);
+    }
+
     private static void fetchFile(Context context, String path, TextCallback callback) {
         String token = token(context);
         new Thread(() -> {
