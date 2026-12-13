@@ -1,1 +1,7 @@
-{"apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=59", "notes": "알림 읽기가 엉뚱하게 실행되지 않게 고쳤고, 이 화면을 보고 계실 때는 완료 알림이 울리지 않아요. 어플 학습은 콜라·홈 화면이 아니라 최근에 본 다른 앱 화면을 배워요.", "sha256": "e370188f29468c2d6c8cef66f722b964d510b1fa51dfadb381c48f53ab3b57e3", "versionCode": 59, "versionName": "0.8.1"}
+{
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=60",
+  "notes": "초대규모 보강 패치예요. 어플 구조 학습, 작업 카드와 비차단 채팅, 노트북 펼치기 아바타, 상단바 작업 현황, 문서 학습, 비서 프로토콜, 반복 루틴·아침 브리핑, 사진 보내기 수정, 답변 읽어주기와 목소리 샘플, 전화·일정·연락처·파일 도구, 이미지 AI 상태 화면을 넣었어요.",
+  "sha256": "da050a9ff3841573178588a0af24c58e522119b70040b31ca728a38316afb4f3",
+  "versionCode": 60,
+  "versionName": "0.8.2"
+}
