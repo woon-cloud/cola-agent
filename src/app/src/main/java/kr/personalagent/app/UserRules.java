@@ -137,6 +137,7 @@ public final class UserRules {
         out.append("현재 모드: ").append(agentMode(context)).append(". ");
         String custom = customModeInstruction(context);
         if (!custom.isEmpty()) out.append("사용자 모드 지시: ").append(custom).append(". ");
+        out.append("승인 규칙은 결제·전송·삭제·개인정보 공유 같은 행동에만 적용하고, 아이디어·건의·대화 제안에는 적용하지 않는다. ");
         out.append("단, 비밀번호·인증번호·카드 정보는 승운님이 직접 입력하고 캡차는 임의로 풀지 않는다.");
         return out.toString();
     }
