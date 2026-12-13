@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">콜라</string>
+    <string name="accessibility_service_name">콜라 앱 제어</string>
+    <string name="accessibility_service_description">주인이 승인한 범위에서 다른 앱 화면을 읽고 조작합니다.</string>
+    <string name="notification_listener_name">콜라 알림 읽기</string>
+</resources>
