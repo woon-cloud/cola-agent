@@ -2,6 +2,6 @@
   "versionCode": 36,
   "versionName": "0.5.2",
   "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk",
-  "sha256": "101e01eb95b64fcaf1c3909a281a19738f5926a0368b4a8e5a97cf5abbed54fb",
-  "notes": "채팅 입력 끊김 수정"
+  "sha256": "a4f151acbc45451b56f38add493b707410ebf74cdc85d80a0ec64efb8c029280",
+  "notes": "자동 빌드 v0.5.2"
 }
