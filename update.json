@@ -1,7 +1,7 @@
 {
-  "versionCode": 36,
-  "versionName": "0.5.2",
+  "versionCode": 37,
+  "versionName": "0.5.3",
   "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk",
-  "sha256": "a4f151acbc45451b56f38add493b707410ebf74cdc85d80a0ec64efb8c029280",
-  "notes": "자동 빌드 v0.5.2"
+  "sha256": "c7cb94e77d406106a5bf019ac91dfd8b09c0cf1a519c18644c871c5dc6595451",
+  "notes": "피클·Muse처럼 일하는 법 학습"
 }
