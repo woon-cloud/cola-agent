@@ -36,58 +36,6 @@ public final class AdminActivity extends Activity {
         refresh();
     }
 
-    private void showAdminGate() {
-        String savedHash = prefs.getString("admin_pin_hash", "");
-        EditText input = new EditText(this);
-        input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        input.setHint(savedHash.isEmpty() ? "관리자 PIN 설정 (6자리 이상)" : "관리자 PIN");
-        new AlertDialog.Builder(this)
-                .setTitle(savedHash.isEmpty() ? "관리자모드 주인 설정" : "관리자모드 잠금")
-                .setMessage(savedHash.isEmpty()
-                        ? "이 휴대폰의 관리자 PIN을 정하세요. 다른 사람에게 앱을 나눠 줄 때는 관리자모드가 기본으로 잠긴 상태여야 합니다."
-                        : "관리자 PIN을 입력해야 권한 설정을 열 수 있습니다.")
-                .setView(input)
-                .setCancelable(false)
-                .setPositiveButton(savedHash.isEmpty() ? "설정" : "열기", (dialog, which) -> {
-                    String pin = input.getText().toString().trim();
-                    if (savedHash.isEmpty()) {
-                        if (pin.length() < 6) {
-                            Toast.makeText(this, "PIN은 6자리 이상으로 정해 주세요.", Toast.LENGTH_LONG).show();
-                            finish();
-                            return;
-                        }
-                        prefs.edit()
-                                .putString("admin_pin_hash", hashPin(pin))
-                                .putBoolean("admin_enabled", true)
-                                .apply();
-                        unlocked = true;
-                        buildUi();
-                        refresh();
-                    } else if (savedHash.equals(hashPin(pin))) {
-                        unlocked = true;
-                        buildUi();
-                        refresh();
-                    } else {
-                        Toast.makeText(this, "관리자 PIN이 맞지 않아요.", Toast.LENGTH_LONG).show();
-                        finish();
-                    }
-                })
-                .setNegativeButton("취소", (dialog, which) -> finish())
-                .show();
-    }
-
-    private String hashPin(String pin) {
-        try {
-            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
-            byte[] hash = digest.digest(("personal-agent-admin:" + pin).getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            StringBuilder builder = new StringBuilder();
-            for (byte b : hash) builder.append(String.format("%02x", b));
-            return builder.toString();
-        } catch (Exception e) {
-            return "";
-        }
-    }
-
     @Override
     protected void onResume() {
         super.onResume();
@@ -98,7 +46,7 @@ public final class AdminActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(18), dp(52), dp(18), dp(18));
+        root.setPadding(dp(18), dp(28), dp(18), dp(120));
         root.setBackgroundColor(Color.rgb(16, 17, 20));
 
         TextView title = new TextView(this);
@@ -120,10 +68,64 @@ public final class AdminActivity extends Activity {
         statusView.setTextColor(Color.WHITE);
         root.addView(statusView);
 
+        addGroup(root, "권한");
         addButton(root, "앱 제어 켜기", v ->
                 startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         addButton(root, "알림 읽기 켜기", v ->
                 startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
+        addGroup(root, "두뇌");
+        boolean brainReady = LocalBrain.ready9(this);
+        boolean brainDownloading = LocalBrain.downloading;
+        Button brainButton = addButton(root, brainReady ? "새 두뇌 준비됨 ✓ (최신)" : brainDownloading ? "새 두뇌 받는 중…" : "새 두뇌 받기 (약 5.7GB · Wi-Fi/데이터 모두 가능)", v -> {
+            if (LocalBrain.ready9(this)) { Toast.makeText(this, "이미 최신 두뇌예요.", Toast.LENGTH_SHORT).show(); return; }
+            if (LocalBrain.downloading) { Toast.makeText(this, "이미 받는 중이에요.", Toast.LENGTH_SHORT).show(); return; }
+            Toast.makeText(this, "두뇌 다운로드 시작했어요. 다른 앱 써도 계속 받아요.", Toast.LENGTH_LONG).show();
+            android.content.Intent i = new android.content.Intent(this, AgentForegroundService.class);
+            i.setAction(AgentForegroundService.ACTION_DOWNLOAD_BRAIN);
+            if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
+        });
+        if (brainReady || brainDownloading) {
+            brainButton.setEnabled(false);
+            brainButton.setAlpha(0.55f);
+        }
+        addButton(root, "항상 깨어 있기 켜기", v -> {
+            try {
+                android.content.Intent i = new android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                i.setData(android.net.Uri.parse("package:" + getPackageName()));
+                startActivity(i);
+            } catch (Exception e) {
+                startActivity(new android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+            }
+        });
+        android.content.SharedPreferences ownerPrefs = getSharedPreferences("owner", MODE_PRIVATE);
+        String[] modeNames = {"자동 (Groq→Gemini→폰)", "폰 두뇌만", "서버 두뇌만", "빠른 두뇌만 (4B)", "큰 두뇌만 (9B)"};
+        String[] modeValues = {"auto", "phone", "server", "fast", "big"};
+        int modeIdx = java.util.Arrays.asList(modeValues).indexOf(ownerPrefs.getString("brain_mode", "auto"));
+        if (modeIdx < 0) modeIdx = 0;
+        final int[] curMode = {modeIdx};
+        Button modeButton = addButton(root, "두뇌 모드: " + modeNames[curMode[0]], v -> {
+            curMode[0] = (curMode[0] + 1) % modeValues.length;
+            ownerPrefs.edit().putString("brain_mode", modeValues[curMode[0]]).apply();
+            ((Button) v).setText("두뇌 모드: " + modeNames[curMode[0]]);
+            Toast.makeText(this, "두뇌 모드: " + modeNames[curMode[0]], Toast.LENGTH_SHORT).show();
+        });
+        addButton(root, ServerBrain.groqConnected(this) ? "서버 두뇌 (Groq) 연결됨 ✓ (키 바꾸기)" : "서버 두뇌 (Groq) 연결하기", v -> showKeyDialog(true));
+        addButton(root, ServerBrain.geminiConnected(this) ? "서버 두뇌 (Gemini) 연결됨 ✓ (키 바꾸기)" : "서버 두뇌 (Gemini) 연결하기", v -> showKeyDialog(false));
+        TextView privacy = new TextView(this);
+        privacy.setText("Groq는 내용을 학습에 쓰지 않아요. Gemini 무료는 내용이 구글 제품 개선에 쓰일 수 있어요. 민감한 내용은 폰 두뇌로 답해요.");
+        privacy.setTextSize(12);
+        privacy.setTextColor(Color.rgb(156, 163, 175));
+        privacy.setPadding(dp(4), dp(8), dp(4), 0);
+        root.addView(privacy);
+        addGroup(root, "연결");
+        addButton(root, SuggestionSync.connected(this) ? "건의 연결됨 ✓ (토큰 바꾸기)" : "건의 연결하기", v -> showTokenDialog());
+        addGroup(root, "기능");
+        addButton(root, "콜라 목소리·답변 읽어주기", v -> startActivity(new Intent(this, VoiceSettingsActivity.class)));
+        addButton(root, "이미지 AI (그림 만들기)", v -> startActivity(new Intent(this, ImageAiActivity.class)));
+        addButton(root, "사진 수정", v -> startActivity(new Intent(this, PhotoEditActivity.class)));
+        addButton(root, "보조 앱", v -> startActivity(new Intent(this, HelperAppsActivity.class)));
+        addGroup(root, "데이터");
+        addButton(root, "백업·휴대폰 이전", v -> startActivity(new Intent(this, BackupActivity.class)));
         addButton(root, "업데이트 설치 허용", v -> {
             Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:" + getPackageName()));
@@ -131,8 +133,53 @@ public final class AdminActivity extends Activity {
         });
 
 
+        scroll.setBackgroundColor(Color.rgb(16, 17, 20));
+        UiInsets.applyScroll(scroll);
         scroll.addView(root);
         setContentView(scroll);
+    }
+
+    private void showKeyDialog(boolean groq) {
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setHint(groq ? "Groq API 키 붙여넣기" : "Gemini API 키 붙여넣기");
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        new AlertDialog.Builder(this)
+                .setTitle(groq ? "서버 두뇌 (Groq) 연결하기" : "서버 두뇌 (Gemini) 연결하기")
+                .setMessage(groq
+                        ? "Groq 무료 API 키를 한 번만 넣어주세요. 키는 이 휴대폰 안에만 저장되고 백업에도 안 들어가요. Groq는 내용을 학습에 쓰지 않아요."
+                        : "Gemini 무료 API 키를 한 번만 넣어주세요. 키는 이 휴대폰 안에만 저장되고 백업에도 안 들어가요. Gemini 무료는 보낸 내용이 구글 제품 개선에 쓰일 수 있어요.")
+                .setView(input)
+                .setPositiveButton("연결", (dialog, which) -> {
+                    String value = input.getText().toString().trim();
+                    if (value.isEmpty()) return;
+                    if (groq) ServerBrain.saveGroqKey(this, value);
+                    else ServerBrain.saveGeminiKey(this, value);
+                    Toast.makeText(this, "서버 두뇌 연결됐어요.", Toast.LENGTH_SHORT).show();
+                    buildUi();
+                    refresh();
+                })
+                .setNegativeButton("취소", null)
+                .show();
+    }
+
+    private void showTokenDialog() {
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setHint("GitHub 토큰 붙여넣기");
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        new AlertDialog.Builder(this)
+                .setTitle("건의 연결하기")
+                .setMessage("콜라에서 건의하면 Muse에게 자동으로 전달돼요. 본인 GitHub 토큰을 한 번만 넣어주세요. 토큰은 이 휴대폰 안에만 저장돼요.")
+                .setView(input)
+                .setPositiveButton("연결", (dialog, which) -> {
+                    String value = input.getText().toString().trim();
+                    if (value.isEmpty()) return;
+                    SuggestionSync.saveToken(this, value);
+                    Toast.makeText(this, "건의 연결됐어요.", Toast.LENGTH_SHORT).show();
+                    buildUi();
+                    refresh();
+                })
+                .setNegativeButton("취소", null)
+                .show();
     }
 
     private void showModeSwitcher() {
@@ -183,7 +230,13 @@ public final class AdminActivity extends Activity {
                 "앱 제어  " + onOff(AgentAccessibilityService.isRunning()) + "\n" +
                 "알림 읽기  " + onOff(isNotificationListenerEnabled()) + "\n" +
                 "항상 깨어 있기  " + onOff(battery) + "\n" +
-                "업데이트 설치  " + onOff(install));
+                "업데이트 설치  " + onOff(install) + "\n" +
+                "서버 두뇌 Groq  " + (ServerBrain.groqConnected(this) ? "연결됨" : "안 됨") + "\n" +
+                "서버 두뇌 Gemini  " + (ServerBrain.geminiConnected(this) ? "연결됨" : "안 됨") + "\n" +
+                "건의 연결  " + (SuggestionSync.connected(this) ? "연결됨" : "안 됨") + "\n" +
+                "정확한 알람  " + onOff(exactAlarm) + "\n" +
+                "두뇌 모드  " + prefs.getString("brain_mode", "auto") + "\n" +
+                "폰 두뇌  " + (LocalBrain.ready9(this) ? "큰 두뇌 준비됨" : LocalBrain.ready4(this) ? "빠른 두뇌 준비됨" : "준비 안 됨"));
     }
 
     private boolean isNotificationListenerEnabled() {
@@ -197,7 +250,17 @@ public final class AdminActivity extends Activity {
         return value ? "켜짐" : "꺼짐";
     }
 
-    private void addButton(LinearLayout root, String text, android.view.View.OnClickListener listener) {
+    private void addGroup(LinearLayout root, String label) {
+        TextView group = new TextView(this);
+        group.setText(label);
+        group.setTextSize(14);
+        group.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        group.setTextColor(Color.rgb(147, 197, 253));
+        group.setPadding(dp(4), dp(22), dp(4), dp(2));
+        root.addView(group);
+    }
+
+    private Button addButton(LinearLayout root, String text, android.view.View.OnClickListener listener) {
         Button button = new Button(this);
         button.setText(text);
         button.setAllCaps(false);
@@ -212,6 +275,7 @@ public final class AdminActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.setMargins(0, dp(8), 0, 0);
         root.addView(button, params);
+        return button;
     }
 
     private int dp(int value) {

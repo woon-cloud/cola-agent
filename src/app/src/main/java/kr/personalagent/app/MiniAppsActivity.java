@@ -41,7 +41,7 @@ public final class MiniAppsActivity extends Activity {
     private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(18), dp(52), dp(18), dp(32));
+        UiInsets.apply(root, 18, 28, 18, 32);
         root.setBackgroundColor(Color.rgb(16, 17, 20));
 
         TextView title = new TextView(this);
@@ -119,31 +119,42 @@ public final class MiniAppsActivity extends Activity {
 
     private void createMiniApp(String name, String description) {
         Toast.makeText(this, "미니앱을 만들고 있어요…", Toast.LENGTH_SHORT).show();
+        NotificationHelper.showWork(this, "💻 " + name + " 미니앱 만드는 중",
+                "미니앱을 만들고 있어요 · 그동안 다른 얘기 하셔도 돼요", System.currentTimeMillis());
+        long workId = WorkCards.create(db, name + " 미니앱 만들기", "미니앱을 만들고 있어요.");
         String prompt = "다음 미니앱을 단일 HTML 파일로 만들어라. 설명 없이 HTML 코드만 출력하라.\n" +
                 "이름: " + name + "\n설명: " + description + "\n" +
                 "조건: 모바일 화면, 한국어, 외부 파일과 외부 이미지 금지, CSS와 JavaScript는 파일 안에 포함.\n" +
                 "데이터 저장이 필요하면 AgentBridge.save(key, value), AgentBridge.load(key)를 사용하라.\n" +
                 "알림은 AgentBridge.notify(title, body), 승인 요청은 AgentBridge.requestApproval(title, body)를 사용하라.";
-
-        nanoAgent.generate(prompt, new NanoAgent.Callback() {
-            @Override
-            public void onResult(String result) {
-                String html = extractHtml(result);
-                if (html == null) html = templateHtml(name, description);
-                long id = db.addMiniApp(name, description, html);
-                db.addMessage("agent", "미니앱 ‘" + name + "’을 만들었어요.");
+        new Thread(() -> {
+            String html = null;
+            String fallbackReason = "";
+            try {
+                if (ServerBrain.anyConnected(this)) {
+                    ServerBrain.Result result = ServerBrain.generateAnalysisChain(this, prompt);
+                    if (result != null) html = extractHtml(result.text);
+                }
+                if (html == null && LocalBrain.ready(this)) {
+                    html = extractHtml(LocalBrain.generateAnalysis(this, prompt));
+                }
+            } catch (Throwable e) {
+                fallbackReason = String.valueOf(e.getMessage());
+            }
+            boolean template = html == null;
+            if (template) html = templateHtml(name, description);
+            long id = db.addMiniApp(name, description, html);
+            String done = template
+                    ? "모델 생성 대신 기본 템플릿으로 미니앱 '" + name + "'을 만들었어요."
+                    : "미니앱 '" + name + "'을 만들었어요.";
+            WorkCards.update(db, workId, "완료", "미니앱 만들기가 끝났어요.", done, null);
+            NotificationHelper.clearWork(this);
+            db.addMessage("agent", done);
+            runOnUiThread(() -> {
                 refresh();
                 openMiniAppById(id);
-            }
-
-            @Override
-            public void onError(String message) {
-                long id = db.addMiniApp(name, description, templateHtml(name, description));
-                db.addMessage("agent", "모델 생성 대신 기본 템플릿으로 미니앱 ‘" + name + "’을 만들었어요. 이유: " + message);
-                refresh();
-                openMiniAppById(id);
-            }
-        });
+            });
+        }).start();
     }
 
     private String extractHtml(String text) {

@@ -77,6 +77,13 @@ initial = [
     ('androidx.core','core','1.16.0','aar'),
     ('com.google.guava','guava','33.4.8-android','jar'),
     ('com.google.mlkit','genai-prompt','1.0.0','aar'),
+    ('net.ladenthin','llama-android','6.0.0','aar'),
+    ('com.fasterxml.jackson.core','jackson-databind','2.18.2','jar'),
+    ('com.fasterxml.jackson.core','jackson-core','2.18.2','jar'),
+    ('com.fasterxml.jackson.core','jackson-annotations','2.18.2','jar'),
+    ('io.github.aatricks','llmedge','0.3.9','aar'),
+    ('org.jetbrains.kotlin','kotlin-stdlib','2.0.0','jar'),
+    ('org.jetbrains.kotlinx','kotlinx-coroutines-core-jvm','1.10.1','jar'),
 ]
 queue = list(initial)
 seen = {}
@@ -105,6 +112,9 @@ while queue:
         print(f'{group}:{artifact}:{version} -> {binary.name}')
     try:
         for dep in parse_pom(pom):
+            # llmedge: 이미지 엔진만 쓰므로 무거운 전이 의존성은 제외하고 Kotlin 런타임만 가져온다.
+            if artifact == 'llmedge' and dep[1] not in ('kotlin-stdlib','kotlinx-coroutines-core','kotlinx-coroutines-core-jvm'):
+                continue
             if (dep[0], dep[1]) not in seen:
                 queue.append(dep)
     except Exception as e:

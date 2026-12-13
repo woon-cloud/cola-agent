@@ -202,6 +202,12 @@ def main():
                     apk.write(file, 'assets/' + str(file.relative_to(assets_dir)))
         for jni_dir in native_libs:
             for file in jni_dir.rglob('*.so'):
+                # llmedge에서는 이미지 엔진(libsdcpp)과 OpenMP만 넣는다. 나머지는 안 쓰는 런타임이다.
+                if 'llmedge' in str(jni_dir) and file.name not in ('libsdcpp.so', 'libomp.so'):
+                    continue
+                # 휴대폰(arm64) 전용으로 배포해 APK 용량을 줄인다.
+                if 'x86_64' in str(file.relative_to(jni_dir)):
+                    continue
                 apk.write(file, 'lib/' + str(file.relative_to(jni_dir)))
 
     aligned = BUILD / 'aligned.apk'

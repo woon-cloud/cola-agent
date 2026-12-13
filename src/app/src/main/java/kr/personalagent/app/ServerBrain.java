@@ -1,0 +1,257 @@
+package kr.personalagent.app;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * 서버 두뇌: Groq(메인) → Gemini(한도/오류 시) 순서로 호출한다.
+ * 키는 secrets SharedPreferences에만 보관하고 백업에 넣지 않는다.
+ */
+public final class ServerBrain {
+    public static final String GROQ_MODEL = "openai/gpt-oss-120b";
+    public static final String GEMINI_MODEL = "gemini-3.8-flash";
+    private static final String PREFS = "secrets";
+    private static final String GROQ_KEY = "groq_api_key";
+    private static final String GEMINI_KEY = "gemini_api_key";
+    private static final String SYSTEM =
+            "너는 콜라야. 박승운님의 개인 비서야. 짧고 자연스럽게 한국어로 실제 답변만 해. "
+            + "생각 과정이나 분석을 절대 출력하지 마. 마크다운 기호를 쓰지 마. 승운님이라고 불러. "
+            + "도구가 필요하면 답변 첫 줄에 [도구:이름:인자] 한 줄만 써. "
+            + "능력 질문에는 가능한 범위와 시작 방법을 답하고 막연히 거부하지 마. 모르면 모른다고 해.";
+    private static final String ANALYSIS_SYSTEM =
+            "너는 개인 에이전트 콜라의 앱 학습 분석기다. 주어진 접근성 노드 구조와 화면 글자만 근거로 "
+            + "앱 구조를 한국어로 정리하라. 생각 과정은 출력하지 말고, 마크다운 기호와 도구 지시를 쓰지 마라. "
+            + "화면에 없는 기능은 만들지 말고, 추정인 경우 추정이라고 표시하라.";
+
+    public static final class Result {
+        public final String text;
+        public final String label;
+        Result(String text, String label) { this.text = text; this.label = label; }
+    }
+
+    private ServerBrain() {}
+
+    private static SharedPreferences prefs(Context c) {
+        return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    public static boolean groqConnected(Context c) { return !prefs(c).getString(GROQ_KEY, "").trim().isEmpty(); }
+    public static boolean geminiConnected(Context c) { return !prefs(c).getString(GEMINI_KEY, "").trim().isEmpty(); }
+    public static boolean anyConnected(Context c) { return groqConnected(c) || geminiConnected(c); }
+
+    public static void saveGroqKey(Context c, String v) {
+        prefs(c).edit().putString(GROQ_KEY, v == null ? "" : v.trim()).apply();
+    }
+    public static void saveGeminiKey(Context c, String v) {
+        prefs(c).edit().putString(GEMINI_KEY, v == null ? "" : v.trim()).apply();
+    }
+
+    private static String groqModel(Context c) {
+        String m = prefs(c).getString("groq_model", "").trim();
+        return m.isEmpty() ? GROQ_MODEL : m;
+    }
+    private static String geminiModel(Context c) {
+        String m = prefs(c).getString("gemini_model", "").trim();
+        return m.isEmpty() ? GEMINI_MODEL : m;
+    }
+
+    /** 개인정보·민감한 내용으로 보이면 서버를 거치지 않고 폰 두뇌를 우선한다. */
+    public static boolean isSensitive(String text) {
+        if (text == null) return false;
+        String[] words = {"성인", "19금", "야한", "섹스", "음란", "비밀번호", "인증번호", "주민등록",
+                "계좌번호", "카드번호", "개인정보", "전화번호", "병명", "진단받", "우울증", "자해",
+                "내 주소", "집 주소", "연봉", "월급", "재산", "빚", "대출"};
+        for (String w : words) if (text.contains(w)) return true;
+        return false;
+    }
+
+    private static boolean looksRefused(String text) {
+        if (text == null) return true;
+        String t = text.trim();
+        if (t.isEmpty()) return true;
+        String low = t.toLowerCase();
+        return low.startsWith("i can't help") || low.startsWith("i cannot help")
+                || low.startsWith("i'm sorry, but i can't") || low.startsWith("i am sorry, but i can't")
+                || t.startsWith("죄송하지만 도와드릴 수 없") || t.startsWith("죄송합니다만 도와드릴 수 없")
+                || t.contains("정책상 도와드릴 수 없") || t.contains("정책에 따라 답변할 수 없");
+    }
+
+    /**
+     * Groq → Gemini 순서로 시도한다. 둘 다 실패/거부하면 null을 돌려주고
+     * 호출한 쪽에서 폰 두뇌로 폴백한다.
+     */
+    public static Result generateChain(Context c, String prompt, LocalBrain.Stream stream) {
+        return generateChain(c, prompt, stream, SYSTEM, 1200, 0.7);
+    }
+
+    /** 어플 학습처럼 긴 구조 분석이 필요한 작업용. Groq → Gemini 순서다. */
+    public static Result generateAnalysisChain(Context c, String prompt) {
+        return generateChain(c, prompt, null, ANALYSIS_SYSTEM, 1800, 0.3);
+    }
+
+    private static Result generateChain(Context c, String prompt, LocalBrain.Stream stream,
+                                        String system, int maxTokens, double temperature) {
+        if (groqConnected(c)) {
+            try {
+                LocalBrain.activeBrainLabel = "Groq 두뇌";
+                String out = groq(c, prompt, stream, system, maxTokens, temperature);
+                if (!looksRefused(out)) return new Result(out, "Groq 두뇌");
+            } catch (Exception ignored) {
+                // 한도 초과(429)·오류 → Gemini로
+            }
+        }
+        if (geminiConnected(c)) {
+            try {
+                LocalBrain.activeBrainLabel = "Gemini 두뇌";
+                String out = gemini(c, prompt, system, maxTokens, temperature);
+                if (!looksRefused(out)) return new Result(out, "Gemini 두뇌");
+            } catch (Exception ignored) {
+                // 한도·오류·정책 거부 → 폰 두뇌로
+            }
+        }
+        return null;
+    }
+
+    private static String groq(Context c, String prompt, LocalBrain.Stream stream,
+                               String system, int maxTokens, double temperature) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("model", groqModel(c));
+        JSONArray messages = new JSONArray();
+        messages.put(new JSONObject().put("role", "system").put("content", system));
+        messages.put(new JSONObject().put("role", "user").put("content", prompt));
+        body.put("messages", messages);
+        body.put("temperature", temperature);
+        body.put("max_tokens", maxTokens);
+        body.put("reasoning_effort", "low");
+        body.put("stream", stream != null);
+
+        HttpURLConnection conn = open("https://api.groq.com/openai/v1/chat/completions");
+        conn.setRequestProperty("Authorization", "Bearer " + prefs(c).getString(GROQ_KEY, "").trim());
+        write(conn, body.toString());
+        int code = conn.getResponseCode();
+        if (code != 200) throw new IllegalStateException("Groq HTTP " + code);
+        if (stream == null) {
+            JSONObject json = new JSONObject(readAll(conn.getInputStream()));
+            return json.getJSONArray("choices").getJSONObject(0)
+                    .getJSONObject("message").getString("content").trim();
+        }
+        StringBuilder acc = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (!line.startsWith("data:")) continue;
+                String data = line.substring(5).trim();
+                if (data.equals("[DONE]")) break;
+                try {
+                    JSONObject chunk = new JSONObject(data);
+                    JSONArray choices = chunk.optJSONArray("choices");
+                    if (choices == null || choices.length() == 0) continue;
+                    JSONObject delta = choices.getJSONObject(0).optJSONObject("delta");
+                    if (delta == null) continue;
+                    String piece = delta.optString("content", "");
+                    if (!piece.isEmpty()) {
+                        acc.append(piece);
+                        stream.onPartial(acc.toString());
+                    }
+                } catch (Exception ignored) {}
+            }
+        }
+        return acc.toString().trim();
+    }
+
+    private static String gemini(Context c, String prompt, String system, int maxTokens, double temperature) throws Exception {
+        try {
+            return geminiInner(c, prompt, system, maxTokens, temperature, true);
+        } catch (IllegalStateException e) {
+            // thinkingConfig 필드를 거부하면 빼고 한 번 더
+            if (e.getMessage() != null && e.getMessage().contains("400")) {
+                return geminiInner(c, prompt, system, maxTokens, temperature, false);
+            }
+            throw e;
+        }
+    }
+
+    private static String geminiInner(Context c, String prompt, String system,
+                                      int maxTokens, double temperature, boolean withThinking) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("systemInstruction", new JSONObject().put("parts",
+                new JSONArray().put(new JSONObject().put("text", system))));
+        body.put("contents", new JSONArray().put(new JSONObject()
+                .put("role", "user")
+                .put("parts", new JSONArray().put(new JSONObject().put("text", prompt)))));
+        JSONObject config = new JSONObject();
+        config.put("temperature", temperature);
+        config.put("maxOutputTokens", maxTokens);
+        if (withThinking) {
+            config.put("thinkingConfig", new JSONObject().put("thinkingLevel", "low"));
+        }
+        body.put("generationConfig", config);
+
+        String url = "https://generativelanguage.googleapis.com/v1beta/models/"
+                + geminiModel(c) + ":generateContent";
+        HttpURLConnection conn = open(url);
+        conn.setRequestProperty("x-goog-api-key", prefs(c).getString(GEMINI_KEY, "").trim());
+        write(conn, body.toString());
+        int code = conn.getResponseCode();
+        if (code != 200) throw new IllegalStateException("Gemini HTTP " + code);
+        JSONObject json = new JSONObject(readAll(conn.getInputStream()));
+        JSONObject feedback = json.optJSONObject("promptFeedback");
+        if (feedback != null && feedback.has("blockReason")) {
+            throw new IllegalStateException("Gemini blocked");
+        }
+        JSONArray candidates = json.optJSONArray("candidates");
+        if (candidates == null || candidates.length() == 0) throw new IllegalStateException("Gemini empty");
+        JSONObject candidate = candidates.getJSONObject(0);
+        String finish = candidate.optString("finishReason", "");
+        if ("SAFETY".equals(finish) || "BLOCKLIST".equals(finish) || "PROHIBITED_CONTENT".equals(finish)) {
+            throw new IllegalStateException("Gemini safety");
+        }
+        JSONArray parts = candidate.getJSONObject("content").getJSONArray("parts");
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < parts.length(); i++) {
+            JSONObject part = parts.getJSONObject(i);
+            if (part.optBoolean("thought", false)) continue;
+            out.append(part.optString("text", ""));
+        }
+        return out.toString().trim();
+    }
+
+    private static HttpURLConnection open(String url) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setRequestMethod("POST");
+        conn.setDoOutput(true);
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(60000);
+        conn.setRequestProperty("Content-Type", "application/json");
+        conn.setRequestProperty("User-Agent", "cola-agent");
+        return conn;
+    }
+
+    private static void write(HttpURLConnection conn, String body) throws Exception {
+        try (OutputStream out = conn.getOutputStream()) {
+            out.write(body.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private static String readAll(InputStream input) throws Exception {
+        StringBuilder builder = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(input, StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) builder.append(line);
+        }
+        return builder.toString();
+    }
+}

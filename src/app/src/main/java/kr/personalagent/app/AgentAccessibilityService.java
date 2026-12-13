@@ -14,7 +14,33 @@ import java.util.List;
 public final class AgentAccessibilityService extends AccessibilityService {
     private static volatile AgentAccessibilityService instance;
     private static volatile String latestSnapshot = "아직 읽은 화면이 없어요.";
+    // 패키지별 최근 스냅샷 (콜라로 돌아와도 배울 앱 화면을 잃지 않기 위해)
+    private static final java.util.Map<String, String> snapshotsByPackage =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static volatile String latestOtherPackage = "";
     private long lastSavedAt = 0;
+
+    /** 콜라 자신·런처·시스템 UI는 학습 대상이 아니다. */
+    public static boolean isExcludedPackage(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return true;
+        if (pkg.equals("kr.personalagent.app")) return true;
+        if (pkg.equals("android") || pkg.equals("com.android.systemui")) return true;
+        if (pkg.contains("launcher") || pkg.equals("com.miui.home")
+                || pkg.equals("com.sec.android.app.launcher")) return true;
+        return false;
+    }
+
+    /** 가장 최근에 본 다른 앱 패키지 (없으면 빈 문자열). */
+    public static String latestOtherAppPackage() {
+        return latestOtherPackage;
+    }
+
+    /** 가장 최근에 본 다른 앱 화면 스냅샷 (없으면 null). */
+    public static String latestOtherAppSnapshot() {
+        String pkg = latestOtherPackage;
+        if (pkg == null || pkg.isEmpty()) return null;
+        return snapshotsByPackage.get(pkg);
+    }
 
     public static boolean isRunning() {
         return instance != null;
@@ -124,16 +150,26 @@ public final class AgentAccessibilityService extends AccessibilityService {
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event == null || event.getPackageName() == null) return;
-        String packageName = event.getPackageName().toString();
-        if (packageName.equals(getPackageName())) return;
-
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return;
+        // 이벤트 패키지가 아니라 실제 활성 창 패키지를 쓴다 (런처 이벤트에 콜라 화면이 섞이는 문제 방지)
+        CharSequence rootPkg = root.getPackageName();
+        String packageName = rootPkg != null ? rootPkg.toString() : event.getPackageName().toString();
+        if (isExcludedPackage(packageName)) return;
+
         List<String> texts = new ArrayList<>();
-        collectTexts(root, texts, 40);
+        collectTexts(root, texts, 60);
         if (texts.isEmpty()) return;
 
-        latestSnapshot = packageName + "\n" + String.join(" · ", texts);
+        Rect rootBounds = new Rect();
+        root.getBoundsInScreen(rootBounds);
+        List<String> structure = new ArrayList<>();
+        collectStructure(root, structure, new java.util.HashSet<>(), rootBounds, 0, "");
+        latestSnapshot = packageName
+                + "\n[화면 구조]\n" + String.join("\n", structure)
+                + "\n[화면 글자]\n" + String.join(" · ", texts);
+        snapshotsByPackage.put(packageName, latestSnapshot);
+        latestOtherPackage = packageName;
         long now = System.currentTimeMillis();
         if (now - lastSavedAt > 5000) {
             lastSavedAt = now;
@@ -168,6 +204,106 @@ public final class AgentAccessibilityService extends AccessibilityService {
             if (found != null) return found;
         }
         return null;
+    }
+
+    /**
+     * 접근성 노드 트리를 구조 정보로 정리한다.
+     * 요소 종류, 글자, 클릭/입력/스크롤 가능 여부, 화면 내 위치, 계층 깊이를 남긴다.
+     */
+    private static void collectStructure(AccessibilityNodeInfo node, List<String> out,
+                                         java.util.Set<String> seen, Rect rootBounds,
+                                         int depth, String parentPath) {
+        if (node == null || out.size() >= 140 || depth > 8) return;
+        String label = nodeLabel(node);
+        String role = nodeRole(node, label);
+        Rect bounds = new Rect();
+        node.getBoundsInScreen(bounds);
+        boolean meaningful = !label.isEmpty() || node.isClickable() || node.isEditable()
+                || node.isScrollable() || node.isCheckable() || node.isSelected()
+                || role.equals("목록") || role.equals("입력칸") || role.equals("탭");
+        String path = parentPath;
+        if (meaningful && bounds.width() > 0 && bounds.height() > 0) {
+            StringBuilder line = new StringBuilder();
+            for (int i = 0; i < Math.min(depth, 6); i++) line.append("  ");
+            line.append("- ").append(role);
+            if (!label.isEmpty()) line.append(" \"").append(shorten(label, 60)).append("\"");
+            line.append(" [").append(positionLabel(bounds, rootBounds)).append("]");
+            List<String> flags = new ArrayList<>();
+            if (node.isClickable()) flags.add("클릭 가능");
+            if (node.isEditable()) flags.add("입력 가능");
+            if (node.isScrollable()) flags.add("스크롤 가능");
+            if (node.isCheckable()) flags.add(node.isChecked() ? "선택됨" : "선택 가능");
+            if (node.isSelected()) flags.add("현재 선택");
+            if (node.isFocused()) flags.add("포커스");
+            if (!node.isEnabled()) flags.add("비활성");
+            if (!flags.isEmpty()) line.append(" (").append(String.join(", ", flags)).append(")");
+            String viewId = shortViewId(node.getViewIdResourceName());
+            if (!viewId.isEmpty()) line.append(" id=").append(viewId);
+            if (!parentPath.isEmpty()) line.append(" 상위=").append(shorten(parentPath, 70));
+            String key = role + "|" + label + "|" + bounds.flattenToString() + "|" + depth;
+            if (seen.add(key)) out.add(line.toString());
+            path = parentPath.isEmpty()
+                    ? role + (label.isEmpty() ? "" : ":" + shorten(label, 24))
+                    : parentPath + " > " + role + (label.isEmpty() ? "" : ":" + shorten(label, 24));
+        }
+        for (int i = 0; i < node.getChildCount() && out.size() < 140; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) collectStructure(child, out, seen, rootBounds, depth + 1, path);
+        }
+    }
+
+    private static String nodeLabel(AccessibilityNodeInfo node) {
+        CharSequence text = node.getText();
+        CharSequence description = node.getContentDescription();
+        String value = text != null ? text.toString().trim() :
+                description != null ? description.toString().trim() : "";
+        return value.replaceAll("\\s+", " ");
+    }
+
+    private static String nodeRole(AccessibilityNodeInfo node, String label) {
+        CharSequence className = node.getClassName();
+        String cls = className == null ? "" : className.toString();
+        String simple = cls.contains(".") ? cls.substring(cls.lastIndexOf('.') + 1) : cls;
+        String low = simple.toLowerCase();
+        if (node.isEditable() || low.contains("edittext")) return "입력칸";
+        if (low.contains("recyclerview") || low.contains("listview") || low.contains("gridview")) return "목록";
+        if (low.contains("scrollview")) return "스크롤 영역";
+        if (low.contains("switch") || low.contains("toggle")) return "스위치";
+        if (low.contains("checkbox")) return "체크박스";
+        if (low.contains("radio")) return "라디오 버튼";
+        if (low.contains("seekbar") || low.contains("slider")) return "슬라이더";
+        if (low.contains("progressbar")) return "진행 표시";
+        if (low.contains("image")) return node.isClickable() ? "이미지 버튼" : "이미지";
+        if (low.contains("button") || (node.isClickable() && !label.isEmpty())) return "버튼";
+        if (node.isCheckable() || node.isSelected()) return "탭";
+        if (low.contains("textview")) return "글자";
+        if (node.isScrollable()) return "스크롤 영역";
+        if (node.isClickable()) return "클릭 영역";
+        return simple.isEmpty() ? "요소" : simple;
+    }
+
+    private static String positionLabel(Rect bounds, Rect rootBounds) {
+        int width = rootBounds.width() > 0 ? rootBounds.width() : 1080;
+        int height = rootBounds.height() > 0 ? rootBounds.height() : 1920;
+        double x = (bounds.centerX() - rootBounds.left) / (double) width;
+        double y = (bounds.centerY() - rootBounds.top) / (double) height;
+        String vertical = y < 0.14 ? "상단" : y < 0.36 ? "상중" : y < 0.64 ? "중앙" : y < 0.86 ? "하중" : "하단";
+        String horizontal = x < 0.34 ? "좌" : x > 0.66 ? "우" : "중앙";
+        return vertical + " " + horizontal;
+    }
+
+    private static String shortViewId(String viewId) {
+        if (viewId == null || viewId.trim().isEmpty()) return "";
+        String value = viewId.trim();
+        int slash = value.lastIndexOf('/');
+        if (slash >= 0) value = value.substring(slash + 1);
+        return shorten(value, 40);
+    }
+
+    private static String shorten(String text, int max) {
+        if (text == null) return "";
+        String value = text.replaceAll("\\s+", " ").trim();
+        return value.length() > max ? value.substring(0, max) + "…" : value;
     }
 
     private static void collectTexts(AccessibilityNodeInfo node, List<String> out, int limit) {

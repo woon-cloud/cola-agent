@@ -43,6 +43,9 @@ public final class SelfImprovement {
         if (prefs.getString("update_url", "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/update.json").trim().isEmpty()) {
             proposals.add("자체 업그레이드 주소를 설정하면 새 버전을 스스로 확인하고 건의할 수 있습니다.");
         }
+        if (!LocalBrain.ready(context)) {
+            proposals.add("새 두뇌가 아직 준비 안 됐어요. 설정에서 두뇌를 받아주세요.");
+        }
         AgentDb db = new AgentDb(context);
         if (db.recentKnowledge(1).isEmpty()) {
             proposals.add("자주 쓰는 앱·공식 사이트·교육 영상을 학습하면 처리 성공률을 높일 수 있습니다.");

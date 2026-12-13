@@ -5,13 +5,17 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Html;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -29,26 +33,49 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public final class LearnActivity extends Activity {
+    private static final int REQUEST_PICK_DOCUMENT = 71;
     private AgentDb db;
     private NanoAgent nanoAgent;
     private EditText input;
     private TextView status;
     private ListView listView;
+    private Button appLearnButton;
+    private LinearLayout workBox;
+    private TextView workText;
+    private boolean inForeground;
+    private boolean learningApp;
+    private long workStartMs;
+    private String workLabel = "";
+    private final Handler workHandler = new Handler(Looper.getMainLooper());
+    private Runnable workTicker;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         db = new AgentDb(this);
+        BuiltInKnowledge.ensureSeeded(db);
         nanoAgent = new NanoAgent(this);
         buildUi();
         handleSharedIntent(getIntent());
         refresh();
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        inForeground = true;
+    }
+
+    @Override
+    protected void onPause() {
+        inForeground = false;
+        super.onPause();
+    }
+
     private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(18), dp(52), dp(18), dp(32));
+        UiInsets.apply(root, 18, 28, 18, 32);
         root.setBackgroundColor(Color.rgb(16, 17, 20));
 
         TextView title = new TextView(this);
@@ -75,19 +102,162 @@ public final class LearnActivity extends Activity {
         root.addView(row1);
 
         LinearLayout row2 = row();
-        row2.addView(button("어플 학습", v -> learnCurrentScreen()));
+        appLearnButton = button("어플 학습", v -> learnCurrentScreen());
+        row2.addView(appLearnButton);
         row2.addView(button("열어보기", v -> openInput()));
         root.addView(row2);
 
+        LinearLayout row3 = row();
+        row3.addView(button("문서 학습", v -> pickDocument()));
+        root.addView(row3);
+
+        workBox = new LinearLayout(this);
+        workBox.setOrientation(LinearLayout.VERTICAL);
+        workBox.setPadding(dp(12), dp(10), dp(12), dp(10));
+        android.graphics.drawable.GradientDrawable workBg = new android.graphics.drawable.GradientDrawable();
+        workBg.setColor(Color.rgb(30, 33, 41));
+        workBg.setCornerRadius(dp(14));
+        workBox.setBackground(workBg);
+        workBox.setVisibility(View.GONE);
+        workText = new TextView(this);
+        workText.setTextColor(Color.WHITE);
+        workText.setTextSize(14);
+        workBox.addView(workText);
+        ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setIndeterminate(true);
+        workBox.addView(progress);
+        LinearLayout.LayoutParams workParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        workParams.setMargins(0, dp(12), 0, 0);
+        root.addView(workBox, workParams);
+
         status = new TextView(this);
         status.setPadding(0, dp(12), 0, dp(8));
-        status.setTextColor(Color.rgb(30, 64, 175));
+        status.setTextColor(Color.rgb(147, 197, 253));
+        status.setTextSize(15);
         root.addView(status);
 
         listView = new ListView(this);
         root.addView(listView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         setContentView(root);
+    }
+
+    private void pickDocument() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                "text/plain", "text/markdown", "text/x-markdown", "application/json"});
+        try {
+            startActivityForResult(intent, REQUEST_PICK_DOCUMENT);
+        } catch (Exception e) {
+            Toast.makeText(this, "문서를 고를 수 있는 앱이 없어요.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_PICK_DOCUMENT || resultCode != RESULT_OK
+                || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        String fileName = documentName(uri);
+        long workId = WorkCards.create(db, fileName + " 문서 학습", "문서를 읽고 있어요.");
+        status.setText(fileName + " 문서를 학습하고 있어요…");
+        Executors.newSingleThreadExecutor().execute(() -> {
+            try {
+                String text = readDocument(uri);
+                if (text.trim().isEmpty()) throw new IllegalStateException("문서 내용이 비어 있어요.");
+                java.util.List<String[]> sections = splitDocument(fileName, text);
+                for (int i = 0; i < sections.size(); i++) {
+                    String[] section = sections.get(i);
+                    db.upsertKnowledge(section[0],
+                            "document:" + fileName + ":" + i, section[1]);
+                }
+                java.io.File saved = WorkCards.saveResultFile(this, fileName, text);
+                String done = fileName + " 문서 학습 완료 — " + sections.size()
+                        + "개 항목으로 나눠 기억했어요.";
+                WorkCards.addEvent(db, workId, "문서를 읽었어요");
+                WorkCards.update(db, workId, "완료", "문서 학습이 끝났어요.", done, saved);
+                db.addMessage("agent", done);
+                runOnUiThread(() -> {
+                    status.setText(done);
+                    refresh();
+                    if (!inForeground) NotificationHelper.showResult(this, "콜라 문서 학습 완료", done);
+                });
+            } catch (Throwable e) {
+                String done = "문서 학습에 실패했어요: " + e.getMessage();
+                WorkCards.update(db, workId, "실패", done, "", null);
+                db.addMessage("agent", done);
+                runOnUiThread(() -> {
+                    status.setText(done);
+                    refresh();
+                    if (!inForeground) NotificationHelper.showResult(this, "콜라 문서 학습 실패", done);
+                });
+            }
+        });
+    }
+
+    private String documentName(Uri uri) {
+        try (android.database.Cursor cursor = getContentResolver().query(
+                uri, new String[]{android.provider.OpenableColumns.DISPLAY_NAME},
+                null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                String name = cursor.getString(0);
+                if (name != null && !name.trim().isEmpty()) return name.trim();
+            }
+        } catch (Exception ignored) {}
+        return "문서";
+    }
+
+    private String readDocument(Uri uri) throws Exception {
+        StringBuilder out = new StringBuilder();
+        try (java.io.InputStream input = getContentResolver().openInputStream(uri);
+             BufferedReader reader = new BufferedReader(
+                     new InputStreamReader(input, StandardCharsets.UTF_8))) {
+            char[] buffer = new char[8192];
+            int read;
+            while ((read = reader.read(buffer)) > 0) {
+                out.append(buffer, 0, read);
+                if (out.length() > 300000) break;
+            }
+        }
+        return out.toString();
+    }
+
+    private java.util.List<String[]> splitDocument(String fileName, String text) {
+        java.util.List<String[]> sections = new java.util.ArrayList<>();
+        String baseTitle = fileName.replaceAll("\\.(md|markdown|txt|json)$", "");
+        String currentTitle = baseTitle;
+        StringBuilder current = new StringBuilder();
+        for (String line : text.split("\n")) {
+            String trimmed = line.trim();
+            boolean heading = trimmed.matches("^#{1,3}\\s+.+");
+            if (heading && current.length() > 0) {
+                addDocumentSection(sections, currentTitle, current.toString());
+                current.setLength(0);
+            }
+            if (heading) {
+                currentTitle = trimmed.replaceAll("^#{1,3}\\s+", "").trim();
+            } else {
+                current.append(line).append("\n");
+                if (current.length() >= 3500) {
+                    addDocumentSection(sections, currentTitle, current.toString());
+                    current.setLength(0);
+                }
+            }
+        }
+        if (current.length() > 0 || sections.isEmpty()) {
+            addDocumentSection(sections, currentTitle, current.toString());
+        }
+        return sections;
+    }
+
+    private void addDocumentSection(java.util.List<String[]> sections, String title, String body) {
+        String cleaned = body == null ? "" : body.trim();
+        if (cleaned.isEmpty()) return;
+        sections.add(new String[]{title, cap(cleaned, 5000)});
     }
 
     private void handleSharedIntent(Intent intent) {
@@ -172,34 +342,296 @@ public final class LearnActivity extends Activity {
 
     private void summarizeAndSave(LearnedSource source) {
         status.setText("핵심을 정리하고 있어요…");
+        long workId = WorkCards.create(db, source.title + " 학습", "자료를 읽고 핵심을 정리하고 있어요.");
         String prompt = "다음 자료를 개인 에이전트 교육용으로 한국어로 요약하라. " +
                 "핵심 절차, 주의점, 공식 출처 여부, 나중에 적용할 행동을 구분하라. 자료에 없는 내용은 만들지 마라.\n\n" +
-                "제목: " + source.title + "\n출처: " + source.url + "\n\n" + source.body;
-        nanoAgent.generate(prompt, new NanoAgent.Callback() {
-            @Override
-            public void onResult(String result) {
-                saveKnowledge(source.title, source.url, result);
-            }
-
-            @Override
-            public void onError(String message) {
-                String fallback = source.body.length() > 1500
-                        ? source.body.substring(0, 1500) + "…"
-                        : source.body;
-                saveKnowledge(source.title, source.url,
-                        "모델 요약 실패(" + message + "). 원문 일부를 저장합니다.\n" + fallback);
+                "제목: " + source.title + "\n출처: " + source.url + "\n\n" + cap(source.body, 7000);
+        Executors.newSingleThreadExecutor().execute(() -> {
+            try {
+                String result = null;
+                if (!ServerBrain.isSensitive(source.body) && ServerBrain.anyConnected(this)) {
+                    ServerBrain.Result server = ServerBrain.generateAnalysisChain(this, prompt);
+                    if (server != null) result = server.text;
+                }
+                if ((result == null || result.trim().isEmpty()) && LocalBrain.ready(this)) {
+                    result = LocalBrain.generateAnalysis(this,
+                            prompt.substring(0, Math.min(prompt.length(), 3500)));
+                }
+                if (result == null || result.trim().isEmpty()) {
+                    throw new IllegalStateException("사용할 두뇌가 없어요");
+                }
+                String summary = cleanAnalysis(result);
+                db.upsertKnowledge(source.title, source.url, summary);
+                java.io.File file = WorkCards.saveResultFile(this, source.title + " 학습 정리", summary);
+                String done = source.title + " 학습 완료 — 핵심을 정리해 기억했어요.";
+                WorkCards.update(db, workId, "완료", "학습이 끝났어요.", done, file);
+                db.addMessage("agent", done);
+                runOnUiThread(() -> {
+                    status.setText(done);
+                    refresh();
+                    if (!inForeground) NotificationHelper.showResult(this, "콜라 학습 완료", done);
+                });
+            } catch (Throwable e) {
+                String fallback = "모델 요약 실패(" + e.getMessage() + "). 원문 일부를 저장합니다.\n"
+                        + cap(source.body, 1500);
+                db.upsertKnowledge(source.title, source.url, fallback);
+                String done = source.title + " 요약에 실패해서 원문 일부만 저장했어요.";
+                WorkCards.update(db, workId, "실패", done, "", null);
+                db.addMessage("agent", done);
+                runOnUiThread(() -> {
+                    status.setText(done);
+                    refresh();
+                    if (!inForeground) NotificationHelper.showResult(this, "콜라 학습 일부 저장", done);
+                });
             }
         });
     }
 
     private void learnCurrentScreen() {
+        if (learningApp) return;
         if (!AgentAccessibilityService.isRunning()) {
             Toast.makeText(this, "설정에서 콜라 앱 제어를 켜 주세요.", Toast.LENGTH_LONG).show();
             startActivity(new android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
             return;
         }
-        String snapshot = AgentAccessibilityService.latestSnapshot();
-        saveKnowledge("어플 학습", "접근성 화면 읽기", snapshot);
+        String pkg = AgentAccessibilityService.latestOtherAppPackage();
+        String snapshot = AgentAccessibilityService.latestOtherAppSnapshot();
+        if (pkg == null || pkg.isEmpty() || snapshot == null || snapshot.trim().isEmpty()) {
+            status.setText("먼저 배울 앱을 열어 화면을 띄운 뒤 돌아와 눌러주세요.");
+            Toast.makeText(this, "먼저 배울 앱을 열어 화면을 띄운 뒤 돌아와 눌러주세요.", Toast.LENGTH_LONG).show();
+            AgentAccessibilityService.globalAction(
+                    android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME);
+            return;
+        }
+        String label = appLabel(pkg);
+        String body = snapshot;
+        int nl = body.indexOf('\n');
+        if (nl >= 0) body = body.substring(nl + 1); // 첫 줄 패키지명 제거
+        final String screenBody = body.trim();
+        learningApp = true;
+        appLearnButton.setEnabled(false);
+        final long workId = WorkCards.create(db, label + " 어플 학습", "화면 구조를 분석하고 있어요.");
+        showWorkProgress(label + " 앱 구조 분석 중");
+        status.setText(label + " 화면 구조를 분석하고 있어요…");
+        Executors.newSingleThreadExecutor().execute(() -> {
+            String source = "app:" + pkg;
+            String[] existingRow = db.findKnowledgeBySource(source);
+            String existing = existingRow == null ? "" : existingRow[2];
+            String legacy = db.legacyAppKnowledge(label);
+            if (existingRow != null || !legacy.isEmpty()) {
+                WorkCards.addEvent(db, workId, "기억을 읽었어요");
+            }
+            if (!legacy.isEmpty()) {
+                existing = existing.isEmpty() ? legacy : existing + "\n[예전 화면 기록]\n" + legacy;
+            }
+            try {
+                AnalysisResult result = analyzeApp(label, pkg, screenBody, existing);
+                String summary = cleanAnalysis(result.text);
+                validateAnalysis(summary, screenBody);
+                db.upsertKnowledge(label + " 앱 지식", source, summary);
+                db.deleteLegacyAppKnowledge(label);
+                java.io.File resultFile = WorkCards.saveResultFile(
+                        LearnActivity.this, label + " 학습 정리", summary);
+                WorkCards.update(db, workId, "완료", "앱 구조 학습이 끝났어요.",
+                        oneLineSummary(summary, label), resultFile);
+                String oneLine = oneLineSummary(summary, label);
+                String done = label + " 학습 완료 — " + oneLine
+                        + "\n다음 화면도 배우려면 다른 화면을 띄우고 다시 눌러주세요.";
+                db.addMessage("agent", done);
+                runOnUiThread(() -> finishAppLearning(done, true));
+            } catch (Throwable e) {
+                String fallback = mergeFallback(existing, screenBody);
+                db.upsertKnowledge(label + " 앱 지식", source, fallback);
+                db.deleteLegacyAppKnowledge(label);
+                WorkCards.update(db, workId, "실패", "분석에 실패해서 화면 구조 일부만 저장했어요.",
+                        "다시 학습하면 분석을 재시도해요.", null);
+                String done = label + " 분석에 실패해서 화면 구조 일부만 저장했어요. "
+                        + "서버 두뇌 연결이나 폰 두뇌 상태를 확인한 뒤 다시 눌러주세요.";
+                db.addMessage("agent", done);
+                runOnUiThread(() -> finishAppLearning(done, false));
+            }
+        });
+    }
+
+    private AnalysisResult analyzeApp(String label, String pkg, String screenBody,
+                                      String existing) throws Exception {
+        String mode = getSharedPreferences("owner", MODE_PRIVATE).getString("brain_mode", "auto");
+        boolean phoneOnly = "phone".equals(mode) || "fast".equals(mode) || "big".equals(mode);
+        boolean serverOnly = "server".equals(mode);
+        boolean sensitive = ServerBrain.isSensitive(screenBody);
+        if (!phoneOnly && !sensitive && ServerBrain.anyConnected(this)) {
+            runOnUiThread(() -> setWorkLabel(label + " 앱 구조 분석 중 (서버 두뇌)"));
+            ServerBrain.Result result = ServerBrain.generateAnalysisChain(
+                    this, appAnalysisPrompt(label, pkg, screenBody, existing, 5200, 5200));
+            if (result != null && result.text != null && !result.text.trim().isEmpty()) {
+                return new AnalysisResult(result.text, result.label);
+            }
+            if (serverOnly) throw new IllegalStateException("서버 두뇌 분석 실패");
+        }
+        if (LocalBrain.ready(this)) {
+            runOnUiThread(() -> setWorkLabel(label + " 앱 구조 분석 중 (폰 두뇌)"));
+            String out = LocalBrain.generateAnalysis(
+                    this, appAnalysisPrompt(label, pkg, screenBody, existing, 1500, 1500));
+            if (out != null && !out.trim().isEmpty()) {
+                return new AnalysisResult(out, LocalBrain.activeBrainLabel);
+            }
+        }
+        throw new IllegalStateException("사용할 두뇌가 없어요");
+    }
+
+    private String appAnalysisPrompt(String label, String pkg, String screenBody,
+                                     String existing, int existingCap, int screenCap) {
+        String old = existing == null || existing.trim().isEmpty()
+                ? "아직 없음" : cap(existing.trim(), existingCap);
+        return "다음은 Android 앱의 접근성 노드 트리 구조와 화면 글자다. 소스 코드가 아니라 화면 구조를 파악해, "
+                + "콜라가 나중에 이 앱을 조작할 때 쓸 앱 단위 지식을 만들어라.\n"
+                + "기존 앱 지식이 있으면 새 화면을 병합해 하나의 앱 지식으로 누적하라. 같은 화면·버튼은 중복하지 말고, "
+                + "바뀐 내용은 최신 화면 기준으로 고쳐라. 여러 화면이 있으면 화면 지도에 모두 남겨라.\n"
+                + "반드시 아래 형식으로만 한국어로 써라. 원문 글자를 길게 복사하지 마라.\n\n"
+                + "한줄 요약: 앱 이름과 현재 화면, 핵심 구조를 한 문장으로\n"
+                + "앱 정체: 이 앱이 무슨 앱인지와 주요 목적\n"
+                + "화면 구조 지도:\n"
+                + "- 화면 이름: 상단 바(...), 본문(...), 하단(...)처럼 위치와 계층으로 설명\n"
+                + "주요 버튼·메뉴:\n"
+                + "- 이름(위치): 무엇을 하는지. 확실하지 않으면 추정이라고 표시\n"
+                + "가능한 작업과 순서:\n"
+                + "- 작업 이름: 1단계 → 2단계 → 3단계\n"
+                + "조작 주의점:\n"
+                + "- 결제·전송·삭제·발행·로그인·인증 등 승인이나 직접 확인이 필요한 지점\n\n"
+                + "앱 이름: " + label + "\n패키지: " + pkg + "\n\n"
+                + "[기존 앱 지식]\n" + old + "\n\n"
+                + "[새로 본 화면 구조와 글자]\n" + cap(screenBody, screenCap);
+    }
+
+    private String cleanAnalysis(String text) {
+        if (text == null) return "";
+        String cleaned = text.replaceAll("(?s)<think>.*?</think>", "")
+                .replace("<think>", "").replace("</think>", "")
+                .replace("**", "").replace("__", "").replace("`", "")
+                .replaceAll("(?m)^#{1,6}\\s*", "")
+                .trim();
+        String[] lines = cleaned.split("\n");
+        StringBuilder out = new StringBuilder();
+        for (String line : lines) {
+            String trimmed = line.trim();
+            String low = trimmed.toLowerCase();
+            if (low.startsWith("thinking process") || low.startsWith("analyze the request")
+                    || low.startsWith("role:") || low.startsWith("tone:")
+                    || low.startsWith("constraints:")) continue;
+            if (out.length() > 0) out.append("\n");
+            out.append(line.trim());
+        }
+        return out.toString().trim();
+    }
+
+    private void validateAnalysis(String summary, String screenBody) throws Exception {
+        if (summary == null || summary.length() < 120) {
+            throw new IllegalStateException("분석 결과가 너무 짧아요");
+        }
+        int sections = 0;
+        for (String section : new String[]{"한줄 요약", "앱 정체", "화면 구조 지도",
+                "주요 버튼", "가능한 작업", "조작 주의점"}) {
+            if (summary.contains(section)) sections++;
+        }
+        if (sections < 4) throw new IllegalStateException("분석 형식이 맞지 않아요");
+        // 원문을 거의 그대로 복사한 결과는 학습으로 보지 않는다.
+        String compactSummary = summary.replaceAll("\\s+", "");
+        String compactScreen = screenBody.replaceAll("\\s+", "");
+        if (compactScreen.length() > 300 && compactSummary.contains(
+                compactScreen.substring(0, Math.min(300, compactScreen.length())))) {
+            throw new IllegalStateException("원문 복사에 가까워요");
+        }
+    }
+
+    private String mergeFallback(String existing, String screenBody) {
+        String part = "[분석 실패로 저장한 화면 구조 일부]\n" + cap(screenBody, 1600);
+        if (existing == null || existing.trim().isEmpty()) return part;
+        if (existing.contains(cap(screenBody, 300))) return cap(existing.trim(), 7000);
+        return cap(existing.trim() + "\n\n" + part, 7000);
+    }
+
+    private String oneLineSummary(String summary, String label) {
+        for (String line : summary.split("\n")) {
+            String trimmed = line.trim();
+            if (trimmed.startsWith("한줄 요약:")) {
+                String value = trimmed.substring("한줄 요약:".length()).trim();
+                if (!value.isEmpty()) return cap(value, 180);
+            }
+        }
+        for (String line : summary.split("\n")) {
+            String trimmed = line.trim();
+            if (!trimmed.isEmpty()) return cap(trimmed, 180);
+        }
+        return label + " 화면 구조를 배웠어요.";
+    }
+
+    private String cap(String text, int max) {
+        if (text == null) return "";
+        return text.length() > max ? text.substring(0, max) + "…" : text;
+    }
+
+    private void showWorkProgress(String label) {
+        workLabel = label;
+        workStartMs = System.currentTimeMillis();
+        workBox.setVisibility(View.VISIBLE);
+        updateWorkText();
+        if (workTicker != null) workHandler.removeCallbacks(workTicker);
+        workTicker = new Runnable() {
+            @Override public void run() {
+                if (!learningApp) return;
+                updateWorkText();
+                workHandler.postDelayed(this, 1000);
+            }
+        };
+        workHandler.postDelayed(workTicker, 1000);
+    }
+
+    private void setWorkLabel(String label) {
+        workLabel = label;
+        updateWorkText();
+    }
+
+    private void updateWorkText() {
+        if (workText == null || workBox.getVisibility() != View.VISIBLE) return;
+        long sec = Math.max(0, (System.currentTimeMillis() - workStartMs) / 1000);
+        long remain = 45 - sec;
+        String tail = remain > 0 ? "약 " + remain + "초 뒤 종료" : "조금 더 걸려요";
+        String body = "작업 " + sec + "초 · " + tail;
+        workText.setText("💻 " + workLabel + " · " + body);
+        NotificationHelper.showWork(this, "💻 " + workLabel, body, workStartMs, -1);
+    }
+
+    private void finishAppLearning(String message, boolean success) {
+        learningApp = false;
+        appLearnButton.setEnabled(true);
+        if (workTicker != null) workHandler.removeCallbacks(workTicker);
+        workBox.setVisibility(View.GONE);
+        NotificationHelper.clearWork(this);
+        status.setText(message);
+        refresh();
+        if (!inForeground) {
+            NotificationHelper.showResult(this,
+                    success ? "콜라 어플 학습 완료" : "콜라 어플 학습 일부 저장",
+                    message.length() > 160 ? message.substring(0, 160) : message);
+        }
+    }
+
+    private static final class AnalysisResult {
+        final String text;
+        final String label;
+        AnalysisResult(String text, String label) {
+            this.text = text;
+            this.label = label;
+        }
+    }
+
+    private String appLabel(String pkg) {
+        try {
+            android.content.pm.PackageManager pm = getPackageManager();
+            CharSequence label = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0));
+            if (label != null && !label.toString().trim().isEmpty()) return label.toString().trim();
+        } catch (Exception ignored) {}
+        return pkg;
     }
 
     private void saveKnowledge(String title, String source, String summary) {

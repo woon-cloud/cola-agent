@@ -1,0 +1,97 @@
+package kr.personalagent.app;
+
+import android.content.Context;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+
+/** 채팅 안에 표시되는 백그라운드 작업 카드. messages 테이블에 role=work로 저장한다. */
+public final class WorkCards {
+    private WorkCards() {}
+
+    public static long create(AgentDb db, String title, String detail) {
+        JSONObject card = new JSONObject();
+        try {
+            card.put("title", title == null || title.trim().isEmpty() ? "작업 중" : title.trim());
+            card.put("status", "진행 중");
+            card.put("detail", detail == null ? "" : detail);
+            card.put("summary", "");
+            card.put("events", new JSONArray());
+            card.put("startedAt", System.currentTimeMillis());
+            card.put("endedAt", 0);
+            card.put("fileName", "");
+            card.put("filePath", "");
+        } catch (Exception ignored) {}
+        return db.addMessage("work", card.toString());
+    }
+
+    public static JSONObject read(AgentDb db, long id) {
+        for (String[] item : db.recentChatItems(120)) {
+            if (Long.parseLong(item[0]) == id && "work".equals(item[1])) {
+                try { return new JSONObject(item[2]); } catch (Exception ignored) {}
+            }
+        }
+        return new JSONObject();
+    }
+
+    public static void update(AgentDb db, long id, String status, String detail,
+                              String summary, File file) {
+        JSONObject card = read(db, id);
+        try {
+            if (status != null) card.put("status", status);
+            if (detail != null) card.put("detail", detail);
+            if (summary != null) card.put("summary", summary);
+            if (file != null) {
+                card.put("fileName", file.getName());
+                card.put("filePath", file.getAbsolutePath());
+            }
+            if ("완료".equals(status) || "실패".equals(status)) {
+                card.put("endedAt", System.currentTimeMillis());
+            }
+        } catch (Exception ignored) {}
+        db.updateMessage(id, card.toString());
+    }
+
+    public static void addEvent(AgentDb db, long id, String event) {
+        if (id <= 0 || event == null || event.trim().isEmpty()) return;
+        JSONObject card = read(db, id);
+        try {
+            JSONArray events = card.optJSONArray("events");
+            if (events == null) events = new JSONArray();
+            for (int i = 0; i < events.length(); i++) {
+                if (event.equals(events.optString(i))) return;
+            }
+            events.put(event);
+            while (events.length() > 6) events.remove(0);
+            card.put("events", events);
+            card.put("detail", event);
+        } catch (Exception ignored) {}
+        db.updateMessage(id, card.toString());
+    }
+
+    public static File saveResultFile(Context context, String title, String content) {
+        try {
+            File dir = new File(context.getFilesDir(), "work_results");
+            if (!dir.exists()) dir.mkdirs();
+            String safe = (title == null ? "작업 결과" : title)
+                    .replaceAll("[^가-힣a-zA-Z0-9 _-]", "").trim();
+            if (safe.isEmpty()) safe = "작업 결과";
+            if (safe.length() > 36) safe = safe.substring(0, 36).trim();
+            String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.KOREA).format(new Date());
+            File file = new File(dir, safe + "-" + stamp + ".md");
+            try (FileOutputStream out = new FileOutputStream(file)) {
+                out.write(content.getBytes(StandardCharsets.UTF_8));
+            }
+            return file;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+}

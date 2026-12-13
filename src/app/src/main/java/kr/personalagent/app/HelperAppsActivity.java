@@ -107,7 +107,7 @@ public final class HelperAppsActivity extends Activity {
     private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(18), dp(52), dp(18), dp(32));
+        UiInsets.apply(root, 18, 28, 18, 32);
         root.setBackgroundColor(Color.rgb(16, 17, 20));
 
         TextView title = new TextView(this);

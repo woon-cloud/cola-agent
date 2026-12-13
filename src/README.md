@@ -1,45 +1,56 @@
-# 내 에이전트 v0.1
+# 콜라 (Cola) v0.8.4
 
-서버 없이 Android 휴대폰 안에서 일하는 개인 에이전트 앱 골격입니다.
+서버 없이 Android 휴대폰 안에서 일하는 개인 비서 에이전트 앱입니다. Muse와 피클처럼 채팅으로 일을 맡기면, 휴대폰 안에서 계획하고 도구를 써서 처리합니다.
 
-## 포함된 것
+## 두뇌 구조
 
-- 개인화와 로컬 대화·기억 저장
-- Gemini Nano 포그라운드 대화
-- 화면 꺼짐 예약 실행 테스트
-- 승인 요청 알림
-- 접근성 기반 다른 앱 화면 읽기
-- 알림 읽기
-- 미니앱 생성·실행·공유
-- 자체 업그레이드 확인·다운로드·해시/서명 검증·설치 요청
-- 건의 기록과 공유
-- 보조 앱 카탈로그와 대체 경로 안내
+- **폰 두뇌 (기본)**: Qwen3.5-4B(빠른 두뇌)와 Qwen3.5-9B(큰 두뇌)를 상황에 따라 나눠 씁니다. 모델 파일은 APK에 넣지 않고 데이터/Wi-Fi로 내려받습니다.
+- **서버 두뇌 (속도 보조)**: Groq → Gemini → 폰 두뇌 순서로 답합니다. 민감한 내용은 서버를 거치지 않고 폰 두뇌로 처리합니다. API 키는 휴대폰 안에만 저장되고 백업에서 제외됩니다.
+- 두뇌를 바꿔도 도구·기억·학습 내용은 그대로 유지됩니다.
 
-## 중요한 제한
+## 주요 기능
 
-- Gemini Nano ML Kit 추론은 앱이 포그라운드일 때만 허용됩니다. 화면 꺼짐 자동 판단에는 앱이 직접 실행하는 오픈 로컬 모델 런타임이 다음 단계로 필요합니다.
-- 네이버·카카오톡은 원격 브라우저보다 실제 설치 앱과 로그인 세션을 우선 사용합니다. 그래도 보안 확인이 뜨면 사용자가 직접 처리해야 합니다.
-- 자체 업그레이드는 `update.json` 주소가 필요합니다. Android 정책상 설치 확인 화면이 뜰 수 있습니다.
+- 피클식 어두운 채팅 화면, 작업 카드와 비차단 채팅, 상단바 작업 현황
+- 노트북 펼치는 아바타 애니메이션, 호출명·아바타 변경
+- 도구 루프: 앱 열기, 화면 읽기, 클릭·스크롤·입력, 웹 검색·읽기, 알림 읽기, 미니앱, 예약, 전화·일정·연락처·파일
+- 학습: 영상 학습, 사이트 학습, 어플 구조 학습(접근성 노드 트리 분석), 문서 학습
+- 비서 작업 방향 프로토콜 내장, 기억·지식 누적
+- 루틴·반복 예약, 아침 브리핑
+- 사진 AI 변환(애니메이션풍·일러스트풍·수채화풍·실사 보정, 강도 조절), 이미지 AI 내장 그림 만들기
+  - 엔진: stable-diffusion.cpp(MIT), 모델 SDXS-512 tinySDdistilled Q8_0(약 651MB)은 따로 내려받습니다.
+  - 사진 입력(선택·촬영) 후 AI 변환(img2img), 채팅에서 사진 보내고 "애니로 바꿔줘"도 됩니다.
+- 음성 입력, 답변 읽어주기(TTS), 목소리 샘플 녹음 (음성 복제는 준비 중)
+- 미니앱 만들기·실행, 보조 앱 제안과 대체 경로 안내
+- 백업·휴대폰 이전 (토큰·API 키 제외)
+- 자체 업데이트: GitHub `update.json` 확인, 다운로드, SHA-256·패키지·버전·서명 검증 후 설치
+- 건의 자동 전달과 Muse 우편함: "Muse에게 물어봐줘"라고 하면 GitHub 우편함으로 질문이 가고, 답변이 채팅에 도착합니다.
 
-## update.json 예시
+## 안전 경계
 
-```json
-{
-  "versionCode": 2,
-  "versionName": "0.2.0",
-  "apkUrl": "https://example.com/personal-agent-0.2.0.apk",
-  "sha256": "APK_SHA256",
-  "notes": "변경 사항",
-  "mandatory": false
-}
-```
+- 결제, 예약 확정·취소, 전송, 삭제, 개인정보 공유는 기본적으로 사전 승인을 받습니다.
+- 비밀번호·인증번호·카드 정보는 사용자가 직접 입력합니다. 캡차·보안문자·2단계 인증은 임의로 풀지 않습니다.
+- 블로그 수익화·광고 연동은 하지 않습니다.
+- 개인 대화·기억·토큰·API 키는 공개 저장소에 올리지 않습니다.
+
+## 업데이트 채널
+
+- 저장소: https://github.com/woon-cloud/cola-agent
+- 업데이트 정보: https://raw.githubusercontent.com/woon-cloud/cola-agent/main/update.json
+- APK: https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk
 
 ## 빌드
 
+수동 빌드 스크립트를 씁니다.
+
 ```bash
-export JAVA_HOME=$HOME/workspace/tools/jdk-17
-export ANDROID_HOME=$HOME/workspace/android-sdk
-export PATH=$JAVA_HOME/bin:$HOME/workspace/tools/gradle-8.11.1/bin:$PATH
-gradle assembleDebug
+cd ~/workspace/personal-agent-app
+python3 manual_build.py
 ```
 
+성공하면 `APK_READY`가 출력됩니다. 배포 전 aapt badging 버전 확인, 원격 APK 해시 일치 확인이 필요합니다. 업로드 순서는 `agent.apk` 먼저, `update.json` 나중입니다.
+
+## 남은 과제
+
+- img2img 전용 네이티브 경로 검증 (현재 llmedge initImage 경로 사용)
+- 목소리 샘플 기반 음성 복제
+- 건의를 받아 본체 코드까지 혼자 고치고 업데이트하는 자체 수정

@@ -45,6 +45,7 @@ public final class MiniAppWebActivity extends Activity {
         });
         webView.addJavascriptInterface(new Bridge(), "AgentBridge");
         webView.loadDataWithBaseURL("about:blank", app[2], "text/html", "UTF-8", null);
+        UiInsets.apply(webView, 0, 0, 0, 0);
         setContentView(webView);
     }
 

@@ -48,6 +48,7 @@ public final class UpdateManager {
     public interface InstallCallback {
         void onStarted(String message);
         void onError(String message);
+        default void onProgress(long done, long total) {}
     }
 
     private final Context context;
@@ -107,7 +108,7 @@ public final class UpdateManager {
                 File dir = new File(context.getCacheDir(), "updates");
                 if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("업데이트 폴더를 만들 수 없어요.");
                 File apk = new File(dir, "personal-agent-" + info.versionCode + ".apk");
-                download(info.apkUrl, apk);
+                download(info.apkUrl, apk, callback);
 
                 if (!info.sha256.isEmpty()) {
                     String actual = sha256(apk);
@@ -143,16 +144,30 @@ public final class UpdateManager {
         }
     }
 
-    private void download(String urlText, File destination) throws Exception {
+    private void download(String urlText, File destination, InstallCallback callback) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(urlText).openConnection();
         connection.setConnectTimeout(20000);
         connection.setReadTimeout(60000);
         connection.setInstanceFollowRedirects(true);
         try (InputStream input = connection.getInputStream();
              OutputStream output = new FileOutputStream(destination)) {
-            byte[] buffer = new byte[8192];
+            long total = connection.getContentLengthLong();
+            long done = 0;
+            long lastReport = 0;
+            byte[] buffer = new byte[65536];
             int read;
-            while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+            while ((read = input.read(buffer)) != -1) {
+                output.write(buffer, 0, read);
+                done += read;
+                long now = System.currentTimeMillis();
+                if (now - lastReport >= 500) {
+                    lastReport = now;
+                    final long d = done;
+                    mainHandler.post(() -> callback.onProgress(d, total));
+                }
+            }
+            final long d = done;
+            mainHandler.post(() -> callback.onProgress(d, total));
         } finally {
             connection.disconnect();
         }

@@ -45,7 +45,7 @@ public final class BackupActivity extends Activity {
     private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(18), dp(18), dp(18), dp(18));
+        root.setPadding(dp(18), dp(28), dp(18), dp(120));
         root.setBackgroundColor(Color.rgb(16, 17, 20));
 
         TextView title = new TextView(this);
@@ -58,7 +58,7 @@ public final class BackupActivity extends Activity {
         body.setText("대화, 기억, 작업, 승인 기록, 학습 내용, 미니앱과 데이터, 호출명, 아바타, 건의를 하나의 파일로 옮깁니다.\n\n" +
                 "백업 파일에는 개인 데이터가 들어 있으므로 다른 사람에게 보내지 말고 안전하게 보관하세요.");
         body.setTextSize(15);
-        body.setTextColor(Color.rgb(55, 65, 81));
+        body.setTextColor(Color.rgb(209, 213, 219));
         body.setPadding(0, dp(10), 0, dp(16));
         root.addView(body);
 
@@ -88,7 +88,11 @@ public final class BackupActivity extends Activity {
                 "접근성·알림·배터리 같은 Android 권한은 보안상 새 휴대폰에서 다시 켜야 합니다.");
         note.setTextColor(Color.rgb(180, 186, 196));
         root.addView(note);
-        setContentView(root);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setBackgroundColor(Color.rgb(16, 17, 20));
+        UiInsets.applyScroll(scroll);
+        scroll.addView(root);
+        setContentView(scroll);
     }
 
     @Override
@@ -118,6 +122,8 @@ public final class BackupActivity extends Activity {
 
         JSONObject preferences = new JSONObject();
         for (Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
+            String lk = entry.getKey().toLowerCase();
+            if (lk.contains("token") || lk.contains("api_key") || lk.contains("apikey")) continue;
             Object value = entry.getValue();
             if (value instanceof String || value instanceof Number || value instanceof Boolean) {
                 preferences.put(entry.getKey(), value);
@@ -130,6 +136,14 @@ public final class BackupActivity extends Activity {
             try (InputStream input = new FileInputStream(avatar)) {
                 byte[] bytes = input.readAllBytes();
                 backup.put("avatar_base64", Base64.encodeToString(bytes, Base64.NO_WRAP));
+            }
+        }
+
+        File voiceSample = new File(getFilesDir(), "voice_sample.m4a");
+        if (prefs.getBoolean("voice_sample_backup", false) && voiceSample.exists()) {
+            try (InputStream input = new FileInputStream(voiceSample)) {
+                backup.put("voice_sample_base64",
+                        Base64.encodeToString(input.readAllBytes(), Base64.NO_WRAP));
             }
         }
 
@@ -167,6 +181,14 @@ public final class BackupActivity extends Activity {
                 else if (value instanceof Number) editor.putFloat(key, ((Number) value).floatValue());
             }
             editor.apply();
+        }
+
+        String voiceBase64 = backup.optString("voice_sample_base64", "");
+        if (!voiceBase64.isEmpty()) {
+            byte[] bytes = Base64.decode(voiceBase64, Base64.DEFAULT);
+            try (OutputStream output = new FileOutputStream(new File(getFilesDir(), "voice_sample.m4a"))) {
+                output.write(bytes);
+            }
         }
 
         String avatarBase64 = backup.optString("avatar_base64", "");

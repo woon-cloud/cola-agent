@@ -5,12 +5,8 @@ import android.content.ContentValues;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.ColorMatrix;
-import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Matrix;
-import android.graphics.Paint;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -18,8 +14,11 @@ import android.os.Environment;
 import android.provider.MediaStore;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -28,11 +27,20 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 
+/** 사진 AI 변환 화면. 단순 보정 버튼 없이 AI 변환 중심으로 구성한다. */
 public final class PhotoEditActivity extends Activity {
     private static final int REQUEST_PICK_PHOTO = 77;
+    private static final int REQUEST_CAMERA = 78;
 
     private ImageView preview;
+    private TextView statusView;
+    private TextView strengthLabel;
+    private EditText promptView;
+    private SeekBar strengthBar;
+    private Button convertButton;
     private Bitmap current;
+    private String selectedStyle = "anime";
+    private volatile boolean busy = false;
     private AgentDb db;
 
     @Override
@@ -40,22 +48,28 @@ public final class PhotoEditActivity extends Activity {
         super.onCreate(savedInstanceState);
         db = new AgentDb(this);
         buildUi();
+        String style = getIntent() == null ? null : getIntent().getStringExtra("style");
+        if (style != null) selectedStyle = style;
+        refreshStatus();
     }
 
     private void buildUi() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(Color.rgb(16, 17, 20));
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(18), dp(52), dp(18), dp(32));
+        root.setPadding(dp(18), dp(28), dp(18), dp(120));
         root.setBackgroundColor(Color.rgb(16, 17, 20));
 
         TextView title = new TextView(this);
-        title.setText("사진 수정");
+        title.setText("사진 AI 변환");
         title.setTextSize(28);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setTextColor(Color.WHITE);
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("밝기·대비·채도·흑백·회전·자르기를 휴대폰 안에서 처리합니다.");
+        subtitle.setText("사진을 고르고 스타일을 누르면 휴대폰 안에서 AI가 바꿔줘요. 사진은 서버로 보내지 않아요.");
         subtitle.setTextSize(14);
         subtitle.setTextColor(Color.rgb(180, 186, 196));
         subtitle.setPadding(0, dp(4), 0, dp(12));
@@ -63,29 +77,105 @@ public final class PhotoEditActivity extends Activity {
 
         preview = new ImageView(this);
         preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        preview.setBackgroundColor(Color.WHITE);
+        preview.setBackgroundColor(Color.rgb(32, 34, 40));
+        preview.setMinimumHeight(dp(260));
         root.addView(preview, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(300)));
 
-        LinearLayout row1 = row();
-        row1.addView(button("사진 선택", v -> pickPhoto()));
-        row1.addView(button("밝게", v -> applyColor(1f, 1f, 1f, 18f)));
-        row1.addView(button("어둡게", v -> applyColor(1f, 1f, 1f, -18f)));
-        root.addView(row1);
+        LinearLayout pickRow = row();
+        pickRow.addView(button("사진 선택", v -> pickPhoto()));
+        pickRow.addView(button("촬영하기", v -> takePhoto()));
+        root.addView(pickRow);
 
-        LinearLayout row2 = row();
-        row2.addView(button("선명하게", v -> applyColor(1.18f, 1.25f, 1f, 0f)));
-        row2.addView(button("흑백", v -> applyColor(1f, 0f, 1f, 0f)));
-        row2.addView(button("따뜻하게", v -> applyWarm()));
-        root.addView(row2);
+        TextView styleLabel = label("AI 스타일");
+        root.addView(styleLabel);
+        LinearLayout styleRow1 = row();
+        styleRow1.addView(styleButton("애니메이션풍", "anime"));
+        styleRow1.addView(styleButton("일러스트풍", "illustration"));
+        root.addView(styleRow1);
+        LinearLayout styleRow2 = row();
+        styleRow2.addView(styleButton("수채화풍", "watercolor"));
+        styleRow2.addView(styleButton("실사 보정", "photo"));
+        root.addView(styleRow2);
 
-        LinearLayout row3 = row();
-        row3.addView(button("회전", v -> rotate()));
-        row3.addView(button("정사각형", v -> cropSquare()));
-        row3.addView(button("저장·공유", v -> saveAndShare()));
-        root.addView(row3);
+        promptView = new EditText(this);
+        promptView.setHint("추가 설명 (선택, 영어가 더 잘 먹혀요) 예: smiling, cherry blossom background");
+        promptView.setTextColor(Color.WHITE);
+        promptView.setHintTextColor(Color.rgb(120, 126, 138));
+        promptView.setBackgroundColor(Color.rgb(32, 34, 40));
+        promptView.setPadding(dp(12), dp(12), dp(12), dp(12));
+        LinearLayout.LayoutParams promptParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        promptParams.setMargins(0, dp(12), 0, 0);
+        promptView.setLayoutParams(promptParams);
+        root.addView(promptView);
 
-        setContentView(root);
+        strengthLabel = label("변환 강도 55% (높을수록 원본에서 멀어져요)");
+        root.addView(strengthLabel);
+        strengthBar = new SeekBar(this);
+        strengthBar.setMax(90);
+        strengthBar.setProgress(50);
+        strengthBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                strengthLabel.setText("변환 강도 " + (progress + 5) + "% (높을수록 원본에서 멀어져요)");
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) {}
+            @Override public void onStopTrackingTouch(SeekBar bar) {}
+        });
+        root.addView(strengthBar);
+
+        convertButton = new Button(this);
+        convertButton.setText("AI로 변환하기");
+        convertButton.setAllCaps(false);
+        convertButton.setTextSize(17);
+        convertButton.setOnClickListener(v -> convert());
+        LinearLayout.LayoutParams convertParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        convertParams.setMargins(0, dp(14), 0, 0);
+        convertButton.setLayoutParams(convertParams);
+        root.addView(convertButton);
+
+        statusView = new TextView(this);
+        statusView.setTextColor(Color.rgb(147, 197, 253));
+        statusView.setPadding(0, dp(12), 0, 0);
+        root.addView(statusView);
+
+        LinearLayout smallRow = row();
+        smallRow.addView(button("회전", v -> rotate()));
+        smallRow.addView(button("정사각형", v -> cropSquare()));
+        smallRow.addView(button("저장·공유", v -> saveAndShare()));
+        root.addView(smallRow);
+
+        UiInsets.applyScroll(scroll);
+        scroll.addView(root);
+        setContentView(scroll);
+    }
+
+    private TextView label(String text) {
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextColor(Color.rgb(190, 196, 208));
+        view.setPadding(0, dp(16), 0, dp(4));
+        return view;
+    }
+
+    private Button styleButton(String text, String style) {
+        Button button = button(text, v -> {
+            selectedStyle = style;
+            statusView.setText(text + " 스타일을 골랐어요. AI로 변환하기를 눌러주세요.");
+        });
+        return button;
+    }
+
+    private void refreshStatus() {
+        if (statusView == null) return;
+        if (!ImageEngine.ready(this)) {
+            statusView.setText("이미지 모델이 아직 없어요. 변환을 누르면 받는 화면으로 안내할게요. (약 651MB, 한 번만 받아요)");
+        } else if (current == null) {
+            statusView.setText("사진을 선택하거나 촬영해 주세요.");
+        } else {
+            statusView.setText("준비됐어요. 스타일을 고르고 AI로 변환하기를 눌러주세요.");
+        }
     }
 
     private void pickPhoto() {
@@ -95,64 +185,82 @@ public final class PhotoEditActivity extends Activity {
         startActivityForResult(intent, REQUEST_PICK_PHOTO);
     }
 
+    private void takePhoto() {
+        try {
+            startActivityForResult(new Intent(MediaStore.ACTION_IMAGE_CAPTURE), REQUEST_CAMERA);
+        } catch (Exception e) {
+            Toast.makeText(this, "카메라를 열지 못했어요.", Toast.LENGTH_LONG).show();
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQUEST_PICK_PHOTO || resultCode != RESULT_OK || data == null || data.getData() == null) return;
-        try (InputStream input = getContentResolver().openInputStream(data.getData())) {
-            Bitmap bitmap = BitmapFactory.decodeStream(input);
+        if (resultCode != RESULT_OK || data == null) return;
+        try {
+            Bitmap bitmap = null;
+            if (requestCode == REQUEST_PICK_PHOTO && data.getData() != null) {
+                try (InputStream input = getContentResolver().openInputStream(data.getData())) {
+                    bitmap = BitmapFactory.decodeStream(input);
+                }
+            } else if (requestCode == REQUEST_CAMERA && data.getExtras() != null) {
+                Object extra = data.getExtras().get("data");
+                if (extra instanceof Bitmap) bitmap = (Bitmap) extra;
+            }
             if (bitmap == null) throw new IllegalStateException("사진을 읽을 수 없어요.");
-            current = scaleDown(bitmap, 2400);
+            current = scaleDown(bitmap, 1600);
             preview.setImageBitmap(current);
+            refreshStatus();
         } catch (Exception e) {
             Toast.makeText(this, "사진 열기 실패: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 
     private Bitmap scaleDown(Bitmap bitmap, int maxSize) {
-        int width = bitmap.getWidth();
-        int height = bitmap.getHeight();
-        int largest = Math.max(width, height);
+        int largest = Math.max(bitmap.getWidth(), bitmap.getHeight());
         if (largest <= maxSize) return bitmap;
         float ratio = (float) maxSize / largest;
-        return Bitmap.createScaledBitmap(bitmap, Math.round(width * ratio), Math.round(height * ratio), true);
+        return Bitmap.createScaledBitmap(bitmap,
+                Math.round(bitmap.getWidth() * ratio), Math.round(bitmap.getHeight() * ratio), true);
     }
 
-    private void applyColor(float contrast, float saturation, float alpha, float brightness) {
+    private void convert() {
+        if (busy) return;
         if (!requirePhoto()) return;
-        ColorMatrix matrix = new ColorMatrix();
-        matrix.setSaturation(saturation);
-        float translate = (-0.5f * contrast + 0.5f) * 255f + brightness;
-        ColorMatrix contrastMatrix = new ColorMatrix(new float[]{
-                contrast, 0, 0, 0, translate,
-                0, contrast, 0, 0, translate,
-                0, 0, contrast, 0, translate,
-                0, 0, 0, alpha, 0
-        });
-        matrix.postConcat(contrastMatrix);
-        current = applyMatrix(matrix);
-        preview.setImageBitmap(current);
-    }
-
-    private void applyWarm() {
-        if (!requirePhoto()) return;
-        ColorMatrix matrix = new ColorMatrix(new float[]{
-                1.08f, 0, 0, 0, 8,
-                0, 1.02f, 0, 0, 2,
-                0, 0, 0.92f, 0, -6,
-                0, 0, 0, 1, 0
-        });
-        current = applyMatrix(matrix);
-        preview.setImageBitmap(current);
-    }
-
-    private Bitmap applyMatrix(ColorMatrix matrix) {
-        Bitmap output = Bitmap.createBitmap(current.getWidth(), current.getHeight(), Bitmap.Config.ARGB_8888);
-        Canvas canvas = new Canvas(output);
-        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        paint.setColorFilter(new ColorMatrixColorFilter(matrix));
-        canvas.drawBitmap(current, 0, 0, paint);
-        return output;
+        if (!ImageEngine.ready(this)) {
+            Toast.makeText(this, "먼저 이미지 모델을 받아주세요.", Toast.LENGTH_LONG).show();
+            startActivity(new Intent(this, ImageAiActivity.class));
+            return;
+        }
+        String extra = promptView.getText().toString().trim();
+        String prompt = ImageEngine.stylePrompt(selectedStyle)
+                + (extra.isEmpty() ? "" : ", " + extra);
+        float strength = (strengthBar.getProgress() + 5) / 100f;
+        Bitmap source = current;
+        busy = true;
+        convertButton.setEnabled(false);
+        statusView.setText("AI 변환 중이에요. 처음에는 모델을 불러오느라 조금 걸려요…");
+        long start = System.currentTimeMillis();
+        new Thread(() -> {
+            try {
+                Bitmap result = ImageEngine.img2img(this, source, prompt, strength,
+                        (step, total) -> runOnUiThread(() ->
+                                statusView.setText("AI 변환 중이에요… " + step + "/" + total)));
+                long seconds = Math.max(1L, (System.currentTimeMillis() - start) / 1000L);
+                runOnUiThread(() -> {
+                    current = result;
+                    preview.setImageBitmap(result);
+                    statusView.setText("변환 완성했어요. " + seconds + "초 걸렸어요. 저장·공유로 갤러리에 남길 수 있어요.");
+                    db.audit("photo_ai_converted", selectedStyle);
+                });
+            } catch (Throwable e) {
+                runOnUiThread(() -> statusView.setText(
+                        "변환하지 못했어요. 강도를 낮추거나 잠시 뒤 다시 시도해 주세요."));
+            } finally {
+                busy = false;
+                runOnUiThread(() -> convertButton.setEnabled(true));
+            }
+        }).start();
     }
 
     private void rotate() {
@@ -166,16 +274,15 @@ public final class PhotoEditActivity extends Activity {
     private void cropSquare() {
         if (!requirePhoto()) return;
         int size = Math.min(current.getWidth(), current.getHeight());
-        int x = (current.getWidth() - size) / 2;
-        int y = (current.getHeight() - size) / 2;
-        current = Bitmap.createBitmap(current, x, y, size, size);
+        current = Bitmap.createBitmap(current,
+                (current.getWidth() - size) / 2, (current.getHeight() - size) / 2, size, size);
         preview.setImageBitmap(current);
     }
 
     private void saveAndShare() {
         if (!requirePhoto()) return;
         try {
-            String name = "agent-photo-" + System.currentTimeMillis() + ".jpg";
+            String name = "cola-photo-" + System.currentTimeMillis() + ".jpg";
             Uri uri;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ContentValues values = new ContentValues();
@@ -196,13 +303,13 @@ public final class PhotoEditActivity extends Activity {
                 }
                 uri = Uri.fromFile(file);
             }
-            db.audit("photo_edited", name);
+            db.audit("photo_saved", name);
             Intent share = new Intent(Intent.ACTION_SEND)
                     .setType("image/jpeg")
                     .putExtra(Intent.EXTRA_STREAM, uri)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(share, "수정 사진 공유"));
-            Toast.makeText(this, "사진을 저장했어요.", Toast.LENGTH_SHORT).show();
+            startActivity(Intent.createChooser(share, "사진 공유"));
+            Toast.makeText(this, "갤러리 Pictures/콜라에 저장했어요.", Toast.LENGTH_SHORT).show();
         } catch (Exception e) {
             Toast.makeText(this, "저장 실패: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
@@ -210,7 +317,7 @@ public final class PhotoEditActivity extends Activity {
 
     private boolean requirePhoto() {
         if (current != null) return true;
-        Toast.makeText(this, "먼저 사진을 선택해 주세요.", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "먼저 사진을 선택하거나 촬영해 주세요.", Toast.LENGTH_SHORT).show();
         return false;
     }
 
@@ -226,7 +333,10 @@ public final class PhotoEditActivity extends Activity {
         button.setText(text);
         button.setAllCaps(false);
         button.setOnClickListener(listener);
-        button.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        params.setMargins(dp(3), 0, dp(3), 0);
+        button.setLayoutParams(params);
         return button;
     }
 

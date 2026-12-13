@@ -65,13 +65,37 @@ public final class AgentDb extends SQLiteOpenHelper {
     public List<String> recentMessages(int limit) {
         List<String> result = new ArrayList<>();
         try (Cursor cursor = getReadableDatabase().query(
-                "messages", new String[]{"role", "body"}, null, null, null, null,
+                "messages", new String[]{"role", "body"}, "role != 'work'", null, null, null,
                 "id DESC", String.valueOf(limit))) {
             while (cursor.moveToNext()) {
                 result.add(0, cursor.getString(0) + ": " + cursor.getString(1));
             }
         }
         return result;
+    }
+
+    /** 채팅 화면용 최근 항목. 작업 카드(role=work)도 포함한다. */
+    public List<String[]> recentChatItems(int limit) {
+        List<String[]> result = new ArrayList<>();
+        try (Cursor cursor = getReadableDatabase().query(
+                "messages", new String[]{"id", "role", "body", "created_at"},
+                null, null, null, null, "id DESC", String.valueOf(limit))) {
+            while (cursor.moveToNext()) {
+                result.add(0, new String[]{
+                        String.valueOf(cursor.getLong(0)),
+                        cursor.getString(1),
+                        cursor.getString(2),
+                        String.valueOf(cursor.getLong(3))});
+            }
+        }
+        return result;
+    }
+
+    public void updateMessage(long id, String body) {
+        ContentValues values = new ContentValues();
+        values.put("body", body);
+        getWritableDatabase().update("messages", values, "id=?",
+                new String[]{String.valueOf(id)});
     }
 
     public long addMemory(String body, String source) {
@@ -106,6 +130,38 @@ public final class AgentDb extends SQLiteOpenHelper {
         long id = getWritableDatabase().insert("tasks", null, values);
         audit("task_created", title + " / " + body);
         return id;
+    }
+
+    public String[] taskDetails(long id) {
+        try (Cursor cursor = getReadableDatabase().query(
+                "tasks", new String[]{"title", "body", "status", "run_at"}, "id=?",
+                new String[]{String.valueOf(id)}, null, null, null)) {
+            if (cursor.moveToFirst()) {
+                return new String[]{cursor.getString(0),
+                        cursor.getString(1) == null ? "" : cursor.getString(1),
+                        cursor.getString(2),
+                        cursor.isNull(3) ? "0" : String.valueOf(cursor.getLong(3))};
+            }
+        }
+        return null;
+    }
+
+    public void rescheduleTask(long id, long runAt) {
+        ContentValues values = new ContentValues();
+        values.put("status", "scheduled");
+        values.put("run_at", runAt);
+        values.put("updated_at", System.currentTimeMillis());
+        getWritableDatabase().update("tasks", values, "id=?", new String[]{String.valueOf(id)});
+        audit("task_rescheduled", "taskId=" + id + " runAt=" + runAt);
+    }
+
+    public String lastAgentMessage() {
+        try (Cursor cursor = getReadableDatabase().query(
+                "messages", new String[]{"body"}, "role='agent'", null, null, null,
+                "id DESC", "1")) {
+            if (cursor.moveToFirst()) return cursor.getString(0);
+        }
+        return "";
     }
 
     public void updateTaskStatus(long id, String status) {
@@ -166,6 +222,29 @@ public final class AgentDb extends SQLiteOpenHelper {
         values.put("body", body);
         values.put("created_at", System.currentTimeMillis());
         getWritableDatabase().insert("notifications", null, values);
+    }
+
+    public java.util.List<String> recentNotifications(int limit) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        try (Cursor c = getReadableDatabase().query("notifications",
+                new String[]{"package_name", "title", "body"}, null, null, null, null, "id DESC", String.valueOf(limit * 6))) {
+            while (c.moveToNext() && out.size() < limit) {
+                String pkg = c.isNull(0) ? "" : c.getString(0);
+                // 자기 앱(콜라)과 시스템 알림은 제외
+                if (pkg.equals("kr.personalagent.app") || pkg.equals("android")
+                        || pkg.equals("com.android.systemui")) continue;
+                String title = c.isNull(1) ? "" : c.getString(1).trim();
+                String body = c.isNull(2) ? "" : c.getString(2).trim();
+                if (title.contains("스크린샷") || body.contains("스크린샷 저장")
+                        || body.contains("스크린샷을 보려면")) continue;
+                String key = title + "|" + body;
+                if (!seen.add(key)) continue; // 중복 제거
+                if (body.length() > 80) body = body.substring(0, 80) + "…";
+                out.add((title.isEmpty() ? pkg : title) + (body.isEmpty() ? "" : ": " + body));
+            }
+        } catch (Exception ignored) {}
+        return out; // 최신순, 최대 limit개
     }
 
     public void addScreenEvent(String packageName, String summary) {
@@ -261,11 +340,144 @@ public final class AgentDb extends SQLiteOpenHelper {
                 "knowledge", new String[]{"title", "source", "summary"},
                 null, null, null, null, "id DESC", String.valueOf(limit))) {
             while (cursor.moveToNext()) {
+                String title = cursor.getString(0);
+                String source = cursor.getString(1);
+                String summary = cursor.getString(2);
+                if (source != null && source.startsWith("app:")) {
+                    // 앱 지식은 패키지명 대신 분석 요약을 보여준다.
+                    String shown = summary.length() > 1200
+                            ? summary.substring(0, 1200) + "…" : summary;
+                    result.add(title + "\n" + shown);
+                } else {
+                    result.add(title + "\n출처: " + source + "\n" + summary);
+                }
+            }
+        }
+        return result;
+    }
+
+    /** 앱 지식이 아닌 일반 학습 지식만 최근순으로 돌려준다. */
+    public List<String> recentNonAppKnowledge(int limit) {
+        List<String> result = new ArrayList<>();
+        try (Cursor cursor = getReadableDatabase().query(
+                "knowledge", new String[]{"title", "source", "summary"},
+                "source IS NULL OR source NOT LIKE 'app:%'", null, null, null,
+                "id DESC", String.valueOf(limit))) {
+            while (cursor.moveToNext()) {
                 result.add(cursor.getString(0) + "\n출처: " + cursor.getString(1) +
                         "\n" + cursor.getString(2));
             }
         }
         return result;
+    }
+
+    /** source가 정확히 일치하는 지식 한 건. 없으면 null. */
+    public String[] findKnowledgeBySource(String source) {
+        try (Cursor cursor = getReadableDatabase().query(
+                "knowledge", new String[]{"title", "source", "summary"},
+                "source=?", new String[]{source}, null, null, "id DESC", "1")) {
+            if (cursor.moveToFirst()) {
+                return new String[]{cursor.getString(0), cursor.getString(1), cursor.getString(2)};
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 같은 source의 지식을 하나로 누적·교체한다. 앱 학습처럼 여러 화면을
+     * 하나의 앱 지식으로 병합할 때 쓴다. 기억 테이블에 매번 중복 저장하지 않는다.
+     */
+    public void upsertKnowledge(String title, String source, String summary) {
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues values = new ContentValues();
+        values.put("title", title);
+        values.put("source", source);
+        values.put("summary", summary);
+        values.put("created_at", System.currentTimeMillis());
+        int updated = db.update("knowledge", values, "source=?", new String[]{source});
+        if (updated == 0) db.insert("knowledge", null, values);
+        // 같은 source의 옛 중복 행이 있으면 가장 최근 한 건만 남긴다.
+        db.execSQL("DELETE FROM knowledge WHERE source=? AND id NOT IN " +
+                "(SELECT MAX(id) FROM knowledge WHERE source=?)", new String[]{source, source});
+        audit("knowledge_upserted", title + " / " + source);
+    }
+
+    /** 예전 방식(화면 원문 저장)으로 쌓인 같은 앱 지식을 찾아 병합 재료로 쓴다. */
+    public String legacyAppKnowledge(String label) {
+        StringBuilder out = new StringBuilder();
+        try (Cursor cursor = getReadableDatabase().query(
+                "knowledge", new String[]{"summary"},
+                "source=? OR title=?", new String[]{label, label + " 화면"},
+                null, null, "id ASC")) {
+            while (cursor.moveToNext()) {
+                String summary = cursor.getString(0);
+                if (summary == null || summary.trim().isEmpty()) continue;
+                if (out.length() > 0) out.append("\n");
+                out.append(summary.trim());
+                if (out.length() > 6000) break;
+            }
+        }
+        return out.toString();
+    }
+
+    /** 병합이 끝난 뒤 예전 화면별 원문 지식을 정리한다. */
+    public void deleteLegacyAppKnowledge(String label) {
+        getWritableDatabase().delete("knowledge", "source=? OR title=?",
+                new String[]{label, label + " 화면"});
+    }
+
+    /**
+     * 현재 요청과 관련된 앱 조작 지식을 찾는다.
+     * 앱 이름·버튼 이름이 요청에 들어 있거나, 최근에 본 앱을 조작하라는 요청이면 포함한다.
+     */
+    public List<String> relevantAppKnowledge(String query, String latestPackage, int limit) {
+        List<String[]> rows = new ArrayList<>();
+        List<Integer> scores = new ArrayList<>();
+        String q = query == null ? "" : query;
+        boolean operation = containsAny(q, new String[]{
+                "열어", "눌러", "클릭", "스크롤", "입력", "보내", "찾아", "이동", "화면",
+                "버튼", "메뉴", "탭", "예약", "주문", "검색", "게시", "업로드", "조작", "해줘"});
+        try (Cursor cursor = getReadableDatabase().query(
+                "knowledge", new String[]{"title", "source", "summary"},
+                "source LIKE 'app:%'", null, null, null, "id DESC")) {
+            while (cursor.moveToNext()) {
+                String title = cursor.getString(0);
+                String source = cursor.getString(1);
+                String summary = cursor.getString(2);
+                String pkg = source.substring(4);
+                String label = title.replace(" 앱 지식", "").replace(" 화면", "").trim();
+                int score = 0;
+                if (!label.isEmpty() && q.contains(label)) score += 10;
+                if (q.contains(pkg)) score += 10;
+                if (operation && pkg.equals(latestPackage)) score += 6;
+                String[] words = q.replaceAll("[^가-힣a-zA-Z0-9 ]", " ").split("\\s+");
+                for (String word : words) {
+                    if (word.length() >= 2 && summary.contains(word)) score++;
+                }
+                if (score > 0) {
+                    rows.add(new String[]{title, summary});
+                    scores.add(score);
+                }
+            }
+        }
+        List<String> out = new ArrayList<>();
+        while (!rows.isEmpty() && out.size() < limit) {
+            int best = 0;
+            for (int i = 1; i < scores.size(); i++) {
+                if (scores.get(i) > scores.get(best)) best = i;
+            }
+            String[] row = rows.remove(best);
+            scores.remove(best);
+            String summary = row[1];
+            if (summary.length() > 2600) summary = summary.substring(0, 2600) + "…";
+            out.add(row[0] + "\n" + summary);
+        }
+        return out;
+    }
+
+    private static boolean containsAny(String text, String[] words) {
+        for (String word : words) if (text.contains(word)) return true;
+        return false;
     }
 
     public void audit(String event, String detail) {
