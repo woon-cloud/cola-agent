@@ -1,7 +1,8 @@
 {
-  "versionCode": 65,
-  "versionName": "0.9.0",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk",
-  "sha256": "b922c2f397e937e8637b6727836c0789cb790f80e45b5a8a5f0d216280f39f47",
-  "notes": "자동 빌드 v0.9.0"
+  "versionCode": 66,
+  "versionName": "0.9.1",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=66",
+  "sha256": "dfc05c8f48265140e70b5198cbdc2cdf1bc8a02c19e8f8cc3f10f62102f49bd9",
+  "notes": "대규모 패치에 Muse와 콜라의 대화 전용 화면을 더했어요. 메인 채팅 위 배너(💌 Muse와 콜라의 대화)를 누르면 비서끼리 나눈 대화를 따로 볼 수 있고, 새 메시지가 오면 배너에 표시돼요. 메인 채팅에는 전체 내용을 쏟지 않고 짧게만 알려요. 이미지 AI는 실제 사진을 말로 지시해서 수정하고 말한 내용을 그림으로 그려주는 방식이에요. 대화 맥락·기억, 작업 카드, 아침 브리핑, 내 규칙 설정, 디자인 고급화, 자판기 시작 연출과 분리수거 종료 연출도 함께 들어 있어요.",
+  "mandatory": false
 }
