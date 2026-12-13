@@ -1,7 +1,7 @@
 {
-  "versionCode": 22,
-  "versionName": "0.3.8",
+  "versionCode": 23,
+  "versionName": "0.3.9",
   "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk",
-  "sha256": "e622366ab4bac5fb04e97531ae9a544f1e7873dd06a5ecd19b9b47c2b9927b90",
-  "notes": "사진 탭 제거"
+  "sha256": "733d20c4a9c388947c7f9be193ac668d845b72f15dce378b95536f593b4b4c5c",
+  "notes": "사진 탭 제거, 접근성 설정 바로 열기, 업데이트 자동 공지"
 }
