@@ -408,6 +408,39 @@ public final class AgentDb extends SQLiteOpenHelper {
         return result;
     }
 
+
+    public java.util.List<String[]> listTasks() {
+        java.util.List<String[]> result = new java.util.ArrayList<>();
+        try (Cursor cursor = getReadableDatabase().query(
+                "tasks", new String[]{"id", "title", "body", "status", "run_at"},
+                "status IN ('scheduled','running')", null, null, null, "run_at ASC")) {
+            while (cursor.moveToNext()) {
+                result.add(new String[]{String.valueOf(cursor.getLong(0)), cursor.getString(1),
+                        cursor.getString(2) == null ? "" : cursor.getString(2),
+                        cursor.getString(3), String.valueOf(cursor.getLong(4))});
+            }
+        } catch (Exception ignored) {}
+        return result;
+    }
+
+    public boolean deleteTask(long id) {
+        int rows = getWritableDatabase().delete("tasks", "id=?", new String[]{String.valueOf(id)});
+        if (rows > 0) audit("task_deleted", "taskId=" + id);
+        return rows > 0;
+    }
+
+    public boolean updateTask(long id, String title, String body, long runAt) {
+        ContentValues values = new ContentValues();
+        if (title != null && !title.isEmpty()) values.put("title", title);
+        if (body != null && !body.isEmpty()) values.put("body", body);
+        if (runAt > 0) values.put("run_at", runAt);
+        values.put("status", "scheduled");
+        values.put("updated_at", System.currentTimeMillis());
+        int rows = getWritableDatabase().update("tasks", values, "id=?", new String[]{String.valueOf(id)});
+        if (rows > 0) audit("task_updated", "taskId=" + id);
+        return rows > 0;
+    }
+
     public long addApproval(String title, String body) {
         ContentValues values = new ContentValues();
         values.put("title", title);
