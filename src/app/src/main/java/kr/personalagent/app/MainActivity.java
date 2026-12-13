@@ -108,7 +108,20 @@ public final class MainActivity extends Activity {
         avatarView = new ImageView(this);
         avatarView.setScaleType(ImageView.ScaleType.CENTER_CROP);
         avatarView.setImageResource(R.drawable.ic_launcher);
-        avatarView.setOnClickListener(v -> showIdentitySettings());
+        avatarView.setOnClickListener(v -> {
+            v.animate().scaleX(1.25f).scaleY(1.25f).rotation(8f).setDuration(160)
+                    .withEndAction(() -> v.animate().scaleX(1f).scaleY(1f).rotation(0f).setDuration(220).start())
+                    .start();
+            showIdentitySettings();
+        });
+        android.animation.ObjectAnimator bob = android.animation.ObjectAnimator.ofFloat(avatarView, "translationY", 0f, -6f, 0f);
+        bob.setDuration(1800);
+        bob.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+        bob.start();
+        android.animation.ObjectAnimator sway = android.animation.ObjectAnimator.ofFloat(avatarView, "rotation", -2f, 2f, -2f);
+        sway.setDuration(2600);
+        sway.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+        sway.start();
         center.addView(avatarView, new LinearLayout.LayoutParams(dp(46), dp(46)));
         titleView = new TextView(this);
         titleView.setText("콜라"); titleView.setTextSize(15); titleView.setTextColor(Color.WHITE);
