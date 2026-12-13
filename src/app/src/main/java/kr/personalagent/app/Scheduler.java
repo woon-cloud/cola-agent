@@ -37,8 +37,8 @@ public final class Scheduler {
     public static final String ROUTINE_BYEORI = "byeori";
     private static final int MAILBOX_REQUEST = 910001;
     private static final int BYEORI_REQUEST = 910002;
-    /** 우편함 주기 확인 간격. 데이터·배터리를 아끼면서 수시 대화가 되게 30분. */
-    public static final long MAILBOX_INTERVAL_MS = 30L * 60L * 1000L;
+    /** 우편함 주기 확인 간격. 피클과 맞춰 5분. 사용자가 데이터 사용을 허락했다. */
+    public static final long MAILBOX_INTERVAL_MS = 5L * 60L * 1000L;
 
     private static PendingIntent routineIntent(Context context, String routine, int request) {
         Intent intent = new Intent(context, TaskAlarmReceiver.class)
@@ -47,7 +47,7 @@ public final class Scheduler {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
-    /** 화면이 꺼져 있어도 30분마다 우편함을 확인한다. 설정에서 끌 수 있다. */
+    /** 화면이 꺼져 있어도 5분마다 우편함을 확인한다. 설정에서 끌 수 있다. */
     public static void scheduleMailboxCheck(Context context) {
         if (!UserRules.bool(context, "mailbox_periodic_check", true)) {
             cancelMailboxCheck(context);
