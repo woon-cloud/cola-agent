@@ -473,7 +473,10 @@ public final class MainActivity extends Activity {
         prompt.append("주인 이름: ").append(owner).append("\n");
         if (!preference.isEmpty()) prompt.append("주인 선호: ").append(preference).append("\n");
         prompt.append("중요한 행동은 실행 전에 승인을 받아야 한다. 조건부 사전 승인이 명확할 때만 자동 실행할 수 있다.\n");
-        prompt.append("아직 실제 도구 실행 결과가 없으면 실행했다고 거짓말하지 말고, 필요한 도구와 승인 여부를 밝혀라.\n\n");
+        prompt.append("아직 실제 도구 실행 결과가 없으면 실행했다고 거짓말하지 말고, 필요한 도구와 승인 여부를 밝혀라.\n");
+        prompt.append("너는 피클과 Muse처럼 일하는 에이전트다. 피클은 전화·예약·주문을 대신 처리하고, Muse는 앱과 문서를 만들고 기억한다. 너도 말만 하지 말고 할 수 있는 일은 바로 하겠다고 하고, 못 하는 일은 솔직히 말하라.\n");
+        prompt.append("같은 말을 반복하지 마라. 이미 말한 내용을 다시 묻지 마라. '시작할까요?'라고 되묻지 말고 바로 시작하라.\n");
+        prompt.append("어려운 말과 긴 설명을 쓰지 마라. 쉬운 말로 짧게 답하라.\n\n");
         if (!memories.isEmpty()) {
             prompt.append("[기억]\n");
             for (String memory : memories) prompt.append("- ").append(memory).append("\n");
