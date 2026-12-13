@@ -126,7 +126,9 @@ public final class UpdateManager {
     }
 
     private String httpGetText(String urlText) throws Exception {
-        HttpURLConnection connection = (HttpURLConnection) new URL(urlText).openConnection();
+        String bust = urlText + (urlText.contains("?") ? "&" : "?") + "t=" + System.currentTimeMillis();
+        HttpURLConnection connection = (HttpURLConnection) new URL(bust).openConnection();
+        connection.setUseCaches(false);
         connection.setConnectTimeout(15000);
         connection.setReadTimeout(20000);
         connection.setRequestProperty("Accept", "application/json");
