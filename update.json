@@ -1,7 +1,7 @@
 {
-  "versionCode": 38,
-  "versionName": "0.6.0",
+  "versionCode": 39,
+  "versionName": "0.6.1",
   "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk",
-  "sha256": "8b022fdf1d99ba75fea5988a0fbaad44606db2b6c438a1eee0103bd657ace7c1",
-  "notes": "새 두뇌(Qwen3.5-4B) 엔진 탑재. 설정에서 데이터로 두뇌 받기."
+  "sha256": "fe44c274d45767c559b42bb0102a6b49756d86f27b971d8112d9cd58d0e215d8",
+  "notes": "두뇌 다운로드가 다른 앱 써도 계속되고, 상단바 알림에 퍼센트가 떠요. 업데이트 창 한 번만."
 }
