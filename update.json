@@ -1,7 +1,7 @@
 {
-  "versionCode": 37,
-  "versionName": "0.5.3",
+  "versionCode": 38,
+  "versionName": "0.6.0",
   "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk",
-  "sha256": "c7cb94e77d406106a5bf019ac91dfd8b09c0cf1a519c18644c871c5dc6595451",
-  "notes": "피클·Muse처럼 일하는 법 학습"
+  "sha256": "8b022fdf1d99ba75fea5988a0fbaad44606db2b6c438a1eee0103bd657ace7c1",
+  "notes": "새 두뇌(Qwen3.5-4B) 엔진 탑재. 설정에서 데이터로 두뇌 받기."
 }
