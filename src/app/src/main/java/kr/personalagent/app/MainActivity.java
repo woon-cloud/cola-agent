@@ -75,6 +75,7 @@ public final class MainActivity extends Activity {
     private ColaStageView stageView;
     private LinearLayout headerLayout;
     private LinearLayout bottomNav;
+    private LinearLayout inputWrapView;
     private boolean keyboardVisible = false;
     private TextView mailboxBanner;
     private String lastUserText = "";
@@ -378,6 +379,7 @@ public final class MainActivity extends Activity {
         send.setOnClickListener(v -> sendMessage());
         inputRow.addView(send, new LinearLayout.LayoutParams(dp(38), dp(38)));
         LinearLayout inputWrap = new LinearLayout(this);
+        inputWrapView = inputWrap;
         inputWrap.setPadding(dp(8), dp(2), dp(8), dp(4)); inputWrap.addView(inputRow, matchWrap());
         root.addView(inputWrap, matchWrap());
         LinearLayout nav = new LinearLayout(this);
@@ -399,9 +401,13 @@ public final class MainActivity extends Activity {
                 status = insets.getSystemWindowInsetTop();
             }
             boolean keyboard = ime > navInset + dp(80);
-            // adjustResize가 창을 이미 줄이므로 IME 높이를 padding으로 또 더하지 않는다.
-            // 그래야 입력창이 키보드 바로 위에 붙고 채팅이 남은 공간을 전부 쓴다.
-            v.setPadding(0, status, 0, keyboard ? 0 : navInset);
+            // targetSdk 35+ edge-to-edge에서는 adjustResize가 창을 줄이지 않아
+            // IME inset을 bottom padding으로 직접 적용해야 입력창이 키보드 위에 보인다.
+            // 그 아래 버전은 adjustResize가 창을 줄이므로 중복 적용하지 않는다.
+            int bottomPad = keyboard
+                    ? (Build.VERSION.SDK_INT >= 35 ? ime : 0)
+                    : navInset;
+            v.setPadding(0, status, 0, bottomPad);
             setKeyboardLayout(keyboard);
             if (transcriptScroll != null) {
                 transcriptScroll.post(() -> transcriptScroll.scrollTo(0, transcriptView.getHeight()));
@@ -434,6 +440,12 @@ public final class MainActivity extends Activity {
 
     /** 키보드가 올라오면 헤더·배너·하단 탭을 접어 채팅 공간을 최대한 확보한다. */
     private void setKeyboardLayout(boolean keyboard) {
+        // 입력줄은 키보드 상태와 무관하게 항상 키보드 바로 위에 보여야 한다.
+        if (inputWrapView != null) {
+            inputWrapView.setVisibility(View.VISIBLE);
+            inputWrapView.setAlpha(1f);
+            inputWrapView.bringToFront();
+        }
         if (keyboard == keyboardVisible) return;
         keyboardVisible = keyboard;
         View[] chrome = {headerLayout, mailboxBanner, bottomNav};
@@ -648,7 +660,7 @@ public final class MainActivity extends Activity {
 
     private void showStreamingBubble(String partial) {
         String text = cleanReply(partial);
-        if (text.isEmpty() || text.startsWith("[도구:") || isAnalysisText(partial)) return;
+        if (text.isEmpty() || text.contains("[도구:") || partial.contains("[도구:") || isAnalysisText(partial)) return;
         long now = System.currentTimeMillis();
         if (now - lastStreamUiMs < 120 && streamingBubble != null) return;
         lastStreamUiMs = now;
@@ -793,6 +805,13 @@ public final class MainActivity extends Activity {
         if (!isExplicitMailboxRelay(text) && isMailboxReplyInstruction(text)) {
             handleMailboxReplyInstruction();
             refresh();
+            return;
+        }
+        if (isUpdateCommand(text)) {
+            // 업데이트는 두뇌·도구 루프가 아니라 직접 명령이다.
+            // 이전에 안내창을 취소했어도 다시 확인해 안내창을 띄운다.
+            refresh();
+            checkUpdates(true);
             return;
         }
         if (isSelfSuggestionPermission(text)) {
@@ -1600,7 +1619,10 @@ public final class MainActivity extends Activity {
 
     private String cleanReply(String text) {
         if (text == null) return "";
-        String t = text.replaceAll("(?s)<think>.*?</think>", "")
+        // 도구 문법은 내부용이다. 사용자에게 그대로 노출하지 않는다.
+        String t = text.replaceAll("(?m)^\\s*\\[도구:[^\\]]*\\]\\s*(\\([^)]*\\))?\\s*", "")
+                .replaceAll("\\[도구:[^\\]]*\\]", "");
+        t = t.replaceAll("(?s)<think>.*?</think>", "")
                 .replace("<think>", "").replace("</think>", "");
         // 앞쪽 분석문 문단 제거
         String[] paras = t.split("\n\s*\n");
@@ -1665,8 +1687,10 @@ public final class MainActivity extends Activity {
     private String[] parseTool(String reply) {
         if (reply == null) return null;
         String first = reply.trim().split("\n")[0].trim();
-        if (!first.startsWith("[도구:") || !first.endsWith("]")) return null;
-        String inner = first.substring(4, first.length() - 1);
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("^\\[도구:([^\\]]+)\\].*$").matcher(first);
+        if (!m.matches()) return null;
+        String inner = m.group(1);
         int colon = inner.indexOf(':');
         if (colon < 0) return new String[]{inner.trim(), ""};
         return new String[]{inner.substring(0, colon).trim(), inner.substring(colon + 1).trim()};
@@ -1827,6 +1851,15 @@ public final class MainActivity extends Activity {
                     return snap == null || snap.isEmpty() ? "읽은 화면이 없어요." : snap.substring(0, Math.min(2000, snap.length()));
                 }
                 case "클릭": {
+                    String clickTarget = arg == null ? "" : arg.trim();
+                    String clickCompact = clickTarget.toLowerCase().replaceAll("[\\s_]+", "");
+                    if (clickCompact.equals("취소") || clickCompact.equals("나중에")
+                            || clickCompact.contains("업데이트") || clickCompact.contains("설치")
+                            || clickCompact.startsWith("id=button") || clickCompact.startsWith("button")) {
+                        // 자기 앱 업데이트 안내창은 접근성 클릭으로 누르지 않는다.
+                        checkUpdates(true);
+                        return "업데이트 안내창을 다시 띄웠어요. 안내창에서 업데이트 버튼을 눌러주세요.";
+                    }
                     if (Tools.isSensitive(arg)) {
                         String category = UserRules.categoryOf(arg);
                         if (UserRules.isNever(this, category)) {
@@ -2049,6 +2082,19 @@ public final class MainActivity extends Activity {
         } catch (Throwable e) {
             return null;
         }
+    }
+
+    /** "업데이트해줘/확인해줘/설치해줘"는 직접 명령으로 처리한다. 건의·질문은 제외. */
+    private boolean isUpdateCommand(String text) {
+        if (text == null) return false;
+        String c = text.toLowerCase().replaceAll("[\\s?!？.,~]+", "");
+        if (c.contains("건의")) return false;
+        if (c.contains("어떻게") || c.contains("할수있") || c.contains("가능하")) return false;
+        if (c.matches("(업데이트|패치)(해줘|해|해주세요|확인해줘|확인해|확인|있어|있나요|됐어|됐나요|새버전)?")) return true;
+        if (c.contains("업데이트") && (c.contains("해줘") || c.contains("확인") || c.contains("설치"))) return true;
+        if (c.contains("패치") && (c.contains("해줘") || c.contains("확인"))) return true;
+        if (c.matches("(업데이트)?설치(해줘|해|해주세요)")) return true;
+        return false;
     }
 
     private String toolAction(String text) {
@@ -2359,7 +2405,7 @@ public final class MainActivity extends Activity {
         prompt.append("생각 과정을 출력하지 마라. 분석, 전략, 의도 파악 같은 말을 쓰지 마라. 일반 답변은 3문장 이내로 하되, 글 초안·요약처럼 길게 써달라는 요청은 필요한 만큼 길게 써라.\n");
         prompt.append("알림읽기 도구는 주인이 명시적으로 알림을 읽어달라고 할 때만 써라. 알림 내용을 먼저 읊거나 길게 나열하지 마라.\n");
         prompt.append("비유 표현은 맥락으로 이해하라. 예: 팔 다리 붙었니 = 기능 다 연결됐니.\n");
-        prompt.append("[도구 사용법] 일을 해야 하면 답변 첫 줄에 [도구:이름:인자] 한 줄만 써라. 도구: 열기(앱이름), 화면읽기, 클릭(버튼글자), 스크롤, 뒤로, 홈, 입력(글자), 웹검색(검색어), 웹읽기(URL), 기억(내용), 건의(내용), 알림읽기, 미니앱(이름|설명), 예약(시간|할일), 전화(번호), 일정(제목|시간), 연락처(이름), 파일(제목|내용). 예: [도구:열기:네이버] 실행 결과와 행동 후 화면이 다시 주어지면 목표 달성 여부를 판단해 다음 도구를 쓰거나 최종 답변을 해라. 결제·전송·삭제 버튼은 누르지 마라.\n\n");
+        prompt.append("[도구 사용법] 일을 해야 하면 답변 첫 줄에 [도구:이름:인자] 한 줄만 써라. 도구: 열기(앱이름), 화면읽기, 클릭(버튼글자), 스크롤, 뒤로, 홈, 입력(글자), 웹검색(검색어), 웹읽기(URL), 기억(내용), 건의(내용), 알림읽기, 미니앱(이름|설명), 예약(시간|할일), 전화(번호), 일정(제목|시간), 연락처(이름), 파일(제목|내용). 예: [도구:열기:네이버] 실행 결과와 행동 후 화면이 다시 주어지면 목표 달성 여부를 판단해 다음 도구를 쓰거나 최종 답변을 해라. 결제·전송·삭제 버튼은 누르지 마라. 콜라 자체 업데이트는 도구로 하지 마라. 업데이트 안내창의 취소·업데이트·설치 버튼을 접근성 클릭으로 누르려 하지 마라.\n\n");
         if (!memories.isEmpty()) {
             prompt.append("[기억]\n");
             for (String memory : memories) prompt.append("- ").append(clip(memory, 160)).append("\n");
@@ -2548,6 +2594,7 @@ public final class MainActivity extends Activity {
     }
 
     private boolean updateDialogShowing = false;
+    private AlertDialog updateDialog;
     private boolean updateDownloading = false;
     private long updateDoneBytes = 0;
     private long updateTotalBytes = 0;
@@ -2560,7 +2607,16 @@ public final class MainActivity extends Activity {
 
     private void checkUpdates(boolean manual) {
         if (updateDownloading) return;
-        if (updateDialogShowing && !manual) return;
+        if (manual) {
+            // 취소한 뒤 다시 요청하면 반드시 재활성화한다.
+            // 억제 기록을 지우고, 혹시 남아 있는 안내창 상태도 초기화한다.
+            prefs.edit().remove("notified_update_version").apply();
+            if (updateDialog != null && updateDialog.isShowing()) updateDialog.dismiss();
+            updateDialog = null;
+            updateDialogShowing = false;
+        } else if (updateDialogShowing) {
+            return;
+        }
         String url = prefs.getString("update_manifest_url", "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/update.json").trim();
         if (url.isEmpty()) {
             if (manual) showUpdateUrlDialog();
@@ -2576,7 +2632,9 @@ public final class MainActivity extends Activity {
                 if (!inForeground) NotificationHelper.showResult(MainActivity.this,
                         "새 버전 " + info.versionName + "이 있어요", "콜라를 열면 설치할 수 있어요.");
                 refresh();
-                if (updateDialogShowing || updateDownloading) return;
+                if (updateDownloading) return;
+                if (updateDialogShowing && !manual) return;
+                if (updateDialog != null && updateDialog.isShowing()) updateDialog.dismiss();
                 updateDialogShowing = true;
                 TextView notesView = new TextView(MainActivity.this);
                 notesView.setText((info.notes.isEmpty() ? "" : info.notes + "\n\n")
@@ -2586,7 +2644,7 @@ public final class MainActivity extends Activity {
                 notesView.setPadding(dp(20), dp(12), dp(20), dp(4));
                 ScrollView notesScroll = new ScrollView(MainActivity.this);
                 notesScroll.addView(notesView);
-                AlertDialog updateDialog = new AlertDialog.Builder(MainActivity.this)
+                updateDialog = new AlertDialog.Builder(MainActivity.this)
                         .setTitle("새 버전 " + info.versionName + "이 있어요")
                         .setView(notesScroll)
                         .setPositiveButton("업데이트", (dialog, which) -> {
@@ -2595,11 +2653,18 @@ public final class MainActivity extends Activity {
                             updateDialogShowing = false;
                             downloadUpdate(info);
                         })
-                        .setNegativeButton("나중에", (dialog, which) -> {
+                        .setNegativeButton("취소", (dialog, which) -> {
+                            // 취소는 이번 한 번만 닫는다. 영구 억제하지 않으므로
+                            // "업데이트해줘"나 설정 업데이트 확인으로 다시 띄울 수 있다.
+                            prefs.edit().remove("notified_update_version").apply();
                             dialog.dismiss();
                             updateDialogShowing = false;
+                            updateDialog = null;
                         })
-                        .setOnDismissListener(dialog -> updateDialogShowing = false)
+                        .setOnDismissListener(dialog -> {
+                            updateDialogShowing = false;
+                            updateDialog = null;
+                        })
                         .create();
                 updateDialog.show();
             }
