@@ -1,1 +1,1 @@
-{"apkUrl":"https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=54","notes":"다운로드 진행 표시에 실제 연결(Wi-Fi/데이터)을 구분해 보여줘요. 둘 다 다운로드 가능해요.","sha256":"7d475a0da4f7ffaa0ddbfb07d677e42c0907faace16e5b087a2b87187312a575","versionCode":54,"versionName":"0.7.6"}
+{"apkUrl":"https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=55","notes":"새 두뇌 답변 속도를 개선했어요. 두뇌 상태 질문은 바로 답해요.","sha256":"c0ba45cc6b2e04b85fd1539b16e4ebb2f34f9ad81f11b82f2e924f3be0e57682","versionCode":55,"versionName":"0.7.7"}
