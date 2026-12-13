@@ -1,7 +1,7 @@
 {
-  "versionCode": 41,
-  "versionName": "0.6.3",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=41",
-  "sha256": "3ab27c8eb8d4eae39a7f6a150ffc719298b2fe0894fc6446c00b243810e6843f",
-  "notes": "알림 하나로 합치고, 상단 알림 아이콘을 콜라로 바꿨어요."
+  "versionCode": 42,
+  "versionName": "0.6.4",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=42",
+  "sha256": "20df1c5582061c6be4389cdb78412ccfe0e23e07803c3ee09d313c48cf403eaa",
+  "notes": "항상 깨어 있기 켜기 버튼을 설정에 넣었어요."
 }
