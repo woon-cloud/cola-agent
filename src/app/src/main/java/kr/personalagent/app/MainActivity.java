@@ -355,7 +355,7 @@ public final class MainActivity extends Activity {
             return;
         }
         refresh();
-        statusView.setText("생각 중…");
+        statusView.setText("💻 노트북으로 작업 중…");
 
         String prompt = buildPrompt(text);
         nanoAgent.generate(prompt, new NanoAgent.Callback() {
@@ -650,7 +650,7 @@ public final class MainActivity extends Activity {
             openInstallPermissionSettings();
             return;
         }
-        statusView.setText("새 버전 다운로드와 검증 중…");
+        statusView.setText("💻 새 버전 받는 중…");
         updateManager.downloadAndInstall(info, new UpdateManager.InstallCallback() {
             @Override public void onStarted(String message) {
                 Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
