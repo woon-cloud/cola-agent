@@ -1,7 +1,7 @@
 {
-  "versionCode": 18,
-  "versionName": "0.3.4",
+  "versionCode": 19,
+  "versionName": "0.3.5",
   "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk",
-  "sha256": "47fda9640e42ae4f7d8de11c34bdde2d5fa649dabae4e3301d64480b74b6de93",
-  "notes": "메뉴 정리, 관리자모드 제거"
+  "sha256": "1f9d94c74b987fd1da124481c2e25f276d736bf8385a89f846ccc147a4ccde8a",
+  "notes": "메뉴 정리, 관리자모드 제거, 업데이트 자동 알림"
 }
