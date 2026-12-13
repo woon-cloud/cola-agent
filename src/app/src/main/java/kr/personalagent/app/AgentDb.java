@@ -65,16 +65,48 @@ public final class AgentDb extends SQLiteOpenHelper {
         if (body == null || body.trim().isEmpty()) return;
         String clean = SuggestionSync.scrubPublic(body);
         if (clean.isEmpty()) return;
+        // 중복 판정 정규화: 수신·두뇌 표기를 떼고 보낸 사람 표기를 통일한다.
+        // 로컬 전송 기록과 원격 mailbox.md 기록이 같은 메시지로 판정돼 한 번만 저장된다.
+        String normalized = MailboxSender.normalizeBody(clean);
+        String senderKey = sender == null ? "" : sender.trim();
+        if ("cola".equals(senderKey)) senderKey = "콜라";
+        if ("pickle".equals(senderKey)) senderKey = "피클";
+        // 이미 저장된 중복(정규화 전 해시로 들어간 것 포함)을 정리한다.
+        try (Cursor existing = getReadableDatabase().query("secretary_messages",
+                new String[]{"id", "sender", "body", "brain"}, null, null, null, null, "id ASC")) {
+            boolean kept = false;
+            while (existing.moveToNext()) {
+                String oldSender = existing.getString(1);
+                if ("cola".equals(oldSender)) oldSender = "콜라";
+                if ("pickle".equals(oldSender)) oldSender = "피클";
+                if (!senderKey.equals(oldSender)) continue;
+                if (!normalized.equals(MailboxSender.normalizeBody(existing.getString(2)))) continue;
+                if (!kept) {
+                    kept = true;
+                    String oldBrain = existing.getString(3);
+                    if ((oldBrain == null || oldBrain.isEmpty()) && brain != null && !brain.isEmpty()) {
+                        ContentValues brainValues = new ContentValues();
+                        brainValues.put("brain", brain);
+                        getWritableDatabase().update("secretary_messages", brainValues,
+                                "id=?", new String[]{String.valueOf(existing.getLong(0))});
+                    }
+                } else {
+                    getWritableDatabase().delete("secretary_messages", "id=?",
+                            new String[]{String.valueOf(existing.getLong(0))});
+                }
+            }
+            if (kept) return;
+        } catch (Exception ignored) {}
         String hash;
         try {
             byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(
-                    (sender + "|" + (stamp == null ? "" : stamp) + "|" + clean)
+                    (senderKey + "|" + normalized)
                             .getBytes(java.nio.charset.StandardCharsets.UTF_8));
             StringBuilder hex = new StringBuilder();
             for (byte b : digest) hex.append(String.format("%02x", b));
             hash = hex.toString();
         } catch (Exception e) {
-            hash = String.valueOf((sender + clean).hashCode());
+            hash = String.valueOf((senderKey + normalized).hashCode());
         }
         ContentValues values = new ContentValues();
         values.put("sender", sender);
