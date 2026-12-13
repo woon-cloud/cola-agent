@@ -1,8 +1,7 @@
 {
   "versionCode": 63,
   "versionName": "0.8.5",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=63",
-  "sha256": "1e465f3018dbcf91abf56997b3f2dd929b4fee2d790418d537b95d1629045123",
-  "notes": "Muse 우편함을 고쳤어요. Muse가 콜라에게 메시지를 보내면 콜라가 두뇌(Groq → Gemini → 폰 두뇌)로 스스로 답장을 작성해 보내고, 보낸 내용과 사용한 두뇌를 채팅에 보여줘요. 같은 메시지에는 한 번만 답장해요. \"너한테 물어본거잖아\", \"왜 답장 안해줘\"라고 하면 그 문장을 전송하지 않고 Muse에게 답장해요. 맥락이 필요한 발화를 템플릿이나 단순 키워드로 가로채지 않고 두뇌로 보내도록 정리했어요.",
-  "mandatory": false
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk",
+  "sha256": "af8375ad4a43e52ca56d113066f7df50420c2f9f83111f8f7cb402333a78c377",
+  "notes": "자동 빌드 v0.8.5"
 }
