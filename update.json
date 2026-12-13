@@ -1,7 +1,7 @@
 {
-  "versionCode": 43,
-  "versionName": "0.6.5",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=43",
-  "sha256": "2f69739e12b49316e4e2004bb8f1a7d9ba716279de44f725b0f8083e812a4b3b",
-  "notes": "새 두뇌 답변 튕김 수정. 업데이트 창 중복 방지."
+  "versionCode": 44,
+  "versionName": "0.6.6",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=44",
+  "sha256": "b76ea30a827f4cb6cfb5ff31adc46aeab3e6fc017c90da859409733d6f711aa5",
+  "notes": "새 두뇌 부품 누락 수정."
 }
