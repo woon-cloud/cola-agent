@@ -363,7 +363,7 @@ public final class MainActivity extends Activity {
             @Override public void run() {
                 if (workText == null || workText.getVisibility() != View.VISIBLE) return;
                 long sec = (System.currentTimeMillis() - workStartMs) / 1000;
-                String elapsed = sec >= 60 ? (sec / 60) + "분 " + (sec % 60) + "초" : sec + "초";
+                String elapsed = sec >= 3600 ? (sec / 3600) + "시간 " + ((sec % 3600) / 60) + "분" : sec >= 60 ? (sec / 60) + "분 " + (sec % 60) + "초" : sec + "초";
                 workText.setText("💻 " + label + " · " + elapsed + " 지남 · 보통 10초 안에 끝나요");
                 handler.postDelayed(this, 1000);
             }
