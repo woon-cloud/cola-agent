@@ -1,7 +1,8 @@
 {
-  "versionCode": 64,
-  "versionName": "0.8.6",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk",
-  "sha256": "7bf158ab289623dbd2ecb930231d18deaf434c9b6595d4c752f86069cad8c728",
-  "notes": "자동 빌드 v0.8.6"
+  "versionCode": 65,
+  "versionName": "0.9.0",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=65",
+  "sha256": "a3d0e9feaa834fb47c79cb7148a34f76bd63927091a7deb9005197c09f37e82b",
+  "notes": "대규모 패치예요. 이미지 AI는 풍 변경이 아니라 실제 사진을 말로 지시해서 수정하고, 말한 내용을 그림으로 그려주는 방식으로 바꿨어요. 한국어 지시는 폰 두뇌가 그림 설명으로 바꿔요. Muse·피클 느낌을 위해 대화 맥락·기억 관련성, generic 답변 재생성, 작업 카드 계획·사용 두뇌 표시, 아침 브리핑, 기억 자동 추출과 수정·삭제, 빠른 답장 칩, 메시지 복사·공유를 넣었어요. 제한과 규칙은 업체가 아니라 승운님이 정하도록 설정에 내 규칙(승인 규칙·조건부 자동 실행·모드 전환)을 넣었어요. 디자인은 어두운 배경에 콜라 레드 포인트로 고급스럽게 통일했고, 열 때는 자판기에서 콜라 뽑는 연출, 닫을 때는 분리수거 연출이 나와요(설정에서 끌 수 있어요). 미니앱은 localStorage 저장과 prompt 링크를 지원해요.",
+  "mandatory": false
 }
