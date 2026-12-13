@@ -1,1 +1,1 @@
-{"apkUrl":"https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=56","notes":"듀얼 두뇌: 간단한 대화는 빠른 두뇌(4B), 어려운 일은 큰 두뇌(9B)로 답해요. 답변 속도도 개선했어요.","sha256":"d1cc0545d5b2a677eff8fa017c67a62ea427bb34d8c83bcce10218f7a048e753","versionCode":56,"versionName":"0.7.8"}
+{"apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=57", "notes": "콜라가 자기 능력을 제대로 알아요. 블로그 자료수집·초안·발행 승인 흐름을 넣고, 사진 수정·보조 앱 메뉴와 말투를 다듬었어요.", "sha256": "f48c564309a5331c8ced78b93f1ccd3a93d1e9c91a6b12ea8839b010c6544d1a", "versionCode": 57, "versionName": "0.7.9"}
