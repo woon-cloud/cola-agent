@@ -1,7 +1,7 @@
 {
-  "versionCode": 49,
-  "versionName": "0.7.1",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=49",
-  "sha256": "f2eebc69f8da2e542e4cbad238415dfe4dfb0f0b32d68d9a3318a172a625d629",
-  "notes": "두뇌 Qwen3.5-9B 교체(설정에서 약 5.7GB 받기, 없으면 4B 사용), 업데이트 창 닫힘 수정, 작업 시간 표기 개선, 생각 과정 출력 제거."
+  "versionCode": 50,
+  "versionName": "0.7.2",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=50",
+  "sha256": "1190d6517d5756a7ed0579c472adc9d1db5ff427136ec83f456326e254c6b964",
+  "notes": "건의 자동 전달 연결(설정에서 토큰 한 번 입력), 다운로드·작업 진행 알림 무음·무진동."
 }
