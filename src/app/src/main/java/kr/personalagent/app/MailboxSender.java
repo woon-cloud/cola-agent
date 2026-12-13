@@ -31,6 +31,24 @@ final class MailboxSender {
 
     private MailboxSender() {}
 
+    /**
+     * 중복 판정용 본문 정규화.
+     * 수신 표기([피클에게]/(피클에게) 등), 보낸 사람 표기, 두뇌 표기((Groq 두뇌) 등)를
+     * 떼고 공백을 하나로 줄여, 로컬 전송 기록과 원격 기록이 같은 메시지로 판정되게 한다.
+     */
+    static String normalizeBody(String raw) {
+        String body = raw == null ? "" : raw.trim();
+        body = body.replaceFirst("^\\[(피클|Muse|콜라)에게\\]\\s*", "");
+        body = body.replaceFirst("^\\((피클|Muse|콜라)에게\\)\\s*", "");
+        body = body.replaceFirst("^\\[(피클|Muse|콜라)\\]\\s*", "");
+        body = body.replaceFirst("^(피클|Muse|콜라)[:：]\\s*", "");
+        body = body.replaceAll("\\s*\\((피클|Muse|콜라)에게\\)\\s*$", "");
+        body = body.replaceAll("\\s*\\[[^\\]]*두뇌[^\\]]*\\]\\s*$", "");
+        body = body.replaceAll("\\s*\\([^)]*두뇌[^)]*\\)\\s*$", "");
+        body = body.replaceAll("\\s*·\\s*[^·]*두뇌\\s*$", "");
+        return body.replaceAll("\\s+", " ").trim();
+    }
+
     /** source: "Muse"(mailbox-replies) | "cola"(mailbox) | "pickleFile"(pickle-mailbox) */
     static Result classify(String rawBody, String source) {
         String body = rawBody == null ? "" : rawBody.trim();
