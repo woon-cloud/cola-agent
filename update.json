@@ -1,7 +1,7 @@
 {
-  "versionCode": 42,
-  "versionName": "0.6.4",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=42",
-  "sha256": "20df1c5582061c6be4389cdb78412ccfe0e23e07803c3ee09d313c48cf403eaa",
-  "notes": "항상 깨어 있기 켜기 버튼을 설정에 넣었어요."
+  "versionCode": 43,
+  "versionName": "0.6.5",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=43",
+  "sha256": "2f69739e12b49316e4e2004bb8f1a7d9ba716279de44f725b0f8083e812a4b3b",
+  "notes": "새 두뇌 답변 튕김 수정. 업데이트 창 중복 방지."
 }
