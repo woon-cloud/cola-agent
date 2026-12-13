@@ -42,3 +42,4 @@ export ANDROID_HOME=$HOME/workspace/android-sdk
 export PATH=$JAVA_HOME/bin:$HOME/workspace/tools/gradle-8.11.1/bin:$PATH
 gradle assembleDebug
 ```
+
