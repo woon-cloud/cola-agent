@@ -1,7 +1,7 @@
 {
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=60",
-  "notes": "초대규모 보강 패치예요. 어플 구조 학습, 작업 카드와 비차단 채팅, 노트북 펼치기 아바타, 상단바 작업 현황, 문서 학습, 비서 프로토콜, 반복 루틴·아침 브리핑, 사진 보내기 수정, 답변 읽어주기와 목소리 샘플, 전화·일정·연락처·파일 도구, 이미지 AI 상태 화면을 넣었어요.",
-  "sha256": "da050a9ff3841573178588a0af24c58e522119b70040b31ca728a38316afb4f3",
-  "versionCode": 60,
-  "versionName": "0.8.2"
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=61",
+  "notes": "이미지 AI를 콜라 안에 내장했어요. 이미지 AI 화면에서 모델(약 651MB)을 한 번 받으면 휴대폰 안에서 그림을 만들 수 있어요. Muse 우편함도 넣었어요. 채팅에서 Muse에게 물어봐줘라고 하면 보내고, 답이 오면 알려줘요. 두뇌 프롬프트가 길어 오류가 나던 문제와 같은 답변이 두 번 나오던 문제도 고쳤어요.",
+  "sha256": "03cf26d968d77b64807e88f54fbbef686b25bf7d8a57e7af89f01acc54b64e96",
+  "versionCode": 61,
+  "versionName": "0.8.3"
 }
