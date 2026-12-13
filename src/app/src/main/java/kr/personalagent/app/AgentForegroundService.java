@@ -11,6 +11,8 @@ import android.os.PowerManager;
 public final class AgentForegroundService extends Service {
     public static final String ACTION_RUN_TASK = "kr.personalagent.app.RUN_TASK";
     public static final String ACTION_DOWNLOAD_BRAIN = "kr.personalagent.app.DOWNLOAD_BRAIN";
+    public static final String ACTION_MAILBOX_CHECK = "kr.personalagent.app.MAILBOX_CHECK";
+    public static final String ACTION_BYEORI_GREETINGS = "kr.personalagent.app.BYEORI_GREETINGS";
     public static final String EXTRA_TASK_ID = "task_id";
 
     private PowerManager.WakeLock wakeLock;
@@ -37,7 +39,43 @@ public final class AgentForegroundService extends Service {
             long taskId = intent.getLongExtra(EXTRA_TASK_ID, -1);
             runTask(taskId);
         }
+        if (intent != null && ACTION_MAILBOX_CHECK.equals(intent.getAction())) {
+            runMailboxCheck(startId);
+        }
+        if (intent != null && ACTION_BYEORI_GREETINGS.equals(intent.getAction())) {
+            runByeoriGreetings(startId);
+        }
         return START_STICKY;
+    }
+
+    /** 비서끼리 수시 대화: 조용히 우편함을 확인하고 자동 답장한 뒤 다음 확인을 예약한다. */
+    private void runMailboxCheck(int startId) {
+        acquireLocks();
+        new Thread(() -> {
+            try {
+                MailboxWorker.checkAndReply(this);
+            } catch (Throwable ignored) {
+            } finally {
+                Scheduler.scheduleMailboxCheck(this);
+                releaseLocks();
+                stopSelf(startId);
+            }
+        }).start();
+    }
+
+    /** 매일 04:30 벼리 공주 인사 갱신. 알림 없이 조용히 채우고 다음 날을 예약한다. */
+    private void runByeoriGreetings(int startId) {
+        acquireLocks();
+        new Thread(() -> {
+            try {
+                ByeoriPrincess.refreshDailyGreetings(this);
+            } catch (Throwable ignored) {
+            } finally {
+                Scheduler.scheduleByeoriGreetings(this);
+                releaseLocks();
+                stopSelf(startId);
+            }
+        }).start();
     }
 
     private void downloadBrain() {
