@@ -47,6 +47,17 @@ public final class ImageAiActivity extends Activity {
     private static final int REQUEST_CAMERA = 92;
     private File lastFile;
     private volatile boolean busy = false;
+    private ScrollView scrollView;
+    private TextView progressText;
+    private ProgressBar busyBar;
+    private Button cancelButton;
+    private final java.util.Map<String, Button> styleButtons = new java.util.HashMap<>();
+    private final android.os.Handler ticker = new android.os.Handler(android.os.Looper.getMainLooper());
+    private volatile int generationId = 0;
+    private volatile int cancelledId = -1;
+    private volatile long generationStartMs = 0L;
+    private volatile String stepText = "";
+    private volatile boolean watchdogShown = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -59,6 +70,7 @@ public final class ImageAiActivity extends Activity {
 
     private void buildUi() {
         ScrollView scroll = new ScrollView(this);
+        scrollView = scroll;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(18), dp(28), dp(18), dp(120));
@@ -98,10 +110,11 @@ public final class ImageAiActivity extends Activity {
         root.addView(photoLabel);
 
         inputView = new ImageView(this);
-        inputView.setAdjustViewBounds(true);
+        inputView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        inputView.setBackgroundColor(Color.rgb(32, 34, 40));
         inputView.setVisibility(android.view.View.GONE);
         LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(340));
         inputParams.setMargins(0, dp(10), 0, 0);
         inputView.setLayoutParams(inputParams);
         root.addView(inputView);
@@ -114,14 +127,15 @@ public final class ImageAiActivity extends Activity {
 
         LinearLayout styleRow = new LinearLayout(this);
         styleRow.setOrientation(LinearLayout.HORIZONTAL);
-        styleRow.addView(rowButton("애니메이션풍", v -> selectStyle("anime", "애니메이션풍")));
-        styleRow.addView(rowButton("일러스트풍", v -> selectStyle("illustration", "일러스트풍")));
+        styleRow.addView(styleButton("anime", "애니메이션풍"));
+        styleRow.addView(styleButton("illustration", "일러스트풍"));
         root.addView(styleRow);
         LinearLayout styleRow2 = new LinearLayout(this);
         styleRow2.setOrientation(LinearLayout.HORIZONTAL);
-        styleRow2.addView(rowButton("수채화풍", v -> selectStyle("watercolor", "수채화풍")));
-        styleRow2.addView(rowButton("실사 보정", v -> selectStyle("photo", "실사 보정")));
+        styleRow2.addView(styleButton("watercolor", "수채화풍"));
+        styleRow2.addView(styleButton("photo", "실사 보정"));
         root.addView(styleRow2);
+        refreshStyleButtons();
 
         strengthLabel = new TextView(this);
         strengthLabel.setText("변환 강도 55% (높을수록 원본에서 멀어져요)");
@@ -156,11 +170,27 @@ public final class ImageAiActivity extends Activity {
 
         generateButton = addButton(root, "그림 만들기 / 사진 AI 변환", v -> generate());
 
+        progressText = new TextView(this);
+        progressText.setTextColor(Color.rgb(147, 197, 253));
+        progressText.setTextSize(15);
+        progressText.setPadding(0, dp(12), 0, 0);
+        progressText.setVisibility(android.view.View.GONE);
+        root.addView(progressText);
+
+        busyBar = new ProgressBar(this);
+        busyBar.setIndeterminate(true);
+        busyBar.setVisibility(android.view.View.GONE);
+        root.addView(busyBar);
+
+        cancelButton = addButton(root, "변환 취소", v -> cancelGeneration());
+        cancelButton.setVisibility(android.view.View.GONE);
+
         resultView = new ImageView(this);
-        resultView.setAdjustViewBounds(true);
+        resultView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        resultView.setBackgroundColor(Color.rgb(32, 34, 40));
         resultView.setVisibility(android.view.View.GONE);
         LinearLayout.LayoutParams imageParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(340));
         imageParams.setMargins(0, dp(14), 0, 0);
         resultView.setLayoutParams(imageParams);
         root.addView(resultView);
@@ -249,50 +279,126 @@ public final class ImageAiActivity extends Activity {
 
     private void generate() {
         if (busy) return;
-        String prompt = promptView.getText().toString().trim();
-        if (prompt.isEmpty() && inputBitmap == null) {
-            Toast.makeText(this, "만들 그림을 적거나 사진을 넣어주세요.", Toast.LENGTH_SHORT).show();
+        if (ImageEngine.isGenerating()) {
+            showProgress("이전 변환이 아직 엔진에서 끝나지 않았어요. 잠시 뒤 다시 눌러주세요.");
             return;
         }
-        if (inputBitmap != null) {
+        String prompt = promptView.getText().toString().trim();
+        boolean hasPhoto = inputBitmap != null;
+        if (hasPhoto) {
             prompt = ImageEngine.stylePrompt(selectedStyle)
                     + (prompt.isEmpty() ? "" : ", " + prompt);
+        } else if (prompt.isEmpty()) {
+            // 설명이 비어 있어도 먹통처럼 보이지 않게 기본 설명으로 진행한다.
+            prompt = ImageEngine.stylePrompt(selectedStyle) + ", a beautiful scene, soft light";
+            Toast.makeText(this, "설명이 비어 있어 기본 설명으로 만들게요.", Toast.LENGTH_SHORT).show();
         }
         if (!ImageEngine.ready(this)) {
+            showProgress("먼저 이미지 모델을 받아주세요. 위쪽 받기 버튼을 눌러주세요.");
             Toast.makeText(this, "먼저 이미지 모델을 받아주세요.", Toast.LENGTH_LONG).show();
             return;
         }
         final String finalPrompt = prompt;
+        final Bitmap source = inputBitmap;
+        final float strength = (strengthBar.getProgress() + 5) / 100f;
+        final int id = ++generationId;
         busy = true;
+        watchdogShown = false;
+        stepText = "";
+        generationStartMs = System.currentTimeMillis();
         generateButton.setEnabled(false);
-        long start = System.currentTimeMillis();
-        setStatus("그림 만드는 중이에요. 처음에는 모델을 불러오느라 조금 걸려요…");
+        cancelButton.setVisibility(android.view.View.VISIBLE);
+        busyBar.setVisibility(android.view.View.VISIBLE);
+        showProgress(hasPhoto ? "사진 AI 변환을 시작했어요…" : "그림 만들기를 시작했어요…");
+        scrollView.post(() -> scrollView.fullScroll(android.view.View.FOCUS_DOWN));
+        startTicker(id);
         new Thread(() -> {
             try {
-                Bitmap bitmap = inputBitmap != null
-                        ? ImageEngine.img2img(this, inputBitmap, finalPrompt,
-                                (strengthBar.getProgress() + 5) / 100f,
-                                (step, total) -> setStatus("사진 AI 변환 중이에요… " + step + "/" + total))
-                        : ImageEngine.generate(this, finalPrompt, (step, total) ->
-                                setStatus("그림 만드는 중이에요… " + step + "/" + total));
+                Bitmap bitmap = source != null
+                        ? ImageEngine.img2img(this, source, finalPrompt, strength,
+                                (step, total) -> stepText = step + "/" + total)
+                        : ImageEngine.generate(this, finalPrompt,
+                                (step, total) -> stepText = step + "/" + total);
+                long seconds = Math.max(1L, (System.currentTimeMillis() - generationStartMs) / 1000L);
+                if (cancelledId == id) {
+                    runOnUiThread(() -> finishGeneration(id,
+                            "취소해서 결과를 버렸어요. 다시 만들 수 있어요."));
+                    return;
+                }
                 lastBitmap = bitmap;
                 lastFile = saveTemp(bitmap);
-                long seconds = Math.max(1L, (System.currentTimeMillis() - start) / 1000L);
                 runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     resultView.setImageBitmap(bitmap);
                     resultView.setVisibility(android.view.View.VISIBLE);
                     saveButton.setVisibility(android.view.View.VISIBLE);
                     shareButton.setVisibility(android.view.View.VISIBLE);
-                    statusView.setText("그림 완성했어요. " + seconds + "초 걸렸어요.");
+                    finishGeneration(id, "완성했어요. " + seconds + "초 걸렸어요. 아래에서 저장하거나 공유할 수 있어요.");
                 });
             } catch (Throwable e) {
-                runOnUiThread(() -> statusView.setText(
-                        "그림을 만들지 못했어요. 모델을 다시 받거나 잠시 뒤 다시 시도해 주세요."));
-            } finally {
-                busy = false;
-                runOnUiThread(this::refreshStatus);
+                runOnUiThread(() -> finishGeneration(id, cancelledId == id
+                        ? "취소했어요. 다시 만들 수 있어요."
+                        : "만들지 못했어요. 강도를 낮추거나 잠시 뒤 다시 눌러주세요. 계속 안 되면 모델을 다시 받아주세요."));
             }
-        }).start();
+        }, "cola-image-generate").start();
+    }
+
+    private void showProgress(String text) {
+        if (progressText == null) return;
+        progressText.setText(text);
+        progressText.setVisibility(android.view.View.VISIBLE);
+        setStatus(text);
+    }
+
+    private void startTicker(int id) {
+        ticker.removeCallbacksAndMessages(null);
+        ticker.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (!busy || generationId != id || isFinishing() || isDestroyed()) return;
+                long elapsed = (System.currentTimeMillis() - generationStartMs) / 1000L;
+                String step = stepText.isEmpty() ? "" : " · " + stepText;
+                if (elapsed > ImageEngine.GENERATION_TIMEOUT_SECONDS && !watchdogShown) {
+                    watchdogShown = true;
+                    ImageEngine.cancelGeneration();
+                    busy = false;
+                    generateButton.setEnabled(true);
+                    cancelButton.setVisibility(android.view.View.GONE);
+                    busyBar.setVisibility(android.view.View.GONE);
+                    showProgress("너무 오래 걸려서 중단 요청을 보냈어요. 엔진이 멈추면 다시 만들 수 있어요. "
+                            + "계속 이러면 콜라를 껐다 켜주세요.");
+                    return;
+                }
+                progressText.setText("변환 중이에요… " + elapsed + "초" + step
+                        + "\n처음에는 모델을 불러오느라 조금 걸려요. 화면은 그대로 쓸 수 있어요.");
+                progressText.setVisibility(android.view.View.VISIBLE);
+                ticker.postDelayed(this, 1000L);
+            }
+        }, 1000L);
+    }
+
+    private void finishGeneration(int id, String message) {
+        if (generationId == id) {
+            busy = false;
+            ticker.removeCallbacksAndMessages(null);
+            generateButton.setEnabled(ImageEngine.ready(this));
+            cancelButton.setVisibility(android.view.View.GONE);
+            busyBar.setVisibility(android.view.View.GONE);
+        }
+        showProgress(message);
+    }
+
+    private void cancelGeneration() {
+        if (!busy) return;
+        cancelledId = generationId;
+        ImageEngine.cancelGeneration();
+        progressText.setText("취소 요청을 보냈어요. 엔진이 멈추는 중이에요…");
+        progressText.setVisibility(android.view.View.VISIBLE);
+    }
+
+    @Override
+    protected void onDestroy() {
+        ticker.removeCallbacksAndMessages(null);
+        super.onDestroy();
     }
 
     private File saveTemp(Bitmap bitmap) throws Exception {
@@ -361,9 +467,31 @@ public final class ImageAiActivity extends Activity {
         return button;
     }
 
+    private Button styleButton(String style, String label) {
+        Button button = rowButton(label, v -> selectStyle(style, label));
+        styleButtons.put(style, button);
+        return button;
+    }
+
     private void selectStyle(String style, String label) {
         selectedStyle = style;
+        refreshStyleButtons();
         setStatus(label + " 스타일을 골랐어요. 사진을 넣고 변환해 보세요.");
+    }
+
+    private void refreshStyleButtons() {
+        java.util.Map<String, String> labels = new java.util.HashMap<>();
+        labels.put("anime", "애니메이션풍");
+        labels.put("illustration", "일러스트풍");
+        labels.put("watercolor", "수채화풍");
+        labels.put("photo", "실사 보정");
+        for (java.util.Map.Entry<String, Button> entry : styleButtons.entrySet()) {
+            boolean selected = entry.getKey().equals(selectedStyle);
+            entry.getValue().setText((selected ? "✓ " : "") + labels.get(entry.getKey()));
+            entry.getValue().setBackgroundColor(selected
+                    ? Color.rgb(37, 99, 235) : Color.rgb(55, 58, 66));
+            entry.getValue().setTextColor(Color.WHITE);
+        }
     }
 
     private void pickPhoto() {
@@ -388,9 +516,7 @@ public final class ImageAiActivity extends Activity {
         try {
             Bitmap bitmap = null;
             if (requestCode == REQUEST_PICK_PHOTO && data.getData() != null) {
-                try (java.io.InputStream input = getContentResolver().openInputStream(data.getData())) {
-                    bitmap = BitmapFactory.decodeStream(input);
-                }
+                bitmap = decodeDownsampled(data.getData());
             } else if (requestCode == REQUEST_CAMERA && data.getExtras() != null) {
                 Object extra = data.getExtras().get("data");
                 if (extra instanceof Bitmap) bitmap = (Bitmap) extra;
@@ -408,7 +534,25 @@ public final class ImageAiActivity extends Activity {
             inputView.setVisibility(android.view.View.VISIBLE);
             setStatus("사진을 넣었어요. 스타일과 강도를 고르고 변환해 보세요.");
         } catch (Exception e) {
-            Toast.makeText(this, "사진 열기 실패: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "사진을 열지 못했어요. 다른 사진으로 다시 시도해 주세요.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+
+    /** 큰 사진을 통째로 메모리에 올리지 않고 1600px 이하로 줄여 읽는다. */
+    private Bitmap decodeDownsampled(Uri uri) throws Exception {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        try (java.io.InputStream input = getContentResolver().openInputStream(uri)) {
+            BitmapFactory.decodeStream(input, null, bounds);
+        }
+        int sample = 1;
+        int largest = Math.max(bounds.outWidth, bounds.outHeight);
+        while (largest / (sample * 2) >= 1600) sample *= 2;
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inSampleSize = sample;
+        try (java.io.InputStream input = getContentResolver().openInputStream(uri)) {
+            return BitmapFactory.decodeStream(input, null, options);
         }
     }
 

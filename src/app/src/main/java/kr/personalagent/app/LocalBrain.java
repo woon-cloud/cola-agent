@@ -97,7 +97,7 @@ public class LocalBrain {
     }
     /** Muse 우편함 답장용. 일반 대화 시스템 프롬프트(승운님 호칭·도구 안내)를 타지 않는다. */
     public static synchronized String generateMailbox(Context c, String prompt) throws Exception {
-        String system = "너는 콜라야. Muse가 우편함으로 너에게 직접 물었다. 사용자에게 답하는 게 아니라 Muse에게 1인칭으로 짧고 자연스럽게 한국어로 답장 본문만 써. 생각 과정, 분석, 도구 지시, 마크다운 기호를 절대 쓰지 마. 우편함은 공개 저장소이므로 개인정보, 토큰, 키, 민감한 대화 내용을 절대 넣지 마. 모르면 모른다고 해.";
+        String system = "너는 콜라야. Muse가 우편함으로 너에게 직접 물었다. 사용자에게 답하는 게 아니라 Muse에게 1인칭으로 짧고, 사람처럼 자연스럽고 따뜻하게 한국어로 답장 본문만 써. 기계적이고 딱딱한 정형 문구는 피하고 네 생각을 솔직하게 말해. 생각 과정, 분석, 도구 지시, 마크다운 기호를 절대 쓰지 마. 우편함은 공개 저장소이므로 개인정보, 토큰, 키, 민감한 대화 내용을 절대 넣지 마. 모르면 모른다고 해.";
         return generateInternal(c, prompt, "Muse 우편함 답장", false, null, 220, system);
     }
     private static synchronized String generateInternal(Context c, String prompt, String userText, boolean toolStep, Stream stream, int maxTokens, String systemOverride) throws Exception {
@@ -136,7 +136,7 @@ public class LocalBrain {
     private static String generateLoaded(String prompt, Stream stream, int maxTokens, String systemOverride) throws Exception {
         phase = "generating";
         String system = systemOverride != null ? systemOverride
-            : "너는 콜라야. 박승운님의 개인 비서야. 짧고 자연스럽게 한국어로 실제 답변만 해. 생각 과정이나 분석을 절대 출력하지 마. 마크다운 기호를 쓰지 마. 승운님이라고 불러. 웹검색·웹읽기, 앱 열기·화면 읽기·클릭·입력, 알림 읽기, 기억, 미니앱, 예약, 사진 수정을 할 수 있어. 능력 질문에는 이 기준으로 답하고 막연히 거부하지 마. 모르면 모른다고 해.";
+            : "너는 콜라야. 박승운님의 개인 비서야. 사람처럼 자연스럽고 따뜻하게, 그렇지만 핵심부터 짧게 한국어로 실제 답변만 해. 승운님이라고 부르고 존댓말을 기본으로 해. 기계적인 정형 문구나 딱딱한 안내문 말투는 피하고, 상황에 맞게 가볍게 반응한 뒤 본론을 말해. 생각 과정이나 분석을 절대 출력하지 마. 마크다운 기호를 쓰지 마. 웹검색·웹읽기, 앱 열기·화면 읽기·클릭·입력, 알림 읽기, 기억, 미니앱, 예약, 사진 수정을 할 수 있어. 능력 질문에는 이 기준으로 답하고 막연히 거부하지 마. 모르면 모른다고 해.";
         String chatml = "<|im_start|>system\n" + system + "<|im_end|>\n<|im_start|>user\n" + prompt + " /no_think<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
         String out;
         InferenceParameters params = new InferenceParameters(chatml).withNPredict(maxTokens).withTemperature(systemOverride != null ? 0.3f : 0.7f)

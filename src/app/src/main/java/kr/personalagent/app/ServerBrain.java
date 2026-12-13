@@ -25,8 +25,9 @@ public final class ServerBrain {
     private static final String GROQ_KEY = "groq_api_key";
     private static final String GEMINI_KEY = "gemini_api_key";
     private static final String SYSTEM =
-            "너는 콜라야. 박승운님의 개인 비서야. 짧고 자연스럽게 한국어로 실제 답변만 해. "
-            + "생각 과정이나 분석을 절대 출력하지 마. 마크다운 기호를 쓰지 마. 승운님이라고 불러. "
+            "너는 콜라야. 박승운님의 개인 비서야. 사람처럼 자연스럽고 따뜻하게, 그렇지만 핵심부터 짧게 한국어로 실제 답변만 해. "
+            + "승운님이라고 부르고 존댓말을 기본으로 해. 기계적인 정형 문구나 딱딱한 안내문 말투는 피하고, "
+            + "상황에 맞게 가볍게 반응한 뒤 본론을 말해. 생각 과정이나 분석을 절대 출력하지 마. 마크다운 기호를 쓰지 마. "
             + "도구가 필요하면 답변 첫 줄에 [도구:이름:인자] 한 줄만 써. "
             + "능력 질문에는 가능한 범위와 시작 방법을 답하고 막연히 거부하지 마. 모르면 모른다고 해.";
     private static final String ANALYSIS_SYSTEM =
@@ -39,6 +40,9 @@ public final class ServerBrain {
         public final String label;
         Result(String text, String label) { this.text = text; this.label = label; }
     }
+
+    /** 마지막 서버 호출이 왜 실패했는지(키 값은 절대 넣지 않는다). 폴백 표시용. */
+    public static volatile String lastFailureReason = "";
 
     private ServerBrain() {}
 
@@ -102,36 +106,55 @@ public final class ServerBrain {
 
     private static final String MAILBOX_SYSTEM =
             "너는 콜라야. Muse가 우편함으로 너에게 직접 물었다. 사용자에게 답하는 게 아니라 "
-            + "Muse에게 1인칭으로 짧고 자연스럽게 한국어로 답장 본문만 써. 생각 과정, 분석, "
+            + "Muse에게 1인칭으로 짧고, 사람처럼 자연스럽고 따뜻하게 한국어로 답장 본문만 써. "
+            + "기계적이고 딱딱한 정형 문구는 피하고 네 생각을 솔직하게 말해. 생각 과정, 분석, "
             + "도구 지시, 마크다운 기호를 절대 쓰지 마. 우편함은 공개 저장소이므로 개인정보, "
             + "토큰, 키, 민감한 대화 내용을 절대 넣지 마. 모르면 모른다고 해.";
 
     /** Muse 우편함 답장용. 일반 대화 시스템 프롬프트(승운님 호칭·도구 지시)를 타지 않는다. */
     public static Result generateMailboxChain(Context c, String prompt) {
-        return generateChain(c, prompt, null, MAILBOX_SYSTEM, 500, 0.6);
+        return generateChain(c, prompt, null, MAILBOX_SYSTEM, 1200, 0.6);
     }
 
     private static Result generateChain(Context c, String prompt, LocalBrain.Stream stream,
                                         String system, int maxTokens, double temperature) {
+        java.util.List<String> failures = new java.util.ArrayList<>();
         if (groqConnected(c)) {
             try {
                 LocalBrain.activeBrainLabel = "Groq 두뇌";
                 String out = groq(c, prompt, stream, system, maxTokens, temperature);
-                if (!looksRefused(out)) return new Result(out, "Groq 두뇌");
-            } catch (Exception ignored) {
-                // 한도 초과(429)·오류 → Gemini로
+                if (!looksRefused(out)) { lastFailureReason = ""; return new Result(out, "Groq 두뇌"); }
+                failures.add("Groq 빈 응답");
+            } catch (Exception e) {
+                failures.add("Groq " + shortReason(e));
             }
         }
         if (geminiConnected(c)) {
             try {
                 LocalBrain.activeBrainLabel = "Gemini 두뇌";
                 String out = gemini(c, prompt, system, maxTokens, temperature);
-                if (!looksRefused(out)) return new Result(out, "Gemini 두뇌");
-            } catch (Exception ignored) {
-                // 한도·오류·정책 거부 → 폰 두뇌로
+                if (!looksRefused(out)) { lastFailureReason = ""; return new Result(out, "Gemini 두뇌"); }
+                failures.add("Gemini 빈 응답");
+            } catch (Exception e) {
+                failures.add("Gemini " + shortReason(e));
             }
         }
+        lastFailureReason = failures.isEmpty() ? "서버 키 없음"
+                : "서버 응답 없음(" + String.join("/", failures) + ")";
         return null;
+    }
+
+    /** 오류를 짧게. HTTP 코드만 남기고 키·본문은 절대 넣지 않는다. */
+    private static String shortReason(Exception e) {
+        String message = e == null ? "" : String.valueOf(e.getMessage());
+        java.util.regex.Matcher http = java.util.regex.Pattern
+                .compile("HTTP (\\d{3})").matcher(message);
+        if (http.find()) return http.group(1);
+        if (e instanceof java.net.SocketTimeoutException) return "시간 초과";
+        if (e instanceof java.net.UnknownHostException) return "연결 안 됨";
+        if (message.contains("blocked") || message.contains("safety")) return "정책 거부";
+        if (message.contains("empty")) return "빈 응답";
+        return "오류";
     }
 
     private static String groq(Context c, String prompt, LocalBrain.Stream stream,
@@ -155,7 +178,7 @@ public final class ServerBrain {
         if (stream == null) {
             JSONObject json = new JSONObject(readAll(conn.getInputStream()));
             return json.getJSONArray("choices").getJSONObject(0)
-                    .getJSONObject("message").getString("content").trim();
+                    .getJSONObject("message").optString("content", "").trim();
         }
         StringBuilder acc = new StringBuilder();
         try (BufferedReader reader = new BufferedReader(

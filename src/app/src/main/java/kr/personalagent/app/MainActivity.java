@@ -799,6 +799,51 @@ public final class MainActivity extends Activity {
         }
     }
 
+
+    /**
+     * Muse 우편함 메시지를 장기 기억/지식에 저장한다. 표시·답장으로 끝내지 않는다.
+     * 출처(Muse 우편함, 날짜)를 함께 남기고, 토큰·키·연락처 형태는 지운 뒤 저장한다.
+     * 이미 받은 메시지도 다음 확인 때 한 번은 반영되도록 해시로 중복을 막는다.
+     */
+    private void saveMailboxToMemory(String body) {
+        if (body == null || body.trim().isEmpty()) return;
+        String key = mailboxKey(body);
+        java.util.Set<String> saved = new java.util.HashSet<>(
+                prefs.getStringSet("mailbox_memory_saved", new java.util.HashSet<>()));
+        if (saved.contains(key)) return;
+        String date = "";
+        String text = body.trim();
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("^\\[(\\d{4}-\\d{2}-\\d{2}(?: \\d{2}:\\d{2})?)\\]\\s*(.*)$")
+                .matcher(text);
+        if (matcher.matches()) {
+            date = matcher.group(1);
+            text = matcher.group(2).trim();
+        }
+        // 비밀번호·인증번호 같은 실제 비밀값이 섞인 메시지는 저장하지 않는다.
+        String[] hardSecrets = {"비밀번호는", "인증번호는", "계좌번호는", "카드번호는", "주민등록번호는"};
+        for (String secret : hardSecrets) if (text.contains(secret)) return;
+        String cleaned = SuggestionSync.scrubPublic(text);
+        if (cleaned.isEmpty()) return;
+        String title = "Muse 우편함 메시지" + (date.isEmpty() ? "" : " (" + date + ")");
+        String summary = "출처: Muse 우편함" + (date.isEmpty() ? "" : ", " + date) + "\n" + cleaned;
+        db.addKnowledge(title, "mailbox:Muse:" + key.substring(0, Math.min(16, key.length())), summary);
+        // 핵심 방향(독립 존재·독자 폰 두뇌)은 따로 핵심 지식으로 남긴다.
+        String compact = cleaned.replace(" ", "");
+        if (compact.contains("업체에묶이지") || compact.contains("독립적인존재")
+                || compact.contains("독자적인폰두뇌") || compact.contains("서버두뇌가아닌")
+                || compact.contains("서버두뇌가아니라")) {
+            String core = "승운님은 콜라가 업체에 묶이지 않고 본인과 함께 있는 독립적인 존재이길 바란다. "
+                    + "최종 목표는 서버 두뇌가 아니라 독자적인 폰 두뇌다. "
+                    + "서버 두뇌는 임시 속도 보조일 뿐이며, 핵심은 폰 두뇌를 성장시키고 "
+                    + "더 좋은 모델이 나오면 교체하는 것이다.";
+            db.upsertKnowledge("콜라 핵심 방향", "mailbox:core-direction", core);
+            db.addMemory("핵심 방향: " + core, "mailbox:Muse");
+        }
+        saved.add(key);
+        prefs.edit().putStringSet("mailbox_memory_saved", saved).apply();
+    }
+
     private void checkMailboxReplies() {
         checkMailboxReplies(false);
     }
@@ -827,6 +872,7 @@ public final class MainActivity extends Activity {
                 String body = item.substring(2).trim();
                 if (body.isEmpty()) continue;
                 latest = body;
+                saveMailboxToMemory(body);
                 String key = String.valueOf(body.hashCode());
                 if (seen.add(key)) fresh.add(body);
             }
@@ -944,12 +990,22 @@ public final class MainActivity extends Activity {
         boolean phoneOnly = "phone".equals(mode) || "fast".equals(mode) || "big".equals(mode);
         boolean serverOnly = "server".equals(mode);
         // 서버 두뇌 우선: 자동/서버 모드에서는 Groq → Gemini를 먼저 실제로 호출한다.
-        // 민감한 내용이 섞인 경우에만 기존 규칙대로 서버를 건너뛴다.
-        if (!phoneOnly && ServerBrain.anyConnected(this)
-                && (serverOnly || !ServerBrain.isSensitive(prompt))) {
+        // 민감 판정은 Muse 메시지 원문에만 한다. 프롬프트 틀에는 "개인정보" 같은
+        // 안내 문구가 들어 있어, 틀 전체를 검사하면 항상 민감으로 걸려 서버를 건너뛴다.
+        String fallbackReason = "";
+        if (phoneOnly) {
+            fallbackReason = "폰 두뇌 모드";
+        } else if (!ServerBrain.anyConnected(this)) {
+            fallbackReason = "서버 키 없음";
+        } else if (!serverOnly && ServerBrain.isSensitive(claudeMessage)) {
+            fallbackReason = "민감 내용이라 서버 건너뜀";
+        } else {
             ServerBrain.Result r = ServerBrain.generateMailboxChain(this, prompt);
             String cleaned = sanitizeMailboxReply(r == null ? "" : r.text);
             if (!cleaned.isEmpty()) return new String[]{cleaned, r.label};
+            fallbackReason = ServerBrain.lastFailureReason.isEmpty()
+                    ? "서버 응답 없음" : ServerBrain.lastFailureReason;
+            if (r != null) fallbackReason = "서버 답장을 쓸 수 없어 폰 두뇌로 답함";
         }
         if (!serverOnly && LocalBrain.ready(this)) {
             try {
@@ -958,6 +1014,7 @@ public final class MainActivity extends Activity {
                 if (!cleaned.isEmpty()) {
                     String label = LocalBrain.activeBrainLabel.isEmpty()
                             ? "폰 두뇌" : LocalBrain.activeBrainLabel;
+                    if (!fallbackReason.isEmpty()) label = label + " · " + fallbackReason;
                     return new String[]{cleaned, label};
                 }
             } catch (Throwable ignored) {
@@ -970,7 +1027,7 @@ public final class MainActivity extends Activity {
     private String buildMailboxReplyPrompt(String claudeMessage) {
         StringBuilder prompt = new StringBuilder();
         prompt.append("너는 콜라야. Muse가 우편함으로 너에게 직접 물었다. 이 답장은 사용자에게 하는 말이 아니라 Muse에게 보내는 답장이다.\n");
-        prompt.append("Muse에게 1인칭으로 짧고 자연스럽게 2~4문장으로 한국어로 답장 본문만 써라. 생각 과정, 분석, 도구 지시, 마크다운 기호를 쓰지 마라.\n");
+        prompt.append("Muse에게 1인칭으로 짧고, 사람처럼 자연스럽고 따뜻하게 2~4문장으로 한국어로 답장 본문만 써라. 기계적이고 딱딱한 정형 문구는 피하고 네 생각을 솔직하게 말해라. 생각 과정, 분석, 도구 지시, 마크다운 기호를 쓰지 마라.\n");
         prompt.append("우편함은 공개 저장소다. 개인정보, 토큰, 키, 민감한 대화 내용, 구체적인 개인 일정·장소·연락처를 절대 넣지 마라.\n");
         prompt.append("승운님과 나눈 이야기를 물으면 아래 참고 주제 중 민감하지 않은 것만 일반적으로 요약하고, 참고에 없으면 모른다고 해라. 모르는 건 지어내지 마라.\n");
         prompt.append("generic한 사과만 하지 말고 Muse가 물은 내용에 실제로 답해라.\n\n");
@@ -1405,7 +1462,7 @@ public final class MainActivity extends Activity {
                 case "입력": return AgentAccessibilityService.setFocusedText(arg) ? "입력했어요: " + arg : "입력칸을 못 찾았어요. 입력칸을 먼저 눌러주세요.";
                 case "웹검색": return Tools.webSearch(arg);
                 case "웹읽기": return Tools.webRead(arg);
-                case "기억": db.addMemory(arg, "tool"); return "기억했어요.";
+                case "기억": db.addMemory(arg, "tool"); return "네, 기억해둘게요.";
                 case "건의": {
                     String old = prefs.getString("suggestions", "");
                     prefs.edit().putString("suggestions", old.isEmpty() ? "- " + arg : old + "\n- " + arg).apply();
@@ -1746,48 +1803,48 @@ public final class MainActivity extends Activity {
         String shorty = text.trim().replaceAll("[?!.~\\s]+$", "").replace(" ", "");
         switch (shorty) {
             case "응": case "응응": case "어":
-                return "네, 승운님. 뭐 도와드릴까요?";
+                return "네, 승운님. 듣고 있어요. 편하게 말씀하세요.";
             case "네": case "넵": case "예": case "ㅇㅇ": case "그래": case "좋아": case "오케이": case "ok": case "OK":
-                return "네, 알겠어요.";
+                return "네, 좋아요.";
             case "알겠어": case "알았어": case "알겠어요": case "알았어요":
                 return "네, 승운님.";
             case "고마워": case "고마워요": case "감사": case "감사해요": case "땡큐":
-                return "별말씀을요, 승운님.";
+                return "천만에요, 승운님. 도움이 됐다니 다행이에요.";
             case "ㅋㅋ": case "ㅋㅋㅋ": case "ㅎㅎ": case "ㅎㅎㅎ":
-                return "ㅎㅎ 네, 승운님.";
+                return "ㅎㅎ 저도 웃기네요, 승운님.";
             case "안녕": case "안녕하세요": case "하이": case "헬로": case "안녕콜라":
-                return "안녕하세요, 승운님. 무엇을 해드릴까요?";
+                return "안녕하세요, 승운님. 오늘은 뭐부터 해볼까요?";
         }
         String agent = prefs.getString("agent_name", "콜라").trim();
         if (text.length() <= 24 && (text.contains("내가 누군지") || text.contains("내 이름") || text.contains("나는 누구"))) {
             return "네, 알아요. " + owner + "님이에요. 저는 " + agent + "이고, 이 휴대폰 안에서 " + owner + "님을 위해 일해요.";
         }
         if (text.length() <= 24 && (text.contains("너는 누구") || text.contains("네 이름") || text.contains("니 이름"))) {
-            return "저는 " + agent + "예요. " + owner + "님 전용 개인 에이전트입니다.";
+            return "저는 " + agent + "예요. " + owner + "님 곁에서 일하는 개인 비서예요.";
         }
         String compact = text.replace(" ", "");
         // 두뇌 모드 전환은 명령형일 때만. 질문("폰두뇌로 하면 뭐가 좋아?")은 두뇌로 간다.
         if (compact.matches("(폰두뇌로|폰두뇌만)(해줘|해|바꿔줘|바꿔|설정해줘)?")) {
             prefs.edit().putString("brain_mode", "phone").apply();
-            return "네, 폰 두뇌만 쓸게요. 서버로 내용이 나가지 않아요.";
+            return "좋아요, 폰 두뇌만 쓸게요. 내용이 서버로 나가지 않아요.";
         }
         if (compact.matches("(서버두뇌로|서버두뇌만)(해줘|해|바꿔줘|바꿔|설정해줘)?")) {
             prefs.edit().putString("brain_mode", "server").apply();
             return ServerBrain.anyConnected(this)
-                    ? "네, 서버 두뇌만 쓸게요. Groq 먼저, 한도 차면 Gemini로 답해요."
+                    ? "좋아요, 서버 두뇌만 쓸게요. Groq 먼저, 한도 차면 Gemini로 답해요."
                     : "네, 서버 두뇌 모드로 바꿨어요. 설정에서 Groq나 Gemini 키를 연결해 주세요.";
         }
         if (compact.matches("(자동두뇌로|자동으로)(해줘|해|바꿔줘|바꿔)") || compact.equals("자동두뇌")) {
             prefs.edit().putString("brain_mode", "auto").apply();
-            return "네, 자동으로 할게요. Groq 먼저, 한도 차면 Gemini, 그래도 안 되면 폰 두뇌로 답해요. 민감한 내용은 폰 두뇌로 답해요.";
+            return "좋아요, 자동으로 할게요. Groq 먼저, 한도 차면 Gemini, 그래도 안 되면 폰 두뇌로 답해요. 민감한 내용은 폰 두뇌로 답해요.";
         }
         if (compact.matches("(빠른두뇌로|빠른두뇌만)(해줘|해|바꿔줘|바꿔)?")) {
             prefs.edit().putString("brain_mode", "fast").apply();
-            return "네, 빠른 두뇌(4B)만 쓸게요.";
+            return "좋아요, 빠른 두뇌(4B)만 쓸게요.";
         }
         if (compact.matches("(큰두뇌로|큰두뇌만)(해줘|해|바꿔줘|바꿔)?")) {
             prefs.edit().putString("brain_mode", "big").apply();
-            return "네, 큰 두뇌(9B)만 쓸게요.";
+            return "좋아요, 큰 두뇌(9B)만 쓸게요.";
         }
         if (text.length() <= 30 && (compact.contains("어떤두뇌") || compact.contains("모델뭐")
                 || compact.contains("무슨모델") || compact.contains("두뇌뭐")
@@ -1822,7 +1879,7 @@ public final class MainActivity extends Activity {
             return status.toString();
         }
         if (text.startsWith("기억해") && !text.trim().endsWith("?")) {
-            return "기억했어요.";
+            return "네, 기억해둘게요.";
         }
         return null;
     }
@@ -1863,7 +1920,7 @@ public final class MainActivity extends Activity {
         List<String> messages = db.recentMessages(8);
 
         StringBuilder prompt = new StringBuilder();
-        prompt.append("너는 이 휴대폰 주인만을 위해 일하는 개인 에이전트다. 한국어로 친구처럼 자연스럽게, 3문장 이내로 짧게 답하라.\n");
+        prompt.append("너는 이 휴대폰 주인만을 위해 일하는 개인 에이전트다. 승운님이라고 부르고 존댓말을 기본으로, 사람처럼 자연스럽고 따뜻하게 핵심부터 짧게 답하라. 일반 답변은 3문장 이내로 하라.\n");
         prompt.append("마크다운 기호(**, #, - 목록)를 쓰지 마라. 주인님이라고 부르지 말고 이름이나 님으로 불러라.\n");
         prompt.append("너의 호출명: ").append(prefs.getString("agent_name", "콜라")).append("\n");
         prompt.append("주인 이름: ").append(owner).append("\n");
@@ -1881,7 +1938,7 @@ public final class MainActivity extends Activity {
         if (blogQ) {
             prompt.append("[블로그 작업] 블로그·티스토리 글 요청이면 순서대로 하라: 주제가 있으면 첫 도구로 웹검색해 자료를 모으고, 웹읽기로 필요한 페이지를 확인한 뒤 글 초안을 써서 주인에게 보여주고 승인을 받아라. 승인 후에만 티스토리 앱이나 브라우저를 열어 제목·본문 입력을 보조하라. 발행·업로드 버튼은 승인 없이 누르지 마라. 블로그 수익화·광고 연동(애드센스, 쿠팡 파트너스 등)은 절대 제안하거나 설정하지 마라. 주인이 진급 후 또는 전역 후 재개하겠다고 명시할 때만 다뤄라. 확인된 사실만 쓰고 링크는 백틱 없이 한 줄씩 보내라. 주제가 없으면 주제와 블로그 주소를 물어라.\n");
         }
-        prompt.append("말투는 짧고 자연스럽게. '저는 현재 ~할 수 없습니다', '직접 수행할 수 없습니다' 같은 기계적인 거부 표현을 쓰지 마라. 딱딱한 장문 존댓말을 피하라.\n");
+        prompt.append("말투는 기계적인 정형 문구나 딱딱한 안내문처럼 쓰지 마라. 상황에 맞게 가볍게 반응한 뒤 본론을 말하고, '네, 승운님. 뭐 도와드릴까요?' 같은 정형 인사로 시작하지 마라. 기계적인 거부 표현도 쓰지 마라.\n");
         prompt.append("같은 말을 반복하지 마라. 이미 말한 내용을 다시 묻지 마라. '시작할까요?'라고 되묻지 말고 바로 시작하라.\n");
         prompt.append("[맥락 이해] '너한테', '그거', '아까', '방금' 같은 말은 최근 대화를 보고 해석하라. Muse 우편함 메시지는 주인에게가 아니라 너(콜라)에게 온 것이다. 주인이 지적하거나 불평하면 generic한 사과만 하지 말고, 무엇을 잘못 이해했는지 짧게 인정하고 바로 답하거나 행동하라.\n");
         prompt.append("생각 과정을 출력하지 마라. 분석, 전략, 의도 파악 같은 말을 쓰지 마라. 일반 답변은 3문장 이내로 하되, 글 초안·요약처럼 길게 써달라는 요청은 필요한 만큼 길게 써라.\n");

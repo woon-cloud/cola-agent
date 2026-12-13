@@ -17,7 +17,6 @@ import io.aatricks.llmedge.image.diffusion.GenerateParams;
 import io.aatricks.llmedge.image.diffusion.SampleMethod;
 import io.aatricks.llmedge.image.diffusion.Scheduler;
 import io.aatricks.llmedge.image.diffusion.StableDiffusion;
-import io.aatricks.llmedge.image.diffusion.VideoGenerateParams;
 import io.aatricks.llmedge.image.diffusion.StableDiffusion.Companion;
 import kotlin.Result;
 import kotlin.coroutines.Continuation;
@@ -43,8 +42,43 @@ public final class ImageEngine {
     public interface StepProgress { void on(int step, int total); }
 
     private static volatile boolean downloading = false;
+    private static volatile boolean generating = false;
+    private static final java.util.concurrent.atomic.AtomicLong generationToken =
+            new java.util.concurrent.atomic.AtomicLong(0L);
+    /** 네이티브 생성이 이 시간(초)을 넘기면 취소 요청을 보낸다. */
+    public static final long GENERATION_TIMEOUT_SECONDS = 300L;
     private static StableDiffusion loaded;
     private static String loadedPath;
+
+    public static boolean isGenerating() { return generating; }
+
+    /** 진행 중인 네이티브 생성에 취소 요청을 보낸다. 멈추는 데 시간이 걸릴 수 있다. */
+    public static void cancelGeneration() {
+        StableDiffusion current = loaded;
+        if (current != null) {
+            try { current.cancelGeneration(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private static long beginGeneration() {
+        long token = generationToken.incrementAndGet();
+        generating = true;
+        Thread watchdog = new Thread(() -> {
+            try {
+                Thread.sleep(GENERATION_TIMEOUT_SECONDS * 1000L);
+            } catch (InterruptedException ignored) {
+                return;
+            }
+            if (generating && generationToken.get() == token) cancelGeneration();
+        }, "cola-image-watchdog");
+        watchdog.setDaemon(true);
+        watchdog.start();
+        return token;
+    }
+
+    private static void endGeneration(long token) {
+        if (generationToken.get() == token) generating = false;
+    }
 
     private ImageEngine() {}
 
@@ -117,14 +151,20 @@ public final class ImageEngine {
         }
     }
 
-    /** Kotlin suspend 함수를 동기 호출로 감싼다. */
+    /** Kotlin suspend 함수를 동기 호출로 감싼다. 오래 걸리면 취소 요청 후 포기한다. */
     private static <T> T await(Object result, CountDownLatch latch,
                                AtomicReference<Object> holder) throws Exception {
+        return await(result, latch, holder, GENERATION_TIMEOUT_SECONDS);
+    }
+
+    private static <T> T await(Object result, CountDownLatch latch,
+                               AtomicReference<Object> holder, long timeoutSeconds) throws Exception {
         if (result != kotlin.coroutines.intrinsics.IntrinsicsKt.getCOROUTINE_SUSPENDED()) {
             holder.set(result);
         } else {
-            if (!latch.await(15, TimeUnit.MINUTES)) {
-                throw new IllegalStateException("이미지 생성이 너무 오래 걸려요.");
+            if (!latch.await(timeoutSeconds, TimeUnit.SECONDS)) {
+                cancelGeneration();
+                throw new IllegalStateException("이미지 생성이 너무 오래 걸려서 중단했어요.");
             }
         }
         Object value = holder.get();
@@ -187,7 +227,7 @@ public final class ImageEngine {
                     0, false, false, false, false, false, null,
                     false, false, false, null, false, 0f, null, null,
                     continuation(latch, holder), mask, null);
-            loaded = await(result, latch, holder);
+            loaded = await(result, latch, holder, 180L);
             if (loaded == null) throw new IllegalStateException("이미지 엔진을 불러오지 못했어요.");
             loadedPath = model.getAbsolutePath();
         }
@@ -195,55 +235,103 @@ public final class ImageEngine {
 
     public static synchronized Bitmap generate(Context context, String prompt,
                                                StepProgress stepProgress) throws Exception {
-        ensureLoaded(context);
-        if (stepProgress != null) {
-            loaded.setProgressCallback((step, total, frame, frames, seconds) ->
-                    stepProgress.on(step, total));
+        long token = beginGeneration();
+        try {
+            ensureLoaded(context);
+            if (stepProgress != null) {
+                loaded.setProgressCallback((step, total, frame, frames, seconds) ->
+                        stepProgress.on(step, total));
+            }
+            GenerateParams params = new GenerateParams(
+                    prompt, "", 512, 512, 1, 1.0f,
+                    System.currentTimeMillis() % 100000000L, false, new EasyCacheParams());
+            CountDownLatch latch = new CountDownLatch(1);
+            AtomicReference<Object> holder = new AtomicReference<>();
+            Object result = loaded.txt2img(params, continuation(latch, holder));
+            Bitmap bitmap = await(result, latch, holder);
+            if (bitmap == null) throw new IllegalStateException("이미지를 만들지 못했어요.");
+            return bitmap;
+        } finally {
+            endGeneration(token);
         }
-        GenerateParams params = new GenerateParams(
-                prompt, "", 512, 512, 1, 1.0f,
-                System.currentTimeMillis() % 100000000L, false, new EasyCacheParams());
-        CountDownLatch latch = new CountDownLatch(1);
-        AtomicReference<Object> holder = new AtomicReference<>();
-        Object result = loaded.txt2img(params, continuation(latch, holder));
-        Bitmap bitmap = await(result, latch, holder);
-        if (bitmap == null) throw new IllegalStateException("이미지를 만들지 못했어요.");
-        return bitmap;
     }
 
 
     /**
      * 사진 AI 변환(img2img).
-     * llmedge 0.3.9에는 전용 img2img API가 없어, initImage와 strength를 받는
-     * txt2vid 경로를 1프레임으로 호출한다. 네이티브 라이브러리 안에는
-     * stable-diffusion.cpp의 IMG2IMG 모드가 들어 있다.
+     * llmedge 0.3.9의 suspend txt2vid는 (1) 프레임 수 5~64 검증과
+     * (2) "비디오 모델이 아님" 검사 때문에 이미지 모델(SDXS)로 1프레임 변환을
+     * 할 수 없다. v0.8.5까지 이 경로를 써서 변환이 항상 실패했고, 오류 표시가
+     * 화면 위쪽에만 떠서 먹통처럼 보였다.
+     * 그래서 검증 없는 원시 바이트 경로(txt2vid byte[][])를 직접 호출한다.
+     * 네이티브 라이브러리 안에는 stable-diffusion.cpp의 IMG2IMG 모드가 들어 있다.
+     * 이 호출은 부른 스레드를 막으므로 반드시 백그라운드 스레드에서 불러야 한다.
      * strength(0~1)가 클수록 원본에서 멀어진다.
      */
     public static synchronized Bitmap img2img(Context context, Bitmap source, String prompt,
                                               float strength, StepProgress stepProgress) throws Exception {
         if (source == null) throw new IllegalStateException("변환할 사진이 없어요.");
-        ensureLoaded(context);
-        Bitmap init = centerCrop512(source);
-        if (stepProgress != null) {
-            loaded.setProgressCallback((step, total, frame, frames, seconds) ->
-                    stepProgress.on(step, total));
+        long token = beginGeneration();
+        try {
+            ensureLoaded(context);
+            Bitmap init = centerCrop512(source);
+            if (stepProgress != null) {
+                loaded.setProgressCallback((step, total, frame, frames, seconds) ->
+                        stepProgress.on(step, total));
+            }
+            float denoise = Math.max(0.05f, Math.min(0.95f, strength));
+            kotlin.Triple<byte[], Integer, Integer> rgb = loaded.bitmapToRgbBytes(init);
+            EasyCacheParams easy = new EasyCacheParams();
+            byte[][] frames = loaded.txt2vid(
+                    prompt, "blurry, low quality, distorted", 512, 512, 1, 1, 1.0f,
+                    System.currentTimeMillis() % 100000000L,
+                    SampleMethod.DEFAULT, Scheduler.DEFAULT, denoise,
+                    rgb.getFirst(), rgb.getSecond(), rgb.getThird(), 0f,
+                    easy.getEnabled(), easy.getReuseThreshold(),
+                    easy.getStartPercent(), easy.getEndPercent());
+            if (frames == null || frames.length == 0 || frames[0] == null) {
+                throw new IllegalStateException("사진 변환 결과를 받지 못했어요.");
+            }
+            java.util.List<Bitmap> bitmaps = loaded.convertFramesToBitmaps(
+                    normalizeRgb24(frames, 512, 512), 512, 512);
+            if (bitmaps == null || bitmaps.isEmpty() || bitmaps.get(0) == null) {
+                throw new IllegalStateException("사진 변환 결과를 받지 못했어요.");
+            }
+            return bitmaps.get(0);
+        } finally {
+            endGeneration(token);
         }
-        float denoise = Math.max(0.05f, Math.min(0.95f, strength));
-        VideoGenerateParams params = new VideoGenerateParams(
-                prompt, "blurry, low quality, distorted", 512, 512, 1, 1, 1.0f,
-                System.currentTimeMillis() % 100000000L, init, denoise, 0f,
-                SampleMethod.DEFAULT, Scheduler.DEFAULT, new EasyCacheParams());
-        CountDownLatch latch = new CountDownLatch(1);
-        AtomicReference<Object> holder = new AtomicReference<>();
-        Object result = loaded.txt2vid(params,
-                (step, total, frame, frames, seconds) -> {
-                    if (stepProgress != null) stepProgress.on(step, total);
-                }, continuation(latch, holder));
-        java.util.List<Bitmap> frames = await(result, latch, holder);
-        if (frames == null || frames.isEmpty() || frames.get(0) == null) {
-            throw new IllegalStateException("사진 변환 결과를 받지 못했어요.");
+    }
+
+    /** 네이티브 프레임이 RGBA/회색조로 오면 RGB24로 맞춘다. */
+    private static byte[][] normalizeRgb24(byte[][] frames, int width, int height) {
+        int pixels = width * height;
+        byte[][] out = new byte[frames.length][];
+        for (int i = 0; i < frames.length; i++) {
+            byte[] frame = frames[i];
+            if (frame == null || frame.length == pixels * 3) {
+                out[i] = frame;
+            } else if (frame.length == pixels * 4) {
+                byte[] rgb = new byte[pixels * 3];
+                for (int p = 0; p < pixels; p++) {
+                    rgb[p * 3] = frame[p * 4];
+                    rgb[p * 3 + 1] = frame[p * 4 + 1];
+                    rgb[p * 3 + 2] = frame[p * 4 + 2];
+                }
+                out[i] = rgb;
+            } else if (frame.length == pixels) {
+                byte[] rgb = new byte[pixels * 3];
+                for (int p = 0; p < pixels; p++) {
+                    rgb[p * 3] = frame[p];
+                    rgb[p * 3 + 1] = frame[p];
+                    rgb[p * 3 + 2] = frame[p];
+                }
+                out[i] = rgb;
+            } else {
+                out[i] = frame;
+            }
         }
-        return frames.get(0);
+        return out;
     }
 
     private static Bitmap centerCrop512(Bitmap source) {

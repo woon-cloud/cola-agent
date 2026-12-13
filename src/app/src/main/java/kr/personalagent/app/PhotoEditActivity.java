@@ -42,6 +42,15 @@ public final class PhotoEditActivity extends Activity {
     private String selectedStyle = "anime";
     private volatile boolean busy = false;
     private AgentDb db;
+    private Button cancelButton;
+    private android.widget.ProgressBar busyBar;
+    private final java.util.Map<String, Button> styleButtons = new java.util.HashMap<>();
+    private final android.os.Handler ticker = new android.os.Handler(android.os.Looper.getMainLooper());
+    private volatile int generationId = 0;
+    private volatile int cancelledId = -1;
+    private volatile long generationStartMs = 0L;
+    private volatile String stepText = "";
+    private volatile boolean watchdogShown = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -50,6 +59,7 @@ public final class PhotoEditActivity extends Activity {
         buildUi();
         String style = getIntent() == null ? null : getIntent().getStringExtra("style");
         if (style != null) selectedStyle = style;
+        refreshStyleButtons();
         refreshStatus();
     }
 
@@ -135,6 +145,18 @@ public final class PhotoEditActivity extends Activity {
         convertButton.setLayoutParams(convertParams);
         root.addView(convertButton);
 
+        busyBar = new android.widget.ProgressBar(this);
+        busyBar.setIndeterminate(true);
+        busyBar.setVisibility(android.view.View.GONE);
+        root.addView(busyBar);
+
+        cancelButton = new Button(this);
+        cancelButton.setText("변환 취소");
+        cancelButton.setAllCaps(false);
+        cancelButton.setVisibility(android.view.View.GONE);
+        cancelButton.setOnClickListener(v -> cancelGeneration());
+        root.addView(cancelButton);
+
         statusView = new TextView(this);
         statusView.setTextColor(Color.rgb(147, 197, 253));
         statusView.setPadding(0, dp(12), 0, 0);
@@ -162,9 +184,26 @@ public final class PhotoEditActivity extends Activity {
     private Button styleButton(String text, String style) {
         Button button = button(text, v -> {
             selectedStyle = style;
+            refreshStyleButtons();
             statusView.setText(text + " 스타일을 골랐어요. AI로 변환하기를 눌러주세요.");
         });
+        styleButtons.put(style, button);
         return button;
+    }
+
+    private void refreshStyleButtons() {
+        java.util.Map<String, String> labels = new java.util.HashMap<>();
+        labels.put("anime", "애니메이션풍");
+        labels.put("illustration", "일러스트풍");
+        labels.put("watercolor", "수채화풍");
+        labels.put("photo", "실사 보정");
+        for (java.util.Map.Entry<String, Button> entry : styleButtons.entrySet()) {
+            boolean selected = entry.getKey().equals(selectedStyle);
+            entry.getValue().setText((selected ? "✓ " : "") + labels.get(entry.getKey()));
+            entry.getValue().setBackgroundColor(selected
+                    ? Color.rgb(37, 99, 235) : Color.rgb(55, 58, 66));
+            entry.getValue().setTextColor(Color.WHITE);
+        }
     }
 
     private void refreshStatus() {
@@ -200,9 +239,7 @@ public final class PhotoEditActivity extends Activity {
         try {
             Bitmap bitmap = null;
             if (requestCode == REQUEST_PICK_PHOTO && data.getData() != null) {
-                try (InputStream input = getContentResolver().openInputStream(data.getData())) {
-                    bitmap = BitmapFactory.decodeStream(input);
-                }
+                bitmap = decodeDownsampled(data.getData());
             } else if (requestCode == REQUEST_CAMERA && data.getExtras() != null) {
                 Object extra = data.getExtras().get("data");
                 if (extra instanceof Bitmap) bitmap = (Bitmap) extra;
@@ -212,7 +249,25 @@ public final class PhotoEditActivity extends Activity {
             preview.setImageBitmap(current);
             refreshStatus();
         } catch (Exception e) {
-            Toast.makeText(this, "사진 열기 실패: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "사진을 열지 못했어요. 다른 사진으로 다시 시도해 주세요.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+
+    /** 큰 사진을 통째로 메모리에 올리지 않고 1600px 이하로 줄여 읽는다. */
+    private Bitmap decodeDownsampled(Uri uri) throws Exception {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        try (InputStream input = getContentResolver().openInputStream(uri)) {
+            BitmapFactory.decodeStream(input, null, bounds);
+        }
+        int sample = 1;
+        int largest = Math.max(bounds.outWidth, bounds.outHeight);
+        while (largest / (sample * 2) >= 1600) sample *= 2;
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inSampleSize = sample;
+        try (InputStream input = getContentResolver().openInputStream(uri)) {
+            return BitmapFactory.decodeStream(input, null, options);
         }
     }
 
@@ -226,6 +281,10 @@ public final class PhotoEditActivity extends Activity {
 
     private void convert() {
         if (busy) return;
+        if (ImageEngine.isGenerating()) {
+            statusView.setText("이전 변환이 아직 엔진에서 끝나지 않았어요. 잠시 뒤 다시 눌러주세요.");
+            return;
+        }
         if (!requirePhoto()) return;
         if (!ImageEngine.ready(this)) {
             Toast.makeText(this, "먼저 이미지 모델을 받아주세요.", Toast.LENGTH_LONG).show();
@@ -237,30 +296,88 @@ public final class PhotoEditActivity extends Activity {
                 + (extra.isEmpty() ? "" : ", " + extra);
         float strength = (strengthBar.getProgress() + 5) / 100f;
         Bitmap source = current;
+        final int id = ++generationId;
         busy = true;
+        watchdogShown = false;
+        stepText = "";
+        generationStartMs = System.currentTimeMillis();
         convertButton.setEnabled(false);
-        statusView.setText("AI 변환 중이에요. 처음에는 모델을 불러오느라 조금 걸려요…");
-        long start = System.currentTimeMillis();
+        cancelButton.setVisibility(android.view.View.VISIBLE);
+        busyBar.setVisibility(android.view.View.VISIBLE);
+        statusView.setText("AI 변환을 시작했어요…");
+        startTicker(id);
         new Thread(() -> {
             try {
                 Bitmap result = ImageEngine.img2img(this, source, prompt, strength,
-                        (step, total) -> runOnUiThread(() ->
-                                statusView.setText("AI 변환 중이에요… " + step + "/" + total)));
-                long seconds = Math.max(1L, (System.currentTimeMillis() - start) / 1000L);
+                        (step, total) -> stepText = step + "/" + total);
+                long seconds = Math.max(1L, (System.currentTimeMillis() - generationStartMs) / 1000L);
                 runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (cancelledId == id) {
+                        finishGeneration(id, "취소해서 결과를 버렸어요. 다시 변환할 수 있어요.");
+                        return;
+                    }
                     current = result;
                     preview.setImageBitmap(result);
-                    statusView.setText("변환 완성했어요. " + seconds + "초 걸렸어요. 저장·공유로 갤러리에 남길 수 있어요.");
                     db.audit("photo_ai_converted", selectedStyle);
+                    finishGeneration(id, "변환 완성했어요. " + seconds
+                            + "초 걸렸어요. 저장·공유로 갤러리에 남길 수 있어요.");
                 });
             } catch (Throwable e) {
-                runOnUiThread(() -> statusView.setText(
-                        "변환하지 못했어요. 강도를 낮추거나 잠시 뒤 다시 시도해 주세요."));
-            } finally {
-                busy = false;
-                runOnUiThread(() -> convertButton.setEnabled(true));
+                runOnUiThread(() -> finishGeneration(id, cancelledId == id
+                        ? "취소했어요. 다시 변환할 수 있어요."
+                        : "변환하지 못했어요. 강도를 낮추거나 잠시 뒤 다시 눌러주세요."));
             }
-        }).start();
+        }, "cola-photo-convert").start();
+    }
+
+    private void startTicker(int id) {
+        ticker.removeCallbacksAndMessages(null);
+        ticker.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (!busy || generationId != id || isFinishing() || isDestroyed()) return;
+                long elapsed = (System.currentTimeMillis() - generationStartMs) / 1000L;
+                if (elapsed > ImageEngine.GENERATION_TIMEOUT_SECONDS && !watchdogShown) {
+                    watchdogShown = true;
+                    ImageEngine.cancelGeneration();
+                    busy = false;
+                    convertButton.setEnabled(true);
+                    cancelButton.setVisibility(android.view.View.GONE);
+                    busyBar.setVisibility(android.view.View.GONE);
+                    statusView.setText("너무 오래 걸려서 중단 요청을 보냈어요. 엔진이 멈추면 다시 변환할 수 있어요. "
+                            + "계속 이러면 콜라를 껐다 켜주세요.");
+                    return;
+                }
+                String step = stepText.isEmpty() ? "" : " · " + stepText;
+                statusView.setText("AI 변환 중이에요… " + elapsed + "초" + step
+                        + "\n처음에는 모델을 불러오느라 조금 걸려요. 화면은 그대로 쓸 수 있어요.");
+                ticker.postDelayed(this, 1000L);
+            }
+        }, 1000L);
+    }
+
+    private void finishGeneration(int id, String message) {
+        if (generationId == id) {
+            busy = false;
+            ticker.removeCallbacksAndMessages(null);
+            convertButton.setEnabled(true);
+            cancelButton.setVisibility(android.view.View.GONE);
+            busyBar.setVisibility(android.view.View.GONE);
+        }
+        statusView.setText(message);
+    }
+
+    private void cancelGeneration() {
+        if (!busy) return;
+        cancelledId = generationId;
+        ImageEngine.cancelGeneration();
+        statusView.setText("취소 요청을 보냈어요. 엔진이 멈추는 중이에요…");
+    }
+
+    @Override
+    protected void onDestroy() {
+        ticker.removeCallbacksAndMessages(null);
+        super.onDestroy();
     }
 
     private void rotate() {
@@ -311,7 +428,7 @@ public final class PhotoEditActivity extends Activity {
             startActivity(Intent.createChooser(share, "사진 공유"));
             Toast.makeText(this, "갤러리 Pictures/콜라에 저장했어요.", Toast.LENGTH_SHORT).show();
         } catch (Exception e) {
-            Toast.makeText(this, "저장 실패: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "저장하지 못했어요. 잠시 뒤 다시 시도해 주세요.", Toast.LENGTH_LONG).show();
         }
     }
 
