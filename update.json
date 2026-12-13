@@ -2,6 +2,6 @@
   "versionCode": 35,
   "versionName": "0.5.1",
   "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk",
-  "sha256": "af08a7b696d18591660d83c093e4f3bafad546acb390a3f06883ad68914f2e94",
-  "notes": "키보드 유지, 진행바, 동그란 아바타"
+  "sha256": "b653f35571232878e76931345a799ad512f1381d6ad131140cd93fac52e9ecf3",
+  "notes": "자동 빌드 v0.5.1"
 }
