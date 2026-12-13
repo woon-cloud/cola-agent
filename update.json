@@ -1,7 +1,7 @@
 {
-  "versionCode": 24,
-  "versionName": "0.4.0",
+  "versionCode": 23,
+  "versionName": "0.3.9",
   "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk",
-  "sha256": "84a355bf02ebeda0ce6adeb13c97f4f247640a40813aab2f6227b5a0a93fa2ea",
-  "notes": "무료 온디바이스 이미지 AI 보조 앱 안내"
+  "sha256": "b2ebc19f7b8c8e2b683db7cdeb0fa29a64825dc91b8df8afa85dcea9c400ad98",
+  "notes": "자동 빌드 v0.3.9"
 }
