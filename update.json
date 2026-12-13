@@ -1,7 +1,8 @@
 {
-  "versionCode": 63,
-  "versionName": "0.8.5",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk",
-  "sha256": "af8375ad4a43e52ca56d113066f7df50420c2f9f83111f8f7cb402333a78c377",
-  "notes": "자동 빌드 v0.8.5"
+  "versionCode": 64,
+  "versionName": "0.8.6",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=64",
+  "sha256": "029532fc994f5da603da662a20d9905bf5c6c8682ab752359a44688cfe2efb52",
+  "notes": "이미지 AI 사진 변환이 먹통이던 문제를 고쳤어요. 변환 경로를 바로잡고, 변환 중 경과 시간과 취소 버튼을 보여줘요. 선택한 스타일이 표시되고 설명이 비어 있어도 기본 설명으로 진행해요. Muse 우편함 답장이 서버 두뇌를 건너뛰던 문제도 고쳐서 Groq부터 시도하고, 폰 두뇌로 답하면 이유를 함께 보여줘요. 말투를 더 자연스럽고 따뜻하게 다듬었고, Muse 우편함 내용은 출처와 함께 장기 기억에 저장해요. 콜라의 핵심 방향은 업체에 묶이지 않는 독립적인 존재와 독자적인 폰 두뇌예요.",
+  "mandatory": false
 }
