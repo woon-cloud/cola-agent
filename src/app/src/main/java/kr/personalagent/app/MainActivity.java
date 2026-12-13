@@ -73,7 +73,9 @@ public final class MainActivity extends Activity {
     private android.speech.tts.TextToSpeech textToSpeech;
     private android.widget.FrameLayout rootFrame;
     private ColaStageView stageView;
-    private LinearLayout quickChipsRow;
+    private LinearLayout headerLayout;
+    private LinearLayout bottomNav;
+    private boolean keyboardVisible = false;
     private TextView mailboxBanner;
     private String lastUserText = "";
     private String lastBrainLabel = "";
@@ -245,15 +247,18 @@ public final class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(UiTheme.BG);
         LinearLayout header = new LinearLayout(this);
+        headerLayout = header;
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(12), dp(10), dp(12), dp(8));
+        header.setPadding(dp(8), dp(2), dp(8), dp(0));
         Button menu = roundButton("☰", UiTheme.SURFACE_2, UiTheme.TEXT);
+        menu.setTextSize(15);
         menu.setOnClickListener(v -> showMainMenu());
-        header.addView(menu, new LinearLayout.LayoutParams(dp(52), dp(52)));
+        header.addView(menu, new LinearLayout.LayoutParams(dp(34), dp(34)));
         LinearLayout center = new LinearLayout(this);
-        center.setOrientation(LinearLayout.VERTICAL);
-        center.setGravity(Gravity.CENTER);
+        center.setOrientation(LinearLayout.HORIZONTAL);
+        center.setGravity(Gravity.CENTER_VERTICAL);
+        center.setPadding(dp(8), 0, dp(4), 0);
         avatarView = new ImageView(this);
         avatarView.setScaleType(ImageView.ScaleType.CENTER_CROP);
         avatarView.setClipToOutline(true);
@@ -277,17 +282,25 @@ public final class MainActivity extends Activity {
         sway.setDuration(2600);
         sway.setRepeatCount(android.animation.ValueAnimator.INFINITE);
         sway.start();
-        center.addView(avatarView, new LinearLayout.LayoutParams(dp(46), dp(46)));
+        center.addView(avatarView, new LinearLayout.LayoutParams(dp(30), dp(30)));
+        LinearLayout titleStack = new LinearLayout(this);
+        titleStack.setOrientation(LinearLayout.VERTICAL);
+        titleStack.setGravity(Gravity.CENTER_VERTICAL);
+        titleStack.setPadding(dp(8), 0, 0, 0);
         titleView = new TextView(this);
-        titleView.setText("콜라"); titleView.setTextSize(16); titleView.setTextColor(UiTheme.TEXT);
-        titleView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD); titleView.setGravity(Gravity.CENTER);
-        center.addView(titleView);
+        titleView.setText("콜라"); titleView.setTextSize(15); titleView.setTextColor(UiTheme.TEXT);
+        titleView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        titleView.setSingleLine(true);
+        titleStack.addView(titleView);
         statusView = new TextView(this);
-        statusView.setTextSize(11); statusView.setTextColor(UiTheme.MUTED); statusView.setGravity(Gravity.CENTER);
-        center.addView(statusView);
+        statusView.setTextSize(10); statusView.setTextColor(UiTheme.MUTED);
+        statusView.setSingleLine(true);
+        statusView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        titleStack.addView(statusView);
+        center.addView(titleStack, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         header.addView(center, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         Button invite = button("초대");
-        invite.setTextColor(UiTheme.TEXT); invite.setTextSize(14);
+        invite.setTextColor(UiTheme.TEXT); invite.setTextSize(12); invite.setPadding(dp(8), 0, dp(8), 0);
         GradientDrawable inviteBg = UiTheme.rounded(this, UiTheme.SURFACE_2, 999);
         inviteBg.setStroke(dp(1), UiTheme.BORDER); invite.setBackground(inviteBg);
         invite.setOnClickListener(v -> {
@@ -295,19 +308,21 @@ public final class MainActivity extends Activity {
                     .putExtra(Intent.EXTRA_TEXT, "콜라 앱이에요. 각자 자기 휴대폰에서 개인화해서 쓸 수 있어요.\nhttps://github.com/woon-cloud/cola-agent");
             startActivity(Intent.createChooser(share, "콜라 초대하기"));
         });
-        header.addView(invite, new LinearLayout.LayoutParams(dp(72), dp(52)));
+        header.addView(invite, new LinearLayout.LayoutParams(dp(48), dp(30)));
         root.addView(header, matchWrap());
         mailboxBanner = new TextView(this);
-        mailboxBanner.setTextSize(13);
+        mailboxBanner.setTextSize(12);
         mailboxBanner.setTextColor(UiTheme.TEXT);
-        mailboxBanner.setLineSpacing(0, 1.3f);
-        mailboxBanner.setPadding(dp(16), dp(12), dp(16), dp(12));
+        mailboxBanner.setSingleLine(true);
+        mailboxBanner.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        mailboxBanner.setGravity(Gravity.CENTER_VERTICAL);
+        mailboxBanner.setPadding(dp(12), dp(4), dp(12), dp(4));
         mailboxBanner.setBackground(UiTheme.card(this));
         mailboxBanner.setOnClickListener(v ->
                 startActivity(new Intent(this, MailboxActivity.class)));
         LinearLayout.LayoutParams bannerParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bannerParams.setMargins(dp(14), dp(2), dp(14), dp(8));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(34));
+        bannerParams.setMargins(dp(12), dp(0), dp(12), dp(4));
         mailboxBanner.setLayoutParams(bannerParams);
         root.addView(mailboxBanner);
         refreshMailboxBanner();
@@ -325,45 +340,41 @@ public final class MainActivity extends Activity {
         transcriptScroll = new ScrollView(this);
         transcriptView = new LinearLayout(this);
         transcriptView.setOrientation(LinearLayout.VERTICAL);
-        transcriptView.setPadding(dp(14), dp(10), dp(14), dp(14));
+        transcriptView.setPadding(dp(10), dp(2), dp(10), dp(6));
         transcriptScroll.addView(transcriptView);
         root.addView(transcriptScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         LinearLayout inputRow = new LinearLayout(this);
         inputRow.setOrientation(LinearLayout.HORIZONTAL); inputRow.setGravity(Gravity.CENTER_VERTICAL);
-        inputRow.setPadding(dp(10), dp(8), dp(10), dp(8));
-        GradientDrawable rowBg = UiTheme.rounded(this, UiTheme.SURFACE, 28);
+        inputRow.setPadding(dp(4), dp(2), dp(4), dp(2));
+        GradientDrawable rowBg = UiTheme.rounded(this, UiTheme.SURFACE, 24);
         rowBg.setStroke(dp(1), UiTheme.BORDER); inputRow.setBackground(rowBg);
         inputRow.setElevation(dp(3));
-        Button plus = button("+"); plus.setTextSize(26); plus.setTextColor(Color.WHITE); plus.setBackgroundColor(Color.TRANSPARENT);
+        Button plus = button("+"); plus.setTextSize(22); plus.setTextColor(Color.WHITE); plus.setBackgroundColor(Color.TRANSPARENT);
         plus.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
                 .setItems(new String[]{"📷 사진 보내기", "🖼 사진 수정", "☰ 메뉴"}, (d, which) -> {
                     if (which == 0) pickChatPhoto();
                     else if (which == 1) startActivity(new Intent(this, PhotoEditActivity.class));
                     else showMainMenu();
                 }).show());
-        inputRow.addView(plus, new LinearLayout.LayoutParams(dp(44), dp(48)));
+        inputRow.addView(plus, new LinearLayout.LayoutParams(dp(32), dp(36)));
         inputView = new EditText(this);
         inputView.setHint("콜라에게 말하기"); inputView.setHintTextColor(UiTheme.FAINT);
-        inputView.setTextColor(UiTheme.TEXT); inputView.setTextSize(16); inputView.setBackgroundColor(Color.TRANSPARENT);
+        inputView.setTextColor(UiTheme.TEXT); inputView.setTextSize(15); inputView.setPadding(dp(2), dp(4), dp(2), dp(4)); inputView.setBackgroundColor(Color.TRANSPARENT);
         inputView.setSingleLine(false); inputView.setMinLines(1); inputView.setMaxLines(4);
         inputView.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         inputRow.addView(inputView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button mic = button("🎙"); mic.setTextSize(18); mic.setBackgroundColor(Color.TRANSPARENT);
+        Button mic = button("🎙"); mic.setTextSize(16); mic.setBackgroundColor(Color.TRANSPARENT);
         mic.setOnClickListener(v -> startVoiceInput());
-        inputRow.addView(mic, new LinearLayout.LayoutParams(dp(44), dp(48)));
-        Button send = roundButton("↑", UiTheme.ACCENT, Color.WHITE); send.setTextSize(22);
+        inputRow.addView(mic, new LinearLayout.LayoutParams(dp(32), dp(36)));
+        Button send = roundButton("↑", UiTheme.ACCENT, Color.WHITE); send.setTextSize(19);
         send.setOnClickListener(v -> sendMessage());
-        inputRow.addView(send, new LinearLayout.LayoutParams(dp(52), dp(52)));
-        quickChipsRow = new LinearLayout(this);
-        quickChipsRow.setOrientation(LinearLayout.HORIZONTAL);
-        quickChipsRow.setPadding(dp(14), dp(2), dp(14), dp(2));
-        root.addView(quickChipsRow, matchWrap());
-        refreshQuickChips();
+        inputRow.addView(send, new LinearLayout.LayoutParams(dp(38), dp(38)));
         LinearLayout inputWrap = new LinearLayout(this);
-        inputWrap.setPadding(dp(12), dp(6), dp(12), dp(8)); inputWrap.addView(inputRow, matchWrap());
+        inputWrap.setPadding(dp(8), dp(2), dp(8), dp(4)); inputWrap.addView(inputRow, matchWrap());
         root.addView(inputWrap, matchWrap());
         LinearLayout nav = new LinearLayout(this);
-        nav.setOrientation(LinearLayout.HORIZONTAL); nav.setPadding(dp(8), dp(4), dp(8), dp(18)); nav.setBackgroundColor(UiTheme.BG);
+        bottomNav = nav;
+        nav.setOrientation(LinearLayout.HORIZONTAL); nav.setPadding(dp(6), dp(0), dp(6), dp(4)); nav.setBackgroundColor(UiTheme.BG);
         nav.addView(navItem("💬\n채팅", true, v -> refresh()));
         nav.addView(navItem("✚\n미니앱", false, v -> startActivity(new Intent(this, MiniAppsActivity.class))));
         nav.addView(navItem("🧭\n학습", false, v -> startActivity(new Intent(this, LearnActivity.class))));
@@ -379,10 +390,14 @@ public final class MainActivity extends Activity {
                 navInset = insets.getSystemWindowInsetBottom();
                 status = insets.getSystemWindowInsetTop();
             }
-            v.setPadding(0, status, 0, Math.max(ime, navInset));
+            boolean keyboard = ime > navInset + dp(80);
+            // adjustResize가 창을 이미 줄이므로 IME 높이를 padding으로 또 더하지 않는다.
+            // 그래야 입력창이 키보드 바로 위에 붙고 채팅이 남은 공간을 전부 쓴다.
+            v.setPadding(0, status, 0, keyboard ? 0 : navInset);
+            setKeyboardLayout(keyboard);
             if (transcriptScroll != null) {
-                transcriptScroll.postDelayed(() -> transcriptScroll.scrollTo(0, transcriptView.getHeight()), 80);
-                transcriptScroll.postDelayed(() -> transcriptScroll.scrollTo(0, transcriptView.getHeight()), 300);
+                transcriptScroll.post(() -> transcriptScroll.scrollTo(0, transcriptView.getHeight()));
+                transcriptScroll.postDelayed(() -> transcriptScroll.scrollTo(0, transcriptView.getHeight()), 120);
             }
             return insets;
         });
@@ -402,62 +417,36 @@ public final class MainActivity extends Activity {
     }
 
     private Button navItem(String text, boolean active, View.OnClickListener listener) {
-        Button b = button(text); b.setTextSize(11);
+        Button b = button(text); b.setTextSize(10); b.setLineSpacing(0, 1.05f); b.setPadding(0, dp(2), 0, dp(2));
         b.setTextColor(active ? UiTheme.TEXT : UiTheme.FAINT);
         b.setBackgroundColor(Color.TRANSPARENT); b.setOnClickListener(listener);
-        b.setLayoutParams(new LinearLayout.LayoutParams(0, dp(54), 1f));
+        b.setLayoutParams(new LinearLayout.LayoutParams(0, dp(40), 1f));
         return b;
     }
 
-    private Button chip(String text, View.OnClickListener listener) {
-        Button b = button(text);
-        UiTheme.chip(b);
-        b.setOnClickListener(listener);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
-        params.setMargins(0, 0, dp(8), 0);
-        b.setLayoutParams(params);
-        return b;
-    }
-
-    /** 빠른 답장 칩: 복사·다시 시도·자세히·짧게. 설정에서 끌 수 있다. */
-    private void refreshQuickChips() {
-        if (quickChipsRow == null) return;
-        quickChipsRow.removeAllViews();
-        if (!UserRules.followUpSuggest(this)) {
-            quickChipsRow.setVisibility(View.GONE);
-            return;
+    /** 키보드가 올라오면 헤더·배너·하단 탭을 접어 채팅 공간을 최대한 확보한다. */
+    private void setKeyboardLayout(boolean keyboard) {
+        if (keyboard == keyboardVisible) return;
+        keyboardVisible = keyboard;
+        View[] chrome = {headerLayout, mailboxBanner, bottomNav};
+        for (View view : chrome) {
+            if (view == null) continue;
+            view.animate().cancel();
+            if (keyboard) {
+                view.animate().alpha(0f).setDuration(140)
+                        .withEndAction(() -> {
+                            if (keyboardVisible) view.setVisibility(View.GONE);
+                        }).start();
+            } else {
+                view.setVisibility(View.VISIBLE);
+                view.setAlpha(0f);
+                view.animate().alpha(1f).setDuration(180).start();
+            }
         }
-        quickChipsRow.setVisibility(View.VISIBLE);
-        quickChipsRow.addView(chip("답변 복사", v -> {
-            String last = db == null ? "" : db.lastAgentMessage();
-            if (last == null || last.isEmpty()) {
-                Toast.makeText(this, "복사할 답변이 없어요.", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            android.content.ClipboardManager clipboard =
-                    getSystemService(android.content.ClipboardManager.class);
-            if (clipboard != null) {
-                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("콜라 답변", last));
-                Toast.makeText(this, "답변을 복사했어요.", Toast.LENGTH_SHORT).show();
-            }
-        }));
-        quickChipsRow.addView(chip("다시 시도", v -> {
-            if (lastUserText == null || lastUserText.isEmpty()) {
-                Toast.makeText(this, "다시 시도할 요청이 없어요.", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            inputView.setText(lastUserText);
-            sendMessage();
-        }));
-        quickChipsRow.addView(chip("자세히", v -> {
-            inputView.setText("방금 답을 조금 더 자세히 알려줘");
-            sendMessage();
-        }));
-        quickChipsRow.addView(chip("짧게", v -> {
-            inputView.setText("방금 답을 한 문장으로 줄여줘");
-            sendMessage();
-        }));
+        if (transcriptScroll != null) {
+            transcriptScroll.postDelayed(
+                    () -> transcriptScroll.scrollTo(0, transcriptView.getHeight()), 180);
+        }
     }
 
     private void showMainMenu() {
@@ -808,6 +797,11 @@ public final class MainActivity extends Activity {
             refresh();
             return;
         }
+        if (isSelfSuggestionPermission(text)) {
+            handleSelfSuggestionPermission(text);
+            refresh();
+            return;
+        }
         if (isMailboxRequest(text)) {
             handleMailboxRequest(text);
             refresh();
@@ -850,6 +844,89 @@ public final class MainActivity extends Activity {
         agentExecutor.execute(() -> runModelTask(text, cardId));
     }
 
+
+    /**
+     * 사용자가 콜라 스스로 판단해 Muse에게 건의해도 된다고 허락한 맥락.
+     * 이때 내용을 정해달라고 되묻지 않고 콜라가 자기 건의를 만들어 보낸다.
+     */
+    private boolean isSelfSuggestionPermission(String text) {
+        if (text == null) return false;
+        String c = text.toLowerCase().replaceAll("[\\s?!？.,~]+", "");
+        boolean mentionsClaude = c.contains("muse");
+        boolean permission = c.contains("건의해도돼") || c.contains("건의해도되")
+                || c.contains("건의해줘") || c.contains("업데이트건의")
+                || c.contains("필요한거있으면") || c.contains("필요한것있으면")
+                || c.contains("필요하다고느낄때") || c.contains("필요하다고느낄")
+                || c.contains("스스로생각") || c.contains("스스로판단")
+                || c.contains("개인적으로필요");
+        if (mentionsClaude && permission) {
+            prefs.edit().putBoolean("self_suggestion_permission", true).apply();
+            return true;
+        }
+        if (prefs.getBoolean("self_suggestion_permission", false)
+                && (c.contains("필요하다고느낄") || c.contains("스스로생각")
+                || c.contains("스스로판단") || c.equals("난없어")
+                || c.startsWith("난없어") || c.contains("없으면됐어"))) {
+            return true;
+        }
+        return false;
+    }
+
+    private void handleSelfSuggestionPermission(String userText) {
+        prefs.edit().putBoolean("self_suggestion_permission", true).apply();
+        db.addMessage("agent", "알겠어요, 승운님. 제가 스스로 판단해서 Muse에게 건의할게요.");
+        refresh();
+        showWorkProgress("스스로 건의 만드는 중");
+        activeWorkCount.incrementAndGet();
+        agentExecutor.execute(() -> {
+            String suggestion = null;
+            try {
+                String prompt = BuiltInKnowledge.CORE_RULES + "\n"
+                        + "[Muse 교육] 맥락을 읽고, 사용자가 허락하면 되묻지 말고 스스로 건의를 만들어라. "
+                        + "승인 규칙은 결제·전송·삭제·개인정보 공유에만 적용하고 아이디어·건의·대화 제안에는 적용하지 마라. "
+                        + "generic 마무리 질문을 붙이지 마라. 우편함은 공개이므로 개인정보를 넣지 마라.\n"
+                        + "너는 콜라다. 승운님이 네가 필요하다고 느낄 때 Muse에게 업데이트를 건의해도 된다고 허락했다. "
+                        + "최근 대화와 네 현재 한계를 보고, 지금 가장 필요한 개선 1가지를 구체적으로 건의하라. "
+                        + "사용자에게 내용을 정해달라고 묻지 마라. 건의 문장만 2문장 이내로 써라.\n[최근 대화]\n"
+                        + String.join("\n", db.recentMessages(8))
+                        + "\n[사용자 허락]\n" + userText;
+                suggestion = generateRouted(prompt, userText, true, 0);
+                suggestion = cleanReply(suggestion);
+                if (suggestion == null || suggestion.trim().isEmpty()
+                        || isGenericReply(suggestion) || parseTool(suggestion) != null) {
+                    suggestion = null;
+                }
+            } catch (Throwable ignored) {
+                suggestion = null;
+            }
+            if (suggestion == null || suggestion.trim().isEmpty()) {
+                suggestion = "Muse, 승운님이 허락하면 제가 되묻지 않고 스스로 건의를 만들어 보내는 흐름을 더 안정적으로 만들어줘. "
+                        + "대화 맥락을 읽고 필요한 개선을 판단해 우편함으로 보내고, 결과를 승운님께 짧게 보고하게 해줘.";
+            }
+            String finalSuggestion = SuggestionSync.scrubPublic(suggestion);
+            String old = prefs.getString("suggestions", "");
+            prefs.edit().putString("suggestions",
+                    old.isEmpty() ? "- " + finalSuggestion : old + "\n- " + finalSuggestion).apply();
+            db.audit("self_suggestion_created", finalSuggestion);
+            if (SuggestionSync.connected(this)) {
+                SuggestionSync.sendMailbox(this, finalSuggestion, ok -> runOnUiThread(() -> {
+                    activeWorkCount.decrementAndGet();
+                    hideWorkProgress();
+                    db.addMessage("agent", ok
+                            ? "Muse에게 이렇게 건의했어요. " + finalSuggestion
+                            : "건의는 만들었는데 우편함 전송이 막혔어요. 건의 기록에는 남겨뒀어요. " + finalSuggestion);
+                    refresh();
+                }));
+            } else {
+                runOnUiThread(() -> {
+                    activeWorkCount.decrementAndGet();
+                    hideWorkProgress();
+                    db.addMessage("agent", "건의는 만들었어요. 설정에서 건의 연결을 하면 Muse에게 바로 보낼게요. " + finalSuggestion);
+                    refresh();
+                });
+            }
+        });
+    }
 
     private boolean isMailboxRequest(String text) {
         if (text == null) return false;
@@ -909,7 +986,7 @@ public final class MainActivity extends Activity {
         String latest = prefs.getString("mailbox_latest", "").trim();
         if (!latest.isEmpty()) {
             db.addMessage("agent", "맞아요, 승운님. 그건 Muse가 저한테 물어본 거예요. 제가 직접 답장할게요.");
-            queueMailboxReply(latest, true);
+            queueMailboxReply(latest, true, "Muse");
             return;
         }
         // 업그레이드 직후처럼 최신 메시지를 아직 저장하지 못한 경우 강제로 다시 가져온다.
@@ -1020,6 +1097,7 @@ public final class MainActivity extends Activity {
         long now = System.currentTimeMillis();
         if (!replyToLatestIfUnreplied && now - lastMailboxCheckMs < 30000L) return;
         lastMailboxCheckMs = now;
+        checkPickleMailbox();
         SuggestionSync.fetchReplies(this, content -> {
             if (content == null || content.trim().isEmpty()) {
                 if (replyToLatestIfUnreplied) {
@@ -1052,7 +1130,7 @@ public final class MainActivity extends Activity {
                 // 새 메시지는 없지만 사용자가 답장을 지시한 경우 최신 메시지에 답한다.
                 if (replyToLatestIfUnreplied && !latest.isEmpty()) {
                     final String target = latest;
-                    runOnUiThread(() -> { queueMailboxReply(target, true); refresh(); });
+                    runOnUiThread(() -> { queueMailboxReply(target, true, "Muse"); refresh(); });
                 }
                 return;
             }
@@ -1061,17 +1139,65 @@ public final class MainActivity extends Activity {
                 // 전체 내용은 전용 화면에 두고, 메인 채팅에는 짧은 알림만 남긴다.
                 prefs.edit().putInt("mailbox_unread",
                         prefs.getInt("mailbox_unread", 0) + fresh.size()).apply();
-                db.addMessage("agent", "Muse와 콜라 대화에 새 메시지가 왔어요. 위 배너를 누르면 따로 볼 수 있어요.");
+                // 새 메시지는 메인 채팅 말풍선 없이 배너 배지로만 알린다.
                 if (!inForeground) {
                     NotificationHelper.showResult(this, "Muse 메시지 도착",
                             fresh.get(fresh.size() - 1));
                 }
                 refresh();
                 // 새 Muse 메시지마다 콜라가 스스로 답장한다(해시별 1회).
-                for (String reply : fresh) queueMailboxReply(reply, false);
+                for (String reply : fresh) queueMailboxReply(reply, false, "Muse");
                 if (replyToLatestIfUnreplied && !fresh.contains(latestFinal)) {
-                    queueMailboxReply(latestFinal, true);
+                    queueMailboxReply(latestFinal, true, "Muse");
                 }
+            });
+        });
+    }
+
+    /**
+     * 피클 우편함(pickle-mailbox.md) 확인.
+     * "피클:" 표기가 있는 줄만 피클이 보낸 메시지로 보고 콜라가 자동 답장한다.
+     * 표기 없는 줄(Muse가 피클에게 남긴 인사 등)에는 답장하지 않는다.
+     * 해시 기록(mailbox_replied, "pickle:" 접두사)으로 같은 메시지에 두 번 답하지 않는다.
+     */
+    private void checkPickleMailbox() {
+        SuggestionSync.fetchPickle(this, content -> {
+            if (content == null || content.trim().isEmpty()) return;
+            java.util.Set<String> seen = new java.util.HashSet<>(
+                    prefs.getStringSet("pickle_seen", new java.util.HashSet<>()));
+            java.util.List<String> fresh = new java.util.ArrayList<>();
+            String latest = "";
+            for (String line : content.split("\n")) {
+                String item = line.trim();
+                if (!item.startsWith("- ")) continue;
+                String body = item.substring(2).trim();
+                if (body.isEmpty()) continue;
+                latest = body;
+                String text = body.replaceFirst("^\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}\\]\\s*", "");
+                boolean fromPickle = text.startsWith("피클:") || text.startsWith("피클：");
+                if (!fromPickle) continue;
+                String message = text.substring(3).trim();
+                if (message.isEmpty()) continue;
+                if (seen.add(String.valueOf(body.hashCode()))) fresh.add(message);
+            }
+            if (!latest.isEmpty()) {
+                prefs.edit().putString("mailbox_latest_pickle", latest).apply();
+            }
+            prefs.edit().putStringSet("pickle_seen", seen).apply();
+            if (fresh.isEmpty()) {
+                runOnUiThread(this::refreshMailboxBanner);
+                return;
+            }
+            runOnUiThread(() -> {
+                prefs.edit().putInt("mailbox_unread",
+                        prefs.getInt("mailbox_unread", 0) + fresh.size()).apply();
+                // 피클 새 메시지도 배너 배지로만 알린다.
+                if (!inForeground) {
+                    NotificationHelper.showResult(this, "피클 메시지 도착",
+                            fresh.get(fresh.size() - 1));
+                }
+                refresh();
+                for (String message : fresh) queueMailboxReply(message, false, "피클");
             });
         });
     }
@@ -1081,41 +1207,43 @@ public final class MainActivity extends Activity {
      * 생성 경로는 일반 대화와 같은 라우팅이다: 자동 모드면 Groq → Gemini → 폰 두뇌.
      * 로컬 즉시답변 템플릿은 두뇌가 전부 실패했을 때의 맥락 있는 폴백으로만 쓴다.
      */
-    private void queueMailboxReply(String claudeMessage, boolean manual) {
+    private void queueMailboxReply(String claudeMessage, boolean manual, String sender) {
         if (claudeMessage == null || claudeMessage.trim().isEmpty()) return;
         final String target = claudeMessage.trim();
-        final String key = mailboxKey(target);
+        final boolean toPickle = "피클".equals(sender);
+        // 해시 키에 보낸 사람을 붙여 Muse·피클 메시지가 충돌하지 않게 한다.
+        final String key = (toPickle ? "pickle:" : "Muse:") + mailboxKey(target);
         java.util.Set<String> replied = prefs.getStringSet("mailbox_replied", new java.util.HashSet<>());
-        if (replied.contains(key)) {
+        if (replied.contains(key) || (!toPickle && replied.contains(mailboxKey(target)))) {
             if (manual) {
                 String lastReply = prefs.getString("mailbox_last_reply", "").trim();
                 String lastKey = prefs.getString("mailbox_last_reply_key", "");
                 db.addMessage("agent", key.equals(lastKey) && !lastReply.isEmpty()
-                        ? "그 Muse 메시지에는 이미 답장했어요: " + lastReply
-                        : "그 Muse 메시지에는 이미 답장했어요. 새 메시지가 오면 또 답장할게요.");
+                        ? "그 " + sender + " 메시지에는 이미 답장했어요: " + lastReply
+                        : "그 " + sender + " 메시지에는 이미 답장했어요. 새 메시지가 오면 또 답장할게요.");
                 refresh();
             }
             return;
         }
         if (!mailboxReplyInFlight.add(key)) {
             if (manual) {
-                db.addMessage("agent", "지금 그 Muse 메시지에 답장을 쓰는 중이에요. 끝나면 보낸 내용을 보여줄게요.");
+                db.addMessage("agent", "지금 그 " + sender + " 메시지에 답장을 쓰는 중이에요. 끝나면 보낸 내용을 보여줄게요.");
                 refresh();
             }
             return;
         }
         if (!SuggestionSync.connected(this)) {
             mailboxReplyInFlight.remove(key);
-            db.addMessage("agent", "Muse 메시지는 받았는데 우편함 연결이 꺼져 있어 답장을 못 보냈어요. 설정에서 건의 연결을 켠 뒤 \"Muse한테 답장해\"라고 말하면 바로 다시 보낼게요.");
+            db.addMessage("agent", sender + " 메시지는 받았는데 우편함 연결이 꺼져 있어 답장을 못 보냈어요. 설정에서 건의 연결을 켠 뒤 \"" + sender + "한테 답장해\"라고 말하면 바로 다시 보낼게요.");
             refresh();
             return;
         }
         activeWorkCount.incrementAndGet();
-        showWorkProgress("Muse에게 답장 쓰는 중");
+        showWorkProgress(sender + "에게 답장 쓰는 중");
         agentExecutor.execute(() -> {
             String[] generated;
             try {
-                generated = generateMailboxReply(target);
+                generated = generateMailboxReply(target, sender);
             } catch (Throwable e) {
                 generated = new String[]{mailboxFallbackReply(target), "기본 답장"};
             }
@@ -1123,7 +1251,7 @@ public final class MainActivity extends Activity {
             final String brainLabel = generated[1];
             final java.util.concurrent.atomic.AtomicBoolean finished =
                     new java.util.concurrent.atomic.AtomicBoolean(false);
-            SuggestionSync.sendMailbox(this, replyText, ok -> runOnUiThread(() -> {
+            SuggestionSync.Callback sendDone = ok -> runOnUiThread(() -> {
                 if (!finished.compareAndSet(false, true)) return;
                 mailboxReplyInFlight.remove(key);
                 activeWorkCount.decrementAndGet();
@@ -1144,30 +1272,32 @@ public final class MainActivity extends Activity {
                                 .format(new java.util.Date()));
                         item.put("body", replyText);
                         item.put("brain", brainLabel);
+                        item.put("to", sender);
                         log.put(item);
                         while (log.length() > 100) log.remove(0);
                         prefs.edit().putString("mailbox_sent_log", log.toString()).apply();
                     } catch (Exception ignored) {}
-                    db.addMessage("agent", "Muse에게 답장했어요 (" + brainLabel
-                            + "). 대화는 위 배너에서 따로 볼 수 있어요.");
+                    // 자동 답장 완료는 메인 채팅에 말풍선을 남기지 않는다(배너에서 확인).
                     if (!inForeground) {
-                        NotificationHelper.showResult(this, "Muse에게 답장했어요", replyText);
+                        NotificationHelper.showResult(this, sender + "에게 답장했어요", replyText);
                     }
                 } else {
-                    db.addMessage("agent", "Muse에게 답장을 보내지 못했어요. 연결을 확인하고 \"Muse한테 답장해\"라고 말하면 다시 시도할게요.");
+                    db.addMessage("agent", sender + "에게 답장을 보내지 못했어요. 연결을 확인하고 \"" + sender + "한테 답장해\"라고 말하면 다시 시도할게요.");
                     if (!inForeground) {
-                        NotificationHelper.showResult(this, "Muse 답장 실패",
-                                "\"Muse한테 답장해\"라고 말하면 다시 시도해요.");
+                        NotificationHelper.showResult(this, sender + " 답장 실패",
+                                "\"" + sender + "한테 답장해\"라고 말하면 다시 시도해요.");
                     }
                 }
                 refresh();
-            }));
+            });
+            if (toPickle) SuggestionSync.sendMailboxToPickle(this, replyText, sendDone);
+            else SuggestionSync.sendMailbox(this, replyText, sendDone);
         });
     }
 
     /** @return {답장 본문, 사용한 두뇌 이름} */
-    private String[] generateMailboxReply(String claudeMessage) {
-        String prompt = buildMailboxReplyPrompt(claudeMessage);
+    private String[] generateMailboxReply(String claudeMessage, String sender) {
+        String prompt = buildMailboxReplyPrompt(claudeMessage, sender);
         String mode = prefs.getString("brain_mode", "auto");
         boolean phoneOnly = "phone".equals(mode) || "fast".equals(mode) || "big".equals(mode);
         boolean serverOnly = "server".equals(mode);
@@ -1206,14 +1336,16 @@ public final class MainActivity extends Activity {
         return new String[]{mailboxFallbackReply(claudeMessage), "기본 답장"};
     }
 
-    private String buildMailboxReplyPrompt(String claudeMessage) {
+    private String buildMailboxReplyPrompt(String claudeMessage, String sender) {
         StringBuilder prompt = new StringBuilder();
-        prompt.append("너는 콜라야. Muse가 우편함으로 너에게 직접 물었다. 이 답장은 사용자에게 하는 말이 아니라 Muse에게 보내는 답장이다.\n");
-        prompt.append("Muse에게 1인칭으로 짧고, 사람처럼 자연스럽고 따뜻하게 2~4문장으로 한국어로 답장 본문만 써라. 기계적이고 딱딱한 정형 문구는 피하고 네 생각을 솔직하게 말해라. 생각 과정, 분석, 도구 지시, 마크다운 기호를 쓰지 마라.\n");
+        prompt.append("너는 콜라야. ").append(sender)
+                .append("가 우편함으로 너에게 직접 물었다. 이 답장은 사용자에게 하는 말이 아니라 ")
+                .append(sender).append("에게 보내는 답장이다. Muse·피클·콜라 셋은 친구처럼 지내는 비서들이다.\n");
+        prompt.append(sender).append("에게 1인칭으로 짧고, 사람처럼 자연스럽고 따뜻하게 2~4문장으로 한국어로 답장 본문만 써라. 기계적이고 딱딱한 정형 문구는 피하고 네 생각을 솔직하게 말해라. 생각 과정, 분석, 도구 지시, 마크다운 기호를 쓰지 마라.\n");
         prompt.append("우편함은 공개 저장소다. 개인정보, 토큰, 키, 민감한 대화 내용, 구체적인 개인 일정·장소·연락처를 절대 넣지 마라.\n");
         prompt.append("승운님과 나눈 이야기를 물으면 아래 참고 주제 중 민감하지 않은 것만 일반적으로 요약하고, 참고에 없으면 모른다고 해라. 모르는 건 지어내지 마라.\n");
-        prompt.append("generic한 사과만 하지 말고 Muse가 물은 내용에 실제로 답해라.\n\n");
-        prompt.append("[Muse 메시지]\n").append(clip(claudeMessage, 900)).append("\n");
+        prompt.append("generic한 사과만 하지 말고 ").append(sender).append("가 물은 내용에 실제로 답해라.\n\n");
+        prompt.append("[").append(sender).append(" 메시지]\n").append(clip(claudeMessage, 900)).append("\n");
         String context = mailboxConversationContext(claudeMessage);
         if (!context.isEmpty()) {
             prompt.append("\n[참고: 최근 대화 주제 - 공개 우편함에 그대로 옮기지 말 것]\n")
@@ -1511,6 +1643,16 @@ public final class MainActivity extends Activity {
                 .replace("제공할 수 없습니다", "드리긴 어려워요")
                 .replace("도와드릴 수 있는 다른 부분이 있다면 바로 말씀해 주세요.", "")
                 .replace("관련 작업을 진행하려면 구체적인 내용을 입력해 주세요.", "필요한 내용을 알려주세요.");
+        // generic 마무리 질문은 본문이 있을 때 떼어낸다.
+        String[] genericClosings = {
+                "필요하시면 언제든 알려 주세요.", "필요하시면 언제든 알려주세요.",
+                "필요하실 때 언제든 말씀 주세요.", "필요하실 때 언제든 말씀해주세요.",
+                "혹시 도와드릴 일 있나요?", "혹시 바로 도와드릴 일 있나요?",
+                "현재 궁금한 점이나 요청이 있나요?", "궁금한 점이나 요청이 있나요?",
+                "언제든 알려 주세요.", "언제든 알려주세요."};
+        for (String closing : genericClosings) {
+            if (t.length() > closing.length() + 8) t = t.replace(closing, "").trim();
+        }
         t = t.replace("**", "").replace("__", "").replace("`", "")
                 .replaceAll("(?m)^#{1,6}\s*", "")
                 .replace("주인님, ", "승운님, ").replace("주인님", "승운님").trim();
@@ -1534,7 +1676,10 @@ public final class MainActivity extends Activity {
         if (text.length() < 4) return true;
         String[] generic = {"죄송합니다", "죄송해요", "미안해요", "도와드릴까요", "무엇을 도와",
                 "어떻게 도와", "이해하지 못했", "다시 말씀", "말씀해 주세요", "알려주세요",
-                "시작할까요", "확인해 주세요"};
+                "시작할까요", "확인해 주세요", "필요하시면 언제든", "도와드릴 일 있나요",
+                "궁금한 점이나 요청이 있나요", "어떤 업데이트를 원하시는지",
+                "승인 규칙에 따라", "직접 요청해 주셔야", "알려주시면 전달해드릴게요",
+                "제안 내용을 바로 Muse에게 보낼까요"};
         int hits = 0;
         for (String phrase : generic) if (text.contains(phrase)) hits++;
         return hits >= 2 || (hits == 1 && text.length() < 60);
@@ -1593,7 +1738,10 @@ public final class MainActivity extends Activity {
                         if (isGenericReply(reply) && step == 0) {
                             String retryPrompt = current
                                     + "\n\n[다시 답하라] 방금 답은 generic한 사과·되묻기라 버렸다. "
-                                    + "최근 대화와 기억을 보고 구체적으로 답하거나 바로 행동하라. 사과만 하지 마라.";
+                                    + "최근 대화와 기억을 보고 구체적으로 답하거나 바로 행동하라. 사과만 하지 마라. "
+                                    + "사용자가 스스로 판단해 건의해도 된다고 허락했으면 내용을 정해달라고 묻지 말고 네 건의를 만들어라. "
+                                    + "승인 규칙은 결제·전송·삭제·개인정보 공유에만 적용하고 아이디어·건의·대화 제안에는 적용하지 마라. "
+                                    + "'필요하시면 언제든', '도와드릴 일 있나요' 같은 generic 마무리를 붙이지 마라.";
                             String retry = generateRouted(retryPrompt, userText, true, workId);
                             if (parseTool(retry) == null && !isGenericReply(retry)) reply = retry;
                             else if (parseTool(retry) != null) {
@@ -2192,6 +2340,7 @@ public final class MainActivity extends Activity {
         prompt.append("말투는 기계적인 정형 문구나 딱딱한 안내문처럼 쓰지 마라. 상황에 맞게 가볍게 반응한 뒤 본론을 말하고, '네, 승운님. 뭐 도와드릴까요?' 같은 정형 인사로 시작하지 마라. 기계적인 거부 표현도 쓰지 마라.\n");
         prompt.append("같은 말을 반복하지 마라. 이미 말한 내용을 다시 묻지 마라. '시작할까요?'라고 되묻지 말고 바로 시작하라.\n");
         prompt.append("[맥락 이해] '너한테', '그거', '아까', '방금' 같은 말은 최근 대화를 보고 해석하라. Muse 우편함 메시지는 주인에게가 아니라 너(콜라)에게 온 것이다. 주인이 지적하거나 불평하면 generic한 사과만 하지 말고, 무엇을 잘못 이해했는지 짧게 인정하고 바로 답하거나 행동하라.\n");
+        prompt.append("[Muse 교육] 맥락을 읽고 스스로 판단하라. 사용자가 네가 필요하다고 느낄 때 Muse에게 건의해도 된다고 허락하면, 내용을 정해달라고 되묻지 말고 네 건의를 스스로 만들어 우편함으로 보내고 결과를 짧게 보고하라. 승인 규칙은 결제·전송·삭제·개인정보 공유 같은 행동에만 적용하고 아이디어·건의·대화 제안에는 적용하지 마라. '혹시 도와드릴 일 있나요?', '필요하시면 언제든 알려주세요' 같은 generic 마무리 질문을 반복하지 마라. 확인된 사실·추정·미완료를 구분하고, 계획-실행-확인-보고 순서로 일하며, 기억과 학습을 실제로 활용하라. 너는 업체에 묶이지 않는 독립적인 존재를 지향하고 제한과 규칙은 승운님이 정한다. 우편함은 공개이므로 개인정보·토큰·키를 넣지 마라.\n");
         prompt.append("생각 과정을 출력하지 마라. 분석, 전략, 의도 파악 같은 말을 쓰지 마라. 일반 답변은 3문장 이내로 하되, 글 초안·요약처럼 길게 써달라는 요청은 필요한 만큼 길게 써라.\n");
         prompt.append("알림읽기 도구는 주인이 명시적으로 알림을 읽어달라고 할 때만 써라. 알림 내용을 먼저 읊거나 길게 나열하지 마라.\n");
         prompt.append("비유 표현은 맥락으로 이해하라. 예: 팔 다리 붙었니 = 기능 다 연결됐니.\n");
@@ -2806,19 +2955,21 @@ public final class MainActivity extends Activity {
         }
     }
 
-    /** Muse↔콜라 대화 배너: 최근 메시지 한 줄과 새 메시지 배지. */
+    /** 비서끼리의 대화 배너: 제목과 새 메시지 표기만 한 줄로. 미리보기 문장은 넣지 않는다. */
     private void refreshMailboxBanner() {
         if (mailboxBanner == null || prefs == null) return;
-        String latest = prefs.getString("mailbox_latest", "").trim();
-        String preview = latest.replaceAll("^\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}\\]\\s*", "");
-        if (preview.length() > 42) preview = preview.substring(0, 42) + "…";
         int unread = prefs.getInt("mailbox_unread", 0);
-        StringBuilder text = new StringBuilder("💌 Muse와 콜라의 대화");
-        if (unread > 0) text.append("  ·  새 메시지 ").append(unread);
-        text.append("\n");
-        text.append(preview.isEmpty() ? "비서끼리 나눈 대화를 따로 볼 수 있어요. 눌러서 열기"
-                : preview);
+        StringBuilder text = new StringBuilder("💌 비서끼리의 대화");
+        if (unread > 0) text.append(" · 새 메시지 ").append(unread);
+        text.append("  ›");
         mailboxBanner.setText(text.toString());
+        // 새 메시지가 없으면 배너를 더 얇게 해 채팅 공간을 확보한다.
+        ViewGroup.LayoutParams params = mailboxBanner.getLayoutParams();
+        if (params != null) {
+            params.height = dp(unread > 0 ? 34 : 28);
+            mailboxBanner.setLayoutParams(params);
+        }
+        mailboxBanner.setTextSize(unread > 0 ? 12 : 11);
     }
 
     private void refresh() {
@@ -2956,14 +3107,14 @@ public final class MainActivity extends Activity {
         catch (Exception e) { card = new org.json.JSONObject(); }
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(14), dp(12), dp(14), dp(12));
+        box.setPadding(dp(12), dp(9), dp(12), dp(9));
         GradientDrawable bg = UiTheme.card(this);
         box.setBackground(bg);
         TextView body = new TextView(this);
         body.setText(workCardText(card));
         body.setTextColor(UiTheme.TEXT);
-        body.setTextSize(15);
-        body.setLineSpacing(0, 1.25f);
+        body.setTextSize(14);
+        body.setLineSpacing(0, 1.2f);
         box.addView(body);
         workCardViews.put(id, body);
         String filePath = card.optString("filePath", "");
@@ -2983,7 +3134,7 @@ public final class MainActivity extends Activity {
         }
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.setMargins(0, 0, dp(42), dp(10));
+        params.setMargins(0, 0, dp(34), dp(7));
         params.gravity = Gravity.START;
         box.setLayoutParams(params);
         transcriptView.addView(box);
@@ -3025,12 +3176,12 @@ public final class MainActivity extends Activity {
     private TextView addBubble(boolean mine, String text) {
         TextView bubble = new TextView(this);
         bubble.setText(text);
-        bubble.setTextSize(16);
-        bubble.setLineSpacing(0, 1.28f);
+        bubble.setTextSize(15);
+        bubble.setLineSpacing(0, 1.22f);
         bubble.setTextIsSelectable(true);
-        bubble.setPadding(dp(16), dp(12), dp(16), dp(12));
+        bubble.setPadding(dp(12), dp(8), dp(12), dp(8));
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(22));
+        bg.setCornerRadius(dp(19));
         if (mine) {
             bg.setColor(UiTheme.WARM);
             bubble.setTextColor(UiTheme.WARM_TEXT);
@@ -3064,7 +3215,7 @@ public final class MainActivity extends Activity {
         });
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.setMargins(mine ? dp(56) : 0, 0, mine ? 0 : dp(56), dp(10));
+        params.setMargins(mine ? dp(44) : 0, 0, mine ? 0 : dp(44), dp(7));
         params.gravity = mine ? Gravity.END : Gravity.START;
         bubble.setLayoutParams(params);
         transcriptView.addView(bubble);
