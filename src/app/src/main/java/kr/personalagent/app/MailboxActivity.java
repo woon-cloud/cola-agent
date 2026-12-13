@@ -95,18 +95,18 @@ public final class MailboxActivity extends Activity {
         statusView = new TextView(this);
         statusView.setTextColor(UiTheme.FAINT);
         statusView.setTextSize(12);
-        statusView.setPadding(0, dp(10), 0, dp(10));
+        statusView.setPadding(0, dp(10), 0, dp(6));
         root.addView(statusView);
 
         scroll = new ScrollView(this);
-        scroll.setClipToPadding(true);
+        scroll.setClipToPadding(false);
         transcript = new LinearLayout(this);
         transcript.setOrientation(LinearLayout.VERTICAL);
-        transcript.setPadding(0, dp(10), 0, dp(24));
+        transcript.setPadding(0, dp(16), 0, dp(24));
         scroll.addView(transcript);
         LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        scrollParams.topMargin = dp(2);
+        scrollParams.topMargin = 0;
         root.addView(scroll, scrollParams);
 
         UiInsets.apply(root, 18, 24, 18, 18);
@@ -167,7 +167,7 @@ public final class MailboxActivity extends Activity {
             String sender = result.sender;
             String body = result.body;
             if (body.isEmpty()) continue;
-            String key = sender + ":" + stamp + ":" + body;
+            String key = sender + ":" + stamp + ":" + MailboxSender.normalizeBody(body);
             if (seen.add(key)) entries.add(new Entry(sender, stamp, body, ""));
         }
     }
@@ -183,20 +183,22 @@ public final class MailboxActivity extends Activity {
                 String body = item.optString("body", "").trim();
                 String brain = item.optString("brain", "");
                 if (body.isEmpty()) continue;
+                String normalized = MailboxSender.normalizeBody(body);
                 boolean duplicate = false;
                 for (Entry entry : entries) {
-                    if ("cola".equals(entry.sender) && entry.body.equals(body)) {
+                    if ("cola".equals(entry.sender)
+                            && MailboxSender.normalizeBody(entry.body).equals(normalized)) {
                         duplicate = true;
                         break;
                     }
                 }
-                if (!duplicate && seen.add("cola:local:" + stamp + ":" + body)) {
+                if (!duplicate && seen.add("cola:local:" + normalized)) {
                     entries.add(new Entry("cola", stamp, body, brain));
                 } else if (!brain.isEmpty()) {
                     // 원격 항목에 두뇌 표시를 붙인다.
                     for (int j = 0; j < entries.size(); j++) {
                         Entry entry = entries.get(j);
-                        if ("cola".equals(entry.sender) && entry.body.equals(body) && entry.brain.isEmpty()) {
+                        if ("cola".equals(entry.sender) && MailboxSender.normalizeBody(entry.body).equals(normalized) && entry.brain.isEmpty()) {
                             entries.set(j, new Entry("cola", entry.stamp, entry.body, brain));
                             break;
                         }
