@@ -1,7 +1,7 @@
 {
-  "versionCode": 47,
-  "versionName": "0.6.9",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=47",
-  "sha256": "d5b25bd08b4cc47cf0af041ee95b12bd28f7a9aab757f600a4bd85e41eb9f679",
-  "notes": "손 연결: 앱 열기, 화면 읽기, 클릭, 스크롤, 업데이트 확인을 말로 시킬 수 있어요."
+  "versionCode": 48,
+  "versionName": "0.7.0",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=48",
+  "sha256": "316574cfcc7614b610f3020d1f5f3d1a8d73357b7b683747a3344db6db22870b",
+  "notes": "사람처럼 일하기: 도구 루프(최대 8단계, 행동 후 화면 관찰), 웹검색·페이지 요약, 아무 앱 열기, 알림 읽기, 미니앱 생성, 예약, 음성 입력, 단계별 상단바 표시."
 }
