@@ -1,7 +1,7 @@
 {
-  "versionCode": 46,
-  "versionName": "0.6.8",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=46",
-  "sha256": "29662c79336c95118d5004bc5be24cee475d70c0e8eebc85c42694bc906abcd2",
-  "notes": "작업 중 상단바 표시, 예상 종료 시간, 생각 태그 제거."
+  "versionCode": 47,
+  "versionName": "0.6.9",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=47",
+  "sha256": "d5b25bd08b4cc47cf0af041ee95b12bd28f7a9aab757f600a4bd85e41eb9f679",
+  "notes": "손 연결: 앱 열기, 화면 읽기, 클릭, 스크롤, 업데이트 확인을 말로 시킬 수 있어요."
 }
