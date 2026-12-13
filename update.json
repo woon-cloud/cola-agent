@@ -1,7 +1,7 @@
 {
-  "versionCode": 16,
-  "versionName": "0.3.2",
+  "versionCode": 17,
+  "versionName": "0.3.3",
   "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk",
-  "sha256": "1d26bdf28c5737022f8e6fa55b690796d2f1e603fe48cab1749f335c5bd3f28a",
-  "notes": "채팅에서 건의 기록, 업데이트 안내 중복 제거"
+  "sha256": "462571e9b5ee5f57d44578c3dcfc91f3efd0f477b03a4d39344b8ab5a02f6d92",
+  "notes": "콜라 캔 캐릭터 아이콘과 아바타"
 }
