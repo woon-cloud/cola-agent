@@ -85,6 +85,9 @@ public final class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         db = new AgentDb(this);
         BuiltInKnowledge.ensureSeeded(db);
+        ByeoriPrincess.ensureSeeded(db);
+        Scheduler.scheduleMailboxCheck(this);
+        Scheduler.scheduleByeoriGreetings(this);
         nanoAgent = new NanoAgent(this);
         updateManager = new UpdateManager(this);
         prefs = getSharedPreferences("owner", MODE_PRIVATE);
@@ -1089,6 +1092,8 @@ public final class MainActivity extends Activity {
     }
 
     private void checkMailboxReplies(boolean replyToLatestIfUnreplied) {
+        // 비서 대화 전체를 로컬 DB에 보관한다(두뇌가 바뀌어도 이어지게).
+        new Thread(() -> MailboxArchive.sync(this)).start();
         long now = System.currentTimeMillis();
         if (!replyToLatestIfUnreplied && now - lastMailboxCheckMs < 30000L) return;
         lastMailboxCheckMs = now;
@@ -2078,9 +2083,15 @@ public final class MainActivity extends Activity {
             startActivity(new Intent(this, AdminActivity.class));
             return "설정 열었어요.";
         }
+        if (text.contains("시스템 알림") && (text.contains("정리") || text.contains("지워") || text.contains("삭제"))) {
+            int removed = db.deleteSystemNotices();
+            lastTranscriptHash = 0;
+            return "시스템 알림 기록 " + removed + "개를 정리했어요. 대화와 기억은 그대로예요.";
+        }
         if (text.contains("업데이트") && (text.contains("있") || text.contains("됐") || text.contains("새 버전"))) {
             checkUpdates(true);
-            return "업데이트 확인 중이에요. 새 버전 있으면 바로 알려줄게요.";
+            statusView.setText("업데이트 확인 중…");
+            return "";
         }
         // 웹 주소 붙여넣기
         java.util.regex.Matcher urlM = java.util.regex.Pattern.compile("https?://\\S+").matcher(text);
@@ -2171,7 +2182,8 @@ public final class MainActivity extends Activity {
         }
         if (text.contains("패치해") || text.contains("패치 확인") || text.contains("업데이트 확인")) {
             checkUpdates(true);
-            return "업데이트 확인 중이에요. 새 버전 있으면 바로 알려줄게요.";
+            statusView.setText("업데이트 확인 중…");
+            return "";
         }
         return null;
     }
@@ -2559,18 +2571,24 @@ public final class MainActivity extends Activity {
         updateManager.check(url, new UpdateManager.Callback() {
             @Override
             public void onUpdate(UpdateManager.UpdateInfo info) {
-                String message = "새 버전 " + info.versionName + "이 있어요.\n" + info.notes;
-                if (prefs.getLong("notified_update_version", 0) != info.versionCode) {
-                    prefs.edit().putLong("notified_update_version", info.versionCode).apply();
-                    db.addMessage("agent", message);
-                }
-                if (!inForeground) NotificationHelper.showResult(MainActivity.this, "새 버전이 있어요", message);
+                // 새 버전 안내는 안내창 하나로만. 메인 채팅에 큰 말풍선을 쌓지 않는다.
+                prefs.edit().putLong("notified_update_version", info.versionCode).apply();
+                if (!inForeground) NotificationHelper.showResult(MainActivity.this,
+                        "새 버전 " + info.versionName + "이 있어요", "콜라를 열면 설치할 수 있어요.");
                 refresh();
                 if (updateDialogShowing || updateDownloading) return;
                 updateDialogShowing = true;
+                TextView notesView = new TextView(MainActivity.this);
+                notesView.setText((info.notes.isEmpty() ? "" : info.notes + "\n\n")
+                        + "지금 내려받아 설치할까요?");
+                notesView.setTextSize(14);
+                notesView.setLineSpacing(0, 1.3f);
+                notesView.setPadding(dp(20), dp(12), dp(20), dp(4));
+                ScrollView notesScroll = new ScrollView(MainActivity.this);
+                notesScroll.addView(notesView);
                 AlertDialog updateDialog = new AlertDialog.Builder(MainActivity.this)
                         .setTitle("새 버전 " + info.versionName + "이 있어요")
-                        .setMessage((info.notes.isEmpty() ? "" : info.notes + "\n\n") + "지금 내려받아 설치할까요?")
+                        .setView(notesScroll)
                         .setPositiveButton("업데이트", (dialog, which) -> {
                             updateDownloading = true;
                             dialog.dismiss();
@@ -3031,17 +3049,23 @@ public final class MainActivity extends Activity {
         if (items.isEmpty()) {
             addBubble(false, "안녕하세요. 무엇을 해드릴까요?");
         } else {
+            String previousSystem = "";
             for (String[] item : items) {
                 String role = item[1];
                 String text = item[2];
-                if ("owner".equals(role)) addBubble(true, text);
-                else if ("work".equals(role)) addWorkCard(Long.parseLong(item[0]), text);
-                else if ("agent".equals(role)) {
+                if ("owner".equals(role)) { addBubble(true, text); previousSystem = ""; }
+                else if ("work".equals(role)) { addWorkCard(Long.parseLong(item[0]), text); previousSystem = ""; }
+                else if ("system".equals(role) || isLegacySystemNotice(text)) {
+                    String label = systemNoticeLabel(text);
+                    if (!label.equals(previousSystem)) addSystemPill(label, text);
+                    previousSystem = label;
+                } else if ("agent".equals(role)) {
+                    previousSystem = "";
                     if (text.startsWith("스스로 점검해서")) {
                         text = "스스로 점검해서 업데이트를 건의했어요.\n오른쪽 위 메뉴의 ‘건의 기록’에서 확인할 수 있어요.";
                     }
                     addBubble(false, text);
-                } else addBubble(false, text);
+                } else { addBubble(false, text); previousSystem = ""; }
             }
         }
         transcriptScroll.post(() -> transcriptScroll.scrollTo(0,
@@ -3174,6 +3198,72 @@ public final class MainActivity extends Activity {
                 .putExtra(Intent.EXTRA_SUBJECT, new File(path).getName())
                 .putExtra(Intent.EXTRA_TEXT, readWorkFile(path));
         startActivity(Intent.createChooser(share, "작업 결과 공유"));
+    }
+
+    /** 예전 버전이 채팅에 쌓은 긴 시스템 안내인지 판정한다(접어서 보여주기 위함). */
+    private boolean isLegacySystemNotice(String text) {
+        if (text == null) return false;
+        String t = text.trim();
+        return t.matches("(?s)새 버전 [0-9.]+[이가] 있어요.*")
+                || t.startsWith("업데이트 설치가 완료됐어요")
+                || t.startsWith("업데이트 확인 중이에요")
+                || t.contains("대화에 새 메시지가 왔어요")
+                || t.matches("(?s).+에게 답장했어요 \\(.+두뇌\\).*");
+    }
+
+    private String systemNoticeLabel(String text) {
+        String t = text == null ? "" : text.trim();
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("새 버전 ([0-9.]+)").matcher(t);
+        if (m.find()) return "새 버전 " + m.group(1) + " 안내";
+        if (t.contains("설치") && t.contains("완료")) return "업데이트 설치 완료";
+        if (t.startsWith("업데이트 확인 중")) return "업데이트 확인";
+        String first = t.split("\\n")[0].trim();
+        return first.length() > 34 ? first.substring(0, 34) + "…" : first;
+    }
+
+    /** 시스템 알림은 가운데 한 줄 작은 알약으로만. 누르면 전체 내용을 본다. */
+    private void addSystemPill(String label, String fullText) {
+        TextView pill = new TextView(this);
+        pill.setText("· " + label + " ·");
+        pill.setTextSize(11);
+        pill.setTextColor(UiTheme.MUTED);
+        pill.setGravity(Gravity.CENTER);
+        pill.setSingleLine(true);
+        pill.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        pill.setPadding(dp(12), dp(3), dp(12), dp(3));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(12));
+        bg.setColor(UiTheme.SURFACE_2);
+        bg.setStroke(dp(1), UiTheme.BORDER);
+        pill.setBackground(bg);
+        pill.setOnClickListener(v -> {
+            TextView view = new TextView(this);
+            view.setText(fullText);
+            view.setTextIsSelectable(true);
+            view.setPadding(dp(18), dp(12), dp(18), dp(12));
+            ScrollView scroll = new ScrollView(this);
+            scroll.addView(view);
+            new AlertDialog.Builder(this)
+                    .setTitle(label)
+                    .setView(scroll)
+                    .setPositiveButton("닫기", null)
+                    .setNeutralButton("시스템 알림 정리", (d, w) -> {
+                        int removed = db.deleteSystemNotices();
+                        lastTranscriptHash = 0;
+                        Toast.makeText(this, "시스템 알림 기록 " + removed
+                                + "개를 정리했어요. 대화와 기억은 그대로예요.",
+                                Toast.LENGTH_LONG).show();
+                        refresh();
+                    })
+                    .show();
+        });
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.setMargins(dp(24), 0, dp(24), dp(7));
+        params.gravity = Gravity.CENTER_HORIZONTAL;
+        pill.setLayoutParams(params);
+        transcriptView.addView(pill);
     }
 
     private TextView addBubble(boolean mine, String text) {
