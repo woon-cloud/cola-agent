@@ -52,30 +52,30 @@ public final class LearnActivity extends Activity {
         root.setBackgroundColor(Color.rgb(16, 17, 20));
 
         TextView title = new TextView(this);
-        title.setText("학습·흡수");
+        title.setText("둘러보기");
         title.setTextSize(28);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("앱, 유튜브, 사이트 내용을 흡수해서 제 것으로 만듭니다. 흡수한 내용은 기억과 지식에 저장돼 이후 답변과 작업에 쓰입니다.");
+        subtitle.setText("보여주면 콜라가 배워요.");
         subtitle.setTextSize(14);
         subtitle.setTextColor(Color.rgb(180, 186, 196));
         subtitle.setPadding(0, dp(4), 0, dp(12));
         root.addView(subtitle);
 
         input = new EditText(this);
-        input.setHint("유튜브·웹 주소 또는 배울 내용을 붙여넣으세요");
+        input.setHint("유튜브·사이트 주소 붙여넣기");
         input.setMinLines(2);
         root.addView(input);
 
         LinearLayout row1 = row();
-        row1.addView(button("영상·사이트 열기", v -> openInput()));
-        row1.addView(button("내용 흡수하기", v -> learnFromInput()));
+        row1.addView(button("열어보기", v -> openInput()));
+        row1.addView(button("흡수하기", v -> learnFromInput()));
         root.addView(row1);
 
         LinearLayout row2 = row();
-        row2.addView(button("앱 내용 흡수하기", v -> learnCurrentScreen()));
+        row2.addView(button("지금 앱 흡수", v -> learnCurrentScreen()));
         row2.addView(button("새로고침", v -> refresh()));
         root.addView(row2);
 
@@ -212,7 +212,7 @@ public final class LearnActivity extends Activity {
     private void refresh() {
         if (db == null || listView == null) return;
         List<String> items = db.recentKnowledge(50);
-        if (items.isEmpty()) items.add("아직 학습한 자료가 없어요.");
+        if (items.isEmpty()) items.add("아직 배운 게 없어요.");
         listView.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, items));
     }
 
@@ -274,6 +274,12 @@ public final class LearnActivity extends Activity {
         Button button = new Button(this);
         button.setText(text);
         button.setAllCaps(false);
+        button.setTextColor(Color.WHITE);
+        button.setTextSize(16);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(Color.rgb(38, 41, 49));
+        bg.setCornerRadius(dp(18));
+        button.setBackground(bg);
         button.setOnClickListener(listener);
         button.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         return button;
