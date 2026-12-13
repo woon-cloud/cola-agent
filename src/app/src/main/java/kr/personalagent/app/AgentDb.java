@@ -50,6 +50,61 @@ public final class AgentDb extends SQLiteOpenHelper {
     }
 
     @Override
+    public void onOpen(SQLiteDatabase db) {
+        super.onOpen(db);
+        // 비서끼리의 대화 전체 기록. 두뇌(서버/폰/업체)가 바뀌어도 폰에 남는다.
+        db.execSQL("CREATE TABLE IF NOT EXISTS secretary_messages ("
+                + "id INTEGER PRIMARY KEY AUTOINCREMENT, sender TEXT NOT NULL, recipient TEXT, "
+                + "body TEXT NOT NULL, brain TEXT, stamp TEXT, hash TEXT UNIQUE, "
+                + "created_at INTEGER NOT NULL)");
+    }
+
+    /** 비서 대화 한 건을 로컬 DB에 저장한다. 같은 메시지는 해시로 한 번만. */
+    public void saveSecretaryMessage(String sender, String recipient, String body,
+                                     String brain, String stamp) {
+        if (body == null || body.trim().isEmpty()) return;
+        String clean = SuggestionSync.scrubPublic(body);
+        if (clean.isEmpty()) return;
+        String hash;
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(
+                    (sender + "|" + (stamp == null ? "" : stamp) + "|" + clean)
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder();
+            for (byte b : digest) hex.append(String.format("%02x", b));
+            hash = hex.toString();
+        } catch (Exception e) {
+            hash = String.valueOf((sender + clean).hashCode());
+        }
+        ContentValues values = new ContentValues();
+        values.put("sender", sender);
+        values.put("recipient", recipient == null ? "" : recipient);
+        values.put("body", clean);
+        values.put("brain", brain == null ? "" : brain);
+        values.put("stamp", stamp == null ? "" : stamp);
+        values.put("hash", hash);
+        values.put("created_at", System.currentTimeMillis());
+        getWritableDatabase().insertWithOnConflict(
+                "secretary_messages", null, values, SQLiteDatabase.CONFLICT_IGNORE);
+    }
+
+    /** 최근 비서 대화 요약(지식·프롬프트용). */
+    public String recentSecretarySummary(int limit) {
+        StringBuilder out = new StringBuilder();
+        try (Cursor cursor = getReadableDatabase().query(
+                "secretary_messages", new String[]{"sender", "stamp", "body"},
+                null, null, null, null, "id DESC", String.valueOf(limit))) {
+            java.util.List<String> lines = new ArrayList<>();
+            while (cursor.moveToNext()) {
+                lines.add(0, "[" + cursor.getString(1) + "] " + cursor.getString(0)
+                        + ": " + cursor.getString(2));
+            }
+            for (String line : lines) out.append(line).append("\n");
+        } catch (Exception ignored) {}
+        return out.toString().trim();
+    }
+
+    @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
         // v0.1: future migrations must preserve the owner's local data.
     }
@@ -65,7 +120,7 @@ public final class AgentDb extends SQLiteOpenHelper {
     public List<String> recentMessages(int limit) {
         List<String> result = new ArrayList<>();
         try (Cursor cursor = getReadableDatabase().query(
-                "messages", new String[]{"role", "body"}, "role != 'work'", null, null, null,
+                "messages", new String[]{"role", "body"}, "role NOT IN ('work','system')", null, null, null,
                 "id DESC", String.valueOf(limit))) {
             while (cursor.moveToNext()) {
                 result.add(0, cursor.getString(0) + ": " + cursor.getString(1));
@@ -89,6 +144,17 @@ public final class AgentDb extends SQLiteOpenHelper {
             }
         }
         return result;
+    }
+
+    /** 시스템 알림 기록만 정리한다. 사용자 대화·기억은 건드리지 않는다. */
+    public int deleteSystemNotices() {
+        return getWritableDatabase().delete("messages",
+                "role='system' OR (role='agent' AND ("
+                        + "body LIKE '새 버전 %이 있어요%' OR body LIKE '새 버전 %가 있어요%' "
+                        + "OR body LIKE '업데이트 설치가 완료됐어요%' "
+                        + "OR body LIKE '업데이트 확인 중이에요%' "
+                        + "OR body LIKE '%대화에 새 메시지가 왔어요%' "
+                        + "OR body LIKE '%에게 답장했어요 (%'))", null);
     }
 
     public void updateMessage(long id, String body) {
@@ -604,7 +670,8 @@ public final class AgentDb extends SQLiteOpenHelper {
 
     private static final String[] BACKUP_TABLES = {
             "messages", "memories", "tasks", "approvals", "audit",
-            "notifications", "screen_events", "mini_apps", "mini_app_data", "knowledge"
+            "notifications", "screen_events", "mini_apps", "mini_app_data", "knowledge",
+            "secretary_messages"
     };
 
     public JSONObject exportJson() throws Exception {
