@@ -154,45 +154,203 @@ public final class AgentForegroundService extends Service {
     }
 
     private String executeRoutine(AgentDb db, String title, String body, long workId) throws Exception {
-        String task = body.replaceFirst("^\\[반복:(매일|평일)\\]\\s*", "").trim();
-        boolean briefing = containsAny(task, new String[]{
-                "브리핑", "날씨", "뉴스", "검색", "조사", "정리", "요약", "공지", "시세", "쿠폰"});
-        if (!briefing) {
-            return "예약 알림이에요: " + task;
+        String task = body.replaceFirst("^\\[반복:[^\\]]+\\]\\s*", "").trim();
+        // 조건 감시: 값이 바뀌면 알려준다
+        if (task.startsWith("[감시]") || task.contains("바뀌면 알려")) {
+            return executeWatch(db, title, task, workId);
         }
-        String query = task;
-        if (task.contains("브리핑") && !task.contains("날씨") && !task.contains("뉴스")) {
-            query = "오늘 날씨 주요 뉴스";
-        }
-        WorkCards.addEvent(db, workId, "자료를 확인하고 있어요");
-        String search = Tools.webSearch(query);
+        // 예약 시각에도 대화와 같은 도구 루프를 돈다
         String memories = String.join("\n", db.recentMemories(5));
         String prompt = BuiltInKnowledge.CORE_RULES + "\n\n"
-                + "예약 작업을 지금 실행하라. 확인된 사실만 쓰고, 확인 못 한 내용은 확인 못 했다고 구분하라. "
-                + "링크는 백틱 없이 한 줄씩 보내라. 결과부터 짧고 구체적으로 보고하라.\n\n"
-                + "[작업]\n" + task + "\n\n[기억]\n" + memories
-                + "\n\n[검색 결과]\n" + search;
-        if (!ServerBrain.isSensitive(task) && ServerBrain.anyConnected(this)) {
-            ServerBrain.Result result = ServerBrain.generateAnalysisChain(this, prompt);
-            if (result != null && !result.text.trim().isEmpty()) return result.text.trim();
+                + "예약 작업을 지금 실행하라. 먼저 조사·초안을 차리고, 확인된 사실만 쓰며, 확인 못 한 내용은 구분하라. "
+                + "링크는 백틱 없이 한 줄씩 보내라. 결과부터 짧고 구체적으로 보고하라.\n"
+                + "[도구 사용법] 일을 해야 하면 답변 첫 줄에 [도구:이름:인자] 한 줄만 써라. "
+                + "도구: 열기(앱이름), 화면읽기, 클릭(버튼글자), 아이디클릭(id), 좌표클릭(x,y), 롱프레스(글자), "
+                + "스와이프(왼쪽/오른쪽/위/아래), 입력(글자), 입력칸채우기(이름=값;주소=값), 웹검색(검색어), 웹읽기(URL), "
+                + "기억(내용), 파일(제목|내용), 파일만들기(제목|확장자|내용). "
+                + "결제·전송·삭제·발행 버튼은 승인 없이 누르지 마라. 로그인·캡차·2단계 인증은 사용자에게 넘겨라.\n\n"
+                + "[작업]\n" + task + "\n\n[기억]\n" + memories;
+        String current = prompt;
+        String lastResult = "";
+        for (int step = 0; step < 12; step++) {
+            String reply = generateForTask(task, current);
+            if (reply == null || reply.trim().isEmpty()) break;
+            String[] tool = parseToolLine(reply);
+            if (tool == null) return reply.trim();
+            WorkCards.addEvent(db, workId, tool[0] + " 실행 중");
+            lastResult = executeBackgroundTool(db, tool[0], tool[1]);
+            try { Thread.sleep(900); } catch (InterruptedException ignored) {}
+            String observed = "";
+            if (AgentAccessibilityService.isRunning()
+                    && (tool[0].equals("열기") || tool[0].equals("클릭") || tool[0].equals("입력"))) {
+                String snap = AgentAccessibilityService.latestSnapshot();
+                if (snap != null && !snap.isEmpty()) {
+                    observed = "\n[행동 후 화면]\n" + snap.substring(0, Math.min(700, snap.length()));
+                }
+            }
+            if (step == 11) return lastResult;
+            String capped = lastResult.length() > 1500 ? lastResult.substring(0, 1500) + "…" : lastResult;
+            current = prompt + "\n\n[도구 실행 결과: " + tool[0] + "]\n" + capped + observed
+                    + "\n목표가 달성됐으면 도구 없이 최종 보고만 해라. 아직이면 다음 도구를 첫 줄에 [도구:이름:인자]로 써라.";
         }
-        if (LocalBrain.ready(this)) {
-            return LocalBrain.generateAnalysis(this, prompt).trim();
-        }
+        if (!lastResult.isEmpty()) return lastResult;
+        // 두뇌가 없으면 검색 자료라도 보고한다
+        String search = Tools.webSearch(task);
         return task + " 자료예요.\n" + search;
     }
 
+    private String generateForTask(String task, String prompt) {
+        try {
+            if (!ServerBrain.isSensitive(task) && ServerBrain.anyConnected(this)) {
+                ServerBrain.Result result = ServerBrain.generateAnalysisChain(this, prompt);
+                if (result != null && !result.text.trim().isEmpty()) return result.text.trim();
+            }
+            if (LocalBrain.ready(this)) {
+                return LocalBrain.generateAnalysis(this, prompt).trim();
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private String[] parseToolLine(String reply) {
+        if (reply == null) return null;
+        String first = reply.trim().split("\n")[0].trim();
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("^\\[도구:([^\\]]+)\\].*$").matcher(first);
+        if (!m.matches()) return null;
+        String inner = m.group(1);
+        int colon = inner.indexOf(':');
+        if (colon < 0) return new String[]{inner.trim(), ""};
+        return new String[]{inner.substring(0, colon).trim(), inner.substring(colon + 1).trim()};
+    }
+
+    private String executeBackgroundTool(AgentDb db, String name, String arg) {
+        try {
+            switch (name) {
+                case "열기": return Tools.openAppByName(this, arg);
+                case "화면읽기": {
+                    if (!AgentAccessibilityService.isRunning()) return "앱 제어가 꺼져 있어요.";
+                    String snap = AgentAccessibilityService.latestSnapshot();
+                    return (snap == null || snap.isEmpty() ? "읽은 화면이 없어요."
+                            : snap.substring(0, Math.min(2000, snap.length())))
+                            + AgentAccessibilityService.visualHints();
+                }
+                case "클릭":
+                    if (Tools.isSensitive(arg)) return "'" + arg + "'는 민감한 버튼이라 승인 없이 누르지 않았어요.";
+                    return AgentAccessibilityService.clickText(arg) ? arg + " 눌렀어요." : arg + " 버튼을 못 찾았어요.";
+                case "아이디클릭":
+                    return AgentAccessibilityService.clickById(arg) ? arg + " 눌렀어요." : arg + " id를 못 찾았어요.";
+                case "좌표클릭": {
+                    String[] xy = arg.split("[,\\s]+");
+                    if (xy.length < 2) return "좌표 형식이 잘못됐어요. 예: 540,1200";
+                    return AgentAccessibilityService.clickAt(
+                            Integer.parseInt(xy[0].trim()), Integer.parseInt(xy[1].trim()))
+                            ? "좌표를 눌렀어요." : "앱 제어가 꺼져 있어요.";
+                }
+                case "롱프레스":
+                    return AgentAccessibilityService.longPressText(arg) ? arg + " 길게 눌렀어요." : arg + "를 못 찾았어요.";
+                case "스와이프":
+                    return AgentAccessibilityService.swipe(arg) ? "스와이프했어요." : "앱 제어가 꺼져 있어요.";
+                case "입력":
+                    return AgentAccessibilityService.setFocusedText(arg) ? "입력했어요." : "입력칸을 못 찾았어요.";
+                case "입력칸채우기":
+                    return AgentAccessibilityService.fillFields(arg);
+                case "웹검색": return Tools.webSearch(arg);
+                case "웹읽기": return Tools.webRead(arg);
+                case "기억": db.addMemory(arg, "scheduled"); return "기억해둘게요.";
+                case "파일": {
+                    String[] parts = arg.split("\\|", 2);
+                    java.io.File file = WorkCards.saveResultFile(this, parts[0].trim(),
+                            parts.length > 1 ? parts[1].trim() : parts[0].trim());
+                    return file == null ? "파일을 만들지 못했어요." : "파일 '" + file.getName() + "'을 만들었어요.";
+                }
+                case "파일만들기": {
+                    String[] parts = arg.split("\\|", 3);
+                    if (parts.length < 3) return "파일 형식이 잘못됐어요. 예: [도구:파일만들기:제목|csv|내용]";
+                    java.io.File file = Tools.createDocument(this, parts[0].trim(), parts[2].trim(),
+                            parts[1].trim().toLowerCase());
+                    return file == null ? "파일을 만들지 못했어요." : "파일 '" + file.getName() + "'을 만들었어요.";
+                }
+                default: return "모르는 도구예요: " + name;
+            }
+        } catch (Throwable e) {
+            return "도구 실행에 실패했어요.";
+        }
+    }
+
+    private String executeWatch(AgentDb db, String title, String task, long workId) {
+        String query = task.replace("[감시]", "").replace("바뀌면 알려줘", "")
+                .replace("바뀌면 알려", "").trim();
+        if (query.isEmpty()) query = title;
+        WorkCards.addEvent(db, workId, "값이 바뀌었는지 확인하고 있어요");
+        String current = query.startsWith("http") ? Tools.webRead(query) : Tools.webSearch(query);
+        android.content.SharedPreferences prefs = getSharedPreferences("agent", MODE_PRIVATE);
+        String key = "watch_" + Integer.toHexString((title + query).hashCode());
+        String previous = prefs.getString(key, "");
+        String hash = Integer.toHexString(current.hashCode());
+        prefs.edit().putString(key, hash).apply();
+        if (previous.isEmpty()) {
+            return "감시를 시작했어요: " + query + "\n지금 값을 기준으로 저장했어요. 바뀌면 알려드릴게요.";
+        }
+        if (previous.equals(hash)) {
+            return "감시 중이에요: " + query + "\n아직 바뀐 게 없어요.";
+        }
+        return "값이 바뀌었어요: " + query + "\n"
+                + current.substring(0, Math.min(900, current.length()));
+    }
+
     private long nextRunAt(String body, long previousRunAt) {
-        boolean daily = body != null && body.startsWith("[반복:매일]");
-        boolean weekday = body != null && body.startsWith("[반복:평일]");
-        if (!daily && !weekday) return -1;
+        if (body == null) return -1;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("^\\[반복:([^\\]]+)\\]").matcher(body);
+        if (!m.find()) return -1;
+        String rule = m.group(1).trim();
         java.util.Calendar cal = java.util.Calendar.getInstance();
         cal.setTimeInMillis(Math.max(previousRunAt, System.currentTimeMillis()));
-        do {
+        if (rule.equals("매일")) {
             cal.add(java.util.Calendar.DAY_OF_YEAR, 1);
-        } while (weekday && (cal.get(java.util.Calendar.DAY_OF_WEEK) == java.util.Calendar.SATURDAY
-                || cal.get(java.util.Calendar.DAY_OF_WEEK) == java.util.Calendar.SUNDAY));
-        return cal.getTimeInMillis();
+            return cal.getTimeInMillis();
+        }
+        if (rule.equals("평일")) {
+            do { cal.add(java.util.Calendar.DAY_OF_YEAR, 1); }
+            while (cal.get(java.util.Calendar.DAY_OF_WEEK) == java.util.Calendar.SATURDAY
+                    || cal.get(java.util.Calendar.DAY_OF_WEEK) == java.util.Calendar.SUNDAY);
+            return cal.getTimeInMillis();
+        }
+        if (rule.equals("매주")) {
+            cal.add(java.util.Calendar.WEEK_OF_YEAR, 1);
+            return cal.getTimeInMillis();
+        }
+        if (rule.equals("매월")) {
+            cal.add(java.util.Calendar.MONTH, 1);
+            return cal.getTimeInMillis();
+        }
+        java.util.regex.Matcher hours = java.util.regex.Pattern.compile("(\\d+)\\s*시간마다").matcher(rule);
+        if (hours.find()) {
+            return System.currentTimeMillis() + Long.parseLong(hours.group(1)) * 3600000L;
+        }
+        java.util.regex.Matcher mins = java.util.regex.Pattern.compile("(\\d+)\\s*분마다").matcher(rule);
+        if (mins.find()) {
+            return System.currentTimeMillis() + Long.parseLong(mins.group(1)) * 60000L;
+        }
+        int targetDow = dayOfWeek(rule);
+        if (targetDow > 0) {
+            do { cal.add(java.util.Calendar.DAY_OF_YEAR, 1); }
+            while (cal.get(java.util.Calendar.DAY_OF_WEEK) != targetDow);
+            return cal.getTimeInMillis();
+        }
+        return -1;
+    }
+
+    private int dayOfWeek(String rule) {
+        if (rule.contains("일요일")) return java.util.Calendar.SUNDAY;
+        if (rule.contains("월요일")) return java.util.Calendar.MONDAY;
+        if (rule.contains("화요일")) return java.util.Calendar.TUESDAY;
+        if (rule.contains("수요일")) return java.util.Calendar.WEDNESDAY;
+        if (rule.contains("목요일")) return java.util.Calendar.THURSDAY;
+        if (rule.contains("금요일")) return java.util.Calendar.FRIDAY;
+        if (rule.contains("토요일")) return java.util.Calendar.SATURDAY;
+        return -1;
     }
 
     private boolean containsAny(String text, String[] words) {
