@@ -47,25 +47,24 @@ public final class AdminActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(18), dp(28), dp(18), dp(120));
-        root.setBackgroundColor(Color.rgb(16, 17, 20));
+        root.setBackgroundColor(UiTheme.BG);
 
         TextView title = new TextView(this);
         title.setText("설정");
-        title.setTextSize(28);
-        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        UiTheme.title(title);
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("콜라가 일하려면 이 정도만 켜주세요.");
-        subtitle.setTextSize(14);
-        subtitle.setTextColor(Color.rgb(180, 186, 196));
+        subtitle.setText("제한과 규칙은 업체가 아니라 승운님이 정해요. 콜라가 일하려면 이 정도만 켜주세요.");
+        UiTheme.subtitle(subtitle);
         subtitle.setPadding(0, dp(4), 0, dp(12));
         root.addView(subtitle);
 
         statusView = new TextView(this);
-        statusView.setPadding(dp(12), dp(12), dp(12), dp(12));
-        statusView.setBackgroundColor(Color.rgb(32, 34, 40));
-        statusView.setTextColor(Color.WHITE);
+        statusView.setPadding(dp(16), dp(14), dp(16), dp(14));
+        statusView.setBackground(UiTheme.card(this));
+        statusView.setTextColor(UiTheme.TEXT);
+        statusView.setLineSpacing(0, 1.35f);
         root.addView(statusView);
 
         addGroup(root, "권한");
@@ -121,9 +120,35 @@ public final class AdminActivity extends Activity {
         addButton(root, SuggestionSync.connected(this) ? "건의 연결됨 ✓ (토큰 바꾸기)" : "건의 연결하기", v -> showTokenDialog());
         addGroup(root, "기능");
         addButton(root, "콜라 목소리·답변 읽어주기", v -> startActivity(new Intent(this, VoiceSettingsActivity.class)));
-        addButton(root, "이미지 AI (그림 만들기)", v -> startActivity(new Intent(this, ImageAiActivity.class)));
+        addButton(root, "이미지 AI (사진 수정·그림 그리기)", v -> startActivity(new Intent(this, ImageAiActivity.class)));
         addButton(root, "사진 수정", v -> startActivity(new Intent(this, PhotoEditActivity.class)));
         addButton(root, "보조 앱", v -> startActivity(new Intent(this, HelperAppsActivity.class)));
+        addGroup(root, "내 규칙");
+        TextView rulesNote = new TextView(this);
+        rulesNote.setText("승인 규칙·조건부 자동 실행·기억 보관·모드는 승운님이 정해요. "
+                + "비밀번호·인증번호·카드 정보는 직접 입력하시고, 캡차는 콜라가 임의로 풀지 않아요.");
+        rulesNote.setTextSize(12);
+        rulesNote.setTextColor(UiTheme.MUTED);
+        rulesNote.setLineSpacing(0, 1.3f);
+        rulesNote.setPadding(dp(4), dp(6), dp(4), dp(2));
+        root.addView(rulesNote);
+        for (int i = 0; i < UserRules.CATEGORIES.length; i++) {
+            final String category = UserRules.CATEGORIES[i];
+            final String label = UserRules.CATEGORY_LABELS[i];
+            addButton(root, label + ": " + UserRules.approvalModeLabel(UserRules.approvalMode(this, category)), v -> {
+                String next = UserRules.nextApprovalMode(UserRules.approvalMode(this, category));
+                UserRules.setApprovalMode(this, category, next);
+                ((Button) v).setText(label + ": " + UserRules.approvalModeLabel(next));
+                Toast.makeText(this, label + " 규칙: " + UserRules.approvalModeLabel(next), Toast.LENGTH_SHORT).show();
+            });
+        }
+        addButton(root, "조건부 자동 실행 조건 정하기", v -> showAutoConditionsDialog());
+        addToggleButton(root, "대화에서 기억 자동 추출", "rule_memory_auto_extract", true);
+        addToggleButton(root, "아침 브리핑 먼저 챙기기", "rule_morning_briefing", true);
+        addToggleButton(root, "후속 제안·빠른 답장 칩", "rule_followup_suggest", true);
+        addToggleButton(root, "자체 점검 건의를 카드로 보여주기", "rule_self_check_card", true);
+        addButton(root, "모드 전환: " + UserRules.agentMode(this), v -> showModeSwitcher());
+        addButton(root, "사용자 모드 지시 적기", v -> showCustomModeDialog());
         addGroup(root, "데이터");
         addButton(root, "백업·휴대폰 이전", v -> startActivity(new Intent(this, BackupActivity.class)));
         addButton(root, "업데이트 설치 허용", v -> {
@@ -133,7 +158,7 @@ public final class AdminActivity extends Activity {
         });
 
 
-        scroll.setBackgroundColor(Color.rgb(16, 17, 20));
+        scroll.setBackgroundColor(UiTheme.BG);
         UiInsets.applyScroll(scroll);
         scroll.addView(root);
         setContentView(scroll);
@@ -183,7 +208,7 @@ public final class AdminActivity extends Activity {
     }
 
     private void showModeSwitcher() {
-        String[] modes = {"일반", "관리자", "성인", "티켓팅", "학습", "업무", "수익창출"};
+        String[] modes = {"일반", "관리자", "성인", "티켓팅", "학습", "업무", "블로그", "사용자 지정"};
         new AlertDialog.Builder(this)
                 .setTitle("모드 전환")
                 .setItems(modes, (dialog, which) -> {
@@ -253,29 +278,72 @@ public final class AdminActivity extends Activity {
     private void addGroup(LinearLayout root, String label) {
         TextView group = new TextView(this);
         group.setText(label);
-        group.setTextSize(14);
-        group.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        group.setTextColor(Color.rgb(147, 197, 253));
-        group.setPadding(dp(4), dp(22), dp(4), dp(2));
+        UiTheme.section(group);
+        group.setPadding(dp(4), dp(26), dp(4), dp(2));
         root.addView(group);
     }
 
     private Button addButton(LinearLayout root, String text, android.view.View.OnClickListener listener) {
         Button button = new Button(this);
         button.setText(text);
-        button.setAllCaps(false);
-        button.setTextColor(Color.WHITE);
-        button.setTextSize(17);
-        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-        bg.setColor(Color.rgb(38, 41, 49));
-        bg.setCornerRadius(dp(20));
-        button.setBackground(bg);
+        UiTheme.secondary(button);
+        button.setGravity(android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.START);
         button.setOnClickListener(listener);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.setMargins(0, dp(8), 0, 0);
         root.addView(button, params);
         return button;
+    }
+
+    private Button addToggleButton(LinearLayout root, String label, String key, boolean fallback) {
+        boolean on = UserRules.bool(this, key, fallback);
+        Button button = addButton(root, label + ": " + (on ? "켜짐 ✓" : "꺼짐"), v -> {
+            boolean next = !UserRules.bool(this, key, fallback);
+            UserRules.setBool(this, key, next);
+            ((Button) v).setText(label + ": " + (next ? "켜짐 ✓" : "꺼짐"));
+            if (next) UiTheme.selected((Button) v); else UiTheme.secondary((Button) v);
+            ((Button) v).setGravity(android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.START);
+        });
+        if (on) UiTheme.selected(button);
+        button.setGravity(android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.START);
+        return button;
+    }
+
+    private void showAutoConditionsDialog() {
+        EditText input = new EditText(this);
+        input.setHint("예: 티스토리, 임시저장 (쉼표로 구분, 모두 들어 있을 때만 자동)");
+        input.setText(UserRules.autoConditions(this));
+        input.setMinLines(2);
+        UiTheme.input(input);
+        new AlertDialog.Builder(this)
+                .setTitle("조건부 자동 실행 조건")
+                .setMessage("승인 규칙이 '조건 맞으면 자동'인 행동은, 여기 적은 조건이 실행 내용에 모두 들어 있을 때만 자동으로 해요. 비워두면 자동 실행하지 않고 물어봐요.")
+                .setView(input)
+                .setPositiveButton("저장", (dialog, which) -> {
+                    UserRules.setAutoConditions(this, input.getText().toString());
+                    Toast.makeText(this, "자동 실행 조건을 저장했어요.", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("취소", null)
+                .show();
+    }
+
+    private void showCustomModeDialog() {
+        EditText input = new EditText(this);
+        input.setHint("예: 업무 모드에서는 짧고 정확하게, 블로그 모드에서는 자료수집부터");
+        input.setText(UserRules.customModeInstruction(this));
+        input.setMinLines(3);
+        UiTheme.input(input);
+        new AlertDialog.Builder(this)
+                .setTitle("사용자 모드 지시")
+                .setMessage("콜라가 답변과 작업에서 따를 승운님만의 지시예요. 휴대폰 안에만 저장돼요.")
+                .setView(input)
+                .setPositiveButton("저장", (dialog, which) -> {
+                    UserRules.setCustomModeInstruction(this, input.getText().toString());
+                    Toast.makeText(this, "모드 지시를 저장했어요.", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("취소", null)
+                .show();
     }
 
     private int dp(int value) {

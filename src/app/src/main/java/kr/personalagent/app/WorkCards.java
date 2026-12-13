@@ -28,6 +28,8 @@ public final class WorkCards {
             card.put("endedAt", 0);
             card.put("fileName", "");
             card.put("filePath", "");
+            card.put("brain", "");
+            card.put("plan", "");
         } catch (Exception ignored) {}
         return db.addMessage("work", card.toString());
     }
@@ -59,6 +61,21 @@ public final class WorkCards {
         db.updateMessage(id, card.toString());
     }
 
+    public static void setBrain(AgentDb db, long id, String brain) {
+        if (id <= 0 || brain == null || brain.trim().isEmpty()) return;
+        JSONObject card = read(db, id);
+        if (brain.equals(card.optString("brain", ""))) return;
+        try { card.put("brain", brain); } catch (Exception ignored) {}
+        db.updateMessage(id, card.toString());
+    }
+
+    public static void setPlan(AgentDb db, long id, String plan) {
+        if (id <= 0 || plan == null || plan.trim().isEmpty()) return;
+        JSONObject card = read(db, id);
+        try { card.put("plan", plan.trim()); } catch (Exception ignored) {}
+        db.updateMessage(id, card.toString());
+    }
+
     public static void addEvent(AgentDb db, long id, String event) {
         if (id <= 0 || event == null || event.trim().isEmpty()) return;
         JSONObject card = read(db, id);
@@ -69,7 +86,7 @@ public final class WorkCards {
                 if (event.equals(events.optString(i))) return;
             }
             events.put(event);
-            while (events.length() > 6) events.remove(0);
+            while (events.length() > 8) events.remove(0);
             card.put("events", events);
             card.put("detail", event);
         } catch (Exception ignored) {}

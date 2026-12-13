@@ -42,7 +42,11 @@ public final class ImageAiActivity extends Activity {
     private ImageView inputView;
     private TextView strengthLabel;
     private SeekBar strengthBar;
-    private String selectedStyle = "anime";
+    private TextView instructionLabel;
+    private TextView englishPromptView;
+    private LinearLayout exampleChips;
+    private Button removePhotoButton;
+    private LinearLayout strengthSection;
     private static final int REQUEST_PICK_PHOTO = 91;
     private static final int REQUEST_CAMERA = 92;
     private File lastFile;
@@ -51,7 +55,6 @@ public final class ImageAiActivity extends Activity {
     private TextView progressText;
     private ProgressBar busyBar;
     private Button cancelButton;
-    private final java.util.Map<String, Button> styleButtons = new java.util.HashMap<>();
     private final android.os.Handler ticker = new android.os.Handler(android.os.Looper.getMainLooper());
     private volatile int generationId = 0;
     private volatile int cancelledId = -1;
@@ -65,6 +68,7 @@ public final class ImageAiActivity extends Activity {
         buildUi();
         String initial = getIntent() == null ? null : getIntent().getStringExtra("prompt");
         if (initial != null && !initial.trim().isEmpty()) promptView.setText(initial.trim());
+        refreshModeUi();
         refreshStatus();
     }
 
@@ -74,7 +78,7 @@ public final class ImageAiActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(18), dp(28), dp(18), dp(120));
-        root.setBackgroundColor(Color.rgb(16, 17, 20));
+        root.setBackgroundColor(UiTheme.BG);
 
         TextView title = new TextView(this);
         title.setText("이미지 AI");
@@ -84,9 +88,9 @@ public final class ImageAiActivity extends Activity {
         root.addView(title);
 
         statusView = new TextView(this);
-        statusView.setTextColor(Color.rgb(220, 224, 232));
+        statusView.setTextColor(UiTheme.TEXT);
         statusView.setPadding(dp(12), dp(12), dp(12), dp(12));
-        statusView.setBackgroundColor(Color.rgb(32, 34, 40));
+        statusView.setBackground(UiTheme.card(this)); statusView.setLineSpacing(0, 1.25f);
         LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         statusParams.setMargins(0, dp(12), 0, 0);
@@ -104,14 +108,42 @@ public final class ImageAiActivity extends Activity {
 
         downloadButton = addButton(root, "이미지 모델 받기 (약 651MB)", v -> downloadModel());
 
+        instructionLabel = new TextView(this);
+        instructionLabel.setTextColor(Color.WHITE);
+        instructionLabel.setTextSize(18);
+        instructionLabel.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        instructionLabel.setPadding(0, dp(18), 0, dp(6));
+        root.addView(instructionLabel);
+
+        promptView = new EditText(this);
+        promptView.setTextColor(Color.WHITE);
+        promptView.setTextSize(17);
+        promptView.setHintTextColor(UiTheme.FAINT);
+        UiTheme.input(promptView);
+        promptView.setPadding(dp(14), dp(14), dp(14), dp(14));
+        promptView.setMinLines(3);
+        promptView.setGravity(android.view.Gravity.TOP);
+        root.addView(promptView);
+
+        englishPromptView = new TextView(this);
+        englishPromptView.setTextColor(UiTheme.FAINT);
+        englishPromptView.setTextSize(12);
+        englishPromptView.setPadding(0, dp(6), 0, 0);
+        englishPromptView.setVisibility(android.view.View.GONE);
+        root.addView(englishPromptView);
+
+        exampleChips = new LinearLayout(this);
+        exampleChips.setOrientation(LinearLayout.VERTICAL);
+        root.addView(exampleChips);
+
         TextView photoLabel = new TextView(this);
-        photoLabel.setText("\n사진을 넣으면 그 사진을 AI로 바꿔줘요. 사진 없이 설명만으로 새로 만들 수도 있어요.");
-        photoLabel.setTextColor(Color.rgb(190, 196, 208));
+        photoLabel.setText("\n실제 사진을 넣고 말로 지시하면 그 사진을 수정해요. 사진 없이 말한 내용을 그림으로 그려줄 수도 있어요.");
+        photoLabel.setTextColor(UiTheme.MUTED);
         root.addView(photoLabel);
 
         inputView = new ImageView(this);
         inputView.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        inputView.setBackgroundColor(Color.rgb(32, 34, 40));
+        inputView.setBackground(UiTheme.card(this)); UiTheme.roundedClip(inputView, 20);
         inputView.setVisibility(android.view.View.GONE);
         LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(340));
@@ -123,55 +155,35 @@ public final class ImageAiActivity extends Activity {
         pickRow.setOrientation(LinearLayout.HORIZONTAL);
         pickRow.addView(rowButton("사진 선택", v -> pickPhoto()));
         pickRow.addView(rowButton("촬영하기", v -> takePhoto()));
+        removePhotoButton = rowButton("사진 빼기", v -> removePhoto());
+        removePhotoButton.setVisibility(android.view.View.GONE);
+        pickRow.addView(removePhotoButton);
         root.addView(pickRow);
 
-        LinearLayout styleRow = new LinearLayout(this);
-        styleRow.setOrientation(LinearLayout.HORIZONTAL);
-        styleRow.addView(styleButton("anime", "애니메이션풍"));
-        styleRow.addView(styleButton("illustration", "일러스트풍"));
-        root.addView(styleRow);
-        LinearLayout styleRow2 = new LinearLayout(this);
-        styleRow2.setOrientation(LinearLayout.HORIZONTAL);
-        styleRow2.addView(styleButton("watercolor", "수채화풍"));
-        styleRow2.addView(styleButton("photo", "실사 보정"));
-        root.addView(styleRow2);
-        refreshStyleButtons();
-
+        strengthSection = new LinearLayout(this);
+        strengthSection.setOrientation(LinearLayout.VERTICAL);
         strengthLabel = new TextView(this);
-        strengthLabel.setText("변환 강도 55% (높을수록 원본에서 멀어져요)");
-        strengthLabel.setTextColor(Color.rgb(190, 196, 208));
+        strengthLabel.setTextColor(UiTheme.MUTED);
         strengthLabel.setPadding(0, dp(14), 0, dp(4));
-        root.addView(strengthLabel);
+        strengthSection.addView(strengthLabel);
         strengthBar = new SeekBar(this);
         strengthBar.setMax(90);
-        strengthBar.setProgress(50);
+        strengthBar.setProgress(40); // 원본 유지 45% = 지시대로 바꾸는 정도 55%
         strengthBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
-                strengthLabel.setText("변환 강도 " + (progress + 5) + "% (높을수록 원본에서 멀어져요)");
+                refreshStrengthLabel();
             }
             @Override public void onStartTrackingTouch(SeekBar bar) {}
             @Override public void onStopTrackingTouch(SeekBar bar) {}
         });
-        root.addView(strengthBar);
+        strengthSection.addView(strengthBar);
+        root.addView(strengthSection);
+        refreshStrengthLabel();
 
-        TextView promptLabel = new TextView(this);
-        promptLabel.setText("\n만들 그림을 적어주세요. 영어로 적으면 더 잘 알아들어요.\n예: a cute cat sitting by a window, soft light");
-        promptLabel.setTextColor(Color.rgb(190, 196, 208));
-        root.addView(promptLabel);
-
-        promptView = new EditText(this);
-        promptView.setHint("그림 설명");
-        promptView.setTextColor(Color.WHITE);
-        promptView.setHintTextColor(Color.rgb(120, 126, 138));
-        promptView.setBackgroundColor(Color.rgb(32, 34, 40));
-        promptView.setPadding(dp(12), dp(12), dp(12), dp(12));
-        promptView.setMinLines(2);
-        root.addView(promptView);
-
-        generateButton = addButton(root, "그림 만들기 / 사진 AI 변환", v -> generate());
+        generateButton = addButton(root, "말한 대로 그려주기", v -> generate());
 
         progressText = new TextView(this);
-        progressText.setTextColor(Color.rgb(147, 197, 253));
+        progressText.setTextColor(Color.rgb(232, 197, 150));
         progressText.setTextSize(15);
         progressText.setPadding(0, dp(12), 0, 0);
         progressText.setVisibility(android.view.View.GONE);
@@ -182,12 +194,12 @@ public final class ImageAiActivity extends Activity {
         busyBar.setVisibility(android.view.View.GONE);
         root.addView(busyBar);
 
-        cancelButton = addButton(root, "변환 취소", v -> cancelGeneration());
+        cancelButton = addButton(root, "취소하기", v -> cancelGeneration());
         cancelButton.setVisibility(android.view.View.GONE);
 
         resultView = new ImageView(this);
         resultView.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        resultView.setBackgroundColor(Color.rgb(32, 34, 40));
+        resultView.setBackground(UiTheme.card(this)); UiTheme.roundedClip(resultView, 20);
         resultView.setVisibility(android.view.View.GONE);
         LinearLayout.LayoutParams imageParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(340));
@@ -207,9 +219,9 @@ public final class ImageAiActivity extends Activity {
 
         TextView note = new TextView(this);
         note.setText("\n엔진은 콜라 안에 들어 있어요(stable-diffusion.cpp). 모델은 APK에 넣지 않고 여기서 한 번만 받아요. "
-                + "그림은 휴대폰 안에서만 만들어지고 서버로 보내지 않아요.\n"
-                + "사진을 넣고 스타일을 고르면 그 사진을 AI로 바꿔줘요.");
-        note.setTextColor(Color.rgb(156, 163, 175));
+                + "사진과 그림은 휴대폰 안에서만 처리하고 서버로 보내지 않아요. "
+                + "한국어 지시는 폰 두뇌가 그림 설명(영어)으로 바꿔서 사용해요.");
+        note.setTextColor(UiTheme.MUTED);
         root.addView(note);
 
         UiInsets.applyScroll(scroll);
@@ -280,27 +292,27 @@ public final class ImageAiActivity extends Activity {
     private void generate() {
         if (busy) return;
         if (ImageEngine.isGenerating()) {
-            showProgress("이전 변환이 아직 엔진에서 끝나지 않았어요. 잠시 뒤 다시 눌러주세요.");
+            showProgress("이전 작업이 아직 엔진에서 끝나지 않았어요. 잠시 뒤 다시 눌러주세요.");
             return;
         }
-        String prompt = promptView.getText().toString().trim();
+        String instruction = promptView.getText().toString().trim();
         boolean hasPhoto = inputBitmap != null;
-        if (hasPhoto) {
-            prompt = ImageEngine.stylePrompt(selectedStyle)
-                    + (prompt.isEmpty() ? "" : ", " + prompt);
-        } else if (prompt.isEmpty()) {
-            // 설명이 비어 있어도 먹통처럼 보이지 않게 기본 설명으로 진행한다.
-            prompt = ImageEngine.stylePrompt(selectedStyle) + ", a beautiful scene, soft light";
-            Toast.makeText(this, "설명이 비어 있어 기본 설명으로 만들게요.", Toast.LENGTH_SHORT).show();
+        if (instruction.isEmpty()) {
+            showProgress(hasPhoto
+                    ? "이 사진을 어떻게 바꿀까요? 예: 배경을 바닷가로 바꿔줘, 웃는 표정으로 바꿔줘"
+                    : "무엇을 그려드릴까요? 예: 창가에 앉은 귀여운 고양이");
+            Toast.makeText(this, hasPhoto ? "사진을 어떻게 바꿀지 적어주세요."
+                    : "무엇을 그릴지 적어주세요.", Toast.LENGTH_SHORT).show();
+            promptView.requestFocus();
+            return;
         }
         if (!ImageEngine.ready(this)) {
             showProgress("먼저 이미지 모델을 받아주세요. 위쪽 받기 버튼을 눌러주세요.");
             Toast.makeText(this, "먼저 이미지 모델을 받아주세요.", Toast.LENGTH_LONG).show();
             return;
         }
-        final String finalPrompt = prompt;
         final Bitmap source = inputBitmap;
-        final float strength = (strengthBar.getProgress() + 5) / 100f;
+        final float strength = 1f - (strengthBar.getProgress() + 5) / 100f;
         final int id = ++generationId;
         busy = true;
         watchdogShown = false;
@@ -309,15 +321,26 @@ public final class ImageAiActivity extends Activity {
         generateButton.setEnabled(false);
         cancelButton.setVisibility(android.view.View.VISIBLE);
         busyBar.setVisibility(android.view.View.VISIBLE);
-        showProgress(hasPhoto ? "사진 AI 변환을 시작했어요…" : "그림 만들기를 시작했어요…");
+        englishPromptView.setVisibility(android.view.View.GONE);
+        showProgress(hasPhoto ? "지시대로 사진 수정을 시작했어요…" : "말한 대로 그림 만들기를 시작했어요…");
         scrollView.post(() -> scrollView.fullScroll(android.view.View.FOCUS_DOWN));
         startTicker(id);
         new Thread(() -> {
             try {
+                // 한국어 지시를 폰 두뇌로 영어 프롬프트로 바꾼다. 사진은 보내지 않는다.
+                stepText = "지시 이해 중";
+                ImagePromptTranslator.Result translated =
+                        ImagePromptTranslator.translate(this, instruction, hasPhoto);
+                runOnUiThread(() -> {
+                    englishPromptView.setText("그림 설명 (" + translated.sourceLabel + "): "
+                            + translated.englishPrompt);
+                    englishPromptView.setVisibility(android.view.View.VISIBLE);
+                });
+                stepText = "";
                 Bitmap bitmap = source != null
-                        ? ImageEngine.img2img(this, source, finalPrompt, strength,
+                        ? ImageEngine.img2img(this, source, translated.englishPrompt, strength,
                                 (step, total) -> stepText = step + "/" + total)
-                        : ImageEngine.generate(this, finalPrompt,
+                        : ImageEngine.generate(this, translated.englishPrompt,
                                 (step, total) -> stepText = step + "/" + total);
                 long seconds = Math.max(1L, (System.currentTimeMillis() - generationStartMs) / 1000L);
                 if (cancelledId == id) {
@@ -338,7 +361,9 @@ public final class ImageAiActivity extends Activity {
             } catch (Throwable e) {
                 runOnUiThread(() -> finishGeneration(id, cancelledId == id
                         ? "취소했어요. 다시 만들 수 있어요."
-                        : "만들지 못했어요. 강도를 낮추거나 잠시 뒤 다시 눌러주세요. 계속 안 되면 모델을 다시 받아주세요."));
+                        : hasPhoto
+                                ? "사진을 수정하지 못했어요. 원본 유지를 높이거나 지시를 조금 바꿔 다시 눌러주세요."
+                                : "그림을 만들지 못했어요. 설명을 조금 바꿔 다시 눌러주세요."));
             }
         }, "cola-image-generate").start();
     }
@@ -368,7 +393,7 @@ public final class ImageAiActivity extends Activity {
                             + "계속 이러면 콜라를 껐다 켜주세요.");
                     return;
                 }
-                progressText.setText("변환 중이에요… " + elapsed + "초" + step
+                progressText.setText("작업 중이에요… " + elapsed + "초" + step
                         + "\n처음에는 모델을 불러오느라 조금 걸려요. 화면은 그대로 쓸 수 있어요.");
                 progressText.setVisibility(android.view.View.VISIBLE);
                 ticker.postDelayed(this, 1000L);
@@ -458,7 +483,7 @@ public final class ImageAiActivity extends Activity {
     private Button rowButton(String text, android.view.View.OnClickListener listener) {
         Button button = new Button(this);
         button.setText(text);
-        button.setAllCaps(false);
+        UiTheme.secondary(button);
         button.setOnClickListener(listener);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -467,31 +492,52 @@ public final class ImageAiActivity extends Activity {
         return button;
     }
 
-    private Button styleButton(String style, String label) {
-        Button button = rowButton(label, v -> selectStyle(style, label));
-        styleButtons.put(style, button);
-        return button;
-    }
-
-    private void selectStyle(String style, String label) {
-        selectedStyle = style;
-        refreshStyleButtons();
-        setStatus(label + " 스타일을 골랐어요. 사진을 넣고 변환해 보세요.");
-    }
-
-    private void refreshStyleButtons() {
-        java.util.Map<String, String> labels = new java.util.HashMap<>();
-        labels.put("anime", "애니메이션풍");
-        labels.put("illustration", "일러스트풍");
-        labels.put("watercolor", "수채화풍");
-        labels.put("photo", "실사 보정");
-        for (java.util.Map.Entry<String, Button> entry : styleButtons.entrySet()) {
-            boolean selected = entry.getKey().equals(selectedStyle);
-            entry.getValue().setText((selected ? "✓ " : "") + labels.get(entry.getKey()));
-            entry.getValue().setBackgroundColor(selected
-                    ? Color.rgb(37, 99, 235) : Color.rgb(55, 58, 66));
-            entry.getValue().setTextColor(Color.WHITE);
+    /** 사진 유무에 따라 지시 안내·예시·버튼 문구를 바꾼다. */
+    private void refreshModeUi() {
+        boolean hasPhoto = inputBitmap != null;
+        instructionLabel.setText(hasPhoto ? "이 사진을 어떻게 바꿀까요?" : "무엇을 그려드릴까요?");
+        promptView.setHint(hasPhoto
+                ? "예: 배경을 바닷가로 바꿔줘 / 웃는 표정으로 바꿔줘 / 옆 사람 지워줘"
+                : "예: 창가에 앉은 귀여운 고양이 / 노을 지는 바닷가 마을");
+        generateButton.setText(hasPhoto ? "지시대로 사진 수정하기" : "말한 대로 그려주기");
+        strengthSection.setVisibility(hasPhoto ? android.view.View.VISIBLE : android.view.View.GONE);
+        removePhotoButton.setVisibility(hasPhoto ? android.view.View.VISIBLE : android.view.View.GONE);
+        exampleChips.removeAllViews();
+        String[] examples = hasPhoto
+                ? new String[]{"배경을 바닷가로 바꿔줘", "웃는 표정으로 바꿔줘", "옷을 빨간색으로 바꿔줘",
+                        "옆 사람 지워줘", "겨울 분위기로 바꿔줘", "카페에 있는 것처럼 바꿔줘"}
+                : new String[]{"창가에 앉은 귀여운 고양이", "노을 지는 바닷가 마을",
+                        "우주복 입은 강아지", "비 오는 서울 골목"};
+        LinearLayout row = null;
+        for (int i = 0; i < examples.length; i++) {
+            if (i % 2 == 0) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                exampleChips.addView(row);
+            }
+            String example = examples[i];
+            Button chip = rowButton(example, v -> {
+                promptView.setText(example);
+                promptView.setSelection(example.length());
+                promptView.requestFocus();
+            });
+            UiTheme.chip(chip); chip.setTextSize(13);
+            row.addView(chip);
         }
+    }
+
+    private void refreshStrengthLabel() {
+        int keep = strengthBar.getProgress() + 5;
+        strengthLabel.setText("원본 유지 " + keep + "% · 지시대로 바꾸는 정도 " + (100 - keep)
+                + "%\n유지를 낮추면 더 많이 바뀌고, 높이면 원본 얼굴·구도가 더 남아요.");
+    }
+
+    private void removePhoto() {
+        inputBitmap = null;
+        inputView.setImageBitmap(null);
+        inputView.setVisibility(android.view.View.GONE);
+        refreshModeUi();
+        setStatus("사진을 뺐어요. 말한 내용을 그림으로 그려줄게요.");
     }
 
     private void pickPhoto() {
@@ -532,7 +578,8 @@ public final class ImageAiActivity extends Activity {
             inputBitmap = bitmap;
             inputView.setImageBitmap(bitmap);
             inputView.setVisibility(android.view.View.VISIBLE);
-            setStatus("사진을 넣었어요. 스타일과 강도를 고르고 변환해 보세요.");
+            refreshModeUi();
+            setStatus("사진을 넣었어요. 어떻게 바꿀지 말로 적어주세요.");
         } catch (Exception e) {
             Toast.makeText(this, "사진을 열지 못했어요. 다른 사진으로 다시 시도해 주세요.", Toast.LENGTH_LONG).show();
         }
@@ -559,7 +606,11 @@ public final class ImageAiActivity extends Activity {
     private Button addButton(LinearLayout root, String text, android.view.View.OnClickListener listener) {
         Button button = new Button(this);
         button.setText(text);
-        button.setAllCaps(false);
+        if (text.contains("그려주기") || text.contains("수정하기") || text.contains("모델 받기")) {
+            UiTheme.primary(button);
+        } else {
+            UiTheme.secondary(button);
+        }
         button.setOnClickListener(listener);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);

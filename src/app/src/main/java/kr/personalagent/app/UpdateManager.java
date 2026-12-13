@@ -97,7 +97,7 @@ public final class UpdateManager {
                             "현재 버전 " + currentVersionName() + "이 최신이에요."));
                 }
             } catch (Exception e) {
-                mainHandler.post(() -> callback.onError("업데이트 확인 실패: " + e.getMessage()));
+                mainHandler.post(() -> callback.onError("업데이트를 확인하지 못했어요. 연결을 확인해 주세요."));
             }
         });
     }
@@ -121,7 +121,7 @@ public final class UpdateManager {
                 mainHandler.post(() -> callback.onStarted(
                         "새 버전을 검증했어요. 설치 확인 화면이 뜨면 승인해 주세요."));
             } catch (Exception e) {
-                mainHandler.post(() -> callback.onError("업데이트 설치 실패: " + e.getMessage()));
+                mainHandler.post(() -> callback.onError("업데이트 설치에 실패했어요. 다시 시도해 주세요."));
             }
         });
     }

@@ -1,0 +1,190 @@
+package kr.personalagent.app;
+
+import android.content.Context;
+
+import java.util.Locale;
+
+/**
+ * 사용자의 한국어 지시를 이미지 모델(SDXS/CLIP)이 잘 알아듣는 영어 프롬프트로 바꾼다.
+ * 독립 두뇌 방향이라 폰 두뇌만 쓴다. 사진 자체는 어디로도 보내지 않으며,
+ * 지시 문장도 서버로 보내지 않는다. 폰 두뇌를 못 쓰면 흔한 지시어 사전 +
+ * 원문 + 품질 문구로 진행한다.
+ */
+public final class ImagePromptTranslator {
+    public static final class Result {
+        public final String englishPrompt;
+        /** "폰 두뇌", "영어 원문", "기본 변환" 중 하나. */
+        public final String sourceLabel;
+
+        Result(String englishPrompt, String sourceLabel) {
+            this.englishPrompt = englishPrompt;
+            this.sourceLabel = sourceLabel;
+        }
+    }
+
+    private ImagePromptTranslator() {}
+
+    /**
+     * @param instruction 사용자가 말한 지시 (한국어/영어)
+     * @param hasPhoto    true면 실제 사진 지시 편집(img2img), false면 그림 생성(txt2img)
+     */
+    public static Result translate(Context context, String instruction, boolean hasPhoto) {
+        String text = instruction == null ? "" : instruction.trim();
+        if (text.isEmpty()) return new Result("", "기본 변환");
+
+        String english;
+        String source;
+        if (looksEnglish(text)) {
+            english = text;
+            source = "영어 원문";
+        } else {
+            english = translateWithPhoneBrain(context, text, hasPhoto);
+            if (english != null) {
+                source = "폰 두뇌";
+            } else {
+                english = dictionaryFallback(text, hasPhoto);
+                source = "기본 변환";
+            }
+        }
+        return new Result(withQuality(english, text, hasPhoto), source);
+    }
+
+    private static String translateWithPhoneBrain(Context context, String text, boolean hasPhoto) {
+        if (!LocalBrain.ready(context)) return null;
+        try {
+            String task = hasPhoto
+                    ? "사용자가 실제 사진을 넣고 아래처럼 수정해 달라고 지시했다. 수정이 끝난 최종 사진의 모습을 영어 프롬프트로 써라. "
+                            + "지시에서 바꾸라고 한 것만 바꾸고, 같은 사람·같은 자세·같은 구도는 유지한다고 적어라. "
+                            + "지시에 애니메이션/일러스트/수채화 같은 그림체가 있으면 그 그림체로 적고, 없으면 실사 사진으로 적어라."
+                    : "사용자가 아래 내용을 그림으로 그려 달라고 했다. 그 그림의 모습을 영어 프롬프트로 써라.";
+            String prompt = task + "\n프롬프트 한 줄만 출력하고 설명·따옴표·한국어를 넣지 마라.\n지시: " + text;
+            String out = LocalBrain.generateImagePrompt(context, prompt);
+            return sanitize(out);
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    /** 두뇌 출력이 프롬프트로 쓸 만한지 검사한다. 아니면 null로 폴백한다. */
+    private static String sanitize(String out) {
+        if (out == null) return null;
+        String s = out.trim();
+        // 여러 줄이면 프롬프트로 보이는 첫 줄만 쓴다.
+        for (String line : s.split("\\n")) {
+            String t = line.trim();
+            if (t.length() >= 8) { s = t; break; }
+        }
+        s = s.replaceAll("^[\"'“”]+|[\"'“”]+$", "").trim();
+        if (s.length() < 8 || s.length() > 320) return null;
+        int korean = 0;
+        int letters = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch >= 0xAC00 && ch <= 0xD7A3) korean++;
+            if (Character.isLetter(ch)) letters++;
+        }
+        if (letters == 0 || korean > letters / 4) return null;
+        String lower = s.toLowerCase(Locale.ROOT);
+        if (lower.contains("sorry") || lower.contains("cannot") || lower.contains("as an ai")) return null;
+        return s;
+    }
+
+    private static boolean looksEnglish(String text) {
+        int asciiLetters = 0;
+        int korean = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')) asciiLetters++;
+            if (ch >= 0xAC00 && ch <= 0xD7A3) korean++;
+        }
+        return asciiLetters >= 8 && korean == 0;
+    }
+
+    /**
+     * 폰 두뇌를 못 쓸 때의 기본 변환. 흔한 지시어를 영어로 바꾸고
+     * 원문을 함께 넣어 모델이 최대한 알아듣게 한다.
+     */
+    private static String dictionaryFallback(String text, boolean hasPhoto) {
+        String[][] dict = {
+                {"배경을 바닷가로", "background changed to a beach by the sea"},
+                {"배경을 바다로", "background changed to the ocean beach"},
+                {"배경을 카페로", "background changed to a cozy cafe interior"},
+                {"배경 바꿔", "background changed"},
+                {"배경", "background"},
+                {"웃는 표정", "smiling expression"},
+                {"웃게", "smiling"},
+                {"표정", "facial expression"},
+                {"옷을 빨간색으로", "wearing red clothes"},
+                {"옷 색", "clothes color changed"},
+                {"옷 바꿔", "different outfit"},
+                {"옷", "outfit"},
+                {"옆 사람 지워", "remove the other person, only one person"},
+                {"사람 지워", "remove people in the background"},
+                {"지워줘", "removed cleanly"},
+                {"겨울", "winter season, snow"},
+                {"봄", "spring season, cherry blossoms"},
+                {"여름", "summer season"},
+                {"가을", "autumn season, fall leaves"},
+                {"계절", "different season"},
+                {"카페에 있는 것처럼", "sitting in a cozy cafe"},
+                {"카페", "cafe"},
+                {"바닷가", "beach"},
+                {"바다", "sea"},
+                {"노을", "sunset"},
+                {"밤", "night"},
+                {"애니메이션풍", "anime style illustration, clean line art"},
+                {"애니로", "anime style illustration, clean line art"},
+                {"애니", "anime style illustration"},
+                {"일러스트풍", "digital illustration, painterly"},
+                {"일러스트", "digital illustration"},
+                {"수채화풍", "watercolor painting, soft washes"},
+                {"수채화", "watercolor painting"},
+                {"실사", "photorealistic"},
+                {"고양이", "a cat"},
+                {"강아지", "a dog"},
+                {"귀여운", "cute"},
+                {"창가", "by a window"},
+                {"마을", "a village"},
+                {"우주복", "wearing a spacesuit"},
+                {"서울", "Seoul"},
+                {"골목", "an alley"},
+                {"비 오는", "rainy"},
+                {"밝게", "brighter, well lit"},
+                {"어둡게", "darker, moody light"},
+                {"선명하게", "sharp focus, crisp details"},
+        };
+        StringBuilder found = new StringBuilder();
+        for (String[] pair : dict) {
+            if (text.contains(pair[0]) && found.indexOf(pair[1]) < 0) {
+                if (found.length() > 0) found.append(", ");
+                found.append(pair[1]);
+            }
+        }
+        if (found.length() == 0) {
+            return hasPhoto
+                    ? "edited photo following the instruction: " + text
+                    : text;
+        }
+        return found.toString();
+    }
+
+    private static String withQuality(String english, String original, boolean hasPhoto) {
+        String s = english.trim();
+        String lower = s.toLowerCase(Locale.ROOT);
+        boolean stylized = lower.contains("anime") || lower.contains("illustration")
+                || lower.contains("watercolor") || lower.contains("cartoon")
+                || lower.contains("painting")
+                || original.contains("애니") || original.contains("일러스트")
+                || original.contains("수채화") || original.contains("그림처럼");
+        StringBuilder out = new StringBuilder(s);
+        if (hasPhoto) {
+            if (!lower.contains("same person")) out.append(", same person, same pose and composition");
+            if (!stylized && !lower.contains("photorealistic")) {
+                out.append(", photorealistic, natural skin texture");
+            }
+        }
+        if (!lower.contains("high quality")) out.append(", high quality, detailed");
+        if (!hasPhoto && !lower.contains("soft light")) out.append(", soft light");
+        return out.toString();
+    }
+}

@@ -76,7 +76,7 @@ public final class LearnActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         UiInsets.apply(root, 18, 28, 18, 32);
-        root.setBackgroundColor(Color.rgb(16, 17, 20));
+        root.setBackgroundColor(UiTheme.BG);
 
         TextView title = new TextView(this);
         title.setText("둘러보기");
@@ -87,7 +87,7 @@ public final class LearnActivity extends Activity {
         TextView subtitle = new TextView(this);
         subtitle.setText("영상, 사이트, 어플을 보여주면 배워요.");
         subtitle.setTextSize(14);
-        subtitle.setTextColor(Color.rgb(180, 186, 196));
+        subtitle.setTextColor(UiTheme.MUTED);
         subtitle.setPadding(0, dp(4), 0, dp(12));
         root.addView(subtitle);
 
@@ -115,7 +115,7 @@ public final class LearnActivity extends Activity {
         workBox.setOrientation(LinearLayout.VERTICAL);
         workBox.setPadding(dp(12), dp(10), dp(12), dp(10));
         android.graphics.drawable.GradientDrawable workBg = new android.graphics.drawable.GradientDrawable();
-        workBg.setColor(Color.rgb(30, 33, 41));
+        workBg.setColor(UiTheme.SURFACE);
         workBg.setCornerRadius(dp(14));
         workBox.setBackground(workBg);
         workBox.setVisibility(View.GONE);
@@ -133,7 +133,7 @@ public final class LearnActivity extends Activity {
 
         status = new TextView(this);
         status.setPadding(0, dp(12), 0, dp(8));
-        status.setTextColor(Color.rgb(147, 197, 253));
+        status.setTextColor(Color.rgb(232, 197, 150));
         status.setTextSize(15);
         root.addView(status);
 
@@ -187,7 +187,7 @@ public final class LearnActivity extends Activity {
                     if (!inForeground) NotificationHelper.showResult(this, "콜라 문서 학습 완료", done);
                 });
             } catch (Throwable e) {
-                String done = "문서 학습에 실패했어요: " + e.getMessage();
+                String done = "문서 학습에 실패했어요. 파일 형식을 확인해 주세요.";
                 WorkCards.update(db, workId, "실패", done, "", null);
                 db.addMessage("agent", done);
                 runOnUiThread(() -> {
@@ -292,7 +292,7 @@ public final class LearnActivity extends Activity {
                 runOnUiThread(() -> summarizeAndSave(source));
             } catch (Exception e) {
                 runOnUiThread(() -> {
-                    status.setText("자료를 읽지 못했어요: " + e.getMessage());
+                    status.setText("자료를 읽지 못했어요. 주소나 연결을 확인해 주세요.");
                     Toast.makeText(this, "링크를 저장만 할게요. 영상·사이트를 열어 직접 확인해 주세요.", Toast.LENGTH_LONG).show();
                     saveKnowledge("확인 필요한 자료", url, "자동으로 읽지 못해 링크만 저장했습니다.");
                 });
@@ -372,7 +372,7 @@ public final class LearnActivity extends Activity {
                     if (!inForeground) NotificationHelper.showResult(this, "콜라 학습 완료", done);
                 });
             } catch (Throwable e) {
-                String fallback = "모델 요약 실패(" + e.getMessage() + "). 원문 일부를 저장합니다.\n"
+                String fallback = "요약은 못 했지만 원문 일부를 저장합니다.\n"
                         + cap(source.body, 1500);
                 db.upsertKnowledge(source.title, source.url, fallback);
                 String done = source.title + " 요약에 실패해서 원문 일부만 저장했어요.";
@@ -706,12 +706,8 @@ public final class LearnActivity extends Activity {
         Button button = new Button(this);
         button.setText(text);
         button.setAllCaps(false);
-        button.setTextColor(Color.WHITE);
-        button.setTextSize(16);
-        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-        bg.setColor(Color.rgb(38, 41, 49));
-        bg.setCornerRadius(dp(18));
-        button.setBackground(bg);
+        UiTheme.secondary(button);
+        button.setTextSize(15);
         button.setOnClickListener(listener);
         button.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         return button;

@@ -108,7 +108,7 @@ public final class HelperAppsActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         UiInsets.apply(root, 18, 28, 18, 32);
-        root.setBackgroundColor(Color.rgb(16, 17, 20));
+        root.setBackgroundColor(UiTheme.BG);
 
         TextView title = new TextView(this);
         title.setText("보조 앱");
@@ -119,7 +119,7 @@ public final class HelperAppsActivity extends Activity {
         TextView subtitle = new TextView(this);
         subtitle.setText("더 좋은 방법이 있을 때만 제안합니다. 앱이 망하면 대체 경로도 함께 안내합니다.");
         subtitle.setTextSize(14);
-        subtitle.setTextColor(Color.rgb(180, 186, 196));
+        subtitle.setTextColor(UiTheme.MUTED);
         subtitle.setPadding(0, dp(4), 0, dp(12));
         root.addView(subtitle);
 

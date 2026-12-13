@@ -42,7 +42,7 @@ public final class MiniAppsActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         UiInsets.apply(root, 18, 28, 18, 32);
-        root.setBackgroundColor(Color.rgb(16, 17, 20));
+        root.setBackgroundColor(UiTheme.BG);
 
         TextView title = new TextView(this);
         title.setText("미니앱");
@@ -53,13 +53,13 @@ public final class MiniAppsActivity extends Activity {
         TextView subtitle = new TextView(this);
         subtitle.setText("말로 설명하면 에이전트가 이 앱 안에서 실행되는 작은 앱을 만듭니다.");
         subtitle.setTextSize(14);
-        subtitle.setTextColor(Color.rgb(180, 186, 196));
+        subtitle.setTextColor(UiTheme.MUTED);
         subtitle.setPadding(0, dp(4), 0, dp(12));
         root.addView(subtitle);
 
         Button create = new Button(this);
         create.setText("새 미니앱 만들기");
-        create.setAllCaps(false);
+        UiTheme.primary(create);
         create.setOnClickListener(v -> showCreateDialog());
         root.addView(create);
 
@@ -139,7 +139,7 @@ public final class MiniAppsActivity extends Activity {
                     html = extractHtml(LocalBrain.generateAnalysis(this, prompt));
                 }
             } catch (Throwable e) {
-                fallbackReason = String.valueOf(e.getMessage());
+                fallbackReason = "두뇌가 응답하지 않았어요";
             }
             boolean template = html == null;
             if (template) html = templateHtml(name, description);

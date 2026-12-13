@@ -119,7 +119,7 @@ public final class Tools {
             if (body.length() > 3000) body = body.substring(0, 3000);
             return (title.isEmpty() ? "" : "제목: " + title + "\n") + body;
         } catch (Exception e) {
-            return "페이지를 읽지 못했어요: " + e.getMessage();
+            return "페이지를 읽지 못했어요. 주소나 연결을 확인해 주세요.";
         }
     }
 
@@ -128,16 +128,28 @@ public final class Tools {
         String safeDesc = description.replace("<", "").replace(">", "");
         return "<!DOCTYPE html><html lang=\"ko\"><head><meta charset=\"utf-8\">"
                 + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-                + "<style>body{font-family:sans-serif;background:#101114;color:#fff;padding:20px}"
-                + "input,button{font-size:16px;padding:10px;border-radius:10px;border:0;margin:4px 0}"
-                + "button{background:#fde68a;color:#111}li{margin:8px 0}</style></head><body>"
+                + "<style>*{box-sizing:border-box}body{font-family:sans-serif;background:#0E0F12;color:#F3EFE8;"
+                + "padding:22px 18px 40px;margin:0}h2{font-size:24px;margin:6px 0 4px}p{color:#A8A29A;line-height:1.5}"
+                + ".card{background:#1B1D22;border:1px solid #2C2F36;border-radius:20px;padding:16px;margin-top:16px}"
+                + ".row{display:flex;gap:8px}input{flex:1;font-size:16px;padding:13px 14px;border-radius:14px;"
+                + "border:1px solid #2C2F36;background:#14161A;color:#F3EFE8;outline:none}"
+                + "button{font-size:15px;font-weight:700;padding:13px 18px;border-radius:999px;border:0;"
+                + "background:#E03A3A;color:#fff}.ghost{background:#23262D;color:#F3EFE8;padding:8px 13px;font-size:13px}"
+                + "ul{list-style:none;padding:0;margin:6px 0 0}li{display:flex;justify-content:space-between;"
+                + "align-items:center;gap:10px;padding:12px 2px;border-bottom:1px solid #23262D}"
+                + ".empty{color:#7C766C;text-align:center;padding:22px 0}</style></head><body>"
                 + "<h2>" + safeName + "</h2><p>" + safeDesc + "</p>"
-                + "<input id=\"t\" placeholder=\"기록할 내용\"><button onclick=\"add()\">추가</button><ul id=\"list\"></ul>"
-                + "<script>let items=[];try{items=JSON.parse(AgentBridge.load('items')||'[]')}catch(e){}"
-                + "function draw(){document.getElementById('list').innerHTML=items.map((x,i)=>'<li>'+x+' <button onclick=\"del('+i+')\">삭제</button></li>').join('')}"
+                + "<div class=\"card\"><div class=\"row\"><input id=\"t\" placeholder=\"기록할 내용\">"
+                + "<button onclick=\"add()\">추가</button></div><ul id=\"list\"></ul></div>"
+                + "<script>let items=[];try{items=JSON.parse(localStorage.getItem('items')||'[]')}catch(e){}"
+                + "function save(){localStorage.setItem('items',JSON.stringify(items))}"
+                + "function draw(){var el=document.getElementById('list');"
+                + "el.innerHTML=items.length?items.map(function(x,i){return '<li><span>'+x+'</span>"
+                + "<button class=ghost onclick=del('+i+')>삭제</button></li>'}).join('')"
+                + ":'<div class=empty>아직 기록이 없어요</div>'}"
                 + "function add(){let v=document.getElementById('t').value.trim();if(!v)return;items.push(v);"
-                + "AgentBridge.save('items',JSON.stringify(items));document.getElementById('t').value='';draw()}"
-                + "function del(i){items.splice(i,1);AgentBridge.save('items',JSON.stringify(items));draw()}draw();</script>"
+                + "save();document.getElementById('t').value='';draw()}"
+                + "function del(i){items.splice(i,1);save();draw()}draw();</script>"
                 + "</body></html>";
     }
 }

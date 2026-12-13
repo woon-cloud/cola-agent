@@ -52,7 +52,7 @@ public final class VoiceSettingsActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(18), dp(28), dp(18), dp(120));
-        root.setBackgroundColor(Color.rgb(16, 17, 20));
+        root.setBackgroundColor(UiTheme.BG);
 
         TextView title = new TextView(this);
         title.setText("콜라 목소리");
@@ -65,7 +65,7 @@ public final class VoiceSettingsActivity extends Activity {
         guide.setText("답변을 목소리로 읽어줄 수 있어요. 내 목소리 샘플도 저장할 수 있지만, "
                 + "실제 음성 복제는 아직 넣지 않았어요. 샘플은 콜라 안에만 보관해요.\n\n"
                 + "다른 사람 목소리는 본인 동의 없이 복제하거나 사용하지 마세요.");
-        guide.setTextColor(Color.rgb(180, 186, 196));
+        guide.setTextColor(UiTheme.MUTED);
         guide.setPadding(0, dp(8), 0, dp(12));
         root.addView(guide);
 
@@ -116,7 +116,7 @@ public final class VoiceSettingsActivity extends Activity {
 
         TextView sampleGuide = new TextView(this);
         sampleGuide.setText("조용한 곳에서 20~30초 정도 자연스럽게 읽어주세요. 예: 안녕하세요, 콜라예요. 오늘도 잘 부탁해요.");
-        sampleGuide.setTextColor(Color.rgb(180, 186, 196));
+        sampleGuide.setTextColor(UiTheme.MUTED);
         sampleGuide.setPadding(0, dp(6), 0, dp(8));
         root.addView(sampleGuide);
 
@@ -247,7 +247,7 @@ public final class VoiceSettingsActivity extends Activity {
             buildUi();
             Toast.makeText(this, "녹음 중이에요. 끝나면 다시 눌러주세요.", Toast.LENGTH_LONG).show();
         } catch (Exception e) {
-            Toast.makeText(this, "녹음을 시작하지 못했어요: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "녹음을 시작하지 못했어요. 마이크 권한을 확인해 주세요.", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -270,7 +270,7 @@ public final class VoiceSettingsActivity extends Activity {
     private Button addButton(LinearLayout root, String text, android.view.View.OnClickListener listener) {
         Button button = new Button(this);
         button.setText(text);
-        button.setAllCaps(false);
+        UiTheme.secondary(button);
         button.setOnClickListener(listener);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);

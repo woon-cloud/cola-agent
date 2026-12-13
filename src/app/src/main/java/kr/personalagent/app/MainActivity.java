@@ -71,6 +71,11 @@ public final class MainActivity extends Activity {
     private boolean lastPromptUsedAppKnowledge = false;
     private long lastAvatarModified = -1;
     private android.speech.tts.TextToSpeech textToSpeech;
+    private android.widget.FrameLayout rootFrame;
+    private ColaStageView stageView;
+    private LinearLayout quickChipsRow;
+    private String lastUserText = "";
+    private String lastBrainLabel = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -110,8 +115,80 @@ public final class MainActivity extends Activity {
         autoCheckUpdates();
         new Handler(Looper.getMainLooper()).postDelayed(
             () -> new Thread(() -> LocalBrain.warmUp(this)).start(), 2000);
-        SelfImprovement.runDailyCheck(this);
+        java.util.List<String> selfProposals = SelfImprovement.runDailyCheck(this);
+        if (UserRules.selfCheckCard(this) && selfProposals != null && !selfProposals.isEmpty()) {
+            long cardId = WorkCards.create(db, "자체 점검 건의", selfProposals.get(0));
+            for (String proposal : selfProposals) WorkCards.addEvent(db, cardId, proposal);
+            WorkCards.update(db, cardId, "건의", "자체 점검에서 찾은 개선점이에요.",
+                    String.join("\n", selfProposals), null);
+        }
         refresh();
+        showIntroStage();
+        handleMiniAppPrompt(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleMiniAppPrompt(intent);
+    }
+
+    /** 미니앱 prompt: 링크로 넘어온 요청을 채팅 지시로 실행한다. */
+    private void handleMiniAppPrompt(Intent intent) {
+        if (intent == null) return;
+        String prompt = intent.getStringExtra("miniapp_prompt");
+        if (prompt == null || prompt.trim().isEmpty()) return;
+        intent.removeExtra("miniapp_prompt");
+        String context = intent.getStringExtra("miniapp_context");
+        inputView.setText(prompt.trim());
+        if (context != null && !context.trim().isEmpty()) {
+            db.addKnowledge("미니앱 입력값", "miniapp:context",
+                    context.length() > 3000 ? context.substring(0, 3000) : context);
+        }
+        sendMessage();
+    }
+
+    /** 자판기에서 콜라 뽑는 시작 연출. 탭하면 건너뛴다. */
+    private void showIntroStage() {
+        if (!UserRules.bool(this, "rule_intro_animation", true) || rootFrame == null) return;
+        stageView = new ColaStageView(this, ColaStageView.MODE_INTRO);
+        rootFrame.addView(stageView, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        stageView.start(() -> {
+            if (rootFrame != null && stageView != null) rootFrame.removeView(stageView);
+            stageView = null;
+        });
+    }
+
+    /** 뒤로가기: 연출 중이면 건너뛰고, 채팅 루트에서는 분리수거 연출 후 홈으로 부드럽게 닫힌다. */
+    @Override
+    public void onBackPressed() {
+        if (stageView != null) {
+            stageView.finish();
+            return;
+        }
+        if (!UserRules.bool(this, "rule_intro_animation", true) || rootFrame == null) {
+            moveTaskToBack(true);
+            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+            return;
+        }
+        stageView = new ColaStageView(this, ColaStageView.MODE_EXIT);
+        rootFrame.addView(stageView, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        stageView.start(() -> {
+            if (rootFrame != null && stageView != null) rootFrame.removeView(stageView);
+            stageView = null;
+            // 에이전트·예약은 계속 살아 있어야 하므로 종료가 아니라 홈으로 닫는다.
+            moveTaskToBack(true);
+            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+        });
+    }
+
+    @Override
+    public void startActivity(Intent intent) {
+        super.startActivity(intent);
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
     }
 
     @Override
@@ -121,6 +198,39 @@ public final class MainActivity extends Activity {
         refresh();
         if (prefs != null) autoCheckUpdates();
         checkMailboxReplies();
+        maybeMorningBriefing();
+    }
+
+    /** 하루 한 번, 새벽 4시 30분 이후 처음 열면 아침 브리핑을 먼저 챙긴다. */
+    private void maybeMorningBriefing() {
+        if (!UserRules.morningBriefing(this) || prefs == null) return;
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        int hour = cal.get(java.util.Calendar.HOUR_OF_DAY);
+        int minute = cal.get(java.util.Calendar.MINUTE);
+        if (hour < 4 || (hour == 4 && minute < 30)) return;
+        String today = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.KOREA)
+                .format(cal.getTime());
+        if (today.equals(prefs.getString("last_morning_briefing_date", ""))) return;
+        prefs.edit().putString("last_morning_briefing_date", today).apply();
+        long workId = WorkCards.create(db, "아침 브리핑", "오늘 날씨와 주요 소식을 확인하고 있어요.");
+        WorkCards.setPlan(db, workId, "날씨·뉴스 확인 → 기억과 대조 → 브리핑 보고");
+        refresh();
+        agentExecutor.execute(() -> {
+            String search = Tools.webSearch("오늘 날씨 주요 뉴스");
+            String prompt = BuiltInKnowledge.CORE_RULES + "\n" + UserRules.summaryForPrompt(this)
+                    + "\n아침 브리핑을 짧게 보고하라. 확인된 사실만 쓰고 확인 못 한 내용은 구분하라. "
+                    + "링크는 백틱 없이 한 줄씩 보내라.\n[기억]\n"
+                    + String.join("\n", db.recentMemories(5))
+                    + "\n[검색 결과]\n" + search;
+            String result = summarizeWithBrain(prompt, "아침 브리핑");
+            if (result == null || result.trim().isEmpty()) {
+                result = "아침 브리핑 자료예요.\n" + search;
+            }
+            WorkCards.update(db, workId, "완료", "아침 브리핑이 끝났어요.",
+                    result.length() > 220 ? result.substring(0, 220) + "…" : result, null);
+            db.addMessage("agent", "좋은 아침이에요, 승운님.\n" + result);
+            runOnUiThread(this::refresh);
+        });
     }
 
     @Override
@@ -132,12 +242,12 @@ public final class MainActivity extends Activity {
     private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.rgb(16, 17, 20));
+        root.setBackgroundColor(UiTheme.BG);
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(12), dp(10), dp(12), dp(8));
-        Button menu = roundButton("☰", Color.rgb(35, 37, 43), Color.WHITE);
+        Button menu = roundButton("☰", UiTheme.SURFACE_2, UiTheme.TEXT);
         menu.setOnClickListener(v -> showMainMenu());
         header.addView(menu, new LinearLayout.LayoutParams(dp(52), dp(52)));
         LinearLayout center = new LinearLayout(this);
@@ -168,17 +278,17 @@ public final class MainActivity extends Activity {
         sway.start();
         center.addView(avatarView, new LinearLayout.LayoutParams(dp(46), dp(46)));
         titleView = new TextView(this);
-        titleView.setText("콜라"); titleView.setTextSize(15); titleView.setTextColor(Color.WHITE);
+        titleView.setText("콜라"); titleView.setTextSize(16); titleView.setTextColor(UiTheme.TEXT);
         titleView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD); titleView.setGravity(Gravity.CENTER);
         center.addView(titleView);
         statusView = new TextView(this);
-        statusView.setTextSize(10); statusView.setTextColor(Color.rgb(156, 163, 175)); statusView.setGravity(Gravity.CENTER);
+        statusView.setTextSize(11); statusView.setTextColor(UiTheme.MUTED); statusView.setGravity(Gravity.CENTER);
         center.addView(statusView);
         header.addView(center, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         Button invite = button("초대");
-        invite.setTextColor(Color.WHITE); invite.setTextSize(14);
-        GradientDrawable inviteBg = new GradientDrawable();
-        inviteBg.setColor(Color.rgb(35, 37, 43)); inviteBg.setCornerRadius(dp(26)); invite.setBackground(inviteBg);
+        invite.setTextColor(UiTheme.TEXT); invite.setTextSize(14);
+        GradientDrawable inviteBg = UiTheme.rounded(this, UiTheme.SURFACE_2, 999);
+        inviteBg.setStroke(dp(1), UiTheme.BORDER); invite.setBackground(inviteBg);
         invite.setOnClickListener(v -> {
             Intent share = new Intent(Intent.ACTION_SEND).setType("text/plain")
                     .putExtra(Intent.EXTRA_TEXT, "콜라 앱이에요. 각자 자기 휴대폰에서 개인화해서 쓸 수 있어요.\nhttps://github.com/woon-cloud/cola-agent");
@@ -191,7 +301,7 @@ public final class MainActivity extends Activity {
         workBar.setVisibility(View.GONE);
         root.addView(workBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4)));
         workText = new TextView(this);
-        workText.setTextColor(Color.rgb(253, 224, 171));
+        workText.setTextColor(Color.rgb(232, 197, 150));
         workText.setTextSize(12);
         workText.setGravity(Gravity.CENTER);
         workText.setPadding(0, dp(4), 0, dp(4));
@@ -206,8 +316,9 @@ public final class MainActivity extends Activity {
         LinearLayout inputRow = new LinearLayout(this);
         inputRow.setOrientation(LinearLayout.HORIZONTAL); inputRow.setGravity(Gravity.CENTER_VERTICAL);
         inputRow.setPadding(dp(10), dp(8), dp(10), dp(8));
-        GradientDrawable rowBg = new GradientDrawable();
-        rowBg.setColor(Color.rgb(35, 37, 43)); rowBg.setCornerRadius(dp(32)); inputRow.setBackground(rowBg);
+        GradientDrawable rowBg = UiTheme.rounded(this, UiTheme.SURFACE, 28);
+        rowBg.setStroke(dp(1), UiTheme.BORDER); inputRow.setBackground(rowBg);
+        inputRow.setElevation(dp(3));
         Button plus = button("+"); plus.setTextSize(26); plus.setTextColor(Color.WHITE); plus.setBackgroundColor(Color.TRANSPARENT);
         plus.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
                 .setItems(new String[]{"📷 사진 보내기", "🖼 사진 수정", "☰ 메뉴"}, (d, which) -> {
@@ -217,22 +328,27 @@ public final class MainActivity extends Activity {
                 }).show());
         inputRow.addView(plus, new LinearLayout.LayoutParams(dp(44), dp(48)));
         inputView = new EditText(this);
-        inputView.setHint("메시지 보내기"); inputView.setHintTextColor(Color.rgb(156, 163, 175));
-        inputView.setTextColor(Color.WHITE); inputView.setTextSize(16); inputView.setBackgroundColor(Color.TRANSPARENT);
+        inputView.setHint("콜라에게 말하기"); inputView.setHintTextColor(UiTheme.FAINT);
+        inputView.setTextColor(UiTheme.TEXT); inputView.setTextSize(16); inputView.setBackgroundColor(Color.TRANSPARENT);
         inputView.setSingleLine(false); inputView.setMinLines(1); inputView.setMaxLines(4);
         inputView.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         inputRow.addView(inputView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         Button mic = button("🎙"); mic.setTextSize(18); mic.setBackgroundColor(Color.TRANSPARENT);
         mic.setOnClickListener(v -> startVoiceInput());
         inputRow.addView(mic, new LinearLayout.LayoutParams(dp(44), dp(48)));
-        Button send = roundButton("↑", Color.WHITE, Color.BLACK); send.setTextSize(22);
+        Button send = roundButton("↑", UiTheme.ACCENT, Color.WHITE); send.setTextSize(22);
         send.setOnClickListener(v -> sendMessage());
         inputRow.addView(send, new LinearLayout.LayoutParams(dp(52), dp(52)));
+        quickChipsRow = new LinearLayout(this);
+        quickChipsRow.setOrientation(LinearLayout.HORIZONTAL);
+        quickChipsRow.setPadding(dp(14), dp(2), dp(14), dp(2));
+        root.addView(quickChipsRow, matchWrap());
+        refreshQuickChips();
         LinearLayout inputWrap = new LinearLayout(this);
         inputWrap.setPadding(dp(12), dp(6), dp(12), dp(8)); inputWrap.addView(inputRow, matchWrap());
         root.addView(inputWrap, matchWrap());
         LinearLayout nav = new LinearLayout(this);
-        nav.setOrientation(LinearLayout.HORIZONTAL); nav.setPadding(dp(8), dp(4), dp(8), dp(18)); nav.setBackgroundColor(Color.rgb(16, 17, 20));
+        nav.setOrientation(LinearLayout.HORIZONTAL); nav.setPadding(dp(8), dp(4), dp(8), dp(18)); nav.setBackgroundColor(UiTheme.BG);
         nav.addView(navItem("💬\n채팅", true, v -> refresh()));
         nav.addView(navItem("✚\n미니앱", false, v -> startActivity(new Intent(this, MiniAppsActivity.class))));
         nav.addView(navItem("🧭\n학습", false, v -> startActivity(new Intent(this, LearnActivity.class))));
@@ -255,7 +371,11 @@ public final class MainActivity extends Activity {
             }
             return insets;
         });
-        setContentView(root);
+        rootFrame = new android.widget.FrameLayout(this);
+        rootFrame.setBackgroundColor(UiTheme.BG);
+        rootFrame.addView(root, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(rootFrame);
         root.requestApplyInsets();
     }
 
@@ -268,7 +388,7 @@ public final class MainActivity extends Activity {
 
     private Button navItem(String text, boolean active, View.OnClickListener listener) {
         Button b = button(text); b.setTextSize(11);
-        b.setTextColor(active ? Color.WHITE : Color.rgb(107, 114, 128));
+        b.setTextColor(active ? UiTheme.TEXT : UiTheme.FAINT);
         b.setBackgroundColor(Color.TRANSPARENT); b.setOnClickListener(listener);
         b.setLayoutParams(new LinearLayout.LayoutParams(0, dp(54), 1f));
         return b;
@@ -276,13 +396,7 @@ public final class MainActivity extends Activity {
 
     private Button chip(String text, View.OnClickListener listener) {
         Button b = button(text);
-        b.setTextSize(13);
-        b.setTextColor(Color.rgb(55, 65, 81));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.WHITE);
-        bg.setCornerRadius(dp(22));
-        bg.setStroke(dp(1), Color.rgb(229, 231, 235));
-        b.setBackground(bg);
+        UiTheme.chip(b);
         b.setOnClickListener(listener);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
@@ -291,13 +405,53 @@ public final class MainActivity extends Activity {
         return b;
     }
 
+    /** 빠른 답장 칩: 복사·다시 시도·자세히·짧게. 설정에서 끌 수 있다. */
+    private void refreshQuickChips() {
+        if (quickChipsRow == null) return;
+        quickChipsRow.removeAllViews();
+        if (!UserRules.followUpSuggest(this)) {
+            quickChipsRow.setVisibility(View.GONE);
+            return;
+        }
+        quickChipsRow.setVisibility(View.VISIBLE);
+        quickChipsRow.addView(chip("답변 복사", v -> {
+            String last = db == null ? "" : db.lastAgentMessage();
+            if (last == null || last.isEmpty()) {
+                Toast.makeText(this, "복사할 답변이 없어요.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            android.content.ClipboardManager clipboard =
+                    getSystemService(android.content.ClipboardManager.class);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("콜라 답변", last));
+                Toast.makeText(this, "답변을 복사했어요.", Toast.LENGTH_SHORT).show();
+            }
+        }));
+        quickChipsRow.addView(chip("다시 시도", v -> {
+            if (lastUserText == null || lastUserText.isEmpty()) {
+                Toast.makeText(this, "다시 시도할 요청이 없어요.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            inputView.setText(lastUserText);
+            sendMessage();
+        }));
+        quickChipsRow.addView(chip("자세히", v -> {
+            inputView.setText("방금 답을 조금 더 자세히 알려줘");
+            sendMessage();
+        }));
+        quickChipsRow.addView(chip("짧게", v -> {
+            inputView.setText("방금 답을 한 문장으로 줄여줘");
+            sendMessage();
+        }));
+    }
+
     private void showMainMenu() {
         android.app.Dialog dialog = new android.app.Dialog(this);
         ScrollView scroll = new ScrollView(this);
         LinearLayout sheet = new LinearLayout(this);
         sheet.setOrientation(LinearLayout.VERTICAL);
         sheet.setPadding(dp(22), dp(54), dp(22), dp(120));
-        sheet.setBackgroundColor(Color.rgb(18, 19, 23));
+        sheet.setBackgroundColor(UiTheme.BG);
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -333,7 +487,7 @@ public final class MainActivity extends Activity {
                 {"🗂", "보관함"},
                 {"👤", "나의 콜라"},
                 {"✚", "새 미니앱 만들기"},
-                {"📷", "사진 AI 변환"},
+                {"📷", "사진 AI 수정"},
                 {"🎨", "이미지 AI"},
                 {"🎙", "콜라 목소리"},
                 {"🧩", "보조 앱"},
@@ -347,9 +501,8 @@ public final class MainActivity extends Activity {
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dp(16), dp(13), dp(16), dp(13));
             if (i == 0) {
-                GradientDrawable rowBg = new GradientDrawable();
-                rowBg.setColor(Color.rgb(52, 55, 63));
-                rowBg.setCornerRadius(dp(28));
+                GradientDrawable rowBg = UiTheme.rounded(this, UiTheme.SURFACE_2, 20);
+                rowBg.setStroke(dp(1), UiTheme.BORDER);
                 row.setBackground(rowBg);
             }
             TextView icon = new TextView(this);
@@ -358,7 +511,7 @@ public final class MainActivity extends Activity {
             row.addView(icon, new LinearLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.WRAP_CONTENT));
             TextView title = new TextView(this);
             title.setText(items[i][1]);
-            title.setTextColor(i == 5 ? Color.rgb(170, 176, 188) : Color.WHITE);
+            title.setTextColor(i == 5 ? UiTheme.MUTED : UiTheme.TEXT);
             title.setTextSize(19);
             row.addView(title);
             row.setOnClickListener(v -> {
@@ -648,7 +801,7 @@ public final class MainActivity extends Activity {
         if (isImageGenRequest(text)) {
             String imagePrompt = extractImagePrompt(text);
             db.addMessage("agent", ImageEngine.ready(this)
-                    ? "이미지 AI 화면을 열었어요. 그림 설명을 확인하고 만들기 버튼을 눌러주세요."
+                    ? "이미지 AI 화면을 열었어요. 말한 내용을 채워뒀으니 확인하고 그려주기 버튼을 눌러주세요."
                     : "이미지 AI 화면을 열었어요. 먼저 모델(약 651MB)을 한 번 받아주세요.");
             Intent imageIntent = new Intent(this, ImageAiActivity.class);
             if (!imagePrompt.isEmpty()) imageIntent.putExtra("prompt", imagePrompt);
@@ -1147,14 +1300,19 @@ public final class MainActivity extends Activity {
 
     private boolean isImageGenRequest(String text) {
         if (text == null || needsBrainContext(text)) return false;
-        boolean draw = text.contains("그림") || text.contains("이미지") || text.contains("일러스트");
-        boolean make = text.contains("그려") || text.contains("만들어") || text.contains("생성");
-        return draw && make && !text.contains("사진 수정");
+        if (text.contains("사진 수정") || text.contains("사진수정")) return false;
+        // "고양이 그려줘"처럼 그림이라는 말이 없어도 그려달라는 지시면 그림 생성이다.
+        boolean draw = text.contains("그려줘") || text.contains("그려 줘")
+                || text.contains("그림 그려") || text.contains("그림그려")
+                || text.contains("그림 만들어") || text.contains("이미지 만들어")
+                || text.contains("이미지 생성") || text.contains("일러스트 그려");
+        return draw;
     }
 
     private String extractImagePrompt(String text) {
-        return text.replaceAll("(그림|이미지|일러스트)\s*(을|를)?\s*(그려줘|그려|만들어줘|만들어|생성해줘|생성해)", " ")
-                .replaceAll("^[,\s:：]+", "").replaceAll("\s+", " ").trim();
+        String out = text.replaceAll("(그림|이미지|일러스트)?\\s*(을|를)?\\s*(그려줘|그려 줘|그려|만들어줘|만들어|생성해줘|생성해)\\s*$", " ")
+                .replaceAll("^[,\\s:：]+", "").replaceAll("\\s+", " ").trim();
+        return out.isEmpty() ? text.trim() : out;
     }
 
     private boolean isLongTask(String text) {
@@ -1340,6 +1498,19 @@ public final class MainActivity extends Activity {
         return new String[]{inner.substring(0, colon).trim(), inner.substring(colon + 1).trim()};
     }
 
+    /** generic 사과·되묻기·정형 문구 감지. */
+    private boolean isGenericReply(String reply) {
+        if (reply == null) return true;
+        String text = reply.trim();
+        if (text.length() < 4) return true;
+        String[] generic = {"죄송합니다", "죄송해요", "미안해요", "도와드릴까요", "무엇을 도와",
+                "어떻게 도와", "이해하지 못했", "다시 말씀", "말씀해 주세요", "알려주세요",
+                "시작할까요", "확인해 주세요"};
+        int hits = 0;
+        for (String phrase : generic) if (text.contains(phrase)) hits++;
+        return hits >= 2 || (hits == 1 && text.length() < 60);
+    }
+
     private String generateRouted(String prompt, String userText, boolean toolStep, long workId) throws Exception {
         LocalBrain.Stream stream = workId > 0 ? null : partial -> showStreamingBubble(partial);
         String mode = prefs.getString("brain_mode", "auto");
@@ -1348,14 +1519,23 @@ public final class MainActivity extends Activity {
         boolean sensitive = ServerBrain.isSensitive(userText);
         if (!phoneOnly && ServerBrain.anyConnected(this) && (serverOnly || !sensitive)) {
             ServerBrain.Result r = ServerBrain.generateChain(this, prompt, stream);
-            if (r != null) return cleanReply(r.text);
+            if (r != null) {
+                lastBrainLabel = r.label == null ? "서버 두뇌" : r.label;
+                if (workId > 0) WorkCards.setBrain(db, workId, lastBrainLabel);
+                return cleanReply(r.text);
+            }
             if (serverOnly) return "서버 두뇌가 지금 답을 못 했어요. 한도가 찼거나 연결이 안 되는 것 같아요. \"폰 두뇌로 해줘\"라고 하면 폰 두뇌로 바꿀게요.";
             clearStreamingBubble();
         }
         if (!LocalBrain.ready(this)) {
             return "아직 두뇌가 준비 안 됐어요. 설정에서 서버 두뇌를 연결하거나 새 두뇌를 받아 주세요.";
         }
-        return cleanReply(LocalBrain.generate(this, prompt, userText, toolStep, stream));
+        String local = LocalBrain.generate(this, prompt, userText, toolStep, stream);
+        lastBrainLabel = LocalBrain.activeBrainLabel;
+        if (workId > 0 && lastBrainLabel != null && !lastBrainLabel.isEmpty()) {
+            WorkCards.setBrain(db, workId, lastBrainLabel);
+        }
+        return cleanReply(local);
     }
 
     private void startAgentLoop(String userText, String prompt, long workId) {
@@ -1365,6 +1545,11 @@ public final class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svc); else startService(svc);
         } catch (Exception ignored) {}
         {
+            if (workId > 0) {
+                WorkCards.setPlan(db, workId, "이해 → 계획 → 도구 실행 → 결과 확인 → 완료 보고");
+                WorkCards.addEvent(db, workId, "계획을 세우고 시작했어요");
+                runOnUiThread(this::refresh);
+            }
             String current = prompt;
             String finalReply = null;
             String lastToolSignature = "";
@@ -1375,7 +1560,20 @@ public final class MainActivity extends Activity {
                     String reply = generateRouted(current, userText, step > 0, workId);
                     if (parseTool(reply) != null) clearStreamingBubble();
                     String[] tool = parseTool(reply);
-                    if (tool == null) { finalReply = reply; break; }
+                    if (tool == null) {
+                        if (isGenericReply(reply) && step == 0) {
+                            String retryPrompt = current
+                                    + "\n\n[다시 답하라] 방금 답은 generic한 사과·되묻기라 버렸다. "
+                                    + "최근 대화와 기억을 보고 구체적으로 답하거나 바로 행동하라. 사과만 하지 마라.";
+                            String retry = generateRouted(retryPrompt, userText, true, workId);
+                            if (parseTool(retry) == null && !isGenericReply(retry)) reply = retry;
+                            else if (parseTool(retry) != null) {
+                                current = retryPrompt;
+                                tool = parseTool(retry);
+                            }
+                        }
+                        if (tool == null) { finalReply = reply; break; }
+                    }
                     setWorkLabel(toolLabel(tool[0], tool[1]));
                     if (workId > 0) {
                         WorkCards.addEvent(db, workId, toolLabel(tool[0], tool[1]));
@@ -1450,6 +1648,15 @@ public final class MainActivity extends Activity {
                 }
                 case "클릭": {
                     if (Tools.isSensitive(arg)) {
+                        String category = UserRules.categoryOf(arg);
+                        if (UserRules.isNever(this, category)) {
+                            return "'" + arg + "'는 승운님이 정한 규칙상 제가 누르지 않게 돼 있어요. 설정의 내 규칙에서 바꿀 수 있어요.";
+                        }
+                        if (UserRules.isAutoAllowed(this, category, arg)) {
+                            return AgentAccessibilityService.clickText(arg)
+                                    ? "'" + arg + "'를 승운님이 정한 조건에 맞아 자동으로 눌렀어요."
+                                    : arg + " 버튼을 못 찾았어요. 화면읽기로 먼저 확인해 보세요.";
+                        }
                         long id = db.addApproval("클릭: " + arg, "민감한 버튼이라 승인이 필요해요: " + arg);
                         NotificationHelper.showApproval(this, id, "클릭: " + arg, "승인하면 눌러주세요. 실제 실행은 승인 후 직접 확인이 필요해요.");
                         return "'" + arg + "'는 민감한 버튼이라 승인 요청을 보냈어요. 승인 후 직접 눌러주세요.";
@@ -1479,6 +1686,11 @@ public final class MainActivity extends Activity {
                     String[] parts = arg.split("\\|", 2);
                     String appName = parts[0].trim();
                     String desc = parts.length > 1 ? parts[1].trim() : appName;
+                    long existingId = db.findMiniAppByName(appName);
+                    if (existingId > 0) {
+                        db.updateMiniApp(existingId, desc, Tools.miniAppTemplate(appName, desc));
+                        return "미니앱 '" + appName + "'를 고쳤어요. 저장된 데이터는 그대로예요.";
+                    }
                     db.addMiniApp(appName, desc, Tools.miniAppTemplate(appName, desc));
                     return "미니앱 '" + appName + "' 만들었어요. 미니앱 탭에서 열 수 있어요.";
                 }
@@ -1549,7 +1761,7 @@ public final class MainActivity extends Activity {
                 default: return "모르는 도구예요: " + name;
             }
         } catch (Throwable e) {
-            return "도구 실행 실패: " + e.getMessage();
+            return "도구 실행에 실패했어요. 다른 방법으로 다시 시도해 볼게요.";
         }
     }
 
@@ -1640,7 +1852,7 @@ public final class MainActivity extends Activity {
             String out;
             boolean success = true;
             try { out = job.get(); }
-            catch (Throwable e) { out = "실패했어요: " + e.getMessage(); success = false; }
+            catch (Throwable e) { out = "실패했어요. 다른 방법으로 다시 시도해 볼게요."; success = false; }
             finishModelTask(workId, cleanReply(out), success);
         });
     }
@@ -1664,7 +1876,7 @@ public final class MainActivity extends Activity {
         // 화면 이동형 직접 명령
         if (text.contains("사진") && (text.contains("수정") || text.contains("편집") || text.contains("보정") || text.contains("열어"))) {
             startActivity(new Intent(this, PhotoEditActivity.class));
-            return "사진 AI 변환 화면 열었어요. 사진 고르고 애니메이션풍·일러스트풍 같은 스타일을 눌러보세요.";
+            return "사진 AI 수정 화면 열었어요. 사진 고르고 어떻게 바꿀지 말로 적어보세요.";
         }
         if (text.contains("보조 앱") || text.contains("보조앱")) {
             startActivity(new Intent(this, HelperAppsActivity.class));
@@ -1885,27 +2097,35 @@ public final class MainActivity extends Activity {
     }
 
     private List<String> relevant(List<String> items, String query, int max, boolean fillRecent) {
-        String[] words = query.replaceAll("[^가-힣a-zA-Z0-9 ]", " ").split("\\s+");
-        List<String> scored = new java.util.ArrayList<>();
-        List<Integer> scores = new java.util.ArrayList<>();
-        for (String item : items) {
+        String normalizedQuery = query == null ? "" : query.toLowerCase(java.util.Locale.ROOT);
+        java.util.Set<String> tokens = new java.util.HashSet<>();
+        for (String token : normalizedQuery.split("[^\\p{L}\\p{N}]+")) {
+            if (token.length() >= 2) tokens.add(token);
+        }
+        boolean deictic = normalizedQuery.contains("그거") || normalizedQuery.contains("아까")
+                || normalizedQuery.contains("방금") || normalizedQuery.contains("너한테")
+                || normalizedQuery.contains("그것") || normalizedQuery.contains("저거");
+        List<String[]> scored = new java.util.ArrayList<>();
+        for (int i = 0; i < items.size(); i++) {
+            String item = items.get(i);
+            String lower = item.toLowerCase(java.util.Locale.ROOT);
             int score = 0;
-            for (String w : words) if (w.length() >= 2 && item.contains(w)) score++;
-            if (score > 0) { scored.add(item); scores.add(score); }
+            for (String token : tokens) {
+                if (lower.contains(token)) score += 3;
+                else if (token.length() >= 3 && lower.contains(token.substring(0, 2))) score += 1;
+            }
+            if (deictic) score += Math.max(0, 4 - i);
+            scored.add(new String[]{String.valueOf(score), item});
         }
-        List<String> out = new java.util.ArrayList<>();
-        while (!scored.isEmpty() && out.size() < max) {
-            int best = 0;
-            for (int i = 1; i < scores.size(); i++) if (scores.get(i) > scores.get(best)) best = i;
-            out.add(scored.remove(best)); scores.remove(best);
-        }
-        if (fillRecent) {
-            for (String item : items) {
-                if (out.size() >= max) break;
-                if (!out.contains(item)) out.add(item);
+        scored.sort((a, b) -> Integer.compare(Integer.parseInt(b[0]), Integer.parseInt(a[0])));
+        List<String> result = new java.util.ArrayList<>();
+        for (String[] entry : scored) {
+            if (result.size() >= max) break;
+            if (Integer.parseInt(entry[0]) > 0 || (fillRecent && result.isEmpty())) {
+                if (!result.contains(entry[1])) result.add(entry[1]);
             }
         }
-        return out;
+        return result;
     }
 
     private static String clip(String text, int max) {
@@ -1916,7 +2136,7 @@ public final class MainActivity extends Activity {
     private String buildPrompt(String userText) {
         String owner = prefs.getString("owner_name", "박승운").trim(); if(owner.isEmpty() || owner.equals("주인") || owner.equals("주인님")) owner="박승운";
         String preference = prefs.getString("owner_preference", "");
-        List<String> memories = relevant(db.recentMemories(12), userText, 2, true);
+        List<String> memories = relevant(db.recentMemories(40), userText, 3, true);
         List<String> messages = db.recentMessages(8);
 
         StringBuilder prompt = new StringBuilder();
@@ -1927,10 +2147,12 @@ public final class MainActivity extends Activity {
         if (!preference.isEmpty()) prompt.append("주인 선호: ").append(clip(preference, 160)).append("\n");
         prompt.append(BuiltInKnowledge.CORE_RULES).append("\n");
         prompt.append("도구 실행 결과가 없으면 실행했다고 거짓말하지 마라.\n");
+        prompt.append(UserRules.summaryForPrompt(this)).append("\n");
+        prompt.append("[답변 규칙] 하지 않은 일을 한 것처럼 말하지 마라. 확인된 사실, 추정, 미완료를 구분하라. 질문은 한 번에 하나만 하라. 선택지가 있으면 짧은 선택지로 제시하라. 답 끝에 후속 제안은 최대 1개만, 필요할 때만 붙여라.\n");
         boolean capabilityQ = userText.contains("할 수 있") || userText.contains("가능해") || userText.contains("뭐 할 수") || userText.contains("기능");
         boolean blogQ = userText.contains("블로그") || userText.contains("티스토리");
         if (capabilityQ || blogQ) {
-            prompt.append("[너의 능력] 너는 실제로 다음을 할 수 있다: 웹검색·웹페이지 읽기, 설치된 앱 열기, 다른 앱 화면 읽기, 버튼 클릭·스크롤·글자 입력, 알림 읽기, 기억 저장, 미니앱 만들기, 예약 알림, 사진 AI 변환(애니메이션풍·일러스트풍·수채화풍·실사 보정), 유튜브 영상·사이트·어플 화면 학습, 블로그·유튜브·인스타 글 자료수집과 초안 작성, 백업·휴대폰 이전 안내, 건의 기록과 전달, 업데이트 확인, 음성 입력 받기, 보조 앱 제안. 아직 못 하는 것: 전용 번호로 직접 통화하기(전화 앱 보조는 가능), 별도 APK 제작, 음성 복제(샘플 저장과 TTS 목소리 설정은 가능). 이 목록에 없는 능력을 있다고 말하지 마라.\n");
+            prompt.append("[너의 능력] 너는 실제로 다음을 할 수 있다: 웹검색·웹페이지 읽기, 설치된 앱 열기, 다른 앱 화면 읽기, 버튼 클릭·스크롤·글자 입력, 알림 읽기, 기억 저장, 미니앱 만들기, 예약 알림, 실제 사진을 말로 지시해서 AI로 수정하기, 말한 내용을 그림으로 그려주기, 유튜브 영상·사이트·어플 화면 학습, 블로그·유튜브·인스타 글 자료수집과 초안 작성, 백업·휴대폰 이전 안내, 건의 기록과 전달, 업데이트 확인, 음성 입력 받기, 보조 앱 제안. 아직 못 하는 것: 전용 번호로 직접 통화하기(전화 앱 보조는 가능), 별도 APK 제작, 음성 복제(샘플 저장과 TTS 목소리 설정은 가능). 이 목록에 없는 능력을 있다고 말하지 마라.\n");
             prompt.append("[질문 구분] '할 수 있어?' 같은 능력 질문에는 가능한 범위와 시작 방법을 짧게 답하라. '~해줘' 같은 실행 요청에는 말로만 답하지 말고 도구로 바로 실행하라. 막연히 못 한다고 거부하지 말고, 못 하는 부분(로그인·캡차·인증·결제 비밀번호)만 솔직히 구분하라.\n");
         } else {
             prompt.append("너는 웹검색, 앱 열기·화면 읽기·클릭·입력, 알림 읽기, 기억, 미니앱, 예약, 사진 수정을 할 수 있다. 실행 요청에는 도구로 바로 실행하라.\n");
@@ -1959,7 +2181,7 @@ public final class MainActivity extends Activity {
             prompt.append("아래 앱 구조 지도와 작업 순서를 실제 조작에 사용하라. 현재 화면이 지식과 다르면 화면읽기로 먼저 확인하고, 결제·전송·삭제·발행 버튼은 승인 없이 누르지 마라.\n");
             for (String k : appKnowledge) prompt.append(clip(k, 800)).append("\n\n");
         }
-        java.util.List<String> knowledge = relevant(db.recentNonAppKnowledge(12), userText, 2, false);
+        java.util.List<String> knowledge = relevant(db.recentNonAppKnowledge(40), userText, 3, false);
         if (!knowledge.isEmpty()) {
             prompt.append("[학습한 지식]\n");
             for (String k : knowledge) prompt.append("- ").append(clip(k, 420)).append("\n");
@@ -2075,7 +2297,7 @@ public final class MainActivity extends Activity {
                     break;
             }
         } catch (Exception e) {
-            Toast.makeText(this, "설정 화면을 열지 못했어요: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "설정 화면을 열지 못했어요.", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -2382,37 +2604,68 @@ public final class MainActivity extends Activity {
     }
 
     private boolean isPhotoEditInstruction(String text) {
-        if (text == null || needsBrainContext(text)) return false;
+        if (text == null) return false;
         String c = text.replace(" ", "");
-        // 질문("이 사진 왜 어둡게 나왔어?")은 수정 명령이 아니다.
-        if (c.contains("왜") || c.contains("어떻게") || c.contains("뭐야")) return false;
-        boolean imperative = c.contains("해줘") || c.contains("바꿔") || c.contains("만들어")
-                || c.contains("변환") || c.contains("애니로") || c.contains("일러스트로")
-                || c.contains("수채화로") || c.contains("실사로") || c.contains("그림처럼")
-                || c.length() <= 12;
-        if (!imperative) return false;
-        String[] words = {"밝게", "어둡게", "흑백", "따뜻하게", "선명하게", "또렷하게",
-                "정사각형", "잘라", "회전", "AI", "애니", "일러스트", "수채화", "실사", "그림처럼", "수정해"};
-        for (String word : words) if (text.contains(word)) return true;
-        return false;
+        // 질문·불평·다른 작업 지시는 사진 수정 명령이 아니다.
+        if (c.contains("왜") || c.contains("어떻게") || c.contains("뭐야")
+                || c.contains("할수있") || c.contains("가능해") || c.contains("멍청")
+                || c.toLowerCase().contains("muse")) return false;
+        String[] otherTasks = {"열어줘", "검색해", "알림", "미니앱", "설정", "업데이트",
+                "전화", "예약", "건의", "학습", "백업", "보조앱", "보조 앱"};
+        for (String w : otherTasks) if (text.contains(w)) return false;
+        // 사진을 보낸 직후의 명령형 지시는 그 사진을 어떻게 바꿀지 말한 것으로 본다.
+        // 예: "배경 바다로 바꿔줘", "웃는 표정으로 해줘", "옆 사람 지워줘", "애니로 바꿔줘"
+        String[] imperative = {"해줘", "바꿔", "만들어", "지워", "넣어", "입혀", "그려",
+                "변환", "수정", "보정", "으로해", "로해", "처럼해", "되게해"};
+        boolean hasImperative = false;
+        for (String w : imperative) if (c.contains(w)) { hasImperative = true; break; }
+        if (!hasImperative) return false;
+        String[] editWords = {"배경", "표정", "옷", "머리", "계절", "사람", "카페", "바다",
+                "겨울", "봄", "여름", "가을", "밤", "노을", "밝게", "어둡게", "흑백",
+                "따뜻하게", "선명하게", "또렷하게", "정사각형", "잘라", "회전", "AI",
+                "애니", "일러스트", "수채화", "실사", "그림처럼", "웃", "색", "장소",
+                "분위기", "스타일", "풍으로", "지워", "없애", "추가"};
+        for (String w : editWords) if (text.contains(w)) return true;
+        // "바꿔줘"처럼 짧은 명령은 직전 사진에 대한 지시로 본다.
+        return c.length() <= 14;
     }
 
     private String editPendingPhoto(String instruction) {
         try {
             android.graphics.Bitmap bitmap = BitmapFactory.decodeFile(pendingPhotoFile().getAbsolutePath());
             if (bitmap == null) return "사진을 읽지 못했어요. 다시 보내주세요.";
-            boolean aiRequest = instruction.contains("AI") || instruction.contains("애니")
-                    || instruction.contains("일러스트") || instruction.contains("수채화")
-                    || instruction.contains("그림처럼") || instruction.contains("실사");
-            if (aiRequest) {
+            // 밝게/흑백/회전 같은 단순 지시만 결정적으로 처리하고,
+            // 나머지는 전부 말로 지시하는 AI 사진 수정으로 보낸다.
+            boolean simpleOnly = (instruction.contains("밝게") || instruction.contains("어둡게")
+                    || instruction.contains("흑백") || instruction.contains("선명")
+                    || instruction.contains("또렷") || instruction.contains("따뜻")
+                    || instruction.contains("정사각형") || instruction.contains("잘라")
+                    || instruction.contains("회전"))
+                    && !instruction.contains("배경") && !instruction.contains("표정")
+                    && !instruction.contains("옷") && !instruction.contains("사람")
+                    && !instruction.contains("애니") && !instruction.contains("일러스트")
+                    && !instruction.contains("수채화") && !instruction.contains("AI")
+                    && !instruction.contains("카페") && !instruction.contains("바다")
+                    && !instruction.contains("계절") && !instruction.contains("분위기");
+            if (!simpleOnly) {
                 if (!ImageEngine.ready(this)) {
-                    return "사진 AI 변환을 하려면 이미지 모델이 필요해요. 설정 > 이미지 AI에서 약 651MB 모델을 한 번 받아주세요. 사진은 그대로 보관해 둘게요.";
+                    return "사진을 AI로 수정하려면 이미지 모델이 필요해요. 설정 > 이미지 AI에서 약 651MB 모델을 한 번 받아주세요. 사진은 그대로 보관해 둘게요.";
                 }
-                String style = instruction.contains("수채화") ? "watercolor"
-                        : instruction.contains("일러스트") ? "illustration"
-                        : instruction.contains("실사") ? "photo" : "anime";
+                // 한국어 지시를 폰 두뇌로 영어 프롬프트로 바꾼다. 사진은 보내지 않는다.
+                ImagePromptTranslator.Result translated =
+                        ImagePromptTranslator.translate(this, instruction, true);
+                float strength = 0.55f;
+                if (instruction.contains("배경") || instruction.contains("계절")
+                        || instruction.contains("카페") || instruction.contains("바다")
+                        || instruction.contains("애니") || instruction.contains("일러스트")
+                        || instruction.contains("수채화") || instruction.contains("분위기")) {
+                    strength = 0.65f;
+                } else if (instruction.contains("표정") || instruction.contains("옷")
+                        || instruction.contains("색")) {
+                    strength = 0.5f;
+                }
                 android.graphics.Bitmap converted = ImageEngine.img2img(
-                        this, bitmap, ImageEngine.stylePrompt(style), 0.55f, null);
+                        this, bitmap, translated.englishPrompt, strength, null);
                 String aiName = "cola-photo-" + System.currentTimeMillis() + ".jpg";
                 android.content.ContentValues aiValues = new android.content.ContentValues();
                 aiValues.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, aiName);
@@ -2431,7 +2684,8 @@ public final class MainActivity extends Activity {
                     }
                 }
                 pendingPhotoFile().delete();
-                return "AI로 변환해서 갤러리 Pictures/콜라에 저장했어요.";
+                return "지시대로 수정해서 갤러리 Pictures/콜라에 저장했어요.\n그림 설명 ("
+                        + translated.sourceLabel + "): " + translated.englishPrompt;
             }
             android.graphics.Bitmap result = bitmap;
             if (instruction.contains("정사각형") || instruction.contains("잘라")) {
@@ -2486,7 +2740,7 @@ public final class MainActivity extends Activity {
             pendingPhotoFile().delete();
             return "사진 수정해서 갤러리 Pictures/콜라에 저장했어요.";
         } catch (Throwable e) {
-            return "사진 수정에 실패했어요: " + e.getMessage();
+            return "사진을 수정하지 못했어요. 사진은 그대로 뒀으니 지시를 조금 바꿔 다시 말해주세요.";
         }
     }
 
@@ -2502,10 +2756,10 @@ public final class MainActivity extends Activity {
                 int read;
                 while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
                 db.addMessage("owner", "[사진을 보냈어요]");
-                db.addMessage("agent", "사진 받았어요. 어떻게 바꿀까요? 예: 애니로 바꿔줘, 일러스트풍으로 해줘, 수채화풍으로 해줘");
+                db.addMessage("agent", "사진 받았어요. 어떻게 바꿀까요? 예: 배경을 바닷가로 바꿔줘, 웃는 표정으로 바꿔줘, 옆 사람 지워줘");
                 refresh();
             } catch (Exception e) {
-                Toast.makeText(this, "사진 저장 실패: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "사진을 저장하지 못했어요.", Toast.LENGTH_LONG).show();
             }
             return;
         }
@@ -2519,7 +2773,7 @@ public final class MainActivity extends Activity {
             db.audit("avatar_changed", "");
             refresh();
         } catch (Exception e) {
-            Toast.makeText(this, "아바타 저장 실패: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "아바타를 저장하지 못했어요.", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -2626,6 +2880,10 @@ public final class MainActivity extends Activity {
         StringBuilder text = new StringBuilder();
         text.append("💻 ").append(title).append("\n");
         text.append(status).append(" · ").append(formatDuration(sec));
+        String brain = card.optString("brain", "");
+        if (!brain.isEmpty()) text.append(" · ").append(brain);
+        String plan = card.optString("plan", "");
+        if (!plan.isEmpty()) text.append("\n계획: ").append(plan);
         org.json.JSONArray events = card.optJSONArray("events");
         if (events != null) {
             for (int i = 0; i < events.length(); i++) {
@@ -2654,14 +2912,11 @@ public final class MainActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(14), dp(12), dp(14), dp(12));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.rgb(31, 34, 43));
-        bg.setCornerRadius(dp(20));
-        bg.setStroke(dp(1), Color.rgb(62, 68, 82));
+        GradientDrawable bg = UiTheme.card(this);
         box.setBackground(bg);
         TextView body = new TextView(this);
         body.setText(workCardText(card));
-        body.setTextColor(Color.WHITE);
+        body.setTextColor(UiTheme.TEXT);
         body.setTextSize(15);
         body.setLineSpacing(0, 1.25f);
         box.addView(body);
@@ -2694,7 +2949,7 @@ public final class MainActivity extends Activity {
             return new String(java.nio.file.Files.readAllBytes(new File(path).toPath()),
                     java.nio.charset.StandardCharsets.UTF_8);
         } catch (Exception e) {
-            return "파일을 열 수 없어요: " + e.getMessage();
+            return "파일을 열 수 없어요. 파일이 있는지 확인해 주세요.";
         }
     }
 
@@ -2726,19 +2981,42 @@ public final class MainActivity extends Activity {
         TextView bubble = new TextView(this);
         bubble.setText(text);
         bubble.setTextSize(16);
-        bubble.setLineSpacing(0, 1.2f);
+        bubble.setLineSpacing(0, 1.28f);
         bubble.setTextIsSelectable(true);
-        bubble.setPadding(dp(14), dp(10), dp(14), dp(10));
+        bubble.setPadding(dp(16), dp(12), dp(16), dp(12));
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(22));
         if (mine) {
-            bg.setColor(Color.rgb(255, 243, 196));
-            bubble.setTextColor(Color.rgb(17, 24, 39));
+            bg.setColor(UiTheme.WARM);
+            bubble.setTextColor(UiTheme.WARM_TEXT);
         } else {
-            bg.setColor(Color.rgb(38, 41, 48));
-            bubble.setTextColor(Color.WHITE);
+            bg.setColor(UiTheme.SURFACE_2);
+            bg.setStroke(dp(1), UiTheme.BORDER);
+            bubble.setTextColor(UiTheme.TEXT);
         }
         bubble.setBackground(bg);
+        bubble.setElevation(dp(1));
+        bubble.setOnLongClickListener(v -> {
+            new AlertDialog.Builder(this)
+                    .setItems(new String[]{"복사하기", "공유하기"}, (dialog, which) -> {
+                        if (which == 0) {
+                            android.content.ClipboardManager clipboard =
+                                    getSystemService(android.content.ClipboardManager.class);
+                            if (clipboard != null) {
+                                clipboard.setPrimaryClip(
+                                        android.content.ClipData.newPlainText("콜라", text));
+                                Toast.makeText(this, "복사했어요.", Toast.LENGTH_SHORT).show();
+                            }
+                        } else {
+                            Intent share = new Intent(Intent.ACTION_SEND)
+                                    .setType("text/plain")
+                                    .putExtra(Intent.EXTRA_TEXT, text);
+                            startActivity(Intent.createChooser(share, "공유하기"));
+                        }
+                    })
+                    .show();
+            return true;
+        });
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.setMargins(mine ? dp(56) : 0, 0, mine ? 0 : dp(56), dp(10));

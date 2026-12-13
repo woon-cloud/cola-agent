@@ -99,6 +99,18 @@ public final class AgentDb extends SQLiteOpenHelper {
     }
 
     public long addMemory(String body, String source) {
+        if (body == null || body.trim().isEmpty()) return -1;
+        // 중복 병합: 같은 내용이 이미 있으면 새로 쌓지 않는다.
+        String normalized = body.replaceAll("\\s+", "");
+        try (Cursor cursor = getReadableDatabase().query(
+                "memories", new String[]{"id", "body"}, null, null, null, null, "id DESC", "200")) {
+            while (cursor.moveToNext()) {
+                String existing = cursor.getString(1);
+                if (existing != null && existing.replaceAll("\\s+", "").equals(normalized)) {
+                    return cursor.getLong(0);
+                }
+            }
+        } catch (Exception ignored) {}
         ContentValues values = new ContentValues();
         values.put("body", body);
         values.put("source", source);
@@ -116,6 +128,108 @@ public final class AgentDb extends SQLiteOpenHelper {
             while (cursor.moveToNext()) result.add(cursor.getString(0));
         }
         return result;
+    }
+
+    /** 기억을 내용으로 찾는다. 최근순. */
+    public List<String> searchMemories(String query, int limit) {
+        List<String> result = new ArrayList<>();
+        String q = query == null ? "" : query.trim();
+        try (Cursor cursor = getReadableDatabase().query(
+                "memories", new String[]{"body"}, null, null, null, null,
+                "id DESC", "300")) {
+            while (cursor.moveToNext() && result.size() < limit) {
+                String body = cursor.getString(0);
+                if (q.isEmpty() || (body != null && body.contains(q))) result.add(body);
+            }
+        } catch (Exception ignored) {}
+        return result;
+    }
+
+    /** 기억 수정: oldText를 포함하는 가장 최근 기억을 newText로 바꾼다. */
+    public boolean updateMemoryBySearch(String oldText, String newText) {
+        if (oldText == null || oldText.trim().isEmpty()
+                || newText == null || newText.trim().isEmpty()) return false;
+        try (Cursor cursor = getReadableDatabase().query(
+                "memories", new String[]{"id", "body"}, null, null, null, null, "id DESC", "300")) {
+            while (cursor.moveToNext()) {
+                String body = cursor.getString(1);
+                if (body != null && body.contains(oldText.trim())) {
+                    ContentValues values = new ContentValues();
+                    values.put("body", newText.trim());
+                    values.put("source", "owner_correction");
+                    values.put("created_at", System.currentTimeMillis());
+                    getWritableDatabase().update("memories", values, "id=?",
+                            new String[]{String.valueOf(cursor.getLong(0))});
+                    audit("memory_corrected", oldText + " -> " + newText);
+                    return true;
+                }
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    /** 기억 삭제: text를 포함하는 기억을 지운다. 지운 개수 반환. */
+    public int deleteMemoryBySearch(String text) {
+        if (text == null || text.trim().isEmpty()) return 0;
+        int deleted = 0;
+        try (Cursor cursor = getReadableDatabase().query(
+                "memories", new String[]{"id", "body"}, null, null, null, null, "id DESC", "300")) {
+            while (cursor.moveToNext()) {
+                String body = cursor.getString(1);
+                if (body != null && body.contains(text.trim())) {
+                    deleted += getWritableDatabase().delete("memories", "id=?",
+                            new String[]{String.valueOf(cursor.getLong(0))});
+                }
+            }
+        } catch (Exception ignored) {}
+        if (deleted > 0) audit("memory_deleted", text);
+        return deleted;
+    }
+
+    /** 이름이 같은 미니앱 id. 없으면 -1. */
+    public long findMiniAppByName(String name) {
+        if (name == null) return -1;
+        try (Cursor cursor = getReadableDatabase().query(
+                "mini_apps", new String[]{"id"}, "name=?",
+                new String[]{name.trim()}, null, null, "updated_at DESC", "1")) {
+            if (cursor.moveToFirst()) return cursor.getLong(0);
+        } catch (Exception ignored) {}
+        return -1;
+    }
+
+    /** 미니앱 수정: html/설명을 바꾸고 버전을 올린다. 데이터(mini_app_data)는 유지. */
+    public int updateMiniApp(long id, String description, String html) {
+        int version = 1;
+        try (Cursor cursor = getReadableDatabase().query(
+                "mini_apps", new String[]{"version"}, "id=?",
+                new String[]{String.valueOf(id)}, null, null, null)) {
+            if (cursor.moveToFirst()) version = cursor.getInt(0) + 1;
+        } catch (Exception ignored) {}
+        ContentValues values = new ContentValues();
+        if (description != null) values.put("description", description);
+        if (html != null) values.put("html", html);
+        values.put("version", version);
+        values.put("updated_at", System.currentTimeMillis());
+        getWritableDatabase().update("mini_apps", values, "id=?",
+                new String[]{String.valueOf(id)});
+        audit("mini_app_updated", "id=" + id + " v" + version);
+        return version;
+    }
+
+    /** 미니앱 데이터 키 목록. localStorage 키 구조 확인용. */
+    public List<String> miniAppDataKeys(long miniAppId) {
+        List<String> keys = new ArrayList<>();
+        try (Cursor cursor = getReadableDatabase().query(
+                "mini_app_data", new String[]{"key"}, "mini_app_id=?",
+                new String[]{String.valueOf(miniAppId)}, null, null, "key ASC")) {
+            while (cursor.moveToNext()) keys.add(cursor.getString(0));
+        } catch (Exception ignored) {}
+        return keys;
+    }
+
+    public void deleteMiniAppData(long miniAppId, String key) {
+        getWritableDatabase().delete("mini_app_data", "mini_app_id=? AND key=?",
+                new String[]{String.valueOf(miniAppId), key});
     }
 
     public long addTask(String title, String body, long runAt) {

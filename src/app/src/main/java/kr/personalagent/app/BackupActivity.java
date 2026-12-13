@@ -46,7 +46,7 @@ public final class BackupActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(18), dp(28), dp(18), dp(120));
-        root.setBackgroundColor(Color.rgb(16, 17, 20));
+        root.setBackgroundColor(UiTheme.BG);
 
         TextView title = new TextView(this);
         title.setText("백업·휴대폰 이전");
@@ -86,10 +86,10 @@ public final class BackupActivity extends Activity {
         TextView note = new TextView(this);
         note.setText("\n새 휴대폰에서는 앱을 먼저 설치한 뒤 이 화면에서 백업 파일을 불러오면 됩니다. " +
                 "접근성·알림·배터리 같은 Android 권한은 보안상 새 휴대폰에서 다시 켜야 합니다.");
-        note.setTextColor(Color.rgb(180, 186, 196));
+        note.setTextColor(UiTheme.MUTED);
         root.addView(note);
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
-        scroll.setBackgroundColor(Color.rgb(16, 17, 20));
+        scroll.setBackgroundColor(UiTheme.BG);
         UiInsets.applyScroll(scroll);
         scroll.addView(root);
         setContentView(scroll);
@@ -109,7 +109,7 @@ public final class BackupActivity extends Activity {
                 Toast.makeText(this, "이전이 완료됐어요. 앱을 다시 열어 확인해 주세요.", Toast.LENGTH_LONG).show();
             }
         } catch (Exception e) {
-            Toast.makeText(this, "실패: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "실패했어요. 파일과 저장공간을 확인해 주세요.", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -203,7 +203,7 @@ public final class BackupActivity extends Activity {
     private Button button(String text, android.view.View.OnClickListener listener) {
         Button button = new Button(this);
         button.setText(text);
-        button.setAllCaps(false);
+        UiTheme.secondary(button);
         button.setOnClickListener(listener);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);

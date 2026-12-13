@@ -186,23 +186,6 @@ public final class ImageEngine {
         };
     }
 
-    /** AI 변환 스타일별 영어 프롬프트. CLIP은 영어가 더 잘 먹힌다. */
-    public static String stylePrompt(String style) {
-        if (style == null) return "high quality, detailed";
-        switch (style) {
-            case "anime":
-                return "anime style illustration, clean line art, vibrant colors, studio quality";
-            case "illustration":
-                return "digital illustration, painterly, detailed, warm colors";
-            case "watercolor":
-                return "watercolor painting, soft washes, paper texture, gentle colors";
-            case "photo":
-                return "photorealistic, natural skin texture, sharp focus, professional photo";
-            default:
-                return style;
-        }
-    }
-
     private static void ensureLoaded(Context context) throws Exception {
         if (!ready(context)) throw new IllegalStateException("이미지 모델이 아직 없어요.");
         File model = modelFile(context);
@@ -258,7 +241,7 @@ public final class ImageEngine {
 
 
     /**
-     * 사진 AI 변환(img2img).
+     * 실제 사진 지시 수정(img2img). prompt는 지시를 영어로 바꾼 최종 사진 설명이다.
      * llmedge 0.3.9의 suspend txt2vid는 (1) 프레임 수 5~64 검증과
      * (2) "비디오 모델이 아님" 검사 때문에 이미지 모델(SDXS)로 1프레임 변환을
      * 할 수 없다. v0.8.5까지 이 경로를 써서 변환이 항상 실패했고, 오류 표시가

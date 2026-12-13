@@ -65,7 +65,7 @@ public final class AgentForegroundService extends Service {
                 NotificationHelper.showResult(this, "새 두뇌 준비 완료", "콜라가 새 두뇌로 답해요.");
             } catch (Exception e) {
                 NotificationHelper.clearProgressSilent(this);
-                NotificationHelper.showResult(this, "두뇌 다운로드 실패", String.valueOf(e.getMessage()));
+                NotificationHelper.showResult(this, "두뇌 다운로드 실패", "연결을 확인하고 다시 받아 주세요.");
             } finally { releaseLocks(); }
         }).start();
     }
@@ -89,7 +89,7 @@ public final class AgentForegroundService extends Service {
                 result = executeRoutine(db, title, body, workId);
             } catch (Throwable e) {
                 success = false;
-                result = title + " 작업을 마치지 못했어요: " + e.getMessage();
+                result = title + " 작업을 마치지 못했어요. 다시 시도해 주세요.";
             }
             java.io.File file = success && result.length() >= 450
                     ? WorkCards.saveResultFile(this, title, result) : null;

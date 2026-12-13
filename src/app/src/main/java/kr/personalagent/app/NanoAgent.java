@@ -59,7 +59,7 @@ public final class NanoAgent {
 
             @Override
             public void onFailure(@NonNull Throwable throwable) {
-                callback.onError("모델 상태 확인 실패: " + throwable.getMessage());
+                callback.onError("모델 상태를 확인하지 못했어요.");
             }
         }, ContextCompat.getMainExecutor(context));
     }
@@ -107,7 +107,7 @@ public final class NanoAgent {
                 }
             }
             @Override public void onFailure(@NonNull Throwable throwable) {
-                callback.onError("모델 상태 확인 실패: " + throwable.getMessage());
+                callback.onError("모델 상태를 확인하지 못했어요.");
             }
         }, ContextCompat.getMainExecutor(context));
     }
@@ -135,8 +135,7 @@ public final class NanoAgent {
 
             @Override
             public void onFailure(@NonNull Throwable throwable) {
-                callback.onError(throwable.getMessage() == null
-                        ? "모델 실행 실패" : throwable.getMessage());
+                callback.onError("모델 실행에 실패했어요.");
             }
         }, ContextCompat.getMainExecutor(context));
     }
