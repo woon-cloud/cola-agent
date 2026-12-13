@@ -586,7 +586,7 @@ public final class MainActivity extends Activity {
     private void autoCheckUpdates() {
         String url = prefs.getString("update_manifest_url", "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/update.json").trim();
         long lastCheck = prefs.getLong("last_update_check", 0);
-        if (url.isEmpty() || System.currentTimeMillis() - lastCheck < 60L * 1000) return;
+        if (url.isEmpty()) return;
         checkUpdates(false);
     }
 
