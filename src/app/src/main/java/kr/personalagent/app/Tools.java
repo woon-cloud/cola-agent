@@ -11,6 +11,7 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.regex.Matcher;
@@ -56,6 +57,17 @@ public final class Tools {
         return best.loadLabel(pm) + " 열었어요.";
     }
 
+    public static String openUrl(Context ctx, String url, String label) {
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(i);
+            return label + " 열었어요.";
+        } catch (Exception e) {
+            return label + "를 열지 못했어요. 브라우저가 있는지 확인해 주세요.";
+        }
+    }
+
     private static String fetch(String urlStr, int maxChars) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         conn.setConnectTimeout(10000);
@@ -81,15 +93,31 @@ public final class Tools {
         return s.replaceAll("\\s+", " ").trim();
     }
 
+    private static String decodeDuckUrl(String href) {
+        try {
+            String h = href.replace("&amp;", "&");
+            int i = h.indexOf("uddg=");
+            if (i >= 0) {
+                String v = h.substring(i + 5);
+                int amp = v.indexOf('&');
+                if (amp >= 0) v = v.substring(0, amp);
+                return URLDecoder.decode(v, "UTF-8");
+            }
+            if (h.startsWith("//")) return "https:" + h;
+            return h;
+        } catch (Exception e) { return href; }
+    }
+
     public static String webSearch(String query) {
         try {
             String html = fetch("https://html.duckduckgo.com/html/?q=" + URLEncoder.encode(query, "UTF-8"), 400000);
             StringBuilder out = new StringBuilder();
-            Matcher m = Pattern.compile("(?is)result__a[^>]*>(.*?)</a>.*?result__snippet[^>]*>(.*?)</a>").matcher(html);
+            Matcher m = Pattern.compile("(?is)<a[^>]*class=\"[^\"]*result__a[^\"]*\"[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>.*?result__snippet[^>]*>(.*?)</a>").matcher(html);
             int count = 0;
             while (m.find() && count < 5) {
-                out.append(count + 1).append(". ").append(stripHtml(m.group(1))).append("\n")
-                        .append(stripHtml(m.group(2))).append("\n");
+                out.append(count + 1).append(". ").append(stripHtml(m.group(2))).append("\n")
+                        .append(stripHtml(m.group(3))).append("\n")
+                        .append(decodeDuckUrl(m.group(1))).append("\n");
                 count++;
             }
             if (count > 0) return out.toString().trim();
@@ -97,11 +125,12 @@ public final class Tools {
         try {
             String html = fetch("https://www.bing.com/search?q=" + URLEncoder.encode(query, "UTF-8"), 400000);
             StringBuilder out = new StringBuilder();
-            Matcher m = Pattern.compile("(?is)<h2[^>]*>.*?<a[^>]*>(.*?)</a>.*?</h2>.*?<p[^>]*>(.*?)</p>").matcher(html);
+            Matcher m = Pattern.compile("(?is)<h2[^>]*>.*?<a[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>.*?</h2>.*?<p[^>]*>(.*?)</p>").matcher(html);
             int count = 0;
             while (m.find() && count < 5) {
-                out.append(count + 1).append(". ").append(stripHtml(m.group(1))).append("\n")
-                        .append(stripHtml(m.group(2))).append("\n");
+                out.append(count + 1).append(". ").append(stripHtml(m.group(2))).append("\n")
+                        .append(stripHtml(m.group(3))).append("\n")
+                        .append(m.group(1).replace("&amp;", "&")).append("\n");
                 count++;
             }
             if (count > 0) return out.toString().trim();
@@ -116,10 +145,141 @@ public final class Tools {
             Matcher tm = Pattern.compile("(?is)<title[^>]*>(.*?)</title>").matcher(html);
             if (tm.find()) title = stripHtml(tm.group(1));
             String body = stripHtml(html);
+            String low = (title + " " + body).toLowerCase();
+            if (low.contains("captcha") || low.contains("보안문자") || low.contains("자동입력 방지")
+                    || low.contains("2단계 인증") || low.contains("인증번호를 입력")) {
+                return "[핸드오프 필요] 이 페이지는 캡차·보안문자·2단계 인증이 필요해요. 임의로 풀지 않고 승운님께 넘길게요. 웹열기 도구로 페이지를 열면 직접 처리하실 수 있어요.\n" + url;
+            }
+            if ((low.contains("로그인") || low.contains("sign in") || low.contains("log in"))
+                    && body.length() < 1200) {
+                return "[핸드오프 필요] 로그인 세션이 필요한 페이지로 보여요. 웹열기 도구로 열면 로그인 상태를 유지한 채 볼 수 있고, 비밀번호는 승운님이 직접 입력하시면 돼요.\n" + url + "\n" + body.substring(0, Math.min(600, body.length()));
+            }
             if (body.length() > 3000) body = body.substring(0, 3000);
             return (title.isEmpty() ? "" : "제목: " + title + "\n") + body;
         } catch (Exception e) {
             return "페이지를 읽지 못했어요. 주소나 연결을 확인해 주세요.";
+        }
+    }
+
+    public static java.io.File downloadToFiles(Context ctx, String url, String fileName) throws Exception {
+        java.io.File dir = new java.io.File(ctx.getFilesDir(), "downloads");
+        if (!dir.exists()) dir.mkdirs();
+        String safe = fileName.replaceAll("[^\\p{L}\\p{N}._-]", "_");
+        if (safe.isEmpty()) safe = "download.bin";
+        java.io.File out = new java.io.File(dir, safe);
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setConnectTimeout(10000); conn.setReadTimeout(30000);
+        conn.setInstanceFollowRedirects(true);
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
+        try (java.io.InputStream in = conn.getInputStream();
+             java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
+            byte[] buf = new byte[8192]; int n; long total = 0;
+            while ((n = in.read(buf)) != -1) {
+                total += n;
+                if (total > 50L * 1024 * 1024) throw new Exception("file too large");
+                fos.write(buf, 0, n);
+            }
+        }
+        return out;
+    }
+
+    public static String readLocalFile(java.io.File file) {
+        try {
+            byte[] bytes = java.nio.file.Files.readAllBytes(file.toPath());
+            String name = file.getName().toLowerCase();
+            if (name.endsWith(".pdf")) {
+                String raw = new String(bytes, StandardCharsets.ISO_8859_1);
+                StringBuilder sb = new StringBuilder();
+                Matcher m = Pattern.compile("\\(([^\\)]{2,200})\\)\\s*Tj").matcher(raw);
+                while (m.find() && sb.length() < 3000) sb.append(m.group(1)).append(" ");
+                return sb.length() == 0 ? "PDF에서 글자를 추출하지 못했어요. 스캔본이면 OCR이 필요해요(준비 중)." : sb.toString().trim();
+            }
+            String text = new String(bytes, StandardCharsets.UTF_8);
+            return text.length() > 3000 ? text.substring(0, 3000) : text;
+        } catch (Exception e) {
+            return "파일을 읽지 못했어요.";
+        }
+    }
+
+    private static void zipEntry(java.util.zip.ZipOutputStream zos, String name, String content) throws Exception {
+        zos.putNextEntry(new java.util.zip.ZipEntry(name));
+        zos.write(content.getBytes(StandardCharsets.UTF_8));
+        zos.closeEntry();
+    }
+
+    private static String xmlEscape(String s) {
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                .replace("\"", "&quot;");
+    }
+
+    /** 제목|내용을 확장자(csv/docx/xlsx/pdf/md/txt)에 맞는 파일로 만든다. */
+    public static java.io.File createDocument(Context ctx, String title, String content, String ext) {
+        try {
+            java.io.File dir = new java.io.File(ctx.getFilesDir(), "results");
+            if (!dir.exists()) dir.mkdirs();
+            String safe = title.replaceAll("[^\\p{L}\\p{N}._-]", "_");
+            if (safe.isEmpty()) safe = "문서";
+            java.io.File out = new java.io.File(dir, safe + "." + ext);
+            if (ext.equals("csv") || ext.equals("md") || ext.equals("txt")) {
+                java.nio.file.Files.write(out.toPath(), content.getBytes(StandardCharsets.UTF_8));
+            } else if (ext.equals("docx")) {
+                try (java.util.zip.ZipOutputStream zos = new java.util.zip.ZipOutputStream(new java.io.FileOutputStream(out))) {
+                    zipEntry(zos, "[Content_Types].xml", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>");
+                    zipEntry(zos, "_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>");
+                    StringBuilder paras = new StringBuilder();
+                    for (String line : content.split("\n")) {
+                        paras.append("<w:p><w:r><w:t xml:space=\"preserve\">").append(xmlEscape(line)).append("</w:t></w:r></w:p>");
+                    }
+                    zipEntry(zos, "word/document.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>" + paras + "</w:body></w:document>");
+                }
+            } else if (ext.equals("xlsx")) {
+                try (java.util.zip.ZipOutputStream zos = new java.util.zip.ZipOutputStream(new java.io.FileOutputStream(out))) {
+                    zipEntry(zos, "[Content_Types].xml", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/></Types>");
+                    zipEntry(zos, "_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>");
+                    zipEntry(zos, "xl/workbook.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>");
+                    zipEntry(zos, "xl/_rels/workbook.xml.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>");
+                    StringBuilder rows = new StringBuilder();
+                    int r = 1;
+                    for (String line : content.split("\n")) {
+                        rows.append("<row r=\"").append(r).append("\">");
+                        String[] cells = line.split(",", -1);
+                        for (int c = 0; c < cells.length; c++) {
+                            String col = String.valueOf((char) ('A' + Math.min(c, 25)));
+                            rows.append("<c r=\"").append(col).append(r).append("\" t=\"inlineStr\"><is><t>").append(xmlEscape(cells[c].trim())).append("</t></is></c>");
+                        }
+                        rows.append("</row>"); r++;
+                    }
+                    zipEntry(zos, "xl/worksheets/sheet1.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>" + rows + "</sheetData></worksheet>");
+                }
+            } else if (ext.equals("pdf")) {
+                android.graphics.pdf.PdfDocument doc = new android.graphics.pdf.PdfDocument();
+                android.graphics.Paint paint = new android.graphics.Paint();
+                paint.setTextSize(13f);
+                android.graphics.pdf.PdfDocument.PageInfo info =
+                        new android.graphics.pdf.PdfDocument.PageInfo.Builder(595, 842, 1).create();
+                android.graphics.pdf.PdfDocument.Page page = doc.startPage(info);
+                float y = 56f;
+                for (String line : content.split("\n")) {
+                    String rest = line;
+                    while (true) {
+                        int count = paint.breakText(rest, true, 495f, null);
+                        if (count <= 0) break;
+                        page.getCanvas().drawText(rest.substring(0, count), 50f, y, paint);
+                        y += 20f;
+                        rest = rest.substring(count);
+                        if (rest.isEmpty() || y > 800f) break;
+                    }
+                    if (y > 800f) break;
+                }
+                doc.finishPage(page);
+                try (java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) { doc.writeTo(fos); }
+                doc.close();
+            } else {
+                return null;
+            }
+            return out;
+        } catch (Exception e) {
+            return null;
         }
     }
 
