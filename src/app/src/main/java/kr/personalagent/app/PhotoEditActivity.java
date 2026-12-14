@@ -179,7 +179,7 @@ public final class PhotoEditActivity extends Activity {
         root.addView(strengthLabel);
         strengthBar = new SeekBar(this);
         strengthBar.setMax(100);
-        strengthBar.setProgress(70); // 표시와 실제 강도 모두 70% (기본, 변화가 보이게)
+        strengthBar.setProgress(75); // 인페인팅 전용 모델 기준 기본 강도 75%
         strengthBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
                 refreshStrengthLabel();
@@ -318,7 +318,7 @@ public final class PhotoEditActivity extends Activity {
     private void refreshStatus() {
         if (statusView == null) return;
         if (!ImageEngine.ready(this)) {
-            statusView.setText("이미지 모델이 아직 없어요. 수정을 누르면 받는 화면으로 안내할게요. (약 651MB, 한 번만 받아요)");
+            statusView.setText("사진 수정 전용 모델이 아직 없어요. 수정을 누르면 받는 화면으로 안내할게요. (약 1.75GB, 한 번만 받아요)");
         } else if (current == null) {
             statusView.setText("사진을 선택하거나 촬영해 주세요.");
         } else {
