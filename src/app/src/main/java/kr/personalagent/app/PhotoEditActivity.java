@@ -90,7 +90,7 @@ public final class PhotoEditActivity extends Activity {
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("사진을 고르고 어떻게 바꿀지 말로 적어주세요. 휴대폰 안에서 AI가 수정해요. 사진은 서버로 보내지 않아요.");
+        subtitle.setText("사진을 고르고 어떻게 바꿀지 말로 적어주세요. 성인·민감 사진은 휴대폰 안에서만 수정해요. 서버 편집은 설정에서 동의한 비민감 사진만 EXIF를 지우고 가능해요.");
         subtitle.setTextSize(14);
         subtitle.setTextColor(UiTheme.MUTED);
         subtitle.setPadding(0, dp(4), 0, dp(12));
