@@ -108,7 +108,18 @@ public final class ImageAiActivity extends Activity {
         progressBar.setLayoutParams(progressParams);
         root.addView(progressBar);
 
-        downloadButton = addButton(root, "이미지 모델 받기 (약 651MB)", v -> downloadModel());
+        LinearLayout modelRow = new LinearLayout(this);
+        modelRow.setOrientation(LinearLayout.HORIZONTAL);
+        modelRow.addView(rowButton("빠른 모델 (651MB)", v -> {
+            ImageEngine.selectModel(this, ImageEngine.MODEL_FAST);
+            refreshStatus();
+        }));
+        modelRow.addView(rowButton("고품질 모델 (1.75GB)", v -> {
+            ImageEngine.selectModel(this, ImageEngine.MODEL_QUALITY);
+            refreshStatus();
+        }));
+        root.addView(modelRow);
+        downloadButton = addButton(root, "이미지 모델 받기", v -> downloadModel());
 
         instructionLabel = new TextView(this);
         instructionLabel.setTextColor(Color.WHITE);
@@ -170,7 +181,7 @@ public final class ImageAiActivity extends Activity {
         strengthSection.addView(strengthLabel);
         strengthBar = new SeekBar(this);
         strengthBar.setMax(90);
-        strengthBar.setProgress(40); // 원본 유지 45% = 지시대로 바꾸는 정도 55%
+        strengthBar.setProgress(60); // 원본 유지 65% = 지시대로 바꾸는 정도 35% (기본)
         strengthBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
                 refreshStrengthLabel();
@@ -236,15 +247,19 @@ public final class ImageAiActivity extends Activity {
         long have = ImageEngine.downloadedBytes(this);
         StatFs stat = new StatFs(getFilesDir().getAbsolutePath());
         long freeGb = stat.getAvailableBytes() / (1024L * 1024L * 1024L);
-        String text = "모델: " + ImageEngine.MODEL_NAME + "\n"
+        String text = "모델: " + ImageEngine.selectedModelName(this) + "\n"
+                + (ImageEngine.qualitySelected(this)
+                        ? "고품질 모델이에요. 더 오래 걸리지만 얼굴·구도가 덜 깨져요.\n"
+                        : "빠른 1스텝 모델이에요. 빠르지만 얼굴·손·구도 품질 한계가 커요. "
+                                + "사진 수정은 고품질 모델을 권해요.\n")
                 + "상태: " + (ready ? "준비됨. 바로 그림을 만들 수 있어요."
-                        : have > 0 ? "받는 중이거나 끊겼어요. " + mb(have) + " / " + mb(ImageEngine.MODEL_BYTES)
-                        : "아직 안 받았어요. 약 651MB예요.") + "\n"
+                        : have > 0 ? "받는 중이거나 끊겼어요. " + mb(have) + " / " + mb(ImageEngine.selectedModelBytes(this))
+                        : "아직 안 받았어요. 약 " + mb(ImageEngine.selectedModelBytes(this)) + "예요.") + "\n"
                 + "연결: " + NetworkStatus.label(this) + "\n"
                 + "남은 저장공간: 약 " + freeGb + "GB\n"
                 + "휴대폰 칩: " + Build.SOC_MODEL;
         statusView.setText(text);
-        downloadButton.setText(ready ? "모델 다시 받기" : have > 0 ? "모델 이어받기" : "이미지 모델 받기 (약 651MB)");
+        downloadButton.setText(ready ? "모델 다시 받기" : have > 0 ? "모델 이어받기" : "이미지 모델 받기 (약 " + mb(ImageEngine.selectedModelBytes(this)) + ")");
         generateButton.setEnabled(ready && !busy);
     }
 
@@ -345,7 +360,7 @@ public final class ImageAiActivity extends Activity {
                 });
                 stepText = "";
                 Bitmap bitmap = source != null
-                        ? ImageEngine.img2img(this, source, translated.englishPrompt, strength,
+                        ? ImageEngine.img2img(this, source, translated.englishPrompt, translated.negativePrompt, strength,
                                 (step, total) -> stepText = step + "/" + total)
                         : ImageEngine.generate(this, translated.englishPrompt,
                                 (step, total) -> stepText = step + "/" + total);
