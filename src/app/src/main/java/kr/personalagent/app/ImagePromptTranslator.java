@@ -61,7 +61,14 @@ public final class ImagePromptTranslator {
 
         String english;
         String source;
-        if (looksEnglish(text)) {
+        if (hasPhoto && stylePrompt != null && !stylePrompt.trim().isEmpty()
+                && isClothingChange(text)) {
+            // 옷 스타일을 고른 경우 프롬프트가 이미 정해져 있다. 폰 두뇌(Qwen)를
+            // 불러 번역하면 로드·해제만으로 수십 초~수 분이 들고 메모리도 흔들려
+            // 생성까지 늦어졌다. 사전 변환+선택 스타일로 바로 간다.
+            english = dictionaryFallback(text, hasPhoto);
+            source = "기본 변환";
+        } else if (looksEnglish(text)) {
             english = text;
             source = "영어 원문";
         } else {
