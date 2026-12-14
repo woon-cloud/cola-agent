@@ -438,9 +438,9 @@ public final class ImageEngine {
         if (handle == 0L) {
             // 두뇌 모델과 동시에 메모리에 올리지 않는다.
             LocalBrain.unloadModel();
-            // Vulkan(GPU) 백엔드를 먼저 쓰고, 안전 모드(이전 크래시)에서는 CPU로 내린다.
+            // v0.10.10 Vulkan 빌드 뒤 앱이 안 열리는 보고가 있어 CPU 전용으로 되돌렸다.
             handle = NativeSd.nativeCreate(modelFile(context).getAbsolutePath(),
-                    safeLevel(context) > 0 ? 2 : 6, safeLevel(context) == 0);
+                    safeLevel(context) > 0 ? 2 : 6, false);
             if (handle == 0L) {
                 throw new IllegalStateException("이미지 엔진을 불러오지 못했어요. "
                         + NativeSd.nativeLastError());
