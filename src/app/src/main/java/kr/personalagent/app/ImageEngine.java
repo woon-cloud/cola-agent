@@ -36,6 +36,16 @@ public final class ImageEngine {
     /** 대형 모델: SDXL-Turbo Q4_0 GGUF 약 2.7GB. 폰에서 512px 약 45초 수준(타 기기 실측).
      *  라이선스는 Stability AI Community License(비상업 조건)라 개인용으로만 쓴다. */
     public static final String MODEL_XL = "xl";
+    /** 인페인팅 전용 모델: SD1.5 Inpainting Q4_0 GGUF, 약 1.75GB.
+     *  CreativeML OpenRAIL-M. gpustack 변환본은 llama-box 패치 sd.cpp용 실험본이라
+     *  현재 엔진 호환은 실기기 확인이 필요하다. 일반 모델보다 마스크 경계가 낫도록
+     *  9채널 인페인팅으로 학습된 모델이다. */
+    public static final String MODEL_INPAINT = "inpaint";
+    public static final String INPAINT_MODEL_NAME = "SD1.5 인페인팅 전용 (Q4_0, 약 1.75GB, 실험)";
+    public static final long INPAINT_MODEL_BYTES = 1750000000L;
+    private static final String INPAINT_MODEL_URL =
+            "https://huggingface.co/gpustack/stable-diffusion-v1-5-inpainting-GGUF/resolve/main/"
+                    + "stable-diffusion-v1-5-inpainting-Q4_0.gguf";
     public static final String XL_MODEL_NAME = "SDXL-Turbo (Q4_0, 약 2.7GB)";
     public static final long XL_MODEL_BYTES = 2700000000L;
     private static final String XL_MODEL_URL =
@@ -83,35 +93,49 @@ public final class ImageEngine {
         return MODEL_XL.equals(selectedModel(context));
     }
 
+    public static boolean inpaintSelected(Context context) {
+        return MODEL_INPAINT.equals(selectedModel(context));
+    }
+
     public static String selectedModelName(Context context) {
+        if (inpaintSelected(context)) return INPAINT_MODEL_NAME;
         if (xlSelected(context)) return XL_MODEL_NAME;
         return qualitySelected(context) ? QUALITY_MODEL_NAME : MODEL_NAME;
     }
 
     public static long selectedModelBytes(Context context) {
+        if (inpaintSelected(context)) return INPAINT_MODEL_BYTES;
         if (xlSelected(context)) return XL_MODEL_BYTES;
         return qualitySelected(context) ? QUALITY_MODEL_BYTES : MODEL_BYTES;
     }
 
     private static String selectedModelUrl(Context context) {
+        if (inpaintSelected(context)) return INPAINT_MODEL_URL;
         if (xlSelected(context)) return XL_MODEL_URL;
         return qualitySelected(context) ? QUALITY_MODEL_URL : MODEL_URL;
     }
 
     private static int modelSteps(Context context) {
         String speed = selectedSpeed(context);
+        if (inpaintSelected(context)) {
+            // LCM이 아닌 일반 SD1.5 인페인팅이라 스텝이 더 필요하다. 느릴 수 있다.
+            if (SPEED_FAST.equals(speed)) return 8;
+            if (SPEED_QUALITY.equals(speed)) return 20;
+            return 12;
+        }
         if (xlSelected(context)) {
             if (SPEED_FAST.equals(speed)) return 2;
             if (SPEED_QUALITY.equals(speed)) return 4;
             return 3;
         }
         if (!qualitySelected(context)) return 1;
-        if (SPEED_FAST.equals(speed)) return 4;
-        if (SPEED_QUALITY.equals(speed)) return 8;
-        return 6;
+        if (SPEED_FAST.equals(speed)) return 3;
+        if (SPEED_QUALITY.equals(speed)) return 6;
+        return 4;
     }
 
     private static float modelCfg(Context context) {
+        if (inpaintSelected(context)) return 7.0f;
         return qualitySelected(context) ? 1.5f : 1.0f;
     }
 
@@ -168,9 +192,9 @@ public final class ImageEngine {
         if (level == 1) return 384;
         if (level == 2) return 320;
         String speed = selectedSpeed(context);
-        if (SPEED_FAST.equals(speed)) return 384;
-        if (SPEED_QUALITY.equals(speed)) return 512;
-        return 448;
+        if (SPEED_FAST.equals(speed)) return 320;
+        if (SPEED_QUALITY.equals(speed)) return 448;
+        return 384;
     }
 
     public static boolean isGenerating() { return generating; }
@@ -300,7 +324,8 @@ public final class ImageEngine {
     public static File modelFile(Context context) {
         File dir = new File(context.getFilesDir(), "image");
         if (!dir.exists()) dir.mkdirs();
-        return new File(dir, xlSelected(context) ? "sdxl-turbo-q4_0.gguf"
+        return new File(dir, inpaintSelected(context) ? "sd15-inpainting-q4_0.gguf"
+                : xlSelected(context) ? "sdxl-turbo-q4_0.gguf"
                 : qualitySelected(context)
                 ? "dreamshaper-7-lcm-q4_0.gguf" : "sdxs-512.gguf");
     }
@@ -466,8 +491,8 @@ public final class ImageEngine {
             byte[] rgb = bitmapToRgb(box.canvas);
             byte[] maskGray = bitmapToGray(maskBox.canvas);
             if (stepProgress != null) stepProgress.on(0, 1);
-            // 마스크 안은 충분히 바뀌어야 하므로 강도를 보정한다.
-            float useStrength = Math.max(0.45f, Math.min(0.92f, 0.45f + strength * 0.6f));
+            // 화면 슬라이더 표시와 실제 네이티브 강도를 일치시킨다.
+            float useStrength = Math.max(0.20f, Math.min(0.90f, strength));
             byte[] out = NativeSd.nativeInpaint(handle, prompt,
                     negativePrompt == null ? "" : negativePrompt, rgb, maskGray,
                     size, size, useStrength, modelSteps(context), modelCfg(context),
@@ -528,16 +553,26 @@ public final class ImageEngine {
                     w * (fcx - fr), h * (fcy - fr * 1.25f),
                     w * (fcx + fr), h * (fcy + fr * 1.25f)), white);
         } else if (clothing) {
-            float top = Math.min(0.85f, fcy + fr * 1.15f);
-            float halfW = Math.max(0.27f, Math.min(0.44f, fr * 2.0f));
-            float left = Math.max(0.02f, fcx - halfW);
-            float right = Math.min(0.98f, fcx + halfW);
+            // 상의만 좁게: 목 아래부터 허리까지, 머리·팔·다리는 제외한다.
+            float top = Math.min(0.72f, fcy + fr * 1.35f);
+            float bottom = Math.max(top + 0.16f, Math.min(0.80f, fcy + fr * 3.15f));
+            float halfW = Math.max(0.16f, Math.min(0.29f, fr * 1.35f));
+            float left = Math.max(0.08f, fcx - halfW);
+            float right = Math.min(0.92f, fcx + halfW);
             canvas.drawRoundRect(new android.graphics.RectF(
-                    w * left, h * top, w * right, h * 1.0f),
-                    w * 0.08f, w * 0.08f, white);
+                    w * left, h * top, w * right, h * bottom),
+                    w * 0.06f, w * 0.06f, white);
+            // 긴 머리 양쪽과 팔 쪽은 원본으로 되돌린다.
+            float hairHalf = Math.max(0.10f, fr * 0.82f);
+            canvas.drawRect(new android.graphics.RectF(
+                    w * Math.max(0f, fcx - hairHalf - 0.10f), h * top,
+                    w * Math.max(0f, fcx - hairHalf), h * bottom), black);
+            canvas.drawRect(new android.graphics.RectF(
+                    w * Math.min(1f, fcx + hairHalf), h * top,
+                    w * Math.min(1f, fcx + hairHalf + 0.10f), h * bottom), black);
         } else {
             canvas.drawOval(new android.graphics.RectF(
-                    w * 0.14f, h * 0.30f, w * 0.86f, h * 0.98f), white);
+                    w * 0.24f, h * 0.36f, w * 0.76f, h * 0.82f), white);
         }
         if (!faceEdit) {
             // 얼굴은 어떤 경우에도 원본 픽셀을 유지한다.
@@ -589,7 +624,7 @@ public final class ImageEngine {
                 ? source : Bitmap.createScaledBitmap(source, w, h, true);
         Bitmap result = Bitmap.createScaledBitmap(generated, w, h, true);
         // 마스크 경계 페더링: 줄였다가 다시 키워 부드러운 알파를 만든다.
-        int smallW = Math.max(8, w / 10), smallH = Math.max(8, h / 10);
+        int smallW = Math.max(16, w / 36), smallH = Math.max(16, h / 36);
         Bitmap softMask = Bitmap.createScaledBitmap(
                 Bitmap.createScaledBitmap(mask, smallW, smallH, true), w, h, true);
         int[] origPx = new int[w * h];
