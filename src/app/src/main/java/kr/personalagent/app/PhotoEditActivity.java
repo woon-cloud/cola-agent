@@ -70,6 +70,8 @@ public final class PhotoEditActivity extends Activity {
         String initial = getIntent() == null ? null : getIntent().getStringExtra("prompt");
         if (initial != null && !initial.trim().isEmpty()) promptView.setText(initial.trim());
         refreshStatus();
+        String crashNotice = ImageEngine.checkPreviousCrash(this);
+        if (crashNotice != null) statusView.setText(crashNotice);
     }
 
     private void buildUi() {
@@ -353,9 +355,11 @@ public final class PhotoEditActivity extends Activity {
                             + "초 걸렸어요. 저장·공유로 갤러리에 남길 수 있어요.");
                 });
             } catch (Throwable e) {
+                String reason = e.getMessage() == null ? "" : e.getMessage();
                 runOnUiThread(() -> finishGeneration(id, cancelledId == id
                         ? "취소했어요. 다시 수정할 수 있어요."
-                        : "수정하지 못했어요. 원본 유지를 높이거나 지시를 조금 바꿔 다시 눌러주세요."));
+                        : "수정하지 못했어요. " + reason
+                                + " 사진 없이 지시만으로 그림을 새로 그리는 방법도 있어요."));
             } finally {
                 stopImageKeepAlive();
             }
