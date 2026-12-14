@@ -88,11 +88,11 @@ public final class PhotoEditWorker {
                     && !instruction.contains("계절") && !instruction.contains("분위기");
             if (!simpleOnly) {
                 if (!ImageEngine.ready(app)) {
-                    return "사진을 AI로 수정하려면 이미지 모델이 필요해요. 설정 > 이미지 AI에서 약 651MB 모델을 한 번 받아주세요. 사진은 그대로 보관해 둘게요.";
+                    return "사진을 AI로 수정하려면 이미지 모델이 필요해요. 이미지 AI 화면에서 사진 수정 전용 모델(약 1.75GB)을 한 번 받아주세요. 사진은 그대로 보관해 둘게요.";
                 }
                 ImagePromptTranslator.Result translated =
                         ImagePromptTranslator.translate(app, instruction, true);
-                float strength = 0.70f;
+                float strength = 0.75f;
                 if (instruction.contains("배경") || instruction.contains("계절")
                         || instruction.contains("카페") || instruction.contains("바다")
                         || instruction.contains("애니") || instruction.contains("일러스트")
@@ -100,7 +100,7 @@ public final class PhotoEditWorker {
                     strength = 0.60f;
                 } else if (instruction.contains("표정") || instruction.contains("옷")
                         || instruction.contains("색")) {
-                    strength = 0.70f;
+                    strength = 0.75f;
                 }
                 Bitmap converted = ImageEngine.img2img(
                         app, bitmap, translated.englishPrompt, translated.negativePrompt, strength, null);
