@@ -55,6 +55,42 @@ public final class ImageEngine {
             new java.util.concurrent.Semaphore(1, true);
     private static final long ENGINE_WAIT_SECONDS = 60L;
     private static final Object STATE_LOCK = new Object();
+    private static boolean crashCheckedThisProcess = false;
+
+    /** 안전 단계: 0=보통, 1=낮은 해상도, 2=가장 낮음. 비정상 종료가 감지되면 올라간다. */
+    public static int safeLevel(Context context) {
+        return context.getSharedPreferences("owner", Context.MODE_PRIVATE)
+                .getInt("image_safe_level", 0);
+    }
+
+    private static File markerFile(Context context) {
+        return new File(context.getFilesDir(), "image_generation_in_progress");
+    }
+
+    /**
+     * 이전 실행에서 이미지 생성 중 앱이 죽었는지 확인한다.
+     * 네이티브 크래시는 잡을 수 없으므로 생성 시작 전에 남긴 표시 파일로 감지한다.
+     * 감지되면 안전 단계를 올리고 사용자에게 보여줄 짧은 안내를 돌려준다.
+     */
+    public static synchronized String checkPreviousCrash(Context context) {
+        if (crashCheckedThisProcess) return null;
+        crashCheckedThisProcess = true;
+        File marker = markerFile(context);
+        if (!marker.exists() || generating) return null;
+        marker.delete();
+        int level = Math.min(2, safeLevel(context) + 1);
+        context.getSharedPreferences("owner", Context.MODE_PRIVATE)
+                .edit().putInt("image_safe_level", level).apply();
+        return "지난번 이미지 작업 중 앱이 종료된 걸 감지했어요. 안전 모드("
+                + (level == 1 ? "낮은 해상도" : "가장 낮은 해상도")
+                + ")로 바꿨어요. 다시 시도해 주세요.";
+    }
+
+    private static int generationSize(Context context, boolean photoEdit) {
+        int level = safeLevel(context);
+        if (photoEdit) return level == 0 ? 384 : level == 1 ? 320 : 256;
+        return level == 0 ? 512 : level == 1 ? 384 : 320;
+    }
 
     public static boolean isGenerating() { return generating; }
 
@@ -117,15 +153,16 @@ public final class ImageEngine {
         HeavyWorkGate.release();
     }
 
-    private static long beginGeneration(Context context) {
+    private static long beginGeneration(Context context, String mode) {
         android.app.ActivityManager am = context.getSystemService(android.app.ActivityManager.class);
         if (am != null) {
             android.app.ActivityManager.MemoryInfo info = new android.app.ActivityManager.MemoryInfo();
             am.getMemoryInfo(info);
-            if (info.lowMemory || info.availMem < 700L * 1024 * 1024) {
-                LocalBrain.unloadModel();
-            }
-            if (info.availMem < 350L * 1024 * 1024) {
+            // 이미지 생성 전에 폰 두뇌 모델을 항상 해제해 메모리를 확보한다.
+            LocalBrain.unloadModel();
+            System.gc();
+            am.getMemoryInfo(info);
+            if (info.lowMemory || info.availMem < 600L * 1024 * 1024) {
                 throw new IllegalStateException("메모리가 부족해 이미지 생성을 시작하지 않았어요. 다른 앱을 닫고 다시 해주세요.");
             }
         }
@@ -136,6 +173,12 @@ public final class ImageEngine {
             generationWakeLock.setReferenceCounted(false);
             generationWakeLock.acquire(6 * 60 * 1000L);
         }
+        // 네이티브 크래시 감지용 표시를 먼저 남긴다. 정상 종료하면 지운다.
+        try {
+            java.io.FileOutputStream markerOut = new java.io.FileOutputStream(markerFile(context));
+            markerOut.write((mode + " " + System.currentTimeMillis()).getBytes("UTF-8"));
+            markerOut.close();
+        } catch (Throwable ignored) {}
         long token = generationToken.incrementAndGet();
         generating = true;
         Thread watchdog = new Thread(() -> {
@@ -151,10 +194,11 @@ public final class ImageEngine {
         return token;
     }
 
-    private static void endGeneration(long token) {
+    private static void endGeneration(Context context, long token) {
         if (generationToken.get() == token) {
             generating = false;
             releaseWakeLock();
+            try { markerFile(context).delete(); } catch (Throwable ignored) {}
         }
     }
 
@@ -274,7 +318,7 @@ public final class ImageEngine {
             CountDownLatch latch = new CountDownLatch(1);
             AtomicReference<Object> holder = new AtomicReference<>();
             // load$default: context(0)와 modelPath(3)만 지정하고 나머지는 라이브러리 기본값 사용.
-            int mask = ((1 << 22) - 1) ^ (1 | (1 << 3));
+            int mask = ((1 << 22) - 1) ^ (1 | (1 << 3) | (1 << 7));
             java.lang.reflect.Method loadDefault = null;
             for (java.lang.reflect.Method m : Companion.class.getDeclaredMethods()) {
                 if (m.getName().equals("load$default")) loadDefault = m;
@@ -285,7 +329,7 @@ public final class ImageEngine {
                     StableDiffusion.Companion,
                     context.getApplicationContext(),
                     null, null, model.getAbsolutePath(), null, null, null,
-                    0, false, false, false, false, false, null,
+                    safeLevel(context) > 0 ? 2 : 4, false, false, false, false, false, null,
                     false, false, false, null, false, 0f, null, null,
                     continuation(latch, holder), mask, null);
             StableDiffusion fresh = await(result, latch, holder, 180L);
@@ -306,7 +350,7 @@ public final class ImageEngine {
         acquireEngine();
         long token = 0L;
         try {
-            token = beginGeneration(context);
+            token = beginGeneration(context, "txt2img");
             ensureLoaded(context, token);
             checkToken(token);
             StableDiffusion engine = loaded;
@@ -315,8 +359,9 @@ public final class ImageEngine {
                 engine.setProgressCallback((step, total, frame, frames, seconds) ->
                         stepProgress.on(step, total));
             }
+            int size = generationSize(context, false);
             GenerateParams params = new GenerateParams(
-                    prompt, "", 512, 512, 1, 1.0f,
+                    prompt, "", size, size, 1, 1.0f,
                     System.currentTimeMillis() % 100000000L, false, new EasyCacheParams());
             CountDownLatch latch = new CountDownLatch(1);
             AtomicReference<Object> holder = new AtomicReference<>();
@@ -326,7 +371,7 @@ public final class ImageEngine {
             if (bitmap == null) throw new IllegalStateException("이미지를 만들지 못했어요.");
             return bitmap;
         } finally {
-            if (token != 0L) endGeneration(token);
+            if (token != 0L) endGeneration(context, token);
             releaseEngine();
         }
     }
@@ -349,21 +394,23 @@ public final class ImageEngine {
         acquireEngine();
         long token = 0L;
         try {
-            token = beginGeneration(context);
+            token = beginGeneration(context, "img2img");
             ensureLoaded(context, token);
             checkToken(token);
             StableDiffusion engine = loaded;
             if (engine == null) throw new IllegalStateException("이미지 엔진을 불러오지 못했어요.");
-            Bitmap init = centerCrop512(source);
+            int size = generationSize(context, true);
+            Bitmap init = centerCrop(source, size);
             if (stepProgress != null) {
                 engine.setProgressCallback((step, total, frame, frames, seconds) ->
                         stepProgress.on(step, total));
             }
             float denoise = Math.max(0.05f, Math.min(0.95f, strength));
             kotlin.Triple<byte[], Integer, Integer> rgb = engine.bitmapToRgbBytes(init);
-            EasyCacheParams easy = new EasyCacheParams();
+            // img2img에서는 EasyCache를 끈다. 캐시 경로가 네이티브 크래시 후보였다.
+            EasyCacheParams easy = new EasyCacheParams(false, 0f, 0f, 0f);
             byte[][] frames = engine.txt2vid(
-                    prompt, "blurry, low quality, distorted", 512, 512, 1, 1, 1.0f,
+                    prompt, "blurry, low quality, distorted", size, size, 1, 1, 1.0f,
                     System.currentTimeMillis() % 100000000L,
                     SampleMethod.DEFAULT, Scheduler.DEFAULT, denoise,
                     rgb.getFirst(), rgb.getSecond(), rgb.getThird(), 0f,
@@ -374,14 +421,14 @@ public final class ImageEngine {
             }
             checkToken(token);
             java.util.List<Bitmap> bitmaps = engine.convertFramesToBitmaps(
-                    normalizeRgb24(frames, 512, 512), 512, 512);
+                    normalizeRgb24(frames, size, size), size, size);
             if (bitmaps == null || bitmaps.isEmpty() || bitmaps.get(0) == null) {
                 throw new IllegalStateException("사진 변환 결과를 받지 못했어요.");
             }
             checkToken(token);
             return bitmaps.get(0);
         } finally {
-            if (token != 0L) endGeneration(token);
+            if (token != 0L) endGeneration(context, token);
             releaseEngine();
         }
     }
@@ -417,13 +464,13 @@ public final class ImageEngine {
         return out;
     }
 
-    private static Bitmap centerCrop512(Bitmap source) {
+    private static Bitmap centerCrop(Bitmap source, int target) {
         int size = Math.min(source.getWidth(), source.getHeight());
         int x = (source.getWidth() - size) / 2;
         int y = (source.getHeight() - size) / 2;
         Bitmap cropped = Bitmap.createBitmap(source, x, y, size, size);
-        if (cropped.getWidth() == 512) return cropped;
-        return Bitmap.createScaledBitmap(cropped, 512, 512, true);
+        if (cropped.getWidth() == target) return cropped;
+        return Bitmap.createScaledBitmap(cropped, target, target, true);
     }
 
     /** 엔진을 닫는다. 생성 중이면 강제 종료까지 해서 다음 요청이 새로 로드한다. */
