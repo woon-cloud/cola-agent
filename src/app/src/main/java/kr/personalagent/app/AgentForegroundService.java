@@ -18,9 +18,106 @@ public final class AgentForegroundService extends Service {
     public static final String ACTION_IMAGE_KEEP_ALIVE = "kr.personalagent.app.IMAGE_KEEP_ALIVE";
     public static final String ACTION_STOP_IMAGE_KEEP_ALIVE = "kr.personalagent.app.STOP_IMAGE_KEEP_ALIVE";
     public static final String ACTION_PHOTO_EDIT_DONE = "kr.personalagent.app.PHOTO_EDIT_DONE";
+    public static final String ACTION_IMAGE_PROGRESS = "kr.personalagent.app.IMAGE_PROGRESS";
     public static final String EXTRA_TASK_ID = "task_id";
     public static final String EXTRA_WORK_ID = "work_id";
     public static final String EXTRA_INSTRUCTION = "instruction";
+    public static final String EXTRA_GENERATION_ID = "generation_id";
+    public static final String EXTRA_IMAGE_TITLE = "image_title";
+    public static final String EXTRA_IMAGE_STEP = "image_step";
+    public static final String EXTRA_IMAGE_TOTAL = "image_total";
+    public static final String EXTRA_IMAGE_PHASE = "image_phase";
+
+    // 이미지 작업 진행 상태(프로세스 안). 영속 레지스트리는 피클 분담(WorkCards)이고,
+    // 여기서는 진행 알림·Foreground Service 유지에만 쓴다.
+    private static volatile boolean imageActive = false;
+    private static volatile String imageGenerationId = "";
+    private static volatile String imageTitle = "💻 사진 수정 중";
+    private static volatile String imagePhase = "";
+    private static volatile int imageStep = 0;
+    private static volatile int imageTotal = 0;
+    private static volatile long imageStartMs = 0L;
+
+    public static boolean isImageActive() { return imageActive; }
+    public static String activeImageGenerationId() { return imageGenerationId; }
+
+    private static String imageProgressBody() {
+        StringBuilder body = new StringBuilder();
+        if (imageTotal > 0) body.append("생성 ").append(imageStep).append("/")
+                .append(imageTotal).append("스텝");
+        if (imagePhase != null && !imagePhase.isEmpty()) {
+            if (body.length() > 0) body.append(" · ");
+            body.append(imagePhase);
+        }
+        if (body.length() > 0) body.append(" · ");
+        body.append("앱을 닫아도 이어서 해요");
+        return body.toString();
+    }
+
+    /**
+     * 이미지 작업 시작: 진행 알림을 즉시 띄우고 Foreground Service를 그 알림으로 올린다.
+     * 화면(Activity)이 나가도 서비스·알림이 유지된다.
+     */
+    public static void startImageJob(android.content.Context context, String generationId,
+                                     String title, int total) {
+        // 서비스 시작이 늦거나 막혀도 알림부터 보이게 먼저 띄운다.
+        NotificationHelper.showImageProgress(context, title,
+                "생성 0/" + Math.max(0, total) + "스텝 · 앱을 닫아도 이어서 해요",
+                0, total, System.currentTimeMillis());
+        Intent intent = new Intent(context, AgentForegroundService.class)
+                .setAction(ACTION_IMAGE_KEEP_ALIVE)
+                .putExtra(EXTRA_GENERATION_ID, generationId)
+                .putExtra(EXTRA_IMAGE_TITLE, title)
+                .putExtra(EXTRA_IMAGE_TOTAL, total);
+        startServiceCompat(context, intent, true);
+    }
+
+    /** 스텝 진행 보고. 같은 generationId일 때만 반영한다. */
+    public static void reportImageProgress(android.content.Context context, String generationId,
+                                           int step, int total, String phase) {
+        // 백그라운드에서는 startService가 막힐 수 있어, 같은 ID 알림을 직접 갱신한다.
+        // Foreground Service 알림과 같은 ID라 서비스 알림 자체가 갱신된다.
+        if (imageActive && (generationId == null || generationId.isEmpty()
+                || generationId.equals(imageGenerationId))) {
+            imageStep = Math.max(0, step);
+            if (total > 0) imageTotal = total;
+            imagePhase = phase == null ? "" : phase;
+            NotificationHelper.showImageProgress(context, imageTitle, imageProgressBody(),
+                    imageStep, imageTotal, imageStartMs);
+        }
+        Intent intent = new Intent(context, AgentForegroundService.class)
+                .setAction(ACTION_IMAGE_PROGRESS)
+                .putExtra(EXTRA_GENERATION_ID, generationId)
+                .putExtra(EXTRA_IMAGE_STEP, step)
+                .putExtra(EXTRA_IMAGE_TOTAL, total)
+                .putExtra(EXTRA_IMAGE_PHASE, phase);
+        startServiceCompat(context, intent, false);
+    }
+
+    /** 이미지 작업 종료(완료·실패·취소 공통): 진행 알림 정리 + 서비스 카운트 반환. */
+    public static void stopImageJob(android.content.Context context, String generationId) {
+        // 103 통합: 레지스트리 작업이 아직 돌면 알림·서비스를 정리하지 않는다.
+        if (ImageJobs.isRunning()) return;
+        if (!imageActive || generationId == null || generationId.isEmpty()
+                || generationId.equals(imageGenerationId)) {
+            NotificationHelper.clearImageProgress(context);
+        }
+        Intent intent = new Intent(context, AgentForegroundService.class)
+                .setAction(ACTION_STOP_IMAGE_KEEP_ALIVE)
+                .putExtra(EXTRA_GENERATION_ID, generationId);
+        startServiceCompat(context, intent, false);
+    }
+
+    private static void startServiceCompat(android.content.Context context, Intent intent,
+                                           boolean foreground) {
+        try {
+            if (foreground && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent);
+            } else {
+                context.startService(intent);
+            }
+        } catch (Throwable ignored) {}
+    }
 
     private static volatile java.util.concurrent.Future<?> photoFuture;
     private static volatile long photoWorkId = -1L;
@@ -52,16 +149,19 @@ public final class AgentForegroundService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        String text = "예약 작업과 조건 감시를 준비하고 있어요.";
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                    NotificationHelper.NOTIFICATION_SERVICE,
-                    NotificationHelper.serviceNotification(this, text),
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        String action = intent == null ? "" : String.valueOf(intent.getAction());
+        boolean imageIntent = ACTION_IMAGE_KEEP_ALIVE.equals(action)
+                || ACTION_IMAGE_PROGRESS.equals(action) || ACTION_PHOTO_EDIT.equals(action);
+        // 이미지 작업 중에는 일반 서비스 알림으로 덮지 않는다. 진행 알림이 곧 FGS 알림이다.
+        if (imageIntent || imageActive) {
+            startForegroundCompat(NotificationHelper.NOTIFICATION_IMAGE_PROGRESS,
+                    NotificationHelper.imageProgressNotification(this, imageTitle,
+                            imageProgressBody(), imageStep, imageTotal,
+                            imageStartMs > 0 ? imageStartMs : System.currentTimeMillis()));
         } else {
-            startForeground(
-                    NotificationHelper.NOTIFICATION_SERVICE,
-                    NotificationHelper.serviceNotification(this, text));
+            startForegroundCompat(NotificationHelper.NOTIFICATION_SERVICE,
+                    NotificationHelper.serviceNotification(this,
+                            "예약 작업과 조건 감시를 준비하고 있어요."));
         }
 
         // 프로세스가 새로 뜬 경우에만 옛 진행 중 카드를 중단됨으로 마감한다.
@@ -89,30 +189,102 @@ public final class AgentForegroundService extends Service {
         if (intent != null && ACTION_CANCEL_PHOTO_EDIT.equals(intent.getAction())) {
             handled = true;
             cancelPhotoEdit(intent.getLongExtra(EXTRA_WORK_ID, -1L));
-            stopSelf(startId);
+            // 진행 알림 정리는 생성 스레드 finally에서 한다. 여기서 지우면
+            // 아직 도는 작업이 알림 없이 남는다.
         }
         if (intent != null && ACTION_IMAGE_KEEP_ALIVE.equals(intent.getAction())) {
             handled = true;
-            activeJobs.incrementAndGet();
-            acquireLocks(10 * 60 * 1000L, false);
-            NotificationHelper.showWork(this, "💻 사진 수정 중",
-                    "앱을 닫아도 사진 수정을 이어서 해요", System.currentTimeMillis());
+            String genId = intent.getStringExtra(EXTRA_GENERATION_ID);
+            boolean sameJob = imageActive && genId != null && genId.equals(imageGenerationId);
+            if (!sameJob) {
+                if (!imageActive) activeJobs.incrementAndGet();
+                imageGenerationId = genId == null ? "" : genId;
+                imageStartMs = System.currentTimeMillis();
+                imageStep = 0;
+            }
+            imageActive = true;
+            String title = intent.getStringExtra(EXTRA_IMAGE_TITLE);
+            if (title != null && !title.isEmpty()) imageTitle = title;
+            int total = intent.getIntExtra(EXTRA_IMAGE_TOTAL, 0);
+            if (total > 0) imageTotal = total;
+            imagePhase = "준비 중";
+            acquireLocks(25 * 60 * 1000L, false);
+            refreshImageForeground();
+        }
+        if (intent != null && ACTION_IMAGE_PROGRESS.equals(intent.getAction())) {
+            handled = true;
+            String genId = intent.getStringExtra(EXTRA_GENERATION_ID);
+            if (imageActive && (genId == null || genId.isEmpty()
+                    || genId.equals(imageGenerationId))) {
+                imageStep = Math.max(0, intent.getIntExtra(EXTRA_IMAGE_STEP, imageStep));
+                int total = intent.getIntExtra(EXTRA_IMAGE_TOTAL, 0);
+                if (total > 0) imageTotal = total;
+                String phase = intent.getStringExtra(EXTRA_IMAGE_PHASE);
+                imagePhase = phase == null ? "" : phase;
+                acquireLocks(25 * 60 * 1000L, false);
+                refreshImageForeground();
+            }
         }
         if (intent != null && ACTION_STOP_IMAGE_KEEP_ALIVE.equals(intent.getAction())) {
             handled = true;
-            NotificationHelper.clearWork(this);
-            finishJob(startId);
+            if (ImageJobs.isRunning()) {
+                // 아직 도는 작업의 진행 알림을 지우지 않는다.
+                refreshImageForeground();
+                return START_NOT_STICKY;
+            }
+            String genId = intent.getStringExtra(EXTRA_GENERATION_ID);
+            if (!imageActive || genId == null || genId.isEmpty()
+                    || genId.equals(imageGenerationId)) {
+                boolean wasActive = imageActive;
+                imageActive = false;
+                imageGenerationId = "";
+                imageStep = 0;
+                imageTotal = 0;
+                imagePhase = "";
+                NotificationHelper.clearImageProgress(this);
+                if (wasActive) finishJob(startId);
+                else if (activeJobs.get() == 0) {
+                    stopForeground(STOP_FOREGROUND_REMOVE);
+                    stopSelf(startId);
+                }
+            }
         }
         if (!handled) stopSelf(startId);
         // 작업이 끝나면 스스로 종료한다. 죽은 뒤 빈 서비스로 되살아나지 않는다.
         return START_NOT_STICKY;
     }
 
+    private void startForegroundCompat(int notificationId, android.app.Notification notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(notificationId, notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        } else {
+            startForeground(notificationId, notification);
+        }
+    }
+
+    private void refreshImageForeground() {
+        startForegroundCompat(NotificationHelper.NOTIFICATION_IMAGE_PROGRESS,
+                NotificationHelper.imageProgressNotification(this, imageTitle,
+                        imageProgressBody(), imageStep, imageTotal,
+                        imageStartMs > 0 ? imageStartMs : System.currentTimeMillis()));
+    }
+
     private void finishJob(int startId) {
+        int remaining = activeJobs.updateAndGet(v -> Math.max(0, v - 1));
+        // 다른 작업(우편함 등)이 끝나도 이미지 작업의 알림·웨이크락을 지우지 않는다.
+        if (imageActive) {
+            refreshImageForeground();
+            return;
+        }
         releaseLocks();
-        if (activeJobs.updateAndGet(v -> Math.max(0, v - 1)) == 0) {
+        if (remaining == 0) {
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelf();
+        } else {
+            startForegroundCompat(NotificationHelper.NOTIFICATION_SERVICE,
+                    NotificationHelper.serviceNotification(this,
+                            "예약 작업과 조건 감시를 준비하고 있어요."));
         }
     }
 
@@ -152,10 +324,17 @@ public final class AgentForegroundService extends Service {
      */
     private void runPhotoEdit(String instruction, long workId, int startId) {
         activeJobs.incrementAndGet();
-        acquireLocks(10 * 60 * 1000L, false);
+        acquireLocks(25 * 60 * 1000L, false);
         photoWorkId = workId;
-        NotificationHelper.showWork(this, "💻 사진 수정 중",
-                "앱을 닫아도 사진 수정을 이어서 해요", System.currentTimeMillis());
+        final String generationId = "chat-" + workId;
+        imageActive = true;
+        imageGenerationId = generationId;
+        imageTitle = "💻 사진 수정 중";
+        imagePhase = "준비 중";
+        imageStep = 0;
+        imageTotal = 12;
+        imageStartMs = System.currentTimeMillis();
+        refreshImageForeground();
         photoFuture = PHOTO_EXECUTOR.submit(() -> {
             AgentDb db = new AgentDb(this);
             String result;
@@ -166,7 +345,14 @@ public final class AgentForegroundService extends Service {
                     WorkCards.update(db, workId, "진행 중", "사진 수정 중", null, null);
                 }
                 result = PhotoEditWorker.edit(this,
-                        instruction == null ? "" : instruction);
+                        instruction == null ? "" : instruction,
+                        (step, total) -> {
+                            imageStep = step;
+                            if (total > 0) imageTotal = total;
+                            imagePhase = "";
+                            acquireLocks(25 * 60 * 1000L, false);
+                            refreshImageForeground();
+                        });
                 success = PhotoEditWorker.isSuccessResult(result);
             } catch (Throwable e) {
                 success = false;
@@ -178,10 +364,12 @@ public final class AgentForegroundService extends Service {
                 boolean cancelled = "취소됨".equals(status) || "중단됨".equals(status)
                         || Thread.currentThread().isInterrupted();
                 if (!cancelled) {
-                    if (workId > 0) {
-                        WorkCards.update(db, workId, success ? "완료" : "실패",
-                                success ? "사진 수정이 끝났어요." : "사진 수정을 마치지 못했어요.",
-                                success ? "결과를 아래 답변에 남겼어요." : "답이 나가지 않았어요.", null);
+                    // 결과 사진·실패 진단을 채팅 카드로 자동 도착시킨다(중복 방지: generationId).
+                    if (success) {
+                        ImageResultCards.complete(this, generationId, workId, "사진 수정 중",
+                                result, PhotoEditWorker.lastSavedFile);
+                    } else {
+                        ImageResultCards.fail(this, generationId, workId, "사진 수정 중", result);
                     }
                     db.addMessage("agent", result);
                     NotificationHelper.showResult(this,
@@ -194,7 +382,9 @@ public final class AgentForegroundService extends Service {
                 sendBroadcast(done);
             } catch (Throwable ignored) {
             } finally {
-                NotificationHelper.clearWork(this);
+                imageActive = false;
+                imageGenerationId = "";
+                NotificationHelper.clearImageProgress(this);
                 if (photoWorkId == workId) {
                     photoFuture = null;
                     photoWorkId = -1L;
@@ -674,10 +864,13 @@ public final class AgentForegroundService extends Service {
 
     private void acquireLocks(long wakeTimeoutMs, boolean wifi) {
         PowerManager powerManager = getSystemService(PowerManager.class);
-        if (powerManager != null && (wakeLock == null || !wakeLock.isHeld())) {
-            wakeLock = powerManager.newWakeLock(
-                    PowerManager.PARTIAL_WAKE_LOCK, "PersonalAgent:TaskWakeLock");
-            wakeLock.setReferenceCounted(false);
+        if (powerManager != null) {
+            if (wakeLock == null) {
+                wakeLock = powerManager.newWakeLock(
+                        PowerManager.PARTIAL_WAKE_LOCK, "PersonalAgent:TaskWakeLock");
+                wakeLock.setReferenceCounted(false);
+            }
+            // 이미 잡혀 있어도 타임아웃을 다시 걸어 긴 이미지 작업을 끝까지 유지한다.
             wakeLock.acquire(Math.max(60 * 1000L, wakeTimeoutMs));
         }
         // WiFi 고전력 락은 큰 다운로드 때만 쓴다. 우편함·예약 확인에는 쓰지 않는다.
@@ -693,7 +886,7 @@ public final class AgentForegroundService extends Service {
 
     private void releaseLocks() {
         if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
-        if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        if (!imageActive && wakeLock != null && wakeLock.isHeld()) wakeLock.release();
     }
 
     @Override
