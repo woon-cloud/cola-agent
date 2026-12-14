@@ -101,7 +101,7 @@ public final class PhotoEditActivity extends Activity {
         preview.setBackground(UiTheme.card(this)); UiTheme.roundedClip(preview, 20);
         preview.setMinimumHeight(dp(260));
         root.addView(preview, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(300)));
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout pickRow = row();
         pickRow.addView(button("사진 선택", v -> pickPhoto()));
@@ -120,21 +120,6 @@ public final class PhotoEditActivity extends Activity {
         }));
         maskRow.addView(button("초기화", v -> preview.clearMask()));
         root.addView(maskRow);
-
-        LinearLayout speedRow = row();
-        speedRow.addView(button("속도: 빠른", v -> {
-            ImageEngine.selectSpeed(this, ImageEngine.SPEED_FAST);
-            statusView.setText("속도를 빠르게 바꿨어요.");
-        }));
-        speedRow.addView(button("속도: 균형", v -> {
-            ImageEngine.selectSpeed(this, ImageEngine.SPEED_BALANCED);
-            statusView.setText("속도를 균형으로 바꿨어요. 기본값이에요.");
-        }));
-        speedRow.addView(button("속도: 고품질", v -> {
-            ImageEngine.selectSpeed(this, ImageEngine.SPEED_QUALITY);
-            statusView.setText("속도를 고품질로 바꿨어요. 더 오래 걸려요.");
-        }));
-        root.addView(speedRow);
 
         LinearLayout modeRow = row();
         modeRow.addView(button("폰 마스크 수정 (무료)", v -> {
