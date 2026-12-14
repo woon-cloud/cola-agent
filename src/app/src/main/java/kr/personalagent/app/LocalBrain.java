@@ -62,6 +62,8 @@ public class LocalBrain {
     }
     public static boolean isLoaded() { return model != null; }
     public static synchronized void warmUp(Context c) {
+        // 이미지 엔진이 도는 동안 두뇌까지 올리면 메모리가 겹친다. 다음 기회에 올린다.
+        if (ImageEngine.isGenerating()) return;
         try {
             File preferred = ready4(c) ? fallbackFile(c) : (ready9(c) ? modelFile(c) : null);
             if (preferred != null && (model == null || !preferred.getAbsolutePath().equals(loadedPath))) loadModel(preferred);
@@ -117,6 +119,18 @@ public class LocalBrain {
         return generateInternal(c, prompt, "이미지 프롬프트 변환", false, null, 140, system);
     }
     private static synchronized String generateInternal(Context c, String prompt, String userText, boolean toolStep, Stream stream, int maxTokens, String systemOverride) throws Exception {
+        // 무거운 작업 동시 실행을 최대 2개로 제한한다. 무한 대기는 하지 않는다.
+        if (!HeavyWorkGate.tryAcquire(180L)) {
+            throw new IllegalStateException("다른 무거운 작업이 오래 걸려 두뇌를 시작하지 못했어요. 잠시 뒤 다시 말해주세요.");
+        }
+        try {
+            return generateInternalLocked(c, prompt, userText, toolStep, stream, maxTokens, systemOverride);
+        } finally {
+            HeavyWorkGate.release();
+        }
+    }
+
+    private static String generateInternalLocked(Context c, String prompt, String userText, boolean toolStep, Stream stream, int maxTokens, String systemOverride) throws Exception {
         boolean big = chooseBig(c, userText, toolStep);
         File preferred = big ? modelFile(c) : fallbackFile(c);
         File other = big ? fallbackFile(c) : modelFile(c);
