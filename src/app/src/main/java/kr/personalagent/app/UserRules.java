@@ -109,6 +109,15 @@ public final class UserRules {
         return bool(context, "rule_self_check_card", true);
     }
 
+    /** 성인 사진 수정 허용 여부. 업체 정책이 아니라 사용자가 정한다. 기본값은 허용(사용자 규칙 우선). */
+    public static boolean adultPhotoAllowed(Context context) {
+        return bool(context, "rule_adult_photo_allowed", true);
+    }
+
+    public static void setAdultPhotoAllowed(Context context, boolean allowed) {
+        setBool(context, "rule_adult_photo_allowed", allowed);
+    }
+
     public static String agentMode(Context context) {
         return prefs(context).getString("agent_mode", "일반");
     }
