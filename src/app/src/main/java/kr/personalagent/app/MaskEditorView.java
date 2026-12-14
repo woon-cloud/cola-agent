@@ -4,9 +4,9 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Paint;
-import android.graphics.PorterDuff;
-import android.graphics.PorterDuffXfermode;
 import android.graphics.RectF;
 import android.view.MotionEvent;
 import android.view.View;
@@ -25,13 +25,22 @@ public final class MaskEditorView extends View {
     private float brushDp = 36f;
     private float lastX = -1f, lastY = -1f;
     private final Paint photoPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
-    private final Paint overlayPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    // 마스크 흰색(255)만 반투명 빨강, 검정(0)은 완전 투명으로 바꾸는 페인트.
+    // 마스크는 흰색=255 / 검정=0 이고 둘 다 Alpha=255라서, DST_IN으로는 검정까지
+    // 통과해 사진 전체가 빨갛게 덮였다. R 채널을 Alpha로 옮겨 흰 영역만 칠한다.
+    private final Paint maskTintPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint brushPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     public MaskEditorView(Context context) {
         super(context);
-        overlayPaint.setAlpha(120);
+        ColorMatrix tint = new ColorMatrix(new float[] {
+                0f, 0f, 0f, 0f, 255f,   // R = 255 고정
+                0f, 0f, 0f, 0f, 60f,    // G = 60 고정
+                0f, 0f, 0f, 0f, 80f,    // B = 80 고정
+                0.47f, 0f, 0f, 0f, 0f   // A = R x 0.47 (흰색 120, 검정 0)
+        });
+        maskTintPaint.setColorFilter(new ColorMatrixColorFilter(tint));
         brushPaint.setStyle(Paint.Style.STROKE);
         brushPaint.setStrokeCap(Paint.Cap.ROUND);
         brushPaint.setStrokeJoin(Paint.Join.ROUND);
@@ -116,15 +125,9 @@ public final class MaskEditorView extends View {
         RectF rect = photoRect();
         canvas.drawBitmap(photo, null, rect, photoPaint);
         if (mask != null) {
-            // 마스크 흰색 영역을 반투명 빨강으로 겹쳐 보여준다.
-            int save = canvas.saveLayer(rect, null);
-            Paint red = new Paint();
-            red.setColor(Color.argb(110, 255, 60, 80));
-            canvas.drawRect(rect, red);
-            Paint cut = new Paint(Paint.FILTER_BITMAP_FLAG);
-            cut.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
-            canvas.drawBitmap(mask, null, rect, cut);
-            canvas.restoreToCount(save);
+            // 마스크 흰색 영역만 반투명 빨강으로 겹쳐 보여준다. saveLayer가 필요 없어
+            // 편집 중에도 매 프레임 빠르게 그려진다.
+            canvas.drawBitmap(mask, null, rect, maskTintPaint);
         }
         if (lastX >= 0) {
             float r = brushRadiusView();

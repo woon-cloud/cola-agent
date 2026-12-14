@@ -879,7 +879,9 @@ public final class ImageEngine {
                 || lower.contains("top") || lower.contains("dress") || lower.contains("shirt")
                 || lower.contains("jacket") || lower.contains("coat") || lower.contains("bikini")
                 || lower.contains("lingerie") || lower.contains("swimwear")
-                || lower.contains("옷") || lower.contains("상의");
+                || lower.contains("sexy") || lower.contains("camisole")
+                || lower.contains("옷") || lower.contains("상의") || lower.contains("의상")
+                || lower.contains("섹시");
         if (background) {
             canvas.drawColor(android.graphics.Color.WHITE);
             // 인물 영역(중앙 타원)과 얼굴은 원본 유지로 지운다.
@@ -890,25 +892,28 @@ public final class ImageEngine {
                     w * (fcx - fr), h * (fcy - fr * 1.25f),
                     w * (fcx + fr), h * (fcy + fr * 1.25f)), white);
         } else if (clothing) {
-            // 상의만 좁게: 목 아래부터 허리 위까지만. 손이 있는 아래쪽과
-            // 팔 아래쪽은 마스크에서 빼서 원본 픽셀 그대로 남긴다.
-            float top = Math.min(0.62f, fcy + fr * 1.35f);
-            float bottom = Math.min(0.66f, top + Math.max(0.16f, fr * 1.35f));
-            bottom = Math.max(top + 0.10f, bottom);
-            float halfW = Math.max(0.16f, Math.min(0.27f, fr * 1.35f));
-            float left = Math.max(0.14f, fcx - halfW);
-            float right = Math.min(0.86f, fcx + halfW);
+            // 상의만: 목선 아래부터 허리 위까지. 어깨선(양옆 둥근 타원)까지 넓게 잡아
+            // 목선·쇄골·어깨 라인이 함께 바뀌고, 양옆은 바깥 끝만 살짝 남겨
+            // 어깨로 흘러내린 머리카락을 지킨다.
+            float top = Math.min(0.52f, fcy + fr * 1.12f);
+            float bottom = Math.min(0.66f, top + Math.max(0.18f, fr * 1.55f));
+            bottom = Math.min(0.66f, Math.max(bottom, top + 0.16f));
+            float halfW = Math.max(0.20f, Math.min(0.32f, fr * 1.6f));
+            float left = Math.max(0.10f, fcx - halfW);
+            float right = Math.min(0.90f, fcx + halfW);
+            // 어깨: 몸통보다 살짝 넓은 타원으로 어깨선이 자연스럽게 들어간다.
+            canvas.drawOval(new android.graphics.RectF(
+                    w * Math.max(0f, fcx - halfW * 1.04f), h * (top - fr * 0.10f),
+                    w * Math.min(1f, fcx + halfW * 1.04f), h * bottom), white);
             canvas.drawRoundRect(new android.graphics.RectF(
                     w * left, h * top, w * right, h * bottom),
-                    w * 0.06f, w * 0.06f, white);
-            // 긴 머리 양쪽과 팔 쪽은 원본으로 되돌린다.
-            float hairHalf = Math.max(0.10f, fr * 0.82f);
+                    w * 0.08f, w * 0.08f, white);
+            // 양옆 바깥 끝만 조금 되돌려 머리카락·팔 라인을 지킨다.
+            float edge = Math.min(0.07f, halfW * 0.28f);
             canvas.drawRect(new android.graphics.RectF(
-                    w * Math.max(0f, fcx - hairHalf - 0.12f), h * top,
-                    w * Math.max(0f, fcx - hairHalf), h * bottom), black);
+                    w * left, h * top, w * Math.min(1f, left + edge), h * bottom), black);
             canvas.drawRect(new android.graphics.RectF(
-                    w * Math.min(1f, fcx + hairHalf), h * top,
-                    w * Math.min(1f, fcx + hairHalf + 0.12f), h * bottom), black);
+                    w * Math.max(0f, right - edge), h * top, w * right, h * bottom), black);
             // 허리 아래(손·팔 아래쪽)는 무조건 원본 유지.
             canvas.drawRect(new android.graphics.RectF(0f, h * bottom, w, h), black);
         } else {
@@ -934,7 +939,10 @@ public final class ImageEngine {
         boolean clothing = lower.contains("outfit") || lower.contains("clothes")
                 || lower.contains("top") || lower.contains("dress") || lower.contains("shirt")
                 || lower.contains("jacket") || lower.contains("coat") || lower.contains("sexy")
-                || lower.contains("옷") || lower.contains("상의");
+                || lower.contains("bikini") || lower.contains("lingerie") || lower.contains("swimwear")
+                || lower.contains("camisole")
+                || lower.contains("옷") || lower.contains("상의") || lower.contains("의상")
+                || lower.contains("섹시");
         if (!clothing || mask == null) return mask;
         Bitmap copy = mask.copy(Bitmap.Config.ARGB_8888, true);
         int w = copy.getWidth(), h = copy.getHeight();

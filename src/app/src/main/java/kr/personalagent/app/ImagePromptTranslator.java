@@ -174,14 +174,15 @@ public final class ImagePromptTranslator {
                 {"가슴", "bust"},
                 {"몸매가 드러나게", "figure-hugging outfit showing body curves"},
                 {"몸매", "body curves"},
-                {"상의 섹시한걸로", "black off-shoulder knit top, scoop neck"},
-                {"오프숄더", "off-shoulder knit top, scoop neck"},
+                {"상의 섹시한걸로", "crimson red silk camisole top, thin straps"},
+                {"오프숄더", "white off-shoulder top, sweetheart neckline"},
                 {"니트", "wearing a plain knit sweater top, smooth knit fabric"},
                 {"검은 옷", "wearing plain solid black clothes, simple fabric"},
                 {"흰 옷", "wearing plain solid white clothes, simple fabric"},
-                {"섹시한 옷", "black off-shoulder knit top, scoop neck"},
-                {"섹시하게", "off-shoulder knit top, scoop neck"},
-                {"섹시", "off-shoulder knit top, scoop neck"},
+                {"섹시한 옷", "crimson red silk camisole top, thin straps"},
+                {"섹시하게", "crimson red silk camisole top, thin straps"},
+                {"섹시", "crimson red silk camisole top, thin straps"},
+                {"의상", "different outfit"},
                 {"노출", "more revealing outfit"},
                 {"비키니", "wearing a bikini"},
                 {"수영복", "wearing swimwear"},
@@ -235,16 +236,9 @@ public final class ImagePromptTranslator {
     private static String sanitizeClothingPrompt(String english, String original, boolean hasPhoto) {
         if (!hasPhoto || !isClothingChange(original) || isExplicitAdult(original)) return english;
         if (isSexyClothing(original)) {
-            // 섹시한 옷 지시는 속옷·노출로 번역되지 않게만 막고,
-            // 저스텝 모델이 읽을 수 있게 꼭 필요한 한 마디만 덧붙인다.
-            String s = english.replaceAll(
-                    "(?i)\\b(revealing|lingerie|underwear|nude|naked|topless|exposed|sheer|see-through)\\b",
-                    "elegant");
-            StringBuilder out = new StringBuilder(s);
-            if (!s.toLowerCase(Locale.ROOT).contains("fully clothed")) {
-                out.append(", fully clothed");
-            }
-            return out.toString();
+            // 두뇌가 "A sexy woman in a elegant outfit"처럼 흐리게 번역하면 저스텝 모델에서는
+            // 옷이 거의 안 바뀌었다. 색을 안 정했으면 눈에 확실히 띄는 옷을 콕 집어 준다.
+            return explicitSexyOutfit(original);
         }
         String s = english.replaceAll("(?i)\\b(sexy|revealing|lingerie|underwear|nude|naked|topless|exposed|sheer|see-through)\\b", "stylish");
         if (!s.toLowerCase(Locale.ROOT).contains("fully clothed")) {
@@ -253,13 +247,34 @@ public final class ImagePromptTranslator {
         return s;
     }
 
+    /**
+     * "섹시한 옷 입어줘"·"상의 섹시한걸로"처럼 색을 안 정한 지시에
+     * 저스텝 모델에서도 확실히 바뀌는 옷을 지정한다. burgundy는 저스텝에서
+     * 파랗게 나와서 쓰지 않는다. 토큰은 15개 안쪽으로 유지한다.
+     */
+    private static String explicitSexyOutfit(String original) {
+        String color = null;
+        if (containsAny(original, new String[]{"빨간", "빨강", "레드", "red"})) color = "red";
+        else if (containsAny(original, new String[]{"흰", "하양", "화이트", "white"})) color = "white";
+        else if (containsAny(original, new String[]{"검정", "검은", "블랙", "black"})) color = "black";
+        else if (containsAny(original, new String[]{"파란", "파랑", "남색", "블루", "blue"})) color = "navy blue";
+        else if (containsAny(original, new String[]{"보라", "퍼플", "purple"})) color = "purple";
+        else if (containsAny(original, new String[]{"분홍", "핑크", "pink"})) color = "pink";
+        if (containsAny(original, new String[]{"오프숄더", "오프 숄더", "off-shoulder", "off shoulder"})) {
+            return (color == null ? "white" : color)
+                    + " off-shoulder top, sweetheart neckline, different outfit, fully clothed";
+        }
+        return (color == null ? "crimson red" : color)
+                + " silk camisole top, thin straps, different outfit, fully clothed";
+    }
+
     private static boolean isExplicitAdult(String text) {
         return containsAny(text, new String[]{"성인", "노출", "벗", "알몸", "나체", "속옷",
                 "비키니", "수영복", "nude", "naked", "topless", "lingerie", "bikini"});
     }
 
     private static boolean isClothingChange(String text) {
-        return containsAny(text, new String[]{"옷", "상의", "하의", "드레스", "원피스",
+        return containsAny(text, new String[]{"옷", "상의", "하의", "의상", "차림", "드레스", "원피스",
                 "셔츠", "자켓", "재킷", "코트", "outfit", "clothes", "top", "dress"});
     }
 
