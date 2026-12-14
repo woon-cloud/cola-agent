@@ -41,22 +41,24 @@ Java_kr_personalagent_app_NativeSd_nativeCreate(JNIEnv* env, jclass, jstring mod
     return reinterpret_cast<jlong>(ctx);
 }
 
-JNIEXPORT jbyteArray JNICALL
-Java_kr_personalagent_app_NativeSd_nativeImg2Img(JNIEnv* env, jclass, jlong ctxHandle,
-                                                 jstring prompt, jstring negativePrompt,
-                                                 jbyteArray rgb, jint width, jint height,
-                                                 jfloat strength, jint steps, jfloat cfg,
-                                                 jlong seed) {
+// maskGray가 nullptr이면 일반 img2img, 있으면 mask_image 인페인팅.
+// 마스크 255=바꿀 영역, 0=원본 유지 (stable-diffusion.cpp 규약).
+static jbyteArray img2imgImpl(JNIEnv* env, jlong ctxHandle,
+                              jstring prompt, jstring negativePrompt,
+                              jbyteArray rgb, jbyteArray maskGray, jint width, jint height,
+                              jfloat strength, jint steps, jfloat cfg, jlong seed) {
     auto* ctx = reinterpret_cast<sd_ctx_t*>(ctxHandle);
     if (!ctx || !rgb || width <= 0 || height <= 0) return nullptr;
     const char* promptChars = env->GetStringUTFChars(prompt, nullptr);
     const char* negativeChars =
             negativePrompt ? env->GetStringUTFChars(negativePrompt, nullptr) : nullptr;
     jbyte* pixels = env->GetByteArrayElements(rgb, nullptr);
-    if (!promptChars || !pixels) {
+    jbyte* maskPixels = maskGray ? env->GetByteArrayElements(maskGray, nullptr) : nullptr;
+    if (!promptChars || !pixels || (maskGray && !maskPixels)) {
         if (promptChars) env->ReleaseStringUTFChars(prompt, promptChars);
         if (negativeChars) env->ReleaseStringUTFChars(negativePrompt, negativeChars);
         if (pixels) env->ReleaseByteArrayElements(rgb, pixels, JNI_ABORT);
+        if (maskPixels) env->ReleaseByteArrayElements(maskGray, maskPixels, JNI_ABORT);
         return nullptr;
     }
 
@@ -64,7 +66,17 @@ Java_kr_personalagent_app_NativeSd_nativeImg2Img(JNIEnv* env, jclass, jlong ctxH
     sd_tensor_t* initImage = sd_tensor_create(
             SD_TENSOR_U8, 3, shape, pixels, static_cast<size_t>(width) * height * 3);
     env->ReleaseByteArrayElements(rgb, pixels, JNI_ABORT);
-    if (!initImage) {
+    sd_tensor_t* maskImage = nullptr;
+    if (maskPixels) {
+        int64_t maskShape[3] = {1, width, height};
+        maskImage = sd_tensor_create(
+                SD_TENSOR_U8, 3, maskShape, maskPixels,
+                static_cast<size_t>(width) * height);
+        env->ReleaseByteArrayElements(maskGray, maskPixels, JNI_ABORT);
+    }
+    if (!initImage || (maskGray && !maskImage)) {
+        if (initImage) sd_tensor_free(initImage);
+        if (maskImage) sd_tensor_free(maskImage);
         env->ReleaseStringUTFChars(prompt, promptChars);
         if (negativeChars) env->ReleaseStringUTFChars(negativePrompt, negativeChars);
         return nullptr;
@@ -84,7 +96,11 @@ Java_kr_personalagent_app_NativeSd_nativeImg2Img(JNIEnv* env, jclass, jlong ctxH
     if (ok && negativeChars && negativeChars[0] != '\0') {
         ok = setOk(sd_opt_set_string(opt, "negative_prompt", negativeChars));
     }
+    if (ok && maskImage) {
+        ok = setOk(sd_opt_set_tensor(opt, "mask_image", maskImage));
+    }
     sd_tensor_free(initImage);
+    if (maskImage) sd_tensor_free(maskImage);
     if (ok) {
         ok = setOk(sd_generate_image(ctx, opt, &result));
     }
@@ -109,6 +125,27 @@ Java_kr_personalagent_app_NativeSd_nativeImg2Img(JNIEnv* env, jclass, jlong ctxH
     }
     if (result) sd_result_free(result);
     return out;
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_kr_personalagent_app_NativeSd_nativeImg2Img(JNIEnv* env, jclass, jlong ctxHandle,
+                                                 jstring prompt, jstring negativePrompt,
+                                                 jbyteArray rgb, jint width, jint height,
+                                                 jfloat strength, jint steps, jfloat cfg,
+                                                 jlong seed) {
+    return img2imgImpl(env, ctxHandle, prompt, negativePrompt, rgb, nullptr,
+                       width, height, strength, steps, cfg, seed);
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_kr_personalagent_app_NativeSd_nativeInpaint(JNIEnv* env, jclass, jlong ctxHandle,
+                                                 jstring prompt, jstring negativePrompt,
+                                                 jbyteArray rgb, jbyteArray maskGray,
+                                                 jint width, jint height,
+                                                 jfloat strength, jint steps, jfloat cfg,
+                                                 jlong seed) {
+    return img2imgImpl(env, ctxHandle, prompt, negativePrompt, rgb, maskGray,
+                       width, height, strength, steps, cfg, seed);
 }
 
 JNIEXPORT jbyteArray JNICALL
