@@ -67,8 +67,11 @@ public final class Scheduler {
         }
         AlarmManager manager = context.getSystemService(AlarmManager.class);
         if (manager == null) return;
+        int failures = context.getSharedPreferences("owner", Context.MODE_PRIVATE)
+                .getInt("mailbox_failures", 0);
+        long interval = MAILBOX_INTERVAL_MS << Math.min(3, Math.max(0, failures));
         manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,
-                System.currentTimeMillis() + MAILBOX_INTERVAL_MS,
+                System.currentTimeMillis() + interval,
                 routineIntent(context, ROUTINE_MAILBOX, MAILBOX_REQUEST));
     }
 
