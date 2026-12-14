@@ -130,7 +130,7 @@ public final class ImagePromptTranslator {
                 {"웃는 표정", "smiling expression"},
                 {"웃게", "smiling"},
                 {"표정", "facial expression"},
-                {"옷을 빨간색으로", "wearing red clothes"},
+                {"옷을 빨간색으로", "wearing a plain solid red cotton top, simple fabric"},
                 {"옷 색", "clothes color changed"},
                 {"옷 바꿔", "different outfit"},
                 {"옷", "outfit"},
@@ -173,7 +173,11 @@ public final class ImagePromptTranslator {
                 {"가슴", "bust"},
                 {"몸매가 드러나게", "figure-hugging outfit showing body curves"},
                 {"몸매", "body curves"},
-                {"상의 섹시한걸로", "wearing a stylish fitted top with a modest neckline"},
+                {"상의 섹시한걸로", "wearing a plain black off-shoulder knit sweater top, smooth knit fabric, modest neckline"},
+                {"오프숄더", "wearing a plain off-shoulder knit sweater top, smooth knit fabric"},
+                {"니트", "wearing a plain knit sweater top, smooth knit fabric"},
+                {"검은 옷", "wearing plain solid black clothes, simple fabric"},
+                {"흰 옷", "wearing plain solid white clothes, simple fabric"},
                 {"섹시한 옷", "wearing a stylish fitted outfit"},
                 {"섹시하게", "stylish, elegant"},
                 {"섹시", "stylish fitted outfit"},
@@ -235,8 +239,10 @@ public final class ImagePromptTranslator {
     /** 왜곡·과노출을 줄이는 네거티브 프롬프트. 명시적 성인 지시와 옷 변경을 구분한다. */
     private static String negativePrompt(String original, boolean hasPhoto) {
         String base = "deformed, distorted face, distorted body, bad anatomy, extra fingers, "
-                + "missing fingers, fused fingers, blurry, low quality, duplicate person, "
-                + "changed identity, different person";
+                + "missing fingers, fused fingers, deformed hands, blurry, low quality, "
+                + "duplicate person, changed identity, different person, "
+                + "excessive lace, lace pattern, frills, ruffles, embroidery, "
+                + "busy pattern, melted fabric, warped clothing";
         if (!hasPhoto) return base;
         if (isClothingChange(original) && !isExplicitAdult(original)) {
             return base + ", nude, naked, topless, exposed breasts, lingerie, underwear, "
@@ -261,6 +267,9 @@ public final class ImagePromptTranslator {
             if (!isBackgroundChange(original, lower)
                     && !lower.contains("background unchanged")) {
                 out.append(", background unchanged");
+            }
+            if (isClothingChange(original) && !lower.contains("fabric")) {
+                out.append(", plain solid-color fabric, natural clothing folds");
             }
             if (!stylized && !lower.contains("photorealistic")) {
                 out.append(", photorealistic, natural lighting");
