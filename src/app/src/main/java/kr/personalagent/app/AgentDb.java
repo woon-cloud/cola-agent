@@ -189,6 +189,18 @@ public final class AgentDb extends SQLiteOpenHelper {
                         + "OR body LIKE '%에게 답장했어요 (%'))", null);
     }
 
+    /** 작업 카드 전체. 앱 재시작 복구에서 중단된 카드를 마감할 때 쓴다. */
+    public List<String[]> workMessages() {
+        List<String[]> result = new ArrayList<>();
+        try (Cursor cursor = getReadableDatabase().query(
+                "messages", new String[]{"id", "body"}, "role='work'", null, null, null, "id ASC")) {
+            while (cursor.moveToNext()) {
+                result.add(new String[]{String.valueOf(cursor.getLong(0)), cursor.getString(1)});
+            }
+        } catch (Exception ignored) {}
+        return result;
+    }
+
     public void updateMessage(long id, String body) {
         ContentValues values = new ContentValues();
         values.put("body", body);
