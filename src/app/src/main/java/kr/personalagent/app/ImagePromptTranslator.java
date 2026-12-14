@@ -174,14 +174,14 @@ public final class ImagePromptTranslator {
                 {"가슴", "bust"},
                 {"몸매가 드러나게", "figure-hugging outfit showing body curves"},
                 {"몸매", "body curves"},
-                {"상의 섹시한걸로", "crimson red silk camisole top, thin straps"},
-                {"오프숄더", "white off-shoulder top, sweetheart neckline"},
+                {"상의 섹시한걸로", "black off-shoulder knit top, deep V-neckline, visible cleavage, form-fitting"},
+                {"오프숄더", "white off-shoulder knit top, deep V-neckline, visible cleavage, form-fitting"},
                 {"니트", "wearing a plain knit sweater top, smooth knit fabric"},
                 {"검은 옷", "wearing plain solid black clothes, simple fabric"},
                 {"흰 옷", "wearing plain solid white clothes, simple fabric"},
-                {"섹시한 옷", "crimson red silk camisole top, thin straps"},
-                {"섹시하게", "crimson red silk camisole top, thin straps"},
-                {"섹시", "crimson red silk camisole top, thin straps"},
+                {"섹시한 옷", "black off-shoulder knit top, deep V-neckline, visible cleavage, form-fitting"},
+                {"섹시하게", "black off-shoulder knit top, deep V-neckline, visible cleavage, form-fitting"},
+                {"섹시", "black off-shoulder knit top, deep V-neckline, visible cleavage, form-fitting"},
                 {"의상", "different outfit"},
                 {"노출", "more revealing outfit"},
                 {"비키니", "wearing a bikini"},
@@ -261,11 +261,13 @@ public final class ImagePromptTranslator {
         else if (containsAny(original, new String[]{"보라", "퍼플", "purple"})) color = "purple";
         else if (containsAny(original, new String[]{"분홍", "핑크", "pink"})) color = "pink";
         if (containsAny(original, new String[]{"오프숄더", "오프 숄더", "off-shoulder", "off shoulder"})) {
-            return (color == null ? "white" : color)
-                    + " off-shoulder top, sweetheart neckline, different outfit, fully clothed";
+            return (color == null ? "black" : color)
+                    + " off-shoulder knit top, deep V-neckline, visible cleavage,"
+                    + " form-fitting, different outfit, opaque fabric";
         }
-        return (color == null ? "crimson red" : color)
-                + " silk camisole top, thin straps, different outfit, fully clothed";
+        return (color == null ? "black" : color)
+                + " off-shoulder knit top, deep V-neckline, visible cleavage,"
+                + " form-fitting, different outfit, opaque fabric";
     }
 
     private static boolean isExplicitAdult(String text) {
@@ -283,7 +285,7 @@ public final class ImagePromptTranslator {
         String base = "blurry, deformed, artifacts, extra limbs, striped blur, low quality";
         if (!hasPhoto) return base;
         if (isClothingChange(original) && !isExplicitAdult(original)) {
-            return base + ", nude, naked";
+            return base + ", nude, naked, lingerie, underwear, bra, exposed nipples, topless";
         }
         return base;
     }
