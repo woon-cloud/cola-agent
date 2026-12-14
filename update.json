@@ -1,7 +1,7 @@
 {
-  "versionCode": 101,
-  "versionName": "0.10.26",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=101",
-  "sha256": "d1b66540e20169cdc615bda51e0764b6464f8924bb8f28197ff32f2b62977363",
-  "notes": "피클 조언을 반영했어요. 세로 오프셋을 fy=fr*w/h로 바꾸고, 얼굴 그대로일 때 마스크는 턱선 아래에서 시작하며 턱선 위는 마스크·합성 모두 원본으로 지켜요. 머리카락 복원 밴드는 머리 높이로만 제한했고, 진단에 faceBox·maskTop·faceInMask를 표시해요."
+  "versionCode": 102,
+  "versionName": "0.10.27",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk",
+  "sha256": "6740b36cc80c372cbf2f08167ab4e4dfb85372a34d6b0374561f54e90c973460",
+  "notes": "자동 빌드 v0.10.27"
 }
