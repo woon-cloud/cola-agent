@@ -18,12 +18,52 @@ import java.util.concurrent.TimeUnit;
  * SDXS는 1스텝 전용 증류 모델이라 512x512, steps=1, cfg=1 로 생성한다.
  */
 public final class ImageEngine {
+    /** 빠른 모델: SDXS 1스텝 증류. 빠르지만 얼굴·손·구도 품질 한계가 크다. */
+    public static final String MODEL_FAST = "fast";
+    /** 고품질 모델: DreamShaper 7 LCM(SD1.5 실사 파인튠) Q4_0 GGUF, 약 1.75GB. */
+    public static final String MODEL_QUALITY = "quality";
     public static final String MODEL_NAME = "SDXS-512 (Q8_0)";
     public static final long MODEL_BYTES = 682847200L;
     private static final String MODEL_URL =
             "https://huggingface.co/concedo/sdxs-512-tinySDdistilled-GGUF/resolve/"
                     + "3144d898d61492f8382ffcabec055733fc5b2a0e/"
                     + "sdxs-512-tinySDdistilled_Q8_0.gguf";
+    public static final String QUALITY_MODEL_NAME = "DreamShaper 7 LCM (Q4_0)";
+    public static final long QUALITY_MODEL_BYTES = 1747190784L;
+    private static final String QUALITY_MODEL_URL =
+            "https://huggingface.co/darkmaniac7/TokForge-SD-GGUF-6GB/resolve/main/"
+                    + "dreamshaper-7-lcm-q4_0-clipf16.gguf";
+
+    public static String selectedModel(Context context) {
+        return context.getSharedPreferences("owner", Context.MODE_PRIVATE)
+                .getString("image_model", MODEL_FAST);
+    }
+
+    public static void selectModel(Context context, String model) {
+        context.getSharedPreferences("owner", Context.MODE_PRIVATE)
+                .edit().putString("image_model", model).apply();
+        if (!generating) closeNativeInternal();
+    }
+
+    public static boolean qualitySelected(Context context) {
+        return MODEL_QUALITY.equals(selectedModel(context));
+    }
+
+    public static String selectedModelName(Context context) {
+        return qualitySelected(context) ? QUALITY_MODEL_NAME : MODEL_NAME;
+    }
+
+    public static long selectedModelBytes(Context context) {
+        return qualitySelected(context) ? QUALITY_MODEL_BYTES : MODEL_BYTES;
+    }
+
+    private static int modelSteps(Context context) {
+        return qualitySelected(context) ? 8 : 1;
+    }
+
+    private static float modelCfg(Context context) {
+        return qualitySelected(context) ? 1.5f : 1.0f;
+    }
 
     public interface Progress { void on(long done, long total, long etaSeconds); }
     public interface StepProgress { void on(int step, int total); }
@@ -75,7 +115,7 @@ public final class ImageEngine {
 
     private static int generationSize(Context context, boolean photoEdit) {
         int level = safeLevel(context);
-        if (photoEdit) return level == 0 ? 384 : level == 1 ? 320 : 256;
+        if (photoEdit) return level == 0 ? 512 : level == 1 ? 384 : 320;
         return level == 0 ? 512 : level == 1 ? 384 : 320;
     }
 
@@ -206,12 +246,13 @@ public final class ImageEngine {
     public static File modelFile(Context context) {
         File dir = new File(context.getFilesDir(), "image");
         if (!dir.exists()) dir.mkdirs();
-        return new File(dir, "sdxs-512.gguf");
+        return new File(dir, qualitySelected(context)
+                ? "dreamshaper-7-lcm-q4_0.gguf" : "sdxs-512.gguf");
     }
 
     public static boolean ready(Context context) {
         File file = modelFile(context);
-        return file.exists() && file.length() > MODEL_BYTES * 9 / 10;
+        return file.exists() && file.length() > selectedModelBytes(context) * 9 / 10;
     }
 
     public static long downloadedBytes(Context context) {
@@ -231,7 +272,8 @@ public final class ImageEngine {
             File out = modelFile(context);
             File part = new File(out.getParentFile(), out.getName() + ".part");
             long existing = part.exists() ? part.length() : 0L;
-            HttpURLConnection conn = (HttpURLConnection) new URL(MODEL_URL).openConnection();
+            HttpURLConnection conn = (HttpURLConnection) new URL(
+                    qualitySelected(context) ? QUALITY_MODEL_URL : MODEL_URL).openConnection();
             conn.setInstanceFollowRedirects(true);
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(60000);
@@ -241,7 +283,7 @@ public final class ImageEngine {
             if (code != 200 && code != 206) throw new IllegalStateException("다운로드 실패 (" + code + ")");
             boolean append = code == 206 && existing > 0;
             long done = append ? existing : 0L;
-            long total = MODEL_BYTES;
+            long total = selectedModelBytes(context);
             long startMs = System.currentTimeMillis();
             long startDone = done;
             try (InputStream in = conn.getInputStream();
@@ -261,7 +303,7 @@ public final class ImageEngine {
                     }
                 }
             }
-            if (part.length() < MODEL_BYTES * 9 / 10) {
+            if (part.length() < selectedModelBytes(context) * 9 / 10) {
                 throw new IllegalStateException("다운로드가 중간에 끊겼어요. 다시 누르면 이어받아요.");
             }
             if (out.exists()) out.delete();
@@ -301,7 +343,8 @@ public final class ImageEngine {
             checkToken(token);
             int size = generationSize(context, false);
             if (stepProgress != null) stepProgress.on(0, 1);
-            byte[] out = NativeSd.nativeTxt2Img(handle, prompt, size, size, 1, 1.0f,
+            byte[] out = NativeSd.nativeTxt2Img(handle, prompt, size, size,
+                    modelSteps(context), modelCfg(context),
                     System.currentTimeMillis() % 100000000L);
             checkToken(token);
             if (out == null || out.length != size * size * 3) {
@@ -331,6 +374,12 @@ public final class ImageEngine {
 
     public static Bitmap img2img(Context context, Bitmap source, String prompt,
                                               float strength, StepProgress stepProgress) throws Exception {
+        return img2img(context, source, prompt, "", strength, stepProgress);
+    }
+
+    public static Bitmap img2img(Context context, Bitmap source, String prompt,
+                                              String negativePrompt, float strength,
+                                              StepProgress stepProgress) throws Exception {
         if (!NativeSd.available()) throw new IllegalStateException(IMG2IMG_UNSUPPORTED_MESSAGE);
         if (!ready(context)) throw new IllegalStateException("이미지 모델이 아직 없어요.");
         acquireEngine();
@@ -340,12 +389,15 @@ public final class ImageEngine {
             long handle = ensureNative(context);
             checkToken(token);
             int size = generationSize(context, true);
-            Bitmap cropped = centerCrop(source, size);
-            byte[] rgb = bitmapToRgb(cropped);
+            // 가운데 정사각형 자르기는 구도를 깨뜨린다. 비율 유지 + 패딩으로 넣고
+            // 결과에서 패딩을 걷어내 원본 비율로 복원한다.
+            Letterbox box = letterbox(source, size);
+            byte[] rgb = bitmapToRgb(box.canvas);
             if (stepProgress != null) stepProgress.on(0, 1);
-            // SDXS는 1스텝 증류 모델이라 steps=1, cfg=1 로 수정한다.
-            byte[] out = NativeSd.nativeImg2Img(handle, prompt, "", rgb, size, size,
-                    Math.max(0.05f, Math.min(0.95f, strength)), 1, 1.0f,
+            float useStrength = Math.max(0.05f, Math.min(0.85f, strength));
+            byte[] out = NativeSd.nativeImg2Img(handle, prompt,
+                    negativePrompt == null ? "" : negativePrompt, rgb, size, size,
+                    useStrength, modelSteps(context), modelCfg(context),
                     System.currentTimeMillis() % 100000000L);
             checkToken(token);
             if (out == null || out.length != size * size * 3) {
@@ -353,7 +405,9 @@ public final class ImageEngine {
                         + NativeSd.nativeLastError());
             }
             if (stepProgress != null) stepProgress.on(1, 1);
-            return rgbToBitmap(out, size, size);
+            Bitmap generated = rgbToBitmap(out, size, size);
+            Bitmap restored = unletterbox(generated, box, source);
+            return preserveOriginal(source, restored, prompt);
         } finally {
             if (token != 0L) endGeneration(context, token);
             releaseEngine();
@@ -416,13 +470,122 @@ public final class ImageEngine {
         return out;
     }
 
-    private static Bitmap centerCrop(Bitmap source, int target) {
-        int size = Math.min(source.getWidth(), source.getHeight());
-        int x = (source.getWidth() - size) / 2;
-        int y = (source.getHeight() - size) / 2;
-        Bitmap cropped = Bitmap.createBitmap(source, x, y, size, size);
-        if (cropped.getWidth() == target) return cropped;
-        return Bitmap.createScaledBitmap(cropped, target, target, true);
+    private static final class Letterbox {
+        Bitmap canvas;
+        int x, y, width, height;
+    }
+
+    /** 원본 비율을 유지한 채 정사각 캔버스에 넣는다. 빈곳은 가장자리 색으로 채운다. */
+    private static Letterbox letterbox(Bitmap source, int size) {
+        Letterbox box = new Letterbox();
+        float scale = Math.min((float) size / source.getWidth(),
+                (float) size / source.getHeight());
+        box.width = Math.max(8, Math.round(source.getWidth() * scale) / 8 * 8);
+        box.height = Math.max(8, Math.round(source.getHeight() * scale) / 8 * 8);
+        box.x = (size - box.width) / 2;
+        box.y = (size - box.height) / 2;
+        Bitmap scaled = Bitmap.createScaledBitmap(source, box.width, box.height, true);
+        box.canvas = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas canvas = new android.graphics.Canvas(box.canvas);
+        canvas.drawColor(averageEdgeColor(source));
+        canvas.drawBitmap(scaled, box.x, box.y, null);
+        return box;
+    }
+
+    private static int averageEdgeColor(Bitmap source) {
+        long r = 0, g = 0, b = 0;
+        int n = 0;
+        int w = source.getWidth(), h = source.getHeight();
+        for (int i = 0; i < 16; i++) {
+            int x = w * i / 16, y = h * i / 16;
+            int[] pts = {source.getPixel(x, 0), source.getPixel(x, h - 1),
+                    source.getPixel(0, y), source.getPixel(w - 1, y)};
+            for (int c : pts) { r += (c >> 16) & 0xFF; g += (c >> 8) & 0xFF; b += c & 0xFF; n++; }
+        }
+        return android.graphics.Color.rgb((int) (r / n), (int) (g / n), (int) (b / n));
+    }
+
+    /** 패딩을 걷어내고 원본 비율(최대 1024px)로 복원한다. */
+    private static Bitmap unletterbox(Bitmap generated, Letterbox box, Bitmap source) {
+        Bitmap crop = Bitmap.createBitmap(generated, box.x, box.y, box.width, box.height);
+        int longest = Math.max(source.getWidth(), source.getHeight());
+        float scale = Math.min(1f, 1024f / longest);
+        int outW = Math.max(1, Math.round(source.getWidth() * scale));
+        int outH = Math.max(1, Math.round(source.getHeight() * scale));
+        if (crop.getWidth() == outW && crop.getHeight() == outH) return crop;
+        return Bitmap.createScaledBitmap(crop, outW, outH, true);
+    }
+
+    /**
+     * 결과와 원본을 합성해 얼굴·배경을 보존한다.
+     * 얼굴 영역은 원본을 강하게, 가장자리 배경은 중간으로, 가운데는 결과를 쓴다.
+     * 배경 변경 지시면 배경 보존을 약하게 한다.
+     */
+    private static Bitmap preserveOriginal(Bitmap source, Bitmap result, String prompt) {
+        int w = result.getWidth(), h = result.getHeight();
+        Bitmap original = Bitmap.createScaledBitmap(source, w, h, true);
+        String lower = prompt == null ? "" : prompt.toLowerCase(java.util.Locale.ROOT);
+        boolean backgroundChange = lower.contains("background changed")
+                || lower.contains("beach") || lower.contains("cafe interior")
+                || lower.contains("winter season");
+        float[] face = detectFace(original); // cx, cy, radius (0~1), 없으면 null
+        int[] origPx = new int[w * h];
+        int[] resPx = new int[w * h];
+        original.getPixels(origPx, 0, w, 0, 0, w, h);
+        result.getPixels(resPx, 0, w, 0, 0, w, h);
+        for (int y = 0; y < h; y++) {
+            float ny = (float) y / h;
+            for (int x = 0; x < w; x++) {
+                float nx = (float) x / w;
+                // 가장자리로 갈수록 원본 비중을 높인다(배경 보존).
+                float edge = Math.min(Math.min(nx, 1f - nx), Math.min(ny, 1f - ny));
+                float alpha = backgroundChange ? 0.92f
+                        : 0.45f + 0.55f * Math.min(1f, edge / 0.18f);
+                // 얼굴 영역은 원본을 강하게 유지한다.
+                float fcx = face != null ? face[0] : 0.5f;
+                float fcy = face != null ? face[1] : 0.24f;
+                float fr = face != null ? face[2] : 0.20f;
+                float dx = (nx - fcx) / Math.max(0.05f, fr);
+                float dy = (ny - fcy) / Math.max(0.05f, fr * 1.25f);
+                float dist = (float) Math.sqrt(dx * dx + dy * dy);
+                if (dist < 1.4f) {
+                    float faceAlpha = 0.12f + 0.88f * Math.max(0f, (dist - 0.75f) / 0.65f);
+                    alpha = Math.min(alpha, faceAlpha);
+                }
+                int i = y * w + x;
+                resPx[i] = blend(origPx[i], resPx[i], alpha);
+            }
+        }
+        return Bitmap.createBitmap(resPx, w, h, Bitmap.Config.ARGB_8888);
+    }
+
+    private static int blend(int original, int result, float alpha) {
+        float a = Math.max(0f, Math.min(1f, alpha));
+        int r = Math.round(((original >> 16) & 0xFF) * (1f - a) + ((result >> 16) & 0xFF) * a);
+        int g = Math.round(((original >> 8) & 0xFF) * (1f - a) + ((result >> 8) & 0xFF) * a);
+        int b = Math.round((original & 0xFF) * (1f - a) + (result & 0xFF) * a);
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
+    /** 얼굴 검출. 실패하면 null(상단 중앙 보호 영역으로 대체). */
+    private static float[] detectFace(Bitmap bitmap) {
+        try {
+            int w = Math.min(320, bitmap.getWidth() / 2 * 2);
+            if (w < 32) return null;
+            int h = Math.max(32, bitmap.getHeight() * w / bitmap.getWidth());
+            Bitmap small = Bitmap.createScaledBitmap(bitmap, w, h, true)
+                    .copy(Bitmap.Config.RGB_565, false);
+            android.media.FaceDetector detector = new android.media.FaceDetector(w, h, 1);
+            android.media.FaceDetector.Face[] faces = new android.media.FaceDetector.Face[1];
+            if (detector.findFaces(small, faces) < 1 || faces[0] == null) return null;
+            android.graphics.PointF mid = new android.graphics.PointF();
+            faces[0].getMidPoint(mid);
+            float eye = faces[0].eyesDistance();
+            return new float[]{mid.x / w, mid.y / h,
+                    Math.max(0.10f, Math.min(0.35f, eye * 1.6f / w))};
+        } catch (Throwable e) {
+            return null;
+        }
     }
 
     /** 엔진을 닫는다. 생성 중이면 취소만 보내고 close는 생성 스레드 finally에서 한다. */
