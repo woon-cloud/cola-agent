@@ -61,9 +61,17 @@ public final class MainActivity extends Activity {
     private SharedPreferences prefs;
     private int lastTranscriptHash = 0;
     private boolean inForeground = false;
-    // 한 작업이 막혀도 다음 질문이 뒤에 줄 서지 않게 캐시 풀로 돌린다.
+    // 무거운 작업이 동시에 여러 개 돌아 OOM이 나지 않게 최대 2개까지만 돌린다.
+    // 나머지는 대기열에서 기다리고 작업 카드에 대기 중으로 보인다.
     private final java.util.concurrent.ExecutorService agentExecutor =
-            java.util.concurrent.Executors.newCachedThreadPool();
+            new java.util.concurrent.ThreadPoolExecutor(
+                    2, 2, 60L, java.util.concurrent.TimeUnit.SECONDS,
+                    new java.util.concurrent.LinkedBlockingQueue<>(),
+                    r -> {
+                        Thread t = new Thread(r, "cola-agent-work");
+                        t.setDaemon(true);
+                        return t;
+                    });
     private final java.util.Map<Long, java.util.concurrent.Future<?>> workFutures =
             new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.Set<Long> cancelledWorkIds =
@@ -89,12 +97,15 @@ public final class MainActivity extends Activity {
     private boolean keyboardVisible = false;
     private TextView mailboxBanner;
     private String lastUserText = "";
+    private android.content.BroadcastReceiver photoDoneReceiver;
     private String lastBrainLabel = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         db = new AgentDb(this);
+        // 앱이 꺼지거나 LMK에 잘린 뒤 남은 진행 중 카드를 중단됨으로 마감한다.
+        WorkCards.recoverInterrupted(db);
         BuiltInKnowledge.ensureSeeded(db);
         ByeoriPrincess.ensureSeeded(db);
         Scheduler.scheduleMailboxCheck(this);
@@ -107,6 +118,20 @@ public final class MainActivity extends Activity {
             prefs.edit().putString("owner_name", "박승운").apply();
         }
         NotificationHelper.ensureChannels(this);
+        photoDoneReceiver = new android.content.BroadcastReceiver() {
+            @Override public void onReceive(android.content.Context context, Intent intent) {
+                long workId = intent.getLongExtra(AgentForegroundService.EXTRA_WORK_ID, -1L);
+                if (workId > 0 && !cancelledWorkIds.contains(workId)
+                        && finishedWorkIds.add(workId)) {
+                    activeWorkCount.updateAndGet(v -> Math.max(0, v - 1));
+                }
+                hideWorkProgress();
+                refresh();
+            }
+        };
+        registerReceiver(photoDoneReceiver,
+                new android.content.IntentFilter(AgentForegroundService.ACTION_PHOTO_EDIT_DONE),
+                android.content.Context.RECEIVER_NOT_EXPORTED);
         requestNotificationPermission();
         buildUi();
         refresh();
@@ -278,6 +303,10 @@ public final class MainActivity extends Activity {
             textToSpeech = null;
         }
         if (workCardTicker != null) workCardHandler.removeCallbacks(workCardTicker);
+        if (photoDoneReceiver != null) {
+            try { unregisterReceiver(photoDoneReceiver); } catch (Throwable ignored) {}
+            photoDoneReceiver = null;
+        }
         super.onDestroy();
     }
 
@@ -515,9 +544,10 @@ public final class MainActivity extends Activity {
 
     private void exitApp() {
         // 진행 중 작업 취소 + 포그라운드 서비스 정리 + 모델 메모리 해제
-        java.util.List<Long> ids = new java.util.ArrayList<>(workFutures.keySet());
+        java.util.List<Long> ids = activeWorkCardIds();
         for (long id : ids) cancelWork(id, false, true);
-        ImageEngine.cancelGeneration();
+        AgentForegroundService.cancelPhotoEdit(-1L);
+        ImageEngine.forceStopGeneration();
         activeWorkCount.set(0);
         hideWorkProgress();
         stopService(new Intent(this, AgentForegroundService.class));
@@ -875,14 +905,20 @@ public final class MainActivity extends Activity {
             if (memory.length() >= 2) db.addMemory(memory, "owner_chat");
         }
 
-        if (isCancelCommand(text)) {
-            cancelAllWork();
+        if (handleCancelCommand(text)) {
             refresh();
             return;
         }
         if (hasFreshPendingPhoto() && isPhotoEditInstruction(text)) {
             refresh();
-            runAsyncTool("사진 수정 중", () -> editPendingPhoto(text));
+            startPhotoEditService(text);
+            return;
+        }
+        if (PhotoEditWorker.isPendingPhotoExpired(this)
+                && text.contains("사진")
+                && (text.contains("수정") || text.contains("바꿔") || text.contains("보정"))) {
+            db.addMessage("agent", "사진 대기 시간이 지나 만료됐어요. 답은 나가지 않았어요. 사진을 다시 보내주세요.");
+            refresh();
             return;
         }
         // "너한테 물어본거잖아" 류는 Muse에게 보낼 내용이 아니라 답장 지시다.
@@ -2726,30 +2762,165 @@ public final class MainActivity extends Activity {
         if (c.contains("취소하지마") || c.contains("멈추지마") || c.contains("그만하지마")) return false;
         if (c.contains("예약") && c.contains("취소")) return false;
         return c.equals("취소") || c.contains("취소해") || c.contains("취소하라고")
-                || c.contains("사진수정취소") || c.contains("작업취소")
+                || c.contains("사진취소") || c.contains("사진수정취소")
+                || c.contains("이미지취소") || c.contains("그림취소")
+                || c.contains("작업취소") || c.contains("전부취소") || c.contains("모두취소")
+                || c.contains("최근작업") && c.contains("취소")
+                || c.contains("마지막작업") && c.contains("취소")
+                || c.contains("방금작업") && c.contains("취소")
+                || c.matches(".*\\d+번.*취소.*")
                 || c.equals("그만") || c.contains("그만해") || c.equals("멈춰")
                 || c.contains("멈춰줘") || c.contains("중단해");
     }
 
-    private void cancelAllWork() {
-        java.util.List<Long> ids = new java.util.ArrayList<>(workFutures.keySet());
-        for (String[] item : db.recentChatItems(60)) {
+    /** 진행 중·대기 중 작업 카드 번호 목록. 최근 것부터. */
+    private java.util.List<Long> activeWorkCardIds() {
+        java.util.List<Long> ids = new java.util.ArrayList<>();
+        for (String[] item : db.recentChatItems(120)) {
             if (!"work".equals(item[1])) continue;
             try {
                 org.json.JSONObject card = new org.json.JSONObject(item[2]);
-                String status = card.optString("status", "");
-                if ("진행 중".equals(status) || "대기 중".equals(status)) {
-                    long id = Long.parseLong(item[0]);
-                    if (!ids.contains(id)) ids.add(id);
+                if (WorkCards.isActive(card.optString("status", ""))) {
+                    ids.add(Long.parseLong(item[0]));
                 }
             } catch (Exception ignored) {}
         }
+        java.util.Collections.reverse(ids);
+        for (Long id : workFutures.keySet()) {
+            if (!ids.contains(id)) ids.add(0, id);
+        }
+        return ids;
+    }
+
+    private boolean isPhotoWorkCard(long workId) {
+        String title = WorkCards.read(db, workId).optString("title", "");
+        return title.contains("사진") || title.contains("이미지") || title.contains("그림");
+    }
+
+    /**
+     * 취소는 새 일이 아니라 멈추는 일이다.
+     * 사진 취소는 사진 작업만, 번호·최근 지정은 그 작업만, 나머지는 전부 멈춘다.
+     */
+    private boolean handleCancelCommand(String text) {
+        if (!isCancelCommand(text)) return false;
+        String c = compactText(text);
+        java.util.List<Long> active = activeWorkCardIds();
+
+        boolean photoOnly = c.contains("사진취소") || c.contains("사진수정취소")
+                || c.contains("이미지취소") || c.contains("그림취소");
+        if (photoOnly) {
+            java.util.List<Long> photoIds = new java.util.ArrayList<>();
+            for (long id : active) if (isPhotoWorkCard(id)) photoIds.add(id);
+            if (photoIds.isEmpty() && ImageEngine.isGenerating()) {
+                AgentForegroundService.cancelPhotoEdit(-1L);
+                ImageEngine.forceStopGeneration();
+                db.addMessage("agent", "사진 작업을 취소했어요.");
+                return true;
+            }
+            if (photoIds.isEmpty()) {
+                db.addMessage("agent", "취소할 사진 작업이 없어요.");
+                return true;
+            }
+            for (long id : photoIds) cancelWork(id, false, true);
+            hideWorkProgress();
+            clearStreamingBubble();
+            db.addMessage("agent", "사진 작업을 취소했어요.");
+            return true;
+        }
+
+        boolean recentOnly = c.contains("최근작업") || c.contains("마지막작업")
+                || c.contains("방금작업") || c.contains("최근카드") || c.contains("마지막카드");
+        if (recentOnly) {
+            if (active.isEmpty()) {
+                db.addMessage("agent", "취소할 작업이 없어요.");
+                return true;
+            }
+            cancelWork(active.get(0), false, true);
+            hideWorkProgress();
+            clearStreamingBubble();
+            db.addMessage("agent", "최근 작업을 취소했어요.");
+            return true;
+        }
+
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(\\d+)\\s*번").matcher(text == null ? "" : text);
+        if (m.find() && (c.contains("작업") || c.contains("카드") || c.contains("취소"))) {
+            long number = Long.parseLong(m.group(1));
+            Long target = null;
+            if (active.contains(number)) {
+                target = number;
+            } else if (number >= 1 && number <= active.size()) {
+                // 화면 번호가 아니라 순서로 말한 경우: 최근 작업부터 1번으로 본다.
+                target = active.get((int) number - 1);
+            }
+            if (target == null) {
+                db.addMessage("agent", "그 번호의 진행 중 작업이 없어요.");
+                return true;
+            }
+            cancelWork(target, false, true);
+            hideWorkProgress();
+            clearStreamingBubble();
+            db.addMessage("agent", "#" + target + " 작업을 취소했어요.");
+            return true;
+        }
+
+        cancelAllWork();
+        return true;
+    }
+
+    private void cancelAllWork() {
+        java.util.List<Long> ids = activeWorkCardIds();
         for (long id : ids) cancelWork(id, false, true);
-        ImageEngine.cancelGeneration();
+        AgentForegroundService.cancelPhotoEdit(-1L);
+        ImageEngine.forceStopGeneration();
         activeWorkCount.set(0);
         hideWorkProgress();
         clearStreamingBubble();
         db.addMessage("agent", "취소했어요.");
+    }
+
+    /** 채팅 사진 수정은 포그라운드 서비스에서 돌려 앱을 닫아도 이어지게 한다. */
+    private void startPhotoEditService(String instruction) {
+        long workId = WorkCards.create(db, "사진 수정 중",
+                activeWorkCount.get() > 0
+                        ? "앞 작업이 끝나면 바로 시작할게요." : "작업을 시작했어요.");
+        if (activeWorkCount.get() > 0) {
+            WorkCards.update(db, workId, "대기 중", "앞 작업이 끝나면 바로 시작할게요.", null, null);
+        }
+        refresh();
+        statusView.setText("💻 노트북으로 작업 중…");
+        showWorkProgress("사진 수정 중");
+        activeWorkCount.incrementAndGet();
+        // 무한 진행 감시: 8분 넘게 끝나지 않으면 스스로 멈추고 이유를 알린다.
+        workCardHandler.postDelayed(() -> {
+            String status = WorkCards.read(db, workId).optString("status", "");
+            if (WorkCards.isActive(status)
+                    && !cancelledWorkIds.contains(workId)
+                    && !finishedWorkIds.contains(workId)) {
+                cancelWork(workId, true);
+            }
+        }, 8L * 60L * 1000L);
+        Intent intent = new Intent(this, AgentForegroundService.class)
+                .setAction(AgentForegroundService.ACTION_PHOTO_EDIT)
+                .putExtra(AgentForegroundService.EXTRA_WORK_ID, workId)
+                .putExtra(AgentForegroundService.EXTRA_INSTRUCTION, instruction);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent);
+            } else {
+                startService(intent);
+            }
+        } catch (Throwable e) {
+            // 서비스 시작이 막히면 기존 방식으로라도 처리하고 솔직히 알린다.
+            db.addMessage("agent", "백그라운드 서비스를 시작하지 못해 앱 안에서 사진 수정을 이어갈게요.");
+            submitWork(workId, () -> {
+                WorkCards.markToolExecuted(db, workId, "사진 수정 중");
+                WorkCards.update(db, workId, "진행 중", "사진 수정 중", null, null);
+                String out = editPendingPhoto(instruction);
+                finishModelTask(workId, cleanReply(out),
+                        PhotoEditWorker.isSuccessResult(out));
+            });
+        }
     }
 
     private void submitWork(long workId, Runnable task) {
@@ -2774,7 +2945,11 @@ public final class MainActivity extends Activity {
         if (!cancelledWorkIds.add(workId)) return;
         java.util.concurrent.Future<?> future = workFutures.remove(workId);
         if (future != null) future.cancel(true);
-        ImageEngine.cancelGeneration();
+        // 사진 작업 취소일 때만 이미지 엔진을 강제 종료한다. 다른 작업 취소가 사진까지 죽이지 않는다.
+        if (isPhotoWorkCard(workId)) {
+            AgentForegroundService.cancelPhotoEdit(workId);
+            ImageEngine.forceStopGeneration();
+        }
         WorkCards.update(db, workId, "취소됨",
                 timeout ? "응답이 없어 스스로 멈췄어요." : "승운님이 취소했어요.", "", null);
         activeWorkCount.updateAndGet(v -> Math.max(0, v - 1));
@@ -3656,21 +3831,12 @@ public final class MainActivity extends Activity {
     }
 
     private File pendingPhotoFile() {
-        return new File(getFilesDir(), "pending_photo.jpg");
+        return PhotoEditWorker.pendingPhotoFile(this);
     }
 
-    /** 사진이 실제로 첨부된 직후에만 수정 대상으로 본다. 오래 남은 파일은 일반 질문을 가로채지 않는다. */
+    /** 사진 대기는 30분까지만. 지나면 만료 표시를 남기고 일반 질문을 가로채지 않는다. */
     private boolean hasFreshPendingPhoto() {
-        File photo = pendingPhotoFile();
-        if (!photo.exists() || photo.length() == 0) return false;
-        long attachedAt = prefs.getLong("pending_photo_at", 0L);
-        long age = System.currentTimeMillis() - attachedAt;
-        if (attachedAt <= 0 || age < 0 || age > 6L * 60L * 60L * 1000L) {
-            photo.delete();
-            prefs.edit().remove("pending_photo_at").apply();
-            return false;
-        }
-        return true;
+        return PhotoEditWorker.hasFreshPendingPhoto(this);
     }
 
     private void pickChatPhoto() {
@@ -3714,117 +3880,7 @@ public final class MainActivity extends Activity {
     }
 
     private String editPendingPhoto(String instruction) {
-        try {
-            android.graphics.Bitmap bitmap = BitmapFactory.decodeFile(pendingPhotoFile().getAbsolutePath());
-            if (bitmap == null) return "사진을 읽지 못했어요. 다시 보내주세요.";
-            // 밝게/흑백/회전 같은 단순 지시만 결정적으로 처리하고,
-            // 나머지는 전부 말로 지시하는 AI 사진 수정으로 보낸다.
-            boolean simpleOnly = (instruction.contains("밝게") || instruction.contains("어둡게")
-                    || instruction.contains("흑백") || instruction.contains("선명")
-                    || instruction.contains("또렷") || instruction.contains("따뜻")
-                    || instruction.contains("정사각형") || instruction.contains("잘라")
-                    || instruction.contains("회전"))
-                    && !instruction.contains("배경") && !instruction.contains("표정")
-                    && !instruction.contains("옷") && !instruction.contains("사람")
-                    && !instruction.contains("애니") && !instruction.contains("일러스트")
-                    && !instruction.contains("수채화") && !instruction.contains("AI")
-                    && !instruction.contains("카페") && !instruction.contains("바다")
-                    && !instruction.contains("계절") && !instruction.contains("분위기");
-            if (!simpleOnly) {
-                if (!ImageEngine.ready(this)) {
-                    return "사진을 AI로 수정하려면 이미지 모델이 필요해요. 설정 > 이미지 AI에서 약 651MB 모델을 한 번 받아주세요. 사진은 그대로 보관해 둘게요.";
-                }
-                // 한국어 지시를 폰 두뇌로 영어 프롬프트로 바꾼다. 사진은 보내지 않는다.
-                ImagePromptTranslator.Result translated =
-                        ImagePromptTranslator.translate(this, instruction, true);
-                float strength = 0.55f;
-                if (instruction.contains("배경") || instruction.contains("계절")
-                        || instruction.contains("카페") || instruction.contains("바다")
-                        || instruction.contains("애니") || instruction.contains("일러스트")
-                        || instruction.contains("수채화") || instruction.contains("분위기")) {
-                    strength = 0.65f;
-                } else if (instruction.contains("표정") || instruction.contains("옷")
-                        || instruction.contains("색")) {
-                    strength = 0.5f;
-                }
-                android.graphics.Bitmap converted = ImageEngine.img2img(
-                        this, bitmap, translated.englishPrompt, strength, null);
-                String aiName = "cola-photo-" + System.currentTimeMillis() + ".jpg";
-                android.content.ContentValues aiValues = new android.content.ContentValues();
-                aiValues.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, aiName);
-                aiValues.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    aiValues.put(android.provider.MediaStore.Images.Media.RELATIVE_PATH,
-                            android.os.Environment.DIRECTORY_PICTURES + "/콜라");
-                }
-                Uri aiUri = getContentResolver().insert(
-                        android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, aiValues);
-                if (aiUri == null) return "사진 저장 위치를 만들지 못했어요.";
-                try (java.io.OutputStream out = getContentResolver().openOutputStream(aiUri)) {
-                    if (out == null || !converted.compress(
-                            android.graphics.Bitmap.CompressFormat.JPEG, 92, out)) {
-                        return "사진 저장에 실패했어요.";
-                    }
-                }
-                pendingPhotoFile().delete();
-                return "지시대로 수정해서 갤러리 Pictures/콜라에 저장했어요.\n그림 설명 ("
-                        + translated.sourceLabel + "): " + translated.englishPrompt;
-            }
-            android.graphics.Bitmap result = bitmap;
-            if (instruction.contains("정사각형") || instruction.contains("잘라")) {
-                int size = Math.min(result.getWidth(), result.getHeight());
-                result = android.graphics.Bitmap.createBitmap(result,
-                        (result.getWidth() - size) / 2, (result.getHeight() - size) / 2, size, size);
-            }
-            if (instruction.contains("회전")) {
-                android.graphics.Matrix matrix = new android.graphics.Matrix();
-                matrix.postRotate(90);
-                result = android.graphics.Bitmap.createBitmap(
-                        result, 0, 0, result.getWidth(), result.getHeight(), matrix, true);
-            }
-            float saturation = 1f;
-            float contrast = 1f;
-            float brightness = 0f;
-            if (instruction.contains("밝게")) brightness = 24f;
-            if (instruction.contains("어둡게")) brightness = -24f;
-            if (instruction.contains("흑백")) saturation = 0f;
-            if (instruction.contains("선명") || instruction.contains("또렷")) contrast = 1.2f;
-            android.graphics.ColorMatrix matrix = new android.graphics.ColorMatrix();
-            matrix.setSaturation(saturation);
-            float translate = (-0.5f * contrast + 0.5f) * 255f + brightness;
-            android.graphics.ColorMatrix contrastMatrix = new android.graphics.ColorMatrix(new float[]{
-                    contrast, 0, 0, 0, translate,
-                    instruction.contains("따뜻") ? 0.08f : 0, contrast, 0, 0, translate,
-                    0, 0, instruction.contains("따뜻") ? contrast * 0.92f : contrast, 0, translate,
-                    0, 0, 0, 1, 0});
-            matrix.postConcat(contrastMatrix);
-            android.graphics.Bitmap output = android.graphics.Bitmap.createBitmap(
-                    result.getWidth(), result.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
-            android.graphics.Canvas canvas = new android.graphics.Canvas(output);
-            android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-            paint.setColorFilter(new android.graphics.ColorMatrixColorFilter(matrix));
-            canvas.drawBitmap(result, 0, 0, paint);
-            String name = "cola-photo-" + System.currentTimeMillis() + ".jpg";
-            android.content.ContentValues values = new android.content.ContentValues();
-            values.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name);
-            values.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                values.put(android.provider.MediaStore.Images.Media.RELATIVE_PATH,
-                        android.os.Environment.DIRECTORY_PICTURES + "/콜라");
-            }
-            Uri uri = getContentResolver().insert(
-                    android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
-            if (uri == null) return "사진 저장 위치를 만들지 못했어요.";
-            try (java.io.OutputStream out = getContentResolver().openOutputStream(uri)) {
-                if (out == null || !output.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out)) {
-                    return "사진 저장에 실패했어요.";
-                }
-            }
-            pendingPhotoFile().delete();
-            return "사진 수정해서 갤러리 Pictures/콜라에 저장했어요.";
-        } catch (Throwable e) {
-            return "사진을 수정하지 못했어요. 사진은 그대로 뒀으니 지시를 조금 바꿔 다시 말해주세요.";
-        }
+        return PhotoEditWorker.edit(this, instruction);
     }
 
     @Override
@@ -3838,7 +3894,7 @@ public final class MainActivity extends Activity {
                 byte[] buffer = new byte[8192];
                 int read;
                 while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
-                prefs.edit().putLong("pending_photo_at", System.currentTimeMillis()).apply();
+                PhotoEditWorker.markPendingPhotoAttached(this);
                 db.addMessage("owner", "[사진을 보냈어요]");
                 db.addMessage("agent", "사진 받았어요. 어떻게 바꿀까요? 예: 배경을 바닷가로 바꿔줘, 웃는 표정으로 바꿔줘, 옆 사람 지워줘");
                 refresh();
@@ -3991,7 +4047,7 @@ public final class MainActivity extends Activity {
         String shownStatus = status;
         if ("완료".equals(status) && !actualWork) shownStatus = "답변 완료";
         StringBuilder text = new StringBuilder();
-        text.append("💻 ").append(title).append(" · ").append(shownStatus);
+        text.append("💻 #").append(id).append(" ").append(title).append(" · ").append(shownStatus);
         if (sec >= 2 || "진행 중".equals(status) || "대기 중".equals(status)) {
             text.append(" · ").append(formatDuration(sec));
         }
