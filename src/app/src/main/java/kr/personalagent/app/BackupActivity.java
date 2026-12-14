@@ -55,8 +55,10 @@ public final class BackupActivity extends Activity {
         root.addView(title);
 
         TextView body = new TextView(this);
-        body.setText("대화, 기억, 작업, 승인 기록, 학습 내용, 미니앱과 데이터, 호출명, 아바타, 건의를 하나의 파일로 옮깁니다.\n\n" +
-                "백업 파일에는 개인 데이터가 들어 있으므로 다른 사람에게 보내지 말고 안전하게 보관하세요.");
+        body.setText("대화, 기억, 작업, 승인 기록, 학습 내용, 미니앱과 데이터, 결과물 파일, 호출명, 아바타, 건의를 하나의 파일로 옮깁니다.\n\n" +
+                "백업 파일에는 개인 데이터가 들어 있으므로 다른 사람에게 보내지 말고 안전하게 보관하세요. " +
+                "두뇌·이미지 모델은 크기가 커서 백업에 넣지 않으며, 새 휴대폰에서 다시 받아야 합니다. " +
+                "비밀번호 암호화 백업은 아직 준비 중입니다.");
         body.setTextSize(15);
         body.setTextColor(Color.rgb(209, 213, 219));
         body.setPadding(0, dp(10), 0, dp(16));
@@ -100,25 +102,73 @@ public final class BackupActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
-        try {
-            if (requestCode == REQUEST_EXPORT) {
-                exportBackup(uri);
-                Toast.makeText(this, "백업 파일을 만들었어요.", Toast.LENGTH_LONG).show();
-            } else if (requestCode == REQUEST_IMPORT) {
-                importBackup(uri);
-                Toast.makeText(this, "이전이 완료됐어요. 앱을 다시 열어 확인해 주세요.", Toast.LENGTH_LONG).show();
+        // 백업/불러오기는 UI 스레드에서 하지 않는다.
+        new Thread(() -> {
+            try {
+                if (requestCode == REQUEST_EXPORT) {
+                    exportBackup(uri);
+                    runOnUiThread(() -> Toast.makeText(this, "백업 파일을 만들었어요.", Toast.LENGTH_LONG).show());
+                } else if (requestCode == REQUEST_IMPORT) {
+                    JSONObject backup = readBackup(uri);
+                    String preview = validateAndPreview(backup);
+                    runOnUiThread(() -> new AlertDialog.Builder(this)
+                            .setTitle("이 백업을 불러올까요?")
+                            .setMessage(preview + "\n\n불러오기 전에 현재 데이터를 자동 안전백업하고, 실패하면 되돌립니다.")
+                            .setPositiveButton("불러오기", (d, w) -> importWithSafety(backup))
+                            .setNegativeButton("취소", null).show());
+                }
+            } catch (Exception e) {
+                String msg = e.getMessage() == null ? "실패했어요. 파일과 저장공간을 확인해 주세요." : e.getMessage();
+                runOnUiThread(() -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
             }
-        } catch (Exception e) {
-            Toast.makeText(this, "실패했어요. 파일과 저장공간을 확인해 주세요.", Toast.LENGTH_LONG).show();
-        }
+        }).start();
+    }
+
+    private void importWithSafety(JSONObject backup) {
+        new Thread(() -> {
+            File safety = new File(getFilesDir(), "backup-safety.json");
+            try {
+                JSONObject current = buildBackupJson();
+                try (OutputStream out = new FileOutputStream(safety)) {
+                    out.write(current.toString().getBytes(StandardCharsets.UTF_8));
+                }
+                importBackupJson(backup);
+                runOnUiThread(() -> Toast.makeText(this,
+                        "이전이 완료됐어요. 두뇌·이미지 모델은 설정에서 다시 받아 주세요.",
+                        Toast.LENGTH_LONG).show());
+            } catch (Exception e) {
+                boolean restored = false;
+                try {
+                    if (safety.exists()) {
+                        String text = new String(java.nio.file.Files.readAllBytes(safety.toPath()),
+                                StandardCharsets.UTF_8);
+                        importBackupJson(new JSONObject(text));
+                        restored = true;
+                    }
+                } catch (Exception ignored) {}
+                String msg = restored ? "불러오기에 실패해서 이전 데이터로 되돌렸어요."
+                        : "불러오기에 실패했어요. 안전백업 파일이 남아 있어요.";
+                runOnUiThread(() -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
+            }
+        }).start();
     }
 
     private void exportBackup(Uri uri) throws Exception {
+        JSONObject backup = buildBackupJson();
+        try (OutputStream output = getContentResolver().openOutputStream(uri, "wt")) {
+            if (output == null) throw new IllegalStateException("파일을 열 수 없어요.");
+            output.write(backup.toString(2).getBytes(StandardCharsets.UTF_8));
+        }
+        db.audit("backup_exported", "");
+    }
+
+    private JSONObject buildBackupJson() throws Exception {
         JSONObject backup = new JSONObject();
         backup.put("format", "personal-agent-backup");
-        backup.put("version", 1);
+        backup.put("version", 2);
         backup.put("created_at", System.currentTimeMillis());
         backup.put("tables", db.exportJson());
+        backup.put("model_note", "두뇌·이미지 모델은 백업에 포함되지 않으며 새 휴대폰에서 다시 받아야 합니다.");
 
         JSONObject preferences = new JSONObject();
         for (Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
@@ -160,14 +210,37 @@ public final class BackupActivity extends Activity {
             backup.put("miniapp_files", files);
         }
 
-        try (OutputStream output = getContentResolver().openOutputStream(uri, "wt")) {
-            if (output == null) throw new IllegalStateException("파일을 열 수 없어요.");
-            output.write(backup.toString(2).getBytes(StandardCharsets.UTF_8));
+        // 결과물 폴더도 포함한다.
+        File workDir = new File(getFilesDir(), "work_results");
+        if (workDir.exists()) {
+            JSONObject files = new JSONObject();
+            collectFiles(workDir, workDir, files);
+            backup.put("work_results", files);
         }
-        db.audit("backup_exported", "");
+        JSONObject tables = backup.getJSONObject("tables");
+        JSONObject counts = new JSONObject();
+        Iterator<String> tableKeys = tables.keys();
+        while (tableKeys.hasNext()) {
+            String key = tableKeys.next();
+            org.json.JSONArray rows = tables.optJSONArray(key);
+            counts.put(key, rows == null ? 0 : rows.length());
+        }
+        backup.put("counts", counts);
+        backup.put("checksum", checksum(backup));
+        return backup;
     }
 
-    private void importBackup(Uri uri) throws Exception {
+    private String checksum(JSONObject backup) throws Exception {
+        String material = backup.optJSONObject("tables") + "|" + backup.optJSONObject("preferences")
+                + "|" + backup.optJSONObject("counts");
+        byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(material.getBytes(StandardCharsets.UTF_8));
+        StringBuilder hex = new StringBuilder();
+        for (byte b : digest) hex.append(String.format("%02x", b));
+        return hex.toString();
+    }
+
+    private JSONObject readBackup(Uri uri) throws Exception {
         StringBuilder builder = new StringBuilder();
         try (InputStream input = getContentResolver().openInputStream(uri);
              BufferedReader reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8))) {
@@ -178,6 +251,43 @@ public final class BackupActivity extends Activity {
         if (!"personal-agent-backup".equals(backup.optString("format"))) {
             throw new IllegalArgumentException("콜라 백업 파일이 아니에요.");
         }
+        return backup;
+    }
+
+    private String validateAndPreview(JSONObject backup) throws Exception {
+        int version = backup.optInt("version", 0);
+        if (version < 1 || version > 2) throw new IllegalArgumentException("지원하지 않는 백업 버전이에요.");
+        JSONObject tables = backup.optJSONObject("tables");
+        if (tables == null) throw new IllegalArgumentException("백업 표 데이터가 없어요.");
+        String savedChecksum = backup.optString("checksum", "");
+        if (version >= 2) {
+            if (savedChecksum.isEmpty() || !savedChecksum.equals(checksum(backup))) {
+                throw new IllegalArgumentException("백업 체크섬이 맞지 않아 불러오지 않았어요.");
+            }
+            JSONObject counts = backup.optJSONObject("counts");
+            if (counts == null) throw new IllegalArgumentException("백업 개수 정보가 없어요.");
+            Iterator<String> keys = counts.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                org.json.JSONArray rows = tables.optJSONArray(key);
+                if ((rows == null ? 0 : rows.length()) != counts.optInt(key, -1)) {
+                    throw new IllegalArgumentException("백업 행 수가 맞지 않아 불러오지 않았어요.");
+                }
+            }
+        }
+        int memories = tables.optJSONArray("memories") == null ? 0 : tables.optJSONArray("memories").length();
+        int messages = tables.optJSONArray("messages") == null ? 0 : tables.optJSONArray("messages").length();
+        int miniApps = tables.optJSONArray("mini_apps") == null ? 0 : tables.optJSONArray("mini_apps").length();
+        int knowledge = tables.optJSONArray("knowledge") == null ? 0 : tables.optJSONArray("knowledge").length();
+        if (memories == 0 && db.tableCount("memories") > 0) {
+            throw new IllegalArgumentException("빈 백업이라 현재 기억을 지우지 않았어요.");
+        }
+        return "기억 " + memories + "개 · 대화 " + messages + "개 · 미니앱 " + miniApps
+                + "개 · 학습 " + knowledge + "개가 들어 있어요.";
+    }
+
+    private void importBackupJson(JSONObject backup) throws Exception {
+        validateAndPreview(backup);
         db.importJson(backup.getJSONObject("tables"));
 
         JSONObject preferences = backup.optJSONObject("preferences");
@@ -220,6 +330,21 @@ public final class BackupActivity extends Activity {
                 if (target.getParentFile() != null) target.getParentFile().mkdirs();
                 try (FileOutputStream output = new FileOutputStream(target)) {
                     output.write(Base64.decode(miniFiles.optString(path, ""), Base64.DEFAULT));
+                }
+            }
+        }
+
+        JSONObject workFiles = backup.optJSONObject("work_results");
+        if (workFiles != null) {
+            File workDir = new File(getFilesDir(), "work_results");
+            Iterator<String> paths = workFiles.keys();
+            while (paths.hasNext()) {
+                String path = paths.next();
+                if (path.contains("..")) continue;
+                File target = new File(workDir, path);
+                if (target.getParentFile() != null) target.getParentFile().mkdirs();
+                try (FileOutputStream output = new FileOutputStream(target)) {
+                    output.write(Base64.decode(workFiles.optString(path, ""), Base64.DEFAULT));
                 }
             }
         }
