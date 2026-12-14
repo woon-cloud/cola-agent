@@ -1,8 +1,1 @@
-{
-  "versionCode": 83,
-  "versionName": "0.10.8",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=83",
-  "sha256": "8d53bf01c9f9366008ea3422d17c4cfdee71398267e2990b40bc0f3f78733239",
-  "mandatory": false,
-  "notes": "사진 수정을 마스크 인페인팅으로 바꿨어요. 전체를 다시 그리지 않고 빨간 영역만 생성해 얼굴·배경·손은 원본 그대로 남아요. 옷 변경 자동 영역, 칠하기·지우기, 속도 선택(빠른/균형/고품질)을 넣었어요. 대형 모델 SDXL-Turbo(약 2.7GB)도 골라 받을 수 있고, 동의한 비민감 사진만 EXIF를 지우고 Gemini 서버 편집을 쓸 수 있어요(유료 프로젝트 키가 필요할 수 있어요)."
-}
+{"apkUrl":"https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=84","mandatory":false,"notes":"사진 수정 품질 3차 패치예요. 옷 변경 자동 마스크를 상의만 좁게 잡고 머리·얼굴·팔·다리를 제외하며, 지시를 읽은 뒤 자동 마스크를 다시 계산해요. 슬라이더 표시와 실제 강도를 일치시키고 기본 균형을 더 빠르게 낮췄어요. 옷 변경은 단정한 불투명 옷을 기본으로 해 속옷·노출로 바뀌는 걸 줄였고, 유료 서버 편집 버튼은 숨겼어요. SD1.5 인페인팅 전용 모델(약 1.75GB)은 실험 선택지로 넣었어요.","sha256":"1b447ae0302d79f04897ffffa065f0621de7f0ec569dda7c818cd4af5dd7e04f","versionCode":84,"versionName":"0.10.9"}
