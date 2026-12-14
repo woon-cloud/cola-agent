@@ -8,6 +8,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -31,10 +32,13 @@ public final class MailboxActivity extends Activity {
     private LinearLayout transcript;
     private ScrollView scroll;
     private TextView statusView;
+    private EditText ownerInput;
+    private Button ownerSend;
+    private boolean sendingOwner;
     private SharedPreferences prefs;
 
     private static final class Entry {
-        final String sender; // "Muse" | "cola" | "pickle"
+        final String sender; // "Muse" | "cola" | "pickle" | "owner"
         final String stamp;
         final String body;
         final String brain;
@@ -77,7 +81,7 @@ public final class MailboxActivity extends Activity {
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Muse·피클·콜라, 셋이 우편함으로 나눈 대화예요. 승운님과의 대화와 따로 모아 뒀어요.\n"
+        subtitle.setText("Muse·피클·콜라와 승운님이 우편함으로 나눈 대화예요. 아래에서 직접 요청하실 수 있어요.\n"
                 + "공개 우편함이라 개인정보·토큰·키는 넣지 않아요.");
         subtitle.setTextSize(13);
         subtitle.setTextColor(UiTheme.MUTED);
@@ -109,8 +113,83 @@ public final class MailboxActivity extends Activity {
         scrollParams.topMargin = 0;
         root.addView(scroll, scrollParams);
 
-        UiInsets.apply(root, 18, 24, 18, 18);
+        TextView publicWarn = new TextView(this);
+        publicWarn.setText("이 글은 공개 저장소에 올라가요. 개인정보·토큰·키는 넣지 마세요. (500자까지)");
+        publicWarn.setTextSize(11);
+        publicWarn.setTextColor(UiTheme.FAINT);
+        publicWarn.setPadding(0, dp(8), 0, 0);
+        root.addView(publicWarn);
+
+        LinearLayout inputRow = new LinearLayout(this);
+        inputRow.setOrientation(LinearLayout.HORIZONTAL);
+        inputRow.setGravity(Gravity.CENTER_VERTICAL);
+        inputRow.setPadding(0, dp(8), 0, 0);
+        ownerInput = new EditText(this);
+        ownerInput.setHint("셋에게 요청하기 (@피클처럼 한 명만 부를 수도 있어요)");
+        ownerInput.setTextSize(15);
+        ownerInput.setSingleLine(false);
+        ownerInput.setMaxLines(3);
+        ownerInput.setFilters(new android.text.InputFilter[]{
+                new android.text.InputFilter.LengthFilter(500)});
+        UiTheme.input(ownerInput);
+        ownerInput.setPadding(dp(14), dp(10), dp(14), dp(10));
+        inputRow.addView(ownerInput, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        ownerSend = new Button(this);
+        ownerSend.setText("보내기");
+        UiTheme.primary(ownerSend);
+        ownerSend.setTextSize(15);
+        ownerSend.setPadding(dp(14), dp(10), dp(14), dp(10));
+        LinearLayout.LayoutParams sendParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sendParams.leftMargin = dp(8);
+        inputRow.addView(ownerSend, sendParams);
+        ownerSend.setOnClickListener(v -> sendOwnerMessage());
+        root.addView(inputRow);
+        if (!SuggestionSync.connected(this)) {
+            statusView.setText("건의 연결이 안 돼 있어 아직 보낼 수 없어요. 설정에서 연결하면 여기서 바로 요청하실 수 있어요.");
+        }
+
+        UiInsets.apply(root, 18, 24, 18, 12);
         setContentView(root);
+    }
+
+    private void sendOwnerMessage() {
+        if (sendingOwner) return;
+        String text = ownerInput.getText() == null ? "" : ownerInput.getText().toString().trim();
+        if (text.isEmpty()) {
+            statusView.setText("보낼 내용을 먼저 적어주세요.");
+            return;
+        }
+        if (!SuggestionSync.connected(this)) {
+            statusView.setText("건의 연결이 안 돼 있어 보낼 수 없어요. 설정에서 연결한 뒤 다시 눌러주세요. 적은 글은 그대로 뒀어요.");
+            return;
+        }
+        sendingOwner = true;
+        ownerSend.setEnabled(false);
+        ownerSend.setText("보내는 중");
+        statusView.setText("우편함에 올리고 있어요…");
+        try {
+            SuggestionSync.sendMailboxFromOwner(this, text, (ok, reason) -> runOnUiThread(() -> {
+                sendingOwner = false;
+                ownerSend.setEnabled(true);
+                ownerSend.setText("보내기");
+                if (ok) {
+                    ownerInput.setText("");
+                    statusView.setText("올렸어요. 셋이 다음 확인 때 보고 답할게요.");
+                    refreshMailbox();
+                } else {
+                    statusView.setText((reason == null || reason.isEmpty()
+                            ? "못 올렸어요. 연결을 확인하고 다시 눌러주세요." : reason)
+                            + " 적은 글은 그대로 뒀어요.");
+                }
+            }));
+        } catch (Throwable e) {
+            sendingOwner = false;
+            ownerSend.setEnabled(true);
+            ownerSend.setText("보내기");
+            statusView.setText("못 올렸어요. 적은 글은 그대로 뒀어요.");
+        }
     }
 
     private void refreshMailbox() {
@@ -211,13 +290,14 @@ public final class MailboxActivity extends Activity {
     private void addBubble(Entry entry) {
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        boolean mine = "cola".equals(entry.sender);
+        boolean mine = "cola".equals(entry.sender) || "owner".equals(entry.sender);
         wrap.setGravity(mine ? Gravity.END : Gravity.START);
 
         TextView meta = new TextView(this);
-        String who = "Muse".equals(entry.sender) ? "Muse"
+        String who = "owner".equals(entry.sender) ? "승운님"
+                : "Muse".equals(entry.sender) ? "Muse"
                 : "pickle".equals(entry.sender) ? "🥒 피클" : "콜라";
-        if (mine && !entry.brain.isEmpty()) who += " · " + entry.brain;
+        if ("cola".equals(entry.sender) && !entry.brain.isEmpty()) who += " · " + entry.brain;
         String mentionBadge = entry.body.contains("@콜라") ? " · 📣 @콜라 호출"
                 : entry.body.contains("@Muse") ? " · 📣 @Muse 호출"
                 : entry.body.contains("@피클") ? " · 📣 @피클 호출" : "";
@@ -254,7 +334,11 @@ public final class MailboxActivity extends Activity {
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(20));
         boolean calledCola = entry.body.contains("@콜라");
-        if ("pickle".equals(entry.sender)) {
+        if ("owner".equals(entry.sender)) {
+            bg.setColor(UiTheme.WARM);
+            bg.setStroke(dp(1), UiTheme.WARM);
+            bubble.setTextColor(UiTheme.WARM_TEXT);
+        } else if ("pickle".equals(entry.sender)) {
             bg.setColor(0xFF1E2B1E);
             bg.setStroke(dp(1), 0xFF4C7A4C);
             bubble.setTextColor(UiTheme.TEXT);
