@@ -30,6 +30,11 @@ final class NativeSd {
                                        byte[] rgb, int width, int height,
                                        float strength, int steps, float cfg, long seed);
 
+    /** 마스크 인페인팅. maskGray는 width*height 바이트, 255=바꿀 영역, 0=원본 유지. */
+    static native byte[] nativeInpaint(long ctx, String prompt, String negativePrompt,
+                                       byte[] rgb, byte[] maskGray, int width, int height,
+                                       float strength, int steps, float cfg, long seed);
+
     static native byte[] nativeTxt2Img(long ctx, String prompt, int width, int height,
                                        int steps, float cfg, long seed);
 
