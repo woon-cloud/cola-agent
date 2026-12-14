@@ -676,6 +676,29 @@ public final class ImageEngine {
                                 : "");
     }
 
+    /** v0.10.25 피클 ⑧: 진단 줄에 마스크 비율과 크롭 박스를 붙인다. */
+    private static String maskDiag(Bitmap mask, int[] cropBox) {
+        int pct = 0;
+        if (mask != null && mask.getWidth() > 0 && mask.getHeight() > 0) {
+            int sw = Math.min(256, mask.getWidth());
+            int sh = Math.max(1, Math.round(mask.getHeight() * (float) sw / mask.getWidth()));
+            Bitmap small = (sw == mask.getWidth() && sh == mask.getHeight())
+                    ? mask : Bitmap.createScaledBitmap(mask, sw, sh, true);
+            int[] px = new int[sw * sh];
+            small.getPixels(px, 0, sw, 0, 0, sw, sh);
+            long hit = 0;
+            for (int p : px) {
+                int v = Math.max((p >> 16) & 0xFF,
+                        Math.max((p >> 8) & 0xFF, p & 0xFF));
+                if (v > 32) hit++;
+            }
+            pct = Math.round(hit * 100f / Math.max(1, px.length));
+        }
+        String box = cropBox == null ? "없음"
+                : "[" + cropBox[0] + "," + cropBox[1] + "," + cropBox[2] + "," + cropBox[3] + "]";
+        return " · mask " + pct + "% · cropBox " + box;
+    }
+
     public static Bitmap img2img(Context context, Bitmap source, String prompt,
                                               float strength, StepProgress stepProgress) throws Exception {
         return img2img(context, source, prompt, "", strength, stepProgress);
@@ -754,7 +777,8 @@ public final class ImageEngine {
                 if (cropped != null) {
                     lastDiagnostic = "진단: 크롭 인페인팅 " + INPAINT_CROP_SIZE + "px · 강도 "
                             + Math.round(Math.max(0.50f, Math.min(1.0f, strength)) * 100)
-                            + "% · " + steps + "스텝 · " + modelDiag(context);
+                            + "% · " + steps + "스텝 · " + modelDiag(context)
+                            + maskDiag(useMask, cropBox);
                     if (stepProgress != null) stepProgress.on(steps, steps);
                     // 마스크 밖은 compositeMasked가 원본 픽셀 100%로 되돌린다.
                     return trimBlackBorders(compositeMasked(src, cropped, useMask, prompt, keepFace));
@@ -764,7 +788,8 @@ public final class ImageEngine {
                 throw new IllegalStateException("크롭 인페인팅에 실패했어요. "
                         + NativeSd.nativeLastError()
                         + " 진단: 크롭 인페인팅 " + INPAINT_CROP_SIZE + "px · "
-                        + steps + "스텝 · " + modelDiag(context));
+                        + steps + "스텝 · " + modelDiag(context)
+                        + maskDiag(useMask, cropBox));
             }
             int size = generationSize(context, true);
             Letterbox box = letterbox(src, size);
@@ -798,6 +823,7 @@ public final class ImageEngine {
                 if (fallback != null) {
                     lastDiagnostic = "진단: 인페인팅 실패로 폴백(img2img) 사용 · 강도 "
                             + Math.round(useStrength * 100) + "% · " + modelDiag(context)
+                            + maskDiag(useMask, null)
                             + (inpaintError.isEmpty() ? "" : " · 오류: " + inpaintError);
                     return trimBlackBorders(fallback);
                 }
@@ -806,7 +832,7 @@ public final class ImageEngine {
             }
             lastDiagnostic = "진단: 전체 프레임 인페인팅 " + size + "px · 강도 "
                     + Math.round(useStrength * 100) + "% · " + modelSteps(context)
-                    + "스텝 · " + modelDiag(context);
+                    + "스텝 · " + modelDiag(context) + maskDiag(useMask, null);
             if (stepProgress != null) stepProgress.on(modelSteps(context), modelSteps(context));
             Bitmap generated = rgbToBitmap(out, size, size);
             Bitmap restored = unletterbox(generated, box, src);
@@ -819,7 +845,7 @@ public final class ImageEngine {
 
     /**
      * 최종 마스크(protectClothingMask 통과 후)의 non-zero 픽셀로 정사각 크롭 박스를 잡는다.
-     * 상하좌우에 25%씩 여백을 두는 이유: 인페인팅 모델이 마스크 안쪽만 그리면서도
+     * 상하좌우에 약 7.5%씩 여백을 두는 이유: 인페인팅 모델이 마스크 안쪽만 그리면서도
      * 주변 목선·어깨·옷깃을 컨텍스트로 읽어 경계를 잇는다. 여백이 부족하면
      * 네크라인에서 옷 색이 끊긴다. 마스크가 비어 있으면 null(전체 프레임 경로).
      */
@@ -828,7 +854,7 @@ public final class ImageEngine {
         if (bounds == null || content == null) return null;
         int cw = content.getWidth(), ch = content.getHeight();
         if (cw < INPAINT_CROP_SIZE / 2 || ch < INPAINT_CROP_SIZE / 2) return null;
-        int side = Math.round(Math.max(bounds[2], bounds[3]) * 1.5f);
+        int side = Math.round(Math.max(bounds[2], bounds[3]) * 1.15f); // v0.10.25 피클 ⑦ 크롭 배율 1.5→1.15
         side = Math.max(INPAINT_CROP_SIZE, side);
         side = Math.min(side, Math.min(cw, ch));
         int cx = bounds[0] + bounds[2] / 2;
@@ -1095,9 +1121,11 @@ public final class ImageEngine {
             // 상의만: 목선 아래부터 허리 위까지. 어깨선(양옆 둥근 타원)까지 넓게 잡아
             // 목선·쇄골·어깨 라인이 함께 바뀌고, 양옆은 바깥 끝만 살짝 남겨
             // 어깨로 흘러내린 머리카락을 지킨다.
-            float top = Math.min(0.44f, fcy + fr * 0.45f);
-            float bottom = Math.min(0.68f, top + Math.max(0.24f, fr * 1.70f));
-            bottom = Math.min(0.68f, Math.max(bottom, top + 0.22f));
+            // v0.10.25 피클 ②: 마스크 상·하한을 풀어 목선~허리 아래까지 연다.
+            // 얼굴은 아래 얼굴 타원 클립이 따로 지킨다.
+            float top = Math.min(0.40f, fcy + fr * 0.30f);
+            float bottom = Math.min(0.80f, top + Math.max(0.30f, fr * 2.10f));
+            bottom = Math.min(0.80f, Math.max(bottom, top + 0.28f));
             float halfW = Math.max(0.22f, Math.min(0.28f, fr * 1.45f));
             float left = Math.max(0.16f, fcx - halfW);
             float right = Math.min(0.84f, fcx + halfW);
@@ -1166,9 +1194,10 @@ public final class ImageEngine {
         float fcy = face != null ? face[1] : 0.24f;
         float fr = face != null ? face[2] : 0.20f;
         float torsoHalf = Math.max(0.22f, Math.min(0.28f, fr * 1.45f));
-        float torsoTop = keepFace ? Math.max(Math.min(0.48f, fcy + fr * 0.45f), fcy + fr * 0.90f)
-                : Math.min(0.44f, fcy + fr * 0.45f);
-        float torsoBottom = Math.min(0.68f, torsoTop + Math.max(0.24f, fr * 1.70f));
+        // v0.10.25 피클 ②: 상·하한을 풀었다. 얼굴 보호는 전폭 rect가 아니라
+        // clipFaceFromMask의 얼굴 타원 클립이 맡는다.
+        float torsoTop = Math.min(0.40f, fcy + fr * 0.30f);
+        float torsoBottom = Math.min(0.80f, torsoTop + Math.max(0.30f, fr * 2.10f));
         // 몸통 밖(양팔·손·컵이 있는 영역)은 전부 원본 유지.
         canvas.drawRect(new android.graphics.RectF(0f, 0f, w * (fcx - torsoHalf), h), black);
         canvas.drawRect(new android.graphics.RectF(w * (fcx + torsoHalf), 0f, w, h), black);
@@ -1190,6 +1219,10 @@ public final class ImageEngine {
             int[] maskPx = new int[w * h];
             source.getPixels(srcPx, 0, w, 0, 0, w, h);
             copy.getPixels(maskPx, 0, w, 0, 0, w, h);
+            // v0.10.25 피클 ①: 상의 휘도 중앙값이 90 미만이면 검은 상의 자체가
+            // 어두운 픽셀이라, 어두운 픽셀 제거 루프를 통째로 건너뛴다.
+            // (머리카락 보호보다 옷 마스크가 사라지지 않는 게 우선이다.)
+            if (torsoMedianLuminance(srcPx, w, h, fcx, torsoHalf, torsoTop, torsoBottom) >= 90) {
             for (int y = 0; y < h; y++) {
                 float ny = (float) y / h;
                 if (ny < torsoTop - fr * 0.12f || ny > torsoBottom) continue;
@@ -1204,6 +1237,7 @@ public final class ImageEngine {
                 }
             }
             copy.setPixels(maskPx, 0, w, 0, 0, w, h);
+            }
         }
         if (deepNeck) {
             // 보호 로직이 지운 자리까지 포함해 깊은 V 쐐기를 마지막에 다시 연다.
@@ -1229,6 +1263,37 @@ public final class ImageEngine {
         return copy;
     }
 
+
+    /** 상의 영역(몸통 박스) 원본 휘도의 중앙값. 샘플링으로 가볍게 잰다. */
+    private static int torsoMedianLuminance(int[] srcPx, int w, int h,
+                                            float fcx, float torsoHalf,
+                                            float torsoTop, float torsoBottom) {
+        int[] hist = new int[256];
+        long total = 0;
+        int x0 = Math.max(0, Math.round(w * (fcx - torsoHalf)));
+        int x1 = Math.min(w - 1, Math.round(w * (fcx + torsoHalf)));
+        int y0 = Math.max(0, Math.round(h * torsoTop));
+        int y1 = Math.min(h - 1, Math.round(h * torsoBottom));
+        int stepX = Math.max(1, (x1 - x0 + 1) / 128);
+        int stepY = Math.max(1, (y1 - y0 + 1) / 128);
+        for (int y = y0; y <= y1; y += stepY) {
+            for (int x = x0; x <= x1; x += stepX) {
+                int p = srcPx[y * w + x];
+                int lum = (((p >> 16) & 0xFF) * 77 + ((p >> 8) & 0xFF) * 151
+                        + (p & 0xFF) * 28) >> 8;
+                hist[Math.max(0, Math.min(255, lum))]++;
+                total++;
+            }
+        }
+        if (total == 0) return 255;
+        long need = (total + 1) / 2;
+        long acc = 0;
+        for (int i = 0; i < 256; i++) {
+            acc += hist[i];
+            if (acc >= need) return i;
+        }
+        return 255;
+    }
 
     /** 얼굴·머리 윗부분 타원을 그린다. 아래쪽은 턱선까지만 덮어 목선·가슴골 자리를 남긴다. */
     private static void drawFaceClip(android.graphics.Canvas canvas, int w, int h,
@@ -1278,20 +1343,15 @@ public final class ImageEngine {
                 android.graphics.Paint.ANTI_ALIAS_FLAG);
         black.setColor(android.graphics.Color.BLACK);
         drawFaceClip(canvas, copy.getWidth(), copy.getHeight(), fcx, fcy, fr, black);
-        // 얼굴 그대로일 때 마스크 상단은 턱 아래에서 시작한다. 얼굴·머리카락과
-        // 겹치는 부분은 넓게 잘라 마스크가 얼굴에 닿지 않게 한다.
-        int w = copy.getWidth(), h = copy.getHeight();
-        float chinY = fcy + fr * 0.90f;
-        canvas.drawRect(new android.graphics.RectF(0f, 0f, w, h * chinY), black);
-        canvas.drawOval(new android.graphics.RectF(
-                w * (fcx - fr * 1.45f), h * (fcy - fr * 1.55f),
-                w * (fcx + fr * 1.45f), h * (fcy + fr * 0.95f)), black);
+        // v0.10.25 피클 ②: 얼굴 전폭 삭제 rect를 제거했다. 전폭으로 지우면
+        // 목선·쇄골·어깨 마스크까지 사라져 넥라인이 안 바뀐다.
+        // 얼굴 타원 클립만으로 얼굴을 지키고, 양옆 목선은 열어 둔다.
         return copy;
     }
 
     /** 최종 합성에서 얼굴·머리카락을 원본 픽셀 100%로 되돌린다. */
     private static void restoreFaceAndHair(Bitmap original, int[] origPx, int[] resPx,
-                                           int w, int h) {
+                                           int w, int h, boolean clothingChange) {
         float[] face = detectFace(original);
         float fcx = face != null ? face[0] : 0.5f;
         float fcy = face != null ? face[1] : 0.24f;
@@ -1310,6 +1370,9 @@ public final class ImageEngine {
                     resPx[i] = origPx[i];
                     continue;
                 }
+                // v0.10.25 피클 ⑤: 옷 변경 시 얼굴 옆 어두운 픽셀 복원 밴드를 끈다.
+                // 검은 상의·어깨까지 원본으로 되돌려 옷이 안 바뀌던 원인이다.
+                if (clothingChange) continue;
                 // 양옆으로 흘러내린 머리카락: 어두운 원본 픽셀만 되돌려
                 // 가운데 가슴골·넥라인이 그려질 자리는 막지 않는다.
                 float adx = Math.abs(dx);
@@ -1355,6 +1418,46 @@ public final class ImageEngine {
         return gray;
     }
 
+    /** 마스크 알파(최대 채널)에 분리형 박스 블러를 건다. 경계만 부드럽게 잇는다. */
+    private static int[] boxBlurAlpha(int[] px, int w, int h, int radius) {
+        int[] alpha = new int[w * h];
+        for (int i = 0; i < px.length; i++) {
+            alpha[i] = Math.max((px[i] >> 16) & 0xFF,
+                    Math.max((px[i] >> 8) & 0xFF, px[i] & 0xFF));
+        }
+        int[] tmp = new int[w * h];
+        // 가로 패스 (슬라이딩 윈도우)
+        for (int y = 0; y < h; y++) {
+            int row = y * w;
+            long sum = 0;
+            for (int x = -radius; x <= radius; x++) {
+                sum += alpha[row + Math.max(0, Math.min(w - 1, x))];
+            }
+            for (int x = 0; x < w; x++) {
+                tmp[row + x] = (int) (sum / (radius * 2 + 1));
+                int outX = Math.max(0, Math.min(w - 1, x - radius));
+                int inX = Math.max(0, Math.min(w - 1, x + radius + 1));
+                sum += alpha[row + inX] - alpha[row + outX];
+            }
+        }
+        int[] out = new int[w * h];
+        // 세로 패스
+        for (int x = 0; x < w; x++) {
+            long sum = 0;
+            for (int y = -radius; y <= radius; y++) {
+                sum += tmp[Math.max(0, Math.min(h - 1, y)) * w + x];
+            }
+            for (int y = 0; y < h; y++) {
+                int v = (int) (sum / (radius * 2 + 1));
+                out[y * w + x] = 0xFF000000 | (v << 16) | (v << 8) | v;
+                int outY = Math.max(0, Math.min(h - 1, y - radius));
+                int inY = Math.max(0, Math.min(h - 1, y + radius + 1));
+                sum += tmp[inY * w + x] - tmp[outY * w + x];
+            }
+        }
+        return out;
+    }
+
     /**
      * 마스크 영역만 생성 결과를 쓰고 나머지는 원본 픽셀 그대로 합성한다.
      * 경계는 마스크를 흐리게 해 자연스럽게 잇는다.
@@ -1370,16 +1473,19 @@ public final class ImageEngine {
         Bitmap original = (source.getWidth() == w && source.getHeight() == h)
                 ? source : Bitmap.createScaledBitmap(source, w, h, true);
         Bitmap result = Bitmap.createScaledBitmap(generated, w, h, true);
-        // 마스크 경계 페더링: 줄였다가 다시 키워 부드러운 알파를 만든다.
-        int smallW = Math.max(16, w / 72), smallH = Math.max(16, h / 72);
-        Bitmap softMask = Bitmap.createScaledBitmap(
-                Bitmap.createScaledBitmap(mask, smallW, smallH, true), w, h, true);
+        // v0.10.25 피클 ④: 합성 페더를 반경 8~12px 블러로 바꿨다.
+        // 예전 w/72 축소·확대는 알파를 너무 옅게 만들어 생성 결과가
+        // 원본에 묻혔다(옷이 거의 안 바뀐 원인 중 하나).
+        Bitmap maskSized = (mask.getWidth() == w && mask.getHeight() == h)
+                ? mask : Bitmap.createScaledBitmap(mask, w, h, true);
         int[] origPx = new int[w * h];
         int[] resPx = new int[w * h];
         int[] maskPx = new int[w * h];
         original.getPixels(origPx, 0, w, 0, 0, w, h);
         result.getPixels(resPx, 0, w, 0, 0, w, h);
-        softMask.getPixels(maskPx, 0, w, 0, 0, w, h);
+        maskSized.getPixels(maskPx, 0, w, 0, 0, w, h);
+        int featherRadius = Math.max(8, Math.min(12, Math.min(w, h) / 90));
+        maskPx = boxBlurAlpha(maskPx, w, h, featherRadius);
         for (int i = 0; i < origPx.length; i++) {
             int v = Math.max((maskPx[i] >> 16) & 0xFF,
                     Math.max((maskPx[i] >> 8) & 0xFF, maskPx[i] & 0xFF));
@@ -1395,7 +1501,14 @@ public final class ImageEngine {
         String lower = prompt == null ? "" : prompt.toLowerCase(java.util.Locale.ROOT);
         boolean faceEdit = lower.contains("smiling") || lower.contains("expression")
                 || lower.contains("표정");
-        if (keepFace && !faceEdit) restoreFaceAndHair(original, origPx, resPx, w, h);
+        boolean clothingChange = lower.contains("outfit") || lower.contains("clothes")
+                || lower.contains("top") || lower.contains("dress") || lower.contains("sexy")
+                || lower.contains("cleavage") || lower.contains("neckline")
+                || lower.contains("lace") || lower.contains("옷") || lower.contains("상의")
+                || lower.contains("의상") || lower.contains("섹시");
+        if (keepFace && !faceEdit) {
+            restoreFaceAndHair(original, origPx, resPx, w, h, clothingChange);
+        }
         return Bitmap.createBitmap(resPx, w, h, Bitmap.Config.ARGB_8888);
     }
 
