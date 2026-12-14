@@ -64,3 +64,4 @@
 /home/hatch/workspace/personal-agent-app/manual-deps/lifecycle-livedata-core-2.0.0.aar
 /home/hatch/workspace/personal-agent-app/manual-deps/lifecycle-common-2.6.2.jar
 /home/hatch/workspace/personal-agent-app/manual-deps/appcompat-resources-1.6.1.aar
+/home/hatch/workspace/personal-agent-app/manual-deps/llmedge-0.3.9.aar
