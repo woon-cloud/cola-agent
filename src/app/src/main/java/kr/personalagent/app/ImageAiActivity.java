@@ -469,7 +469,7 @@ public final class ImageAiActivity extends Activity {
             } catch (Throwable e) {
                 String reason = e.getMessage() == null ? "" : e.getMessage();
                 runOnUiThread(() -> finishGeneration(id, cancelledId == id
-                        ? "취소했어요. 다시 만들 수 있어요."
+                        ? "사용자가 취소했어요. 다시 만들 수 있어요."
                         : hasPhoto
                                 ? "사진을 수정하지 못했어요. " + reason
                                         + " 사진을 빼고 지시만으로 그림을 새로 그리는 방법도 있어요."
@@ -626,7 +626,7 @@ public final class ImageAiActivity extends Activity {
                 String step = stepText.isEmpty() ? "" : " · " + stepText;
                 if (elapsed > ImageEngine.GENERATION_TIMEOUT_SECONDS && !watchdogShown) {
                     watchdogShown = true;
-                    ImageEngine.cancelGeneration();
+                    ImageEngine.cancelGeneration("timeout");
                     busy = false;
                     generateButton.setEnabled(true);
                     cancelButton.setVisibility(android.view.View.GONE);
