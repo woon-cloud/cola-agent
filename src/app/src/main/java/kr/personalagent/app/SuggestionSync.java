@@ -63,7 +63,9 @@ public final class SuggestionSync {
 
     /** Muse 우편함(mailbox.md)에 질문을 추가한다. 공개 저장소이므로 토큰·키 형태는 지운다. */
     public static void sendMailbox(Context context, String question, Callback callback) {
-        appendLine(context, "mailbox.md", "# Muse 우편함\n\n", scrubPublic(question),
+        String clean = scrubPublic(question);
+        if (!clean.startsWith("@Muse")) clean = "@Muse " + clean;
+        appendLine(context, "mailbox.md", "# Muse 우편함\n\n", clean,
                 "우편함 질문 추가", callback);
     }
 
@@ -88,7 +90,9 @@ public final class SuggestionSync {
      */
     public static void sendMailboxToPickle(Context context, String text, Callback callback) {
         appendLine(context, "mailbox.md", "# Muse 우편함\n\n",
-                "[피클에게] " + scrubPublic(text), "피클에게 답장 추가", callback);
+                "[피클에게] " + (scrubPublic(text).startsWith("@피클")
+                        ? scrubPublic(text) : "@피클 " + scrubPublic(text)),
+                "피클에게 답장 추가", callback);
     }
 
     private static void fetchFile(Context context, String path, TextCallback callback) {
@@ -166,8 +170,8 @@ public final class SuggestionSync {
     private static HttpURLConnection open(String token, String method, String url) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         conn.setRequestMethod(method);
-        conn.setConnectTimeout(15000);
-        conn.setReadTimeout(15000);
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(10000);
         conn.setRequestProperty("Authorization", "Bearer " + token);
         conn.setRequestProperty("Accept", "application/vnd.github+json");
         conn.setRequestProperty("Content-Type", "application/json");
