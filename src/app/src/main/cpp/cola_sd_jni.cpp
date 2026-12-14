@@ -1,0 +1,168 @@
+// 콜라 전용 img2img JNI.
+// stable-diffusion.cpp (MIT, leejet) C API를 감싼다.
+// 취소는 sd_cancel_generation으로 요청만 보내고, 컨텍스트 해제는
+// 생성 스레드가 끝난 뒤에만 한다 (use-after-free 방지).
+#include <jni.h>
+#include <cstring>
+#include <string>
+
+#include "stable-diffusion.h"
+
+namespace {
+
+std::string lastError() {
+    const char* err = sd_get_last_error();
+    return err ? std::string(err) : std::string("unknown error");
+}
+
+bool setOk(sd_status_t status) { return status == SD_STATUS_OK; }
+
+}  // namespace
+
+extern "C" {
+
+JNIEXPORT jlong JNICALL
+Java_kr_personalagent_app_NativeSd_nativeCreate(JNIEnv* env, jclass, jstring modelPath,
+                                                jint threads) {
+    const char* path = env->GetStringUTFChars(modelPath, nullptr);
+    if (!path) return 0;
+    sd_ctx_opt_t* opt = sd_ctx_opt_create();
+    sd_ctx_t* ctx = nullptr;
+    bool ok = opt != nullptr &&
+              setOk(sd_opt_set_string(opt, "model_path", path)) &&
+              setOk(sd_opt_set_int(opt, "n_threads", threads > 0 ? threads : 4)) &&
+              setOk(sd_ctx_create(opt, &ctx));
+    if (opt) sd_opt_free(opt);
+    env->ReleaseStringUTFChars(modelPath, path);
+    if (!ok || !ctx) {
+        if (ctx) sd_ctx_free(ctx);
+        return 0;
+    }
+    return reinterpret_cast<jlong>(ctx);
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_kr_personalagent_app_NativeSd_nativeImg2Img(JNIEnv* env, jclass, jlong ctxHandle,
+                                                 jstring prompt, jstring negativePrompt,
+                                                 jbyteArray rgb, jint width, jint height,
+                                                 jfloat strength, jint steps, jfloat cfg,
+                                                 jlong seed) {
+    auto* ctx = reinterpret_cast<sd_ctx_t*>(ctxHandle);
+    if (!ctx || !rgb || width <= 0 || height <= 0) return nullptr;
+    const char* promptChars = env->GetStringUTFChars(prompt, nullptr);
+    const char* negativeChars =
+            negativePrompt ? env->GetStringUTFChars(negativePrompt, nullptr) : nullptr;
+    jbyte* pixels = env->GetByteArrayElements(rgb, nullptr);
+    if (!promptChars || !pixels) {
+        if (promptChars) env->ReleaseStringUTFChars(prompt, promptChars);
+        if (negativeChars) env->ReleaseStringUTFChars(negativePrompt, negativeChars);
+        if (pixels) env->ReleaseByteArrayElements(rgb, pixels, JNI_ABORT);
+        return nullptr;
+    }
+
+    int64_t shape[3] = {3, width, height};
+    sd_tensor_t* initImage = sd_tensor_create(
+            SD_TENSOR_U8, 3, shape, pixels, static_cast<size_t>(width) * height * 3);
+    env->ReleaseByteArrayElements(rgb, pixels, JNI_ABORT);
+    if (!initImage) {
+        env->ReleaseStringUTFChars(prompt, promptChars);
+        if (negativeChars) env->ReleaseStringUTFChars(negativePrompt, negativeChars);
+        return nullptr;
+    }
+
+    sd_img_gen_opt_t* opt = sd_img_gen_opt_create();
+    sd_result_t* result = nullptr;
+    bool ok = opt != nullptr &&
+              setOk(sd_opt_set_string(opt, "prompt", promptChars)) &&
+              setOk(sd_opt_set_int(opt, "width", width)) &&
+              setOk(sd_opt_set_int(opt, "height", height)) &&
+              setOk(sd_opt_set_int(opt, "seed", seed)) &&
+              setOk(sd_opt_set_int(opt, "sample.steps", steps > 0 ? steps : 1)) &&
+              setOk(sd_opt_set_float(opt, "sample.guidance.txt_cfg", cfg)) &&
+              setOk(sd_opt_set_float(opt, "strength", strength)) &&
+              setOk(sd_opt_set_tensor(opt, "init_image", initImage));
+    if (ok && negativeChars && negativeChars[0] != '\0') {
+        ok = setOk(sd_opt_set_string(opt, "negative_prompt", negativeChars));
+    }
+    sd_tensor_free(initImage);
+    if (ok) {
+        ok = setOk(sd_generate_image(ctx, opt, &result));
+    }
+    if (opt) sd_opt_free(opt);
+    env->ReleaseStringUTFChars(prompt, promptChars);
+    if (negativeChars) env->ReleaseStringUTFChars(negativePrompt, negativeChars);
+
+    jbyteArray out = nullptr;
+    if (ok && result && sd_result_get_image_count(result) > 0) {
+        const sd_tensor_t* image = sd_result_get_image(result, 0);
+        if (image) {
+            size_t bytes = sd_tensor_byte_size(image);
+            const void* data = sd_tensor_data(image);
+            if (data && bytes == static_cast<size_t>(width) * height * 3) {
+                out = env->NewByteArray(static_cast<jsize>(bytes));
+                if (out) {
+                    env->SetByteArrayRegion(out, 0, static_cast<jsize>(bytes),
+                                            static_cast<const jbyte*>(data));
+                }
+            }
+        }
+    }
+    if (result) sd_result_free(result);
+    return out;
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_kr_personalagent_app_NativeSd_nativeTxt2Img(JNIEnv* env, jclass, jlong ctxHandle,
+                                                 jstring prompt, jint width, jint height,
+                                                 jint steps, jfloat cfg, jlong seed) {
+    auto* ctx = reinterpret_cast<sd_ctx_t*>(ctxHandle);
+    if (!ctx || width <= 0 || height <= 0) return nullptr;
+    const char* promptChars = env->GetStringUTFChars(prompt, nullptr);
+    if (!promptChars) return nullptr;
+    sd_img_gen_opt_t* opt = sd_img_gen_opt_create();
+    sd_result_t* result = nullptr;
+    bool ok = opt != nullptr &&
+              setOk(sd_opt_set_string(opt, "prompt", promptChars)) &&
+              setOk(sd_opt_set_int(opt, "width", width)) &&
+              setOk(sd_opt_set_int(opt, "height", height)) &&
+              setOk(sd_opt_set_int(opt, "seed", seed)) &&
+              setOk(sd_opt_set_int(opt, "sample.steps", steps > 0 ? steps : 1)) &&
+              setOk(sd_opt_set_float(opt, "sample.guidance.txt_cfg", cfg));
+    if (ok) ok = setOk(sd_generate_image(ctx, opt, &result));
+    if (opt) sd_opt_free(opt);
+    env->ReleaseStringUTFChars(prompt, promptChars);
+    jbyteArray out = nullptr;
+    if (ok && result && sd_result_get_image_count(result) > 0) {
+        const sd_tensor_t* image = sd_result_get_image(result, 0);
+        if (image) {
+            size_t bytes = sd_tensor_byte_size(image);
+            const void* data = sd_tensor_data(image);
+            if (data && bytes == static_cast<size_t>(width) * height * 3) {
+                out = env->NewByteArray(static_cast<jsize>(bytes));
+                if (out) env->SetByteArrayRegion(out, 0, static_cast<jsize>(bytes),
+                                                 static_cast<const jbyte*>(data));
+            }
+        }
+    }
+    if (result) sd_result_free(result);
+    return out;
+}
+
+JNIEXPORT void JNICALL
+Java_kr_personalagent_app_NativeSd_nativeCancel(JNIEnv*, jclass, jlong ctxHandle) {
+    auto* ctx = reinterpret_cast<sd_ctx_t*>(ctxHandle);
+    if (ctx) sd_cancel_generation(ctx, SD_CANCEL_ALL);
+}
+
+JNIEXPORT void JNICALL
+Java_kr_personalagent_app_NativeSd_nativeDestroy(JNIEnv*, jclass, jlong ctxHandle) {
+    auto* ctx = reinterpret_cast<sd_ctx_t*>(ctxHandle);
+    if (ctx) sd_ctx_free(ctx);
+}
+
+JNIEXPORT jstring JNICALL
+Java_kr_personalagent_app_NativeSd_nativeLastError(JNIEnv* env, jclass) {
+    return env->NewStringUTF(lastError().c_str());
+}
+
+}  // extern "C"
