@@ -13,6 +13,8 @@ public final class NotificationHelper {
     public static final String CHANNEL_SILENT = "agent_silent";
     public static final String CHANNEL_APPROVAL = "approval";
     public static final int NOTIFICATION_SERVICE = 1001;
+    /** 이미지 작업 전용 진행 알림. 일반 작업 알림(2001)과 분리해 채팅 작업이 끝나도 지워지지 않는다. */
+    public static final int NOTIFICATION_IMAGE_PROGRESS = 2003;
 
     private NotificationHelper() {}
 
@@ -127,6 +129,46 @@ public final class NotificationHelper {
     public static void clearProgressSilent(Context context) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (manager != null) manager.cancel(2002);
+    }
+
+    /**
+     * 이미지 작업 진행 알림. 무음 채널, ongoing, 스텝 진행바(예: 3/12).
+     * Foreground Service의 startForeground 알림으로도 같은 ID를 쓴다.
+     */
+    public static Notification imageProgressNotification(Context context, String title,
+                                                         String body, int step, int total,
+                                                         long startMs) {
+        ensureChannels(context);
+        PendingIntent open = PendingIntent.getActivity(context, 4,
+                new Intent(context, MainActivity.class),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Notification.Builder b = new Notification.Builder(context, CHANNEL_SILENT)
+                .setSmallIcon(R.drawable.ic_launcher)
+                .setContentTitle(title == null || title.isEmpty() ? "💻 사진 수정 중" : title)
+                .setContentText(body == null ? "" : body)
+                .setStyle(new Notification.BigTextStyle().bigText(body == null ? "" : body))
+                .setContentIntent(open)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setUsesChronometer(true)
+                .setWhen(startMs > 0 ? startMs : System.currentTimeMillis());
+        if (total > 0) b.setProgress(total, Math.max(0, Math.min(total, step)), false);
+        else b.setProgress(0, 0, true);
+        return b.build();
+    }
+
+    public static void showImageProgress(Context context, String title, String body,
+                                         int step, int total, long startMs) {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        if (manager != null) {
+            manager.notify(NOTIFICATION_IMAGE_PROGRESS,
+                    imageProgressNotification(context, title, body, step, total, startMs));
+        }
+    }
+
+    public static void clearImageProgress(Context context) {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        if (manager != null) manager.cancel(NOTIFICATION_IMAGE_PROGRESS);
     }
 
     public static void clearWork(Context context) {
