@@ -174,8 +174,8 @@ public final class ImagePromptTranslator {
                 {"가슴", "bust"},
                 {"몸매가 드러나게", "figure-hugging outfit showing body curves"},
                 {"몸매", "body curves"},
-                {"상의 섹시한걸로", "wearing a plain black off-shoulder knit sweater top, smooth knit fabric, modest neckline"},
-                {"오프숄더", "wearing a plain off-shoulder knit sweater top, smooth knit fabric"},
+                {"상의 섹시한걸로", "wearing a deep burgundy off-shoulder ribbed knit sweater top with a wide scoop neckline, clearly different color and neckline from the original top, smooth knit fabric"},
+                {"오프숄더", "wearing a deep burgundy off-shoulder ribbed knit sweater top with a wide scoop neckline, clearly different from the original top"},
                 {"니트", "wearing a plain knit sweater top, smooth knit fabric"},
                 {"검은 옷", "wearing plain solid black clothes, simple fabric"},
                 {"흰 옷", "wearing plain solid white clothes, simple fabric"},
@@ -279,8 +279,14 @@ public final class ImagePromptTranslator {
                     && !lower.contains("background unchanged")) {
                 out.append(", background unchanged");
             }
-            if (isClothingChange(original) && !lower.contains("fabric")) {
-                out.append(", plain solid-color opaque fabric, natural clothing folds");
+            if (isClothingChange(original)) {
+                if (!lower.contains("fabric")) {
+                    out.append(", plain solid-color opaque fabric, natural clothing folds");
+                }
+                if (!lower.contains("different")) {
+                    out.append(", completely different outfit from the original, "
+                            + "new color, new neckline and fabric texture, clearly visible clothing change");
+                }
             }
             if (!stylized && !lower.contains("photorealistic")) {
                 out.append(", photorealistic, natural lighting");
