@@ -70,6 +70,8 @@ public final class ImageAiActivity extends Activity {
         if (initial != null && !initial.trim().isEmpty()) promptView.setText(initial.trim());
         refreshModeUi();
         refreshStatus();
+        String crashNotice = ImageEngine.checkPreviousCrash(this);
+        if (crashNotice != null) showProgress(crashNotice);
     }
 
     private void buildUi() {
@@ -360,11 +362,13 @@ public final class ImageAiActivity extends Activity {
                     finishGeneration(id, "완성했어요. " + seconds + "초 걸렸어요. 아래에서 저장하거나 공유할 수 있어요.");
                 });
             } catch (Throwable e) {
+                String reason = e.getMessage() == null ? "" : e.getMessage();
                 runOnUiThread(() -> finishGeneration(id, cancelledId == id
                         ? "취소했어요. 다시 만들 수 있어요."
                         : hasPhoto
-                                ? "사진을 수정하지 못했어요. 원본 유지를 높이거나 지시를 조금 바꿔 다시 눌러주세요."
-                                : "그림을 만들지 못했어요. 설명을 조금 바꿔 다시 눌러주세요."));
+                                ? "사진을 수정하지 못했어요. " + reason
+                                        + " 사진을 빼고 지시만으로 그림을 새로 그리는 방법도 있어요."
+                                : "그림을 만들지 못했어요. " + reason));
             } finally {
                 stopImageKeepAlive();
             }
