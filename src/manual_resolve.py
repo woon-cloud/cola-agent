@@ -81,7 +81,6 @@ initial = [
     ('com.fasterxml.jackson.core','jackson-databind','2.18.2','jar'),
     ('com.fasterxml.jackson.core','jackson-core','2.18.2','jar'),
     ('com.fasterxml.jackson.core','jackson-annotations','2.18.2','jar'),
-    ('io.github.aatricks','llmedge','0.3.9','aar'),
     ('org.jetbrains.kotlin','kotlin-stdlib','2.0.0','jar'),
     ('org.jetbrains.kotlinx','kotlinx-coroutines-core-jvm','1.10.1','jar'),
 ]
