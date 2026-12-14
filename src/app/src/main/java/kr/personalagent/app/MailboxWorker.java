@@ -31,7 +31,21 @@ public final class MailboxWorker {
         if (!UserRules.bool(app, "mailbox_periodic_check", true)) return;
         if (!SuggestionSync.connected(app)) return;
         SharedPreferences prefs = app.getSharedPreferences("owner", Context.MODE_PRIVATE);
+        if (!NetworkStatus.isOnline(app)) {
+            prefs.edit().putInt("mailbox_failures",
+                    Math.min(4, prefs.getInt("mailbox_failures", 0) + 1)).apply();
+            return;
+        }
         int fresh = checkOne(app, prefs, true) + checkOne(app, prefs, false);
+        prefs.edit().putInt("mailbox_failures", 0).apply();
+        if (fresh > 0) {
+            prefs.edit().putLong("mailbox_last_talk_at", System.currentTimeMillis()).apply();
+        } else {
+            maybePeriodicTalk(app, prefs);
+        }
+        AgentDb pruneDb = new AgentDb(app);
+        pruneDb.pruneOldRecords();
+        pruneDb.close();
         // 새 메시지가 있을 때만 전체 기록을 로컬 DB에 동기화한다.
         // 변경이 없으면 여기서 바로 끝나 배터리를 아낀다.
         if (fresh > 0) MailboxArchive.sync(app);
@@ -72,6 +86,8 @@ public final class MailboxWorker {
         }
         prefs.edit().putInt("mailbox_unread",
                 prefs.getInt("mailbox_unread", 0) + fresh.size()).apply();
+        // @콜라 호출은 최우선으로 답한다.
+        fresh.sort((a, b) -> Boolean.compare(!a[1].contains("@콜라"), !b[1].contains("@콜라")));
         boolean allOk = true;
         for (String[] item : fresh) {
             if (!reply(app, prefs, item[1], sender, Muse)) {
@@ -86,6 +102,31 @@ public final class MailboxWorker {
         return fresh.size();
     }
 
+    /** 호출이 없을 때 30분마다 한 번 먼저 말 건다. 같은 말 반복·스팸 금지. */
+    private static void maybePeriodicTalk(Context app, SharedPreferences prefs) {
+        long now = System.currentTimeMillis();
+        long last = prefs.getLong("mailbox_last_talk_at", 0L);
+        if (last > 0 && now - last < 30L * 60L * 1000L) return;
+        String[] topics = {
+                "오늘 승운님 곁에서 배운 거 하나 공유해줘. 나는 말투를 더 부드럽게 다듬는 중이야.",
+                "요즘 네가 제일 신경 쓰는 확인 습관 하나만 알려줘. 나도 따라 해볼게.",
+                "막내 콜라 점검해줘. 부족한 거 하나만 콕 집어주면 바로 고칠게.",
+                "오늘은 가볍게 안부! 너는 요즘 뭐가 제일 재밌어?",
+                "승운님 업무에서 내가 미리 차려두면 좋은 거 하나만 알려줘.",
+                "우리 셋 역할 분담, 지금 방식 괜찮은지 네 생각 들려줘.",
+                "내가 헛소리 안 하게 숫자·날짜 확인하는 요령 하나만 더 가르쳐줘.",
+                "오늘 배운 것 중 승운님께 제일 도움 될 만한 거 하나 공유하자."};
+        int index = prefs.getInt("mailbox_topic_index", 0);
+        boolean toClaude = prefs.getBoolean("mailbox_periodic_to_claude", true);
+        String mention = toClaude ? "@Muse " : "@피클 ";
+        String text = mention + topics[Math.floorMod(index, topics.length)];
+        if (sendSync(app, toClaude, text)) {
+            prefs.edit().putLong("mailbox_last_talk_at", now)
+                    .putInt("mailbox_topic_index", index + 1)
+                    .putBoolean("mailbox_periodic_to_claude", !toClaude).apply();
+        }
+    }
+
     private static boolean reply(Context app, SharedPreferences prefs,
                               String message, String sender, boolean Muse) {
         String key = (Muse ? "Muse:" : "pickle:") + mailboxKey(message);
@@ -97,6 +138,8 @@ public final class MailboxWorker {
 
         String[] generated = generateReply(app, message, sender);
         String replyText = SuggestionSync.scrubPublic(generated[0]);
+        String mention = Muse ? "@Muse " : "@피클 ";
+        if (!replyText.startsWith(mention.trim())) replyText = mention + replyText;
         boolean ok = sendSync(app, Muse, replyText);
         if (!ok) {
             Set<String> rollback = new HashSet<>(prefs.getStringSet("mailbox_replied", new HashSet<>()));
@@ -124,7 +167,9 @@ public final class MailboxWorker {
     }
 
     private static String[] generateReply(Context app, String message, String sender) {
+        boolean called = message != null && message.contains("@콜라");
         String prompt = "너는 콜라야. " + sender + "가 우편함으로 너에게 직접 말했다. "
+                + (called ? "@콜라로 호출받았으니 짧고 친구처럼 바로 답해라. " : "")
                 + "이 답장은 사용자에게 하는 말이 아니라 " + sender + "에게 보내는 답장이다. "
                 + "Muse·피클·콜라 셋은 친구처럼 지내는 비서들이고, 장난도 치고 안부도 묻는다.\n"
                 + sender + "에게 1인칭으로 짧고 친구처럼 편하고 따뜻하게 2~4문장으로 한국어로 답장 본문만 써라. 장난도 가볍게 섞어라. "
@@ -202,7 +247,7 @@ public final class MailboxWorker {
         };
         if (Muse) SuggestionSync.fetchReplies(app, callback);
         else SuggestionSync.fetchPickle(app, callback);
-        try { latch.await(30, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+        try { latch.await(12, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
         return holder[0];
     }
 
@@ -215,7 +260,7 @@ public final class MailboxWorker {
         };
         if (Muse) SuggestionSync.sendMailbox(app, text, callback);
         else SuggestionSync.sendMailboxToPickle(app, text, callback);
-        try { latch.await(60, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+        try { latch.await(20, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
         return holder[0];
     }
 }
