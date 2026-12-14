@@ -31,6 +31,7 @@ import java.io.OutputStream;
 public final class PhotoEditActivity extends Activity {
     private static final int REQUEST_PICK_PHOTO = 77;
     private static final int REQUEST_CAMERA = 78;
+    private static final int REQUEST_PICK_EXAMPLE = 79;
 
     private MaskEditorView preview;
     private boolean serverMode = false;
@@ -44,6 +45,9 @@ public final class PhotoEditActivity extends Activity {
     private final java.util.List<Button> styleButtons = new java.util.ArrayList<>();
     private final java.util.List<Button> faceButtons = new java.util.ArrayList<>();
     private Bitmap current;
+    private Bitmap exampleBitmap;
+    private ImageView examplePreview;
+    private TextView exampleStatus;
     private TextView englishPromptView;
     private volatile boolean busy = false;
     private AgentDb db;
@@ -168,6 +172,26 @@ public final class PhotoEditActivity extends Activity {
         pickRow.addView(button("사진 선택", v -> pickPhoto()));
         pickRow.addView(button("촬영하기", v -> takePhoto()));
         root.addView(pickRow);
+
+        // 예시 옷 사진칸(선택): 다른 사람 옷 캡처를 첨부하면 그 옷 색을 참고한다.
+        // 사진은 폰 안에만 보관하고 밖으로 올리지 않는다.
+        TextView exampleLabel = label("예시 옷 사진 (선택)");
+        root.addView(exampleLabel);
+        examplePreview = new ImageView(this);
+        examplePreview.setAdjustViewBounds(true);
+        examplePreview.setMaxHeight(dp(160));
+        examplePreview.setVisibility(android.view.View.GONE);
+        root.addView(examplePreview);
+        exampleStatus = new TextView(this);
+        exampleStatus.setTextColor(UiTheme.FAINT);
+        exampleStatus.setTextSize(12);
+        exampleStatus.setText("첨부하면 예시 옷의 색을 참고해 비슷한 색으로 바꿔요. 예시 사진은 폰 안에만 두고 밖으로 올리지 않아요.");
+        root.addView(exampleStatus);
+        LinearLayout exampleRow = row();
+        exampleRow.addView(button("예시 옷 사진 첨부", v -> pickExample()));
+        exampleRow.addView(button("예시 지우기", v -> clearExample()));
+        root.addView(exampleRow);
+        restoreExample();
 
 
         LinearLayout modeRow = row();
@@ -462,6 +486,41 @@ public final class PhotoEditActivity extends Activity {
         startActivityForResult(intent, REQUEST_PICK_PHOTO);
     }
 
+    private void pickExample() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("image/*");
+        startActivityForResult(intent, REQUEST_PICK_EXAMPLE);
+    }
+
+    private void restoreExample() {
+        exampleBitmap = ExampleClothing.load(this);
+        refreshExampleUi();
+    }
+
+    private void clearExample() {
+        exampleBitmap = null;
+        ExampleClothing.clear(this);
+        refreshExampleUi();
+        Toast.makeText(this, "예시 옷 사진을 지웠어요.", Toast.LENGTH_SHORT).show();
+    }
+
+    private void refreshExampleUi() {
+        if (examplePreview == null) return;
+        if (exampleBitmap != null) {
+            examplePreview.setImageBitmap(exampleBitmap);
+            examplePreview.setVisibility(android.view.View.VISIBLE);
+            String desc = ExampleClothing.describe(exampleBitmap);
+            exampleStatus.setText(desc.isEmpty()
+                    ? "예시 옷 사진이 첨부돼 있어요. 폰 안에만 보관해요."
+                    : "예시 옷 사진이 첨부돼 있어요. 색 참고: " + desc + " (폰 안에만 보관해요)");
+        } else {
+            examplePreview.setImageBitmap(null);
+            examplePreview.setVisibility(android.view.View.GONE);
+            exampleStatus.setText("첨부하면 예시 옷의 색을 참고해 비슷한 색으로 바꿔요. 예시 사진은 폰 안에만 두고 밖으로 올리지 않아요.");
+        }
+    }
+
     private void takePhoto() {
         try {
             startActivityForResult(new Intent(MediaStore.ACTION_IMAGE_CAPTURE), REQUEST_CAMERA);
@@ -476,7 +535,15 @@ public final class PhotoEditActivity extends Activity {
         if (resultCode != RESULT_OK || data == null) return;
         try {
             Bitmap bitmap = null;
-            if (requestCode == REQUEST_PICK_PHOTO && data.getData() != null) {
+            if (requestCode == REQUEST_PICK_EXAMPLE && data.getData() != null) {
+                Bitmap picked = decodeDownsampled(data.getData());
+                if (picked == null) throw new IllegalStateException("사진을 읽을 수 없어요.");
+                exampleBitmap = scaleDown(picked, 1024);
+                ExampleClothing.save(this, exampleBitmap);
+                refreshExampleUi();
+                Toast.makeText(this, "예시 옷 사진을 첨부했어요. 폰 안에만 보관해요.", Toast.LENGTH_SHORT).show();
+                return;
+            } else if (requestCode == REQUEST_PICK_PHOTO && data.getData() != null) {
                 bitmap = decodeDownsampled(data.getData());
             } else if (requestCode == REQUEST_CAMERA && data.getExtras() != null) {
                 Object extra = data.getExtras().get("data");
@@ -551,8 +618,9 @@ public final class PhotoEditActivity extends Activity {
         englishPromptView.setVisibility(android.view.View.GONE);
         // v0.10.28(103): 생성은 Activity가 아니라 ImageJobs(프로세스 공용)에서 돈다.
         // 화면을 나갔다 들어와도 n/12·취소·결과가 그대로 남고, 채팅은 이 상태로 즉답한다.
+        String exampleDesc = exampleBitmap == null ? "" : ExampleClothing.describe(exampleBitmap);
         job = ImageJobs.start(this, ImageJobs.KIND_PHOTO, source, mask, userEdited,
-                instruction, styleIndex, keepFace, strength);
+                instruction, styleIndex, keepFace, strength, exampleDesc);
         if (job == null) {
             statusView.setText("이미 다른 이미지 작업이 돌고 있어요. 그 작업이 끝난 뒤에 다시 눌러주세요.");
             return;
