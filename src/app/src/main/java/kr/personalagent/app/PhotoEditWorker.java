@@ -92,7 +92,7 @@ public final class PhotoEditWorker {
                 }
                 ImagePromptTranslator.Result translated =
                         ImagePromptTranslator.translate(app, instruction, true);
-                float strength = 0.35f;
+                float strength = 0.55f;
                 if (instruction.contains("배경") || instruction.contains("계절")
                         || instruction.contains("카페") || instruction.contains("바다")
                         || instruction.contains("애니") || instruction.contains("일러스트")
@@ -100,7 +100,7 @@ public final class PhotoEditWorker {
                     strength = 0.45f;
                 } else if (instruction.contains("표정") || instruction.contains("옷")
                         || instruction.contains("색")) {
-                    strength = 0.35f;
+                    strength = 0.55f;
                 }
                 Bitmap converted = ImageEngine.img2img(
                         app, bitmap, translated.englishPrompt, translated.negativePrompt, strength, null);
