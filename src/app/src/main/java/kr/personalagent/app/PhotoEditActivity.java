@@ -297,6 +297,10 @@ public final class PhotoEditActivity extends Activity {
 
     private void convert() {
         if (busy) return;
+        if (!ImageEngine.img2imgSupported()) {
+            statusView.setText(ImageEngine.IMG2IMG_UNSUPPORTED_MESSAGE);
+            return;
+        }
         if (ImageEngine.isGenerating()) {
             statusView.setText("이전 작업이 아직 엔진에서 끝나지 않았어요. 잠시 뒤 다시 눌러주세요.");
             return;
