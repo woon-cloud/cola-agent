@@ -299,6 +299,10 @@ public final class ImageAiActivity extends Activity {
         }
         String instruction = promptView.getText().toString().trim();
         boolean hasPhoto = inputBitmap != null;
+        if (hasPhoto && !ImageEngine.img2imgSupported()) {
+            showProgress(ImageEngine.IMG2IMG_UNSUPPORTED_MESSAGE);
+            return;
+        }
         if (instruction.isEmpty()) {
             showProgress(hasPhoto
                     ? "이 사진을 어떻게 바꿀까요? 예: 배경을 바닷가로 바꿔줘, 웃는 표정으로 바꿔줘"
