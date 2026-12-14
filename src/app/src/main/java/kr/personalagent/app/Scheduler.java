@@ -33,6 +33,18 @@ public final class Scheduler {
         }
     }
 
+    /** 예약 취소 시 걸어둔 알람까지 같이 지운다. 목록 줄만 지우면 빈 예약이 실행된다. */
+    public static void cancelTask(Context context, long taskId) {
+        AlarmManager manager = context.getSystemService(AlarmManager.class);
+        Intent intent = new Intent(context, TaskAlarmReceiver.class)
+                .putExtra(TaskAlarmReceiver.EXTRA_TASK_ID, taskId);
+        PendingIntent pendingIntent = PendingIntent.getBroadcast(
+                context, (int) taskId, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        if (manager != null) manager.cancel(pendingIntent);
+        pendingIntent.cancel();
+    }
+
     public static final String ROUTINE_MAILBOX = "mailbox";
     public static final String ROUTINE_BYEORI = "byeori";
     private static final int MAILBOX_REQUEST = 910001;
