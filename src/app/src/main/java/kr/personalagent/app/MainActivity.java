@@ -106,6 +106,10 @@ public final class MainActivity extends Activity {
         db = new AgentDb(this);
         // 앱이 꺼지거나 LMK에 잘린 뒤 남은 진행 중 카드를 중단됨으로 마감한다.
         WorkCards.recoverInterrupted(db);
+        String imageCrashNotice = ImageEngine.checkPreviousCrash(this);
+        if (imageCrashNotice != null) {
+            android.widget.Toast.makeText(this, imageCrashNotice, android.widget.Toast.LENGTH_LONG).show();
+        }
         BuiltInKnowledge.ensureSeeded(db);
         ByeoriPrincess.ensureSeeded(db);
         Scheduler.scheduleMailboxCheck(this);
