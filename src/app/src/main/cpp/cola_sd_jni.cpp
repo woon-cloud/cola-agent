@@ -21,23 +21,38 @@ bool setOk(sd_status_t status) { return status == SD_STATUS_OK; }
 
 extern "C" {
 
-JNIEXPORT jlong JNICALL
-Java_kr_personalagent_app_NativeSd_nativeCreate(JNIEnv* env, jclass, jstring modelPath,
-                                                jint threads) {
-    const char* path = env->GetStringUTFChars(modelPath, nullptr);
-    if (!path) return 0;
+static sd_ctx_t* createCtx(const char* path, jint threads, bool cpuOnly) {
     sd_ctx_opt_t* opt = sd_ctx_opt_create();
     sd_ctx_t* ctx = nullptr;
     bool ok = opt != nullptr &&
               setOk(sd_opt_set_string(opt, "model_path", path)) &&
-              setOk(sd_opt_set_int(opt, "n_threads", threads > 0 ? threads : 4)) &&
-              setOk(sd_ctx_create(opt, &ctx));
+              setOk(sd_opt_set_int(opt, "n_threads", threads > 0 ? threads : 4));
+    if (ok && cpuOnly) {
+        // 안전 모드: GPU(Vulkan)를 끄고 CPU만 쓴다.
+        ok = setOk(sd_opt_set_string(opt, "backend", "*=cpu")) &&
+             setOk(sd_opt_set_string(opt, "params_backend", "*=cpu"));
+    }
+    // cpuOnly가 아니면 backend를 지정하지 않아 ggml이 GPU(Vulkan)를 먼저 고른다.
+    if (ok) ok = setOk(sd_ctx_create(opt, &ctx));
     if (opt) sd_opt_free(opt);
-    env->ReleaseStringUTFChars(modelPath, path);
     if (!ok || !ctx) {
         if (ctx) sd_ctx_free(ctx);
-        return 0;
+        return nullptr;
     }
+    return ctx;
+}
+
+JNIEXPORT jlong JNICALL
+Java_kr_personalagent_app_NativeSd_nativeCreate(JNIEnv* env, jclass, jstring modelPath,
+                                                jint threads, jboolean useVulkan) {
+    const char* path = env->GetStringUTFChars(modelPath, nullptr);
+    if (!path) return 0;
+    sd_ctx_t* ctx = createCtx(path, threads, !useVulkan);
+    if (!ctx && useVulkan) {
+        // Vulkan 초기화가 실패하면 CPU로 한 번 더 시도한다.
+        ctx = createCtx(path, threads, true);
+    }
+    env->ReleaseStringUTFChars(modelPath, path);
     return reinterpret_cast<jlong>(ctx);
 }
 
