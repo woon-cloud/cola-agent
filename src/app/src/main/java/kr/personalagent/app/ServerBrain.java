@@ -63,11 +63,11 @@ public final class ServerBrain {
         prefs(c).edit().putString(GEMINI_KEY, v == null ? "" : v.trim()).apply();
     }
 
-    private static String groqModel(Context c) {
+    public static String groqModel(Context c) {
         String m = prefs(c).getString("groq_model", "").trim();
         return m.isEmpty() ? GROQ_MODEL : m;
     }
-    private static String geminiModel(Context c) {
+    public static String geminiModel(Context c) {
         String m = prefs(c).getString("gemini_model", "").trim();
         return m.isEmpty() ? GEMINI_MODEL : m;
     }
