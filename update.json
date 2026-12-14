@@ -1,7 +1,7 @@
 {
-  "versionCode": 99,
-  "versionName": "0.10.24",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=99",
-  "sha256": "80ce33019081fa8e71945bf39bb93ede3fb8207bc54027ee75d573711cdea6d6",
-  "notes": "옷이 더 확실히 바뀌게 했어요. 크롭 448px·12스텝으로 올리고, 깊게 파인 넥라인 지시와 마스크 V 영역을 넓혔어요. 얼굴은 그대로예요."
+  "versionCode": 100,
+  "versionName": "0.10.25",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=100",
+  "sha256": "9d33ec1271af100fbb0c3ba282474065bb86e8aaf5636ebf8e826a6ad4ba1e3b",
+  "notes": "피클 조언을 반영했어요. 검은 상의 마스크가 사라지지 않게 하고, 합성 페더와 마스크 상·하한을 풀었으며, 밝은 색 기본·짧은 프롬프트로 옷이 확실히 바뀌게 했어요. 진단에 mask%와 cropBox도 표시해요."
 }
