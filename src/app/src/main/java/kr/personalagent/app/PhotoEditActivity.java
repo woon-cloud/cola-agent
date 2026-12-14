@@ -32,7 +32,8 @@ public final class PhotoEditActivity extends Activity {
     private static final int REQUEST_PICK_PHOTO = 77;
     private static final int REQUEST_CAMERA = 78;
 
-    private ImageView preview;
+    private MaskEditorView preview;
+    private boolean serverMode = false;
     private TextView statusView;
     private TextView strengthLabel;
     private EditText promptView;
@@ -90,14 +91,13 @@ public final class PhotoEditActivity extends Activity {
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("사진을 고르고 어떻게 바꿀지 말로 적어주세요. 성인·민감 사진은 휴대폰 안에서만 수정해요. 서버 편집은 설정에서 동의한 비민감 사진만 EXIF를 지우고 가능해요.");
+        subtitle.setText("빨간 영역(마스크)만 수정하고 얼굴·배경·손은 원본 그대로 남아요. 성인·민감 사진은 휴대폰 안에서만 수정해요. 서버 편집은 동의한 비민감 사진만 EXIF를 지우고 가능해요.");
         subtitle.setTextSize(14);
         subtitle.setTextColor(UiTheme.MUTED);
         subtitle.setPadding(0, dp(4), 0, dp(12));
         root.addView(subtitle);
 
-        preview = new ImageView(this);
-        preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        preview = new MaskEditorView(this);
         preview.setBackground(UiTheme.card(this)); UiTheme.roundedClip(preview, 20);
         preview.setMinimumHeight(dp(260));
         root.addView(preview, new LinearLayout.LayoutParams(
@@ -107,6 +107,46 @@ public final class PhotoEditActivity extends Activity {
         pickRow.addView(button("사진 선택", v -> pickPhoto()));
         pickRow.addView(button("촬영하기", v -> takePhoto()));
         root.addView(pickRow);
+
+        LinearLayout maskRow = row();
+        maskRow.addView(button("자동 영역", v -> applyAutoMask()));
+        maskRow.addView(button("칠하기", v -> {
+            preview.setEraseMode(false);
+            statusView.setText("바꿀 영역을 손가락으로 칠해주세요. 빨간 영역만 바뀌어요.");
+        }));
+        maskRow.addView(button("지우기", v -> {
+            preview.setEraseMode(true);
+            statusView.setText("지우개예요. 안 바꿀 영역을 문질러 지워주세요.");
+        }));
+        maskRow.addView(button("초기화", v -> preview.clearMask()));
+        root.addView(maskRow);
+
+        LinearLayout speedRow = row();
+        speedRow.addView(button("속도: 빠른", v -> {
+            ImageEngine.selectSpeed(this, ImageEngine.SPEED_FAST);
+            statusView.setText("속도를 빠르게 바꿨어요.");
+        }));
+        speedRow.addView(button("속도: 균형", v -> {
+            ImageEngine.selectSpeed(this, ImageEngine.SPEED_BALANCED);
+            statusView.setText("속도를 균형으로 바꿨어요. 기본값이에요.");
+        }));
+        speedRow.addView(button("속도: 고품질", v -> {
+            ImageEngine.selectSpeed(this, ImageEngine.SPEED_QUALITY);
+            statusView.setText("속도를 고품질로 바꿨어요. 더 오래 걸려요.");
+        }));
+        root.addView(speedRow);
+
+        LinearLayout modeRow = row();
+        modeRow.addView(button("폰 마스크 수정", v -> {
+            serverMode = false;
+            statusView.setText("폰 마스크 수정이에요. 사진이 휴대폰 밖으로 나가지 않아요.");
+        }));
+        modeRow.addView(button("서버 편집 (동의 필요)", v -> {
+            serverMode = true;
+            statusView.setText("서버 편집이에요. 동의한 비민감 사진만 EXIF를 지우고 Gemini로 보내요. "
+                    + "유료 프로젝트 키가 필요할 수 있어요.");
+        }));
+        root.addView(modeRow);
 
         TextView instructionLabel = label("이 사진을 어떻게 바꿀까요?");
         instructionLabel.setTextColor(Color.WHITE);
@@ -216,10 +256,83 @@ public final class PhotoEditActivity extends Activity {
         return view;
     }
 
+    private void applyAutoMask() {
+        if (current == null) return;
+        String instruction = promptView == null ? "" : promptView.getText().toString().trim();
+        preview.setMask(ImageEngine.autoMask(current, instruction));
+        preview.setEraseMode(false);
+        if (statusView != null) {
+            statusView.setText("자동으로 바꿀 영역을 빨갛게 표시했어요. 칠하기·지우기로 다듬을 수 있어요.");
+        }
+    }
+
+    private boolean maskIsEmpty(Bitmap mask) {
+        int w = mask.getWidth(), h = mask.getHeight();
+        for (int y = 0; y < h; y += Math.max(1, h / 40)) {
+            for (int x = 0; x < w; x += Math.max(1, w / 40)) {
+                if (((mask.getPixel(x, y) >> 16) & 0xFF) > 32) return false;
+            }
+        }
+        return true;
+    }
+
+    private void confirmServerEdit(String instruction) {
+        if (PhotoPrivacy.isSensitive(instruction)) {
+            statusView.setText("민감한 사진으로 보여 서버로 보내지 않았어요. 폰 마스크 수정으로 해주세요.");
+            return;
+        }
+        if (!ServerImageEdit.keyReady(this)) {
+            statusView.setText("서버 편집에는 Gemini 키가 필요해요. 설정에서 본인 계정 키를 넣어주세요. "
+                    + "Gemini 이미지 모델은 무료 등급이 없어 유료 프로젝트 키가 필요할 수 있어요.");
+            return;
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("서버로 보내서 편집할까요?")
+                .setMessage("이 사진을 EXIF(위치·기기 정보)를 지운 뒤 Gemini 서버로 보내 편집해요.\n"
+                        + "민감한 사진은 보내지 마세요. 얼굴·배경을 그대로 두는 품질은 서버가 훨씬 좋아요.")
+                .setPositiveButton("동의하고 보내기", (dialog, which) -> runServerEdit(instruction))
+                .setNegativeButton("취소", null)
+                .show();
+    }
+
+    private void runServerEdit(String instruction) {
+        if (busy || current == null) return;
+        Bitmap source = current;
+        final int id = ++generationId;
+        busy = true;
+        generationStartMs = System.currentTimeMillis();
+        convertButton.setEnabled(false);
+        cancelButton.setVisibility(android.view.View.VISIBLE);
+        busyBar.setVisibility(android.view.View.VISIBLE);
+        statusView.setText("서버 편집을 시작했어요…");
+        startTicker(id);
+        new Thread(() -> {
+            try {
+                Bitmap result = ServerImageEdit.edit(this, source, instruction);
+                long seconds = Math.max(1L, (System.currentTimeMillis() - generationStartMs) / 1000L);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (cancelledId == id) {
+                        finishGeneration(id, "취소해서 결과를 버렸어요.");
+                        return;
+                    }
+                    current = result;
+                    preview.setPhoto(result);
+                    db.audit("photo_server_edited", "instruction_edit");
+                    finishGeneration(id, "서버 편집 완성했어요. " + seconds
+                            + "초 걸렸어요. 저장·공유로 갤러리에 남길 수 있어요.");
+                });
+            } catch (Throwable e) {
+                String reason = e.getMessage() == null ? "" : e.getMessage();
+                runOnUiThread(() -> finishGeneration(id, reason));
+            }
+        }, "cola-photo-server-edit").start();
+    }
+
     private void refreshStrengthLabel() {
         int keep = strengthBar.getProgress() + 5;
-        strengthLabel.setText("원본 유지 " + keep + "% · 지시대로 바꾸는 정도 " + (100 - keep)
-                + "%\n유지를 낮추면 더 많이 바뀌고, 높이면 원본 얼굴·구도가 더 남아요.");
+        strengthLabel.setText("마스크 영역 바꾸는 정도 " + (100 - keep) + "%"
+                + "\n빨간 영역만 바뀌고 나머지는 원본 픽셀 그대로예요.");
     }
 
     private void refreshStatus() {
@@ -262,7 +375,8 @@ public final class PhotoEditActivity extends Activity {
             }
             if (bitmap == null) throw new IllegalStateException("사진을 읽을 수 없어요.");
             current = scaleDown(bitmap, 1600);
-            preview.setImageBitmap(current);
+            preview.setPhoto(current);
+            applyAutoMask();
             refreshStatus();
         } catch (Exception e) {
             Toast.makeText(this, "사진을 열지 못했어요. 다른 사진으로 다시 시도해 주세요.", Toast.LENGTH_LONG).show();
@@ -312,6 +426,10 @@ public final class PhotoEditActivity extends Activity {
             promptView.requestFocus();
             return;
         }
+        if (serverMode) {
+            confirmServerEdit(instruction);
+            return;
+        }
         if (!ImageEngine.ready(this)) {
             Toast.makeText(this, "먼저 이미지 모델을 받아주세요.", Toast.LENGTH_LONG).show();
             startActivity(new Intent(this, ImageAiActivity.class));
@@ -343,7 +461,11 @@ public final class PhotoEditActivity extends Activity {
                     englishPromptView.setVisibility(android.view.View.VISIBLE);
                 });
                 stepText = "";
-                Bitmap result = ImageEngine.img2img(this, source, translated.englishPrompt, translated.negativePrompt, strength,
+                Bitmap mask = preview.maskBitmap();
+                if (mask == null || maskIsEmpty(mask)) {
+                    mask = ImageEngine.autoMask(source, translated.englishPrompt);
+                }
+                Bitmap result = ImageEngine.inpaint(this, source, mask, translated.englishPrompt, translated.negativePrompt, strength,
                         (step, total) -> stepText = step + "/" + total);
                 long seconds = Math.max(1L, (System.currentTimeMillis() - generationStartMs) / 1000L);
                 runOnUiThread(() -> {
@@ -353,7 +475,7 @@ public final class PhotoEditActivity extends Activity {
                         return;
                     }
                     current = result;
-                    preview.setImageBitmap(result);
+                    preview.setPhoto(result);
                     db.audit("photo_ai_edited", "instruction_edit");
                     finishGeneration(id, "수정 완성했어요. " + seconds
                             + "초 걸렸어요. 저장·공유로 갤러리에 남길 수 있어요.");
@@ -443,7 +565,7 @@ public final class PhotoEditActivity extends Activity {
         Matrix matrix = new Matrix();
         matrix.postRotate(90);
         current = Bitmap.createBitmap(current, 0, 0, current.getWidth(), current.getHeight(), matrix, true);
-        preview.setImageBitmap(current);
+        preview.setPhoto(current);
     }
 
     private void cropSquare() {
@@ -451,7 +573,7 @@ public final class PhotoEditActivity extends Activity {
         int size = Math.min(current.getWidth(), current.getHeight());
         current = Bitmap.createBitmap(current,
                 (current.getWidth() - size) / 2, (current.getHeight() - size) / 2, size, size);
-        preview.setImageBitmap(current);
+        preview.setPhoto(current);
     }
 
     private void saveAndShare() {
