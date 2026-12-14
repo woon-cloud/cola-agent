@@ -54,7 +54,6 @@ public final class PhotoEditActivity extends Activity {
     private volatile int cancelledId = -1;
     private volatile long generationStartMs = 0L;
     private volatile String stepText = "";
-    private volatile boolean watchdogShown = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -77,6 +76,8 @@ public final class PhotoEditActivity extends Activity {
         refreshStatus();
         String crashNotice = ImageEngine.checkPreviousCrash(this);
         if (crashNotice != null) statusView.setText(crashNotice);
+        // 사진 화면 진입 시 이미지 모델을 미리 열어 생성 시작 로드를 줄인다.
+        ImageEngine.preloadAsync(this);
     }
 
     private void buildUi() {
@@ -477,7 +478,6 @@ public final class PhotoEditActivity extends Activity {
         Bitmap source = current;
         final int id = ++generationId;
         busy = true;
-        watchdogShown = false;
         stepText = "";
         generationStartMs = System.currentTimeMillis();
         convertButton.setEnabled(false);
@@ -507,7 +507,7 @@ public final class PhotoEditActivity extends Activity {
                     runOnUiThread(() -> preview.setMask(autoMask));
                 }
                 Bitmap result = ImageEngine.inpaint(this, source, mask, translated.englishPrompt, translated.negativePrompt, strength,
-                        (step, total) -> stepText = "생성 " + total + "스텝 중", keepFace);
+                        (step, total) -> stepText = "생성 " + step + "/" + total + "스텝", keepFace);
                 long seconds = Math.max(1L, (System.currentTimeMillis() - generationStartMs) / 1000L);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
@@ -559,19 +559,13 @@ public final class PhotoEditActivity extends Activity {
         ticker.postDelayed(new Runnable() {
             @Override public void run() {
                 if (!busy || generationId != id || isFinishing() || isDestroyed()) return;
-                long elapsed = (System.currentTimeMillis() - generationStartMs) / 1000L;
-                if (elapsed > ImageEngine.GENERATION_TIMEOUT_SECONDS && !watchdogShown) {
-                    watchdogShown = true;
-                    ImageEngine.cancelGeneration("timeout");
-                    busy = false;
-                    convertButton.setEnabled(true);
-                    cancelButton.setVisibility(android.view.View.GONE);
-                    busyBar.setVisibility(android.view.View.GONE);
-                    statusView.setText("너무 오래 걸려서 중단 요청을 보냈어요. 엔진이 멈추면 다시 변환할 수 있어요. "
-                            + "계속 이러면 콜라를 껐다 켜주세요.");
-                    return;
-                }
-                String step = stepText.isEmpty() ? "" : " · " + stepText;
+                // UI 시계와 엔진 시계를 하나로 모은다. 취소 판단은 엔진 워치독만 한다.
+                long elapsed = ImageEngine.isGenerating()
+                        ? ImageEngine.generationElapsedSeconds()
+                        : (System.currentTimeMillis() - generationStartMs) / 1000L;
+                String phase = ImageEngine.generationPhaseLabel();
+                String step = (phase.isEmpty() ? "" : " · " + phase + " 단계")
+                        + (stepText.isEmpty() ? "" : " · " + stepText);
                 long eta = ImageEngine.estimatedSeconds(PhotoEditActivity.this);
                 statusView.setText("사진 수정 중이에요… " + elapsed + "초 경과 · 약 " + eta + "초 예상" + step
                         + (elapsed > eta ? "\n예상보다 오래 걸리고 있어요. 취소 버튼으로 멈출 수 있어요."
