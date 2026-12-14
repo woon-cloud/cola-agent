@@ -555,6 +555,16 @@ public final class ImageEngine {
                                               String prompt, String negativePrompt,
                                               float strength,
                                               StepProgress stepProgress) throws Exception {
+        return inpaint(context, source, mask, prompt, negativePrompt, strength,
+                stepProgress, true);
+    }
+
+    /** keepFace=true면 얼굴·머리카락 원본 100% 복원, false면 얼굴도 생성에 맡긴다. */
+    public static Bitmap inpaint(Context context, Bitmap source, Bitmap mask,
+                                              String prompt, String negativePrompt,
+                                              float strength,
+                                              StepProgress stepProgress,
+                                              boolean keepFace) throws Exception {
         if (!NativeSd.available()) throw new IllegalStateException(IMG2IMG_UNSUPPORTED_MESSAGE);
         if (!ready(context)) throw new IllegalStateException(
                 "사진 수정 전용 모델이 아직 없어요. 이미지 AI 화면에서 약 1.75GB 모델을 한 번 받아주세요.");
@@ -576,6 +586,10 @@ public final class ImageEngine {
         }
         Bitmap useMask = protectClothingMask(
                 alignedMask != null ? alignedMask : autoMask(src, prompt), prompt);
+        // v0.10.19: 직접 칠한 마스크가 얼굴을 덮어도 생성 마스크에서 얼굴 타원을
+        // 잘라낸다. 최종 합성에서도 얼굴·머리카락은 원본 픽셀로 되돌린다.
+        useMask = keepFace ? clipFaceFromMask(src, useMask, prompt)
+                : addFaceToMask(src, useMask);
         acquireEngine();
         long token = 0L;
         try {
@@ -597,7 +611,7 @@ public final class ImageEngine {
                             + "% · " + steps + "스텝 · " + modelDiag(context);
                     if (stepProgress != null) stepProgress.on(steps, steps);
                     // 마스크 밖은 compositeMasked가 원본 픽셀 100%로 되돌린다.
-                    return trimBlackBorders(compositeMasked(src, cropped, useMask));
+                    return trimBlackBorders(compositeMasked(src, cropped, useMask, prompt, keepFace));
                 }
             }
             int size = generationSize(context, true);
@@ -643,7 +657,7 @@ public final class ImageEngine {
             if (stepProgress != null) stepProgress.on(modelSteps(context), modelSteps(context));
             Bitmap generated = rgbToBitmap(out, size, size);
             Bitmap restored = unletterbox(generated, box, src);
-            return trimBlackBorders(compositeMasked(src, restored, useMask));
+            return trimBlackBorders(compositeMasked(src, restored, useMask, prompt, keepFace));
         } finally {
             if (token != 0L) endGeneration(context, token);
             releaseEngine();
@@ -926,7 +940,7 @@ public final class ImageEngine {
             // 상의만: 목선 아래부터 허리 위까지. 어깨선(양옆 둥근 타원)까지 넓게 잡아
             // 목선·쇄골·어깨 라인이 함께 바뀌고, 양옆은 바깥 끝만 살짝 남겨
             // 어깨로 흘러내린 머리카락을 지킨다.
-            float top = Math.min(0.46f, fcy + fr * 0.82f);
+            float top = Math.min(0.44f, fcy + fr * 0.45f);
             float bottom = Math.min(0.68f, top + Math.max(0.24f, fr * 1.75f));
             bottom = Math.min(0.68f, Math.max(bottom, top + 0.22f));
             float halfW = Math.max(0.20f, Math.min(0.32f, fr * 1.6f));
@@ -945,6 +959,14 @@ public final class ImageEngine {
                     w * left, h * top, w * Math.min(1f, left + edge), h * bottom), black);
             canvas.drawRect(new android.graphics.RectF(
                     w * Math.max(0f, right - edge), h * top, w * right, h * bottom), black);
+            // 깊은 V넥라인이 들어갈 중앙 쐐기: 가슴 중앙까지 마스크를 열어
+            // 모델이 피부·가슴골 라인을 새로 그릴 공간을 만든다.
+            android.graphics.Path wedge = new android.graphics.Path();
+            wedge.moveTo(w * (fcx - 0.17f), h * top);
+            wedge.lineTo(w * (fcx + 0.17f), h * top);
+            wedge.lineTo(w * fcx, h * Math.max(top + 0.10f, bottom - 0.02f));
+            wedge.close();
+            canvas.drawPath(wedge, white);
             // 허리 아래(손·팔 아래쪽)는 무조건 원본 유지.
             canvas.drawRect(new android.graphics.RectF(0f, h * bottom, w, h), black);
         } else {
@@ -955,9 +977,9 @@ public final class ImageEngine {
             // 얼굴은 어떤 경우에도 원본 픽셀을 유지한다.
             // 얼굴만 지운다. 아래쪽까지 지우면 목선·가슴 위쪽 마스크가 사라져
             // 넥라인을 새로 그릴 수 없다.
-            canvas.drawOval(new android.graphics.RectF(
-                    w * (fcx - fr * 1.05f), h * (fcy - fr * 1.35f),
-                    w * (fcx + fr * 1.05f), h * (fcy + fr * 0.92f)), black);
+            // 얼굴 타원만 지운다. 예전 타원은 아래로 너무 길어 목선·가슴골이
+            // 그려질 자리까지 지웠고, 페더링이 얼굴로 번져 다른 사람이 됐다.
+            drawFaceClip(canvas, w, h, fcx, fcy, fr, black);
         }
         return mask;
     }
@@ -973,7 +995,8 @@ public final class ImageEngine {
                 || lower.contains("top") || lower.contains("dress") || lower.contains("shirt")
                 || lower.contains("jacket") || lower.contains("coat") || lower.contains("sexy")
                 || lower.contains("bikini") || lower.contains("lingerie") || lower.contains("swimwear")
-                || lower.contains("camisole")
+                || lower.contains("camisole") || lower.contains("cleavage")
+                || lower.contains("neckline") || lower.contains("lace")
                 || lower.contains("옷") || lower.contains("상의") || lower.contains("의상")
                 || lower.contains("섹시");
         if (!clothing || mask == null) return mask;
@@ -988,6 +1011,99 @@ public final class ImageEngine {
         canvas.drawRect(new android.graphics.RectF(0f, h * 0.40f, w * 0.10f, h), black);
         canvas.drawRect(new android.graphics.RectF(w * 0.90f, h * 0.40f, w, h), black);
         return copy;
+    }
+
+
+    /** 얼굴·머리 윗부분 타원을 그린다. 아래쪽은 턱선까지만 덮어 목선·가슴골 자리를 남긴다. */
+    private static void drawFaceClip(android.graphics.Canvas canvas, int w, int h,
+                                     float fcx, float fcy, float fr,
+                                     android.graphics.Paint paint) {
+        // 얼굴 본체
+        canvas.drawOval(new android.graphics.RectF(
+                w * (fcx - fr * 0.92f), h * (fcy - fr * 0.90f),
+                w * (fcx + fr * 0.92f), h * (fcy + fr * 0.74f)), paint);
+        // 머리 윗부분(정수리·앞머리)
+        canvas.drawOval(new android.graphics.RectF(
+                w * (fcx - fr * 1.22f), h * (fcy - fr * 1.30f),
+                w * (fcx + fr * 1.22f), h * (fcy + fr * 0.20f)), paint);
+    }
+
+    /** "얼굴도 바꾸기" 선택 시 얼굴 타원을 생성 마스크에 넣는다. */
+    private static Bitmap addFaceToMask(Bitmap source, Bitmap mask) {
+        if (mask == null) return mask;
+        float[] face = detectFace(source);
+        float fcx = face != null ? face[0] : 0.5f;
+        float fcy = face != null ? face[1] : 0.24f;
+        float fr = face != null ? face[2] : 0.20f;
+        Bitmap copy = mask.copy(Bitmap.Config.ARGB_8888, true);
+        if (copy == null) return mask;
+        android.graphics.Canvas canvas = new android.graphics.Canvas(copy);
+        android.graphics.Paint white = new android.graphics.Paint(
+                android.graphics.Paint.ANTI_ALIAS_FLAG);
+        white.setColor(android.graphics.Color.WHITE);
+        drawFaceClip(canvas, copy.getWidth(), copy.getHeight(), fcx, fcy, fr, white);
+        return copy;
+    }
+
+    /** 생성 마스크에서 얼굴 타원을 잘라낸다(표정 변경 제외). */
+    private static Bitmap clipFaceFromMask(Bitmap source, Bitmap mask, String prompt) {
+        if (mask == null) return mask;
+        String lower = prompt == null ? "" : prompt.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("smiling") || lower.contains("expression")
+                || lower.contains("표정")) return mask;
+        float[] face = detectFace(source);
+        float fcx = face != null ? face[0] : 0.5f;
+        float fcy = face != null ? face[1] : 0.24f;
+        float fr = face != null ? face[2] : 0.20f;
+        Bitmap copy = mask.copy(Bitmap.Config.ARGB_8888, true);
+        if (copy == null) return mask;
+        android.graphics.Canvas canvas = new android.graphics.Canvas(copy);
+        android.graphics.Paint black = new android.graphics.Paint(
+                android.graphics.Paint.ANTI_ALIAS_FLAG);
+        black.setColor(android.graphics.Color.BLACK);
+        drawFaceClip(canvas, copy.getWidth(), copy.getHeight(), fcx, fcy, fr, black);
+        return copy;
+    }
+
+    /** 최종 합성에서 얼굴·머리카락을 원본 픽셀 100%로 되돌린다. */
+    private static void restoreFaceAndHair(Bitmap original, int[] origPx, int[] resPx,
+                                           int w, int h) {
+        float[] face = detectFace(original);
+        float fcx = face != null ? face[0] : 0.5f;
+        float fcy = face != null ? face[1] : 0.24f;
+        float fr = face != null ? face[2] : 0.20f;
+        for (int y = 0; y < h; y++) {
+            float ny = (float) y / h;
+            for (int x = 0; x < w; x++) {
+                float nx = (float) x / w;
+                float dx = nx - fcx;
+                boolean inFace = ellipse(dx, ny - (fcy - fr * 0.08f),
+                        fr * 0.92f, fr * 0.82f);
+                boolean inCrown = ellipse(dx, ny - (fcy - fr * 0.55f),
+                        fr * 1.22f, fr * 0.75f);
+                int i = y * w + x;
+                if (inFace || inCrown) {
+                    resPx[i] = origPx[i];
+                    continue;
+                }
+                // 양옆으로 흘러내린 머리카락: 어두운 원본 픽셀만 되돌려
+                // 가운데 가슴골·넥라인이 그려질 자리는 막지 않는다.
+                float adx = Math.abs(dx);
+                if (adx > fr * 0.70f && adx < fr * 1.30f
+                        && ny > fcy - fr * 0.40f && ny < fcy + fr * 1.60f) {
+                    int p = origPx[i];
+                    int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
+                    int lum = (r * 77 + g * 151 + b * 28) >> 8;
+                    if (lum < 80) resPx[i] = origPx[i];
+                }
+            }
+        }
+    }
+
+    private static boolean ellipse(float dx, float dy, float rx, float ry) {
+        if (rx <= 0f || ry <= 0f) return false;
+        float a = dx / rx, b = dy / ry;
+        return a * a + b * b <= 1f;
     }
 
     /** 마스크를 이미지와 같은 letterbox 좌표로 넣는다. 패딩은 검정(원본 유지). */
@@ -1019,7 +1135,7 @@ public final class ImageEngine {
      * 마스크 영역만 생성 결과를 쓰고 나머지는 원본 픽셀 그대로 합성한다.
      * 경계는 마스크를 흐리게 해 자연스럽게 잇는다.
      */
-    private static Bitmap compositeMasked(Bitmap source, Bitmap generated, Bitmap mask) {
+    private static Bitmap compositeMasked(Bitmap source, Bitmap generated, Bitmap mask, String prompt, boolean keepFace) {
         int w = source.getWidth(), h = source.getHeight();
         int longest = Math.max(w, h);
         if (longest > 2048) {
@@ -1031,7 +1147,7 @@ public final class ImageEngine {
                 ? source : Bitmap.createScaledBitmap(source, w, h, true);
         Bitmap result = Bitmap.createScaledBitmap(generated, w, h, true);
         // 마스크 경계 페더링: 줄였다가 다시 키워 부드러운 알파를 만든다.
-        int smallW = Math.max(16, w / 36), smallH = Math.max(16, h / 36);
+        int smallW = Math.max(16, w / 72), smallH = Math.max(16, h / 72);
         Bitmap softMask = Bitmap.createScaledBitmap(
                 Bitmap.createScaledBitmap(mask, smallW, smallH, true), w, h, true);
         int[] origPx = new int[w * h];
@@ -1049,6 +1165,13 @@ public final class ImageEngine {
                 resPx[i] = blend(origPx[i], resPx[i], v / 255f);
             }
         }
+        // v0.10.19: 크롭 영역에 얼굴이 들어가 생성 결과가 얼굴을 바꿔도,
+        // 얼굴 타원·머리 윗부분·양옆 머리카락은 원본 픽셀 100%로 되돌린다.
+        // 표정 변경 지시일 때만 얼굴을 건드릴 수 있게 예외로 둔다.
+        String lower = prompt == null ? "" : prompt.toLowerCase(java.util.Locale.ROOT);
+        boolean faceEdit = lower.contains("smiling") || lower.contains("expression")
+                || lower.contains("표정");
+        if (keepFace && !faceEdit) restoreFaceAndHair(original, origPx, resPx, w, h);
         return Bitmap.createBitmap(resPx, w, h, Bitmap.Config.ARGB_8888);
     }
 
@@ -1192,7 +1315,8 @@ public final class ImageEngine {
                 float dy = (ny - fcy) / Math.max(0.05f, fr * 1.25f);
                 float dist = (float) Math.sqrt(dx * dx + dy * dy);
                 if (dist < 1.4f) {
-                    float faceAlpha = 0.12f + 0.88f * Math.max(0f, (dist - 0.75f) / 0.65f);
+                    float faceAlpha = dist <= 0.85f ? 0f
+                            : Math.min(1f, (dist - 0.85f) / 0.55f);
                     alpha = Math.min(alpha, faceAlpha);
                 }
                 int i = y * w + x;
