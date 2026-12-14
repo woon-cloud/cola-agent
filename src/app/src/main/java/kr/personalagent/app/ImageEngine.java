@@ -53,9 +53,48 @@ public final class ImageEngine {
                     + "sdxl_turbo-q4_0.gguf";
 
     public static String selectedModel(Context context) {
-        return context.getSharedPreferences("owner", Context.MODE_PRIVATE)
-                .getString("image_model", MODEL_FAST);
+        android.content.SharedPreferences prefs =
+                context.getSharedPreferences("owner", Context.MODE_PRIVATE);
+        String model = prefs.getString("image_model", null);
+        if (model == null) {
+            // 기본은 빠른 LCM(고품질) 모델. 아직 안 받았으면 빠른 1스텝 모델부터 쓴다.
+            return modelFileFor(context, MODEL_QUALITY).exists() ? MODEL_QUALITY : MODEL_FAST;
+        }
+        if (MODEL_INPAINT.equals(model) && !prefs.getBoolean("image_model_v1010_migrated", false)) {
+            // v0.10.9에서 인페인팅 실험 모델(12스텝)로 잡혀 236초가 걸렸다.
+            // 기본은 빠른 LCM으로 되돌리고, 실험 모델은 직접 고를 때만 쓴다.
+            String fallback = modelFileFor(context, MODEL_QUALITY).exists()
+                    ? MODEL_QUALITY : MODEL_FAST;
+            prefs.edit().putString("image_model", fallback)
+                    .putBoolean("image_model_v1010_migrated", true).apply();
+            return fallback;
+        }
+        return model;
     }
+
+    private static File modelFileFor(Context context, String model) {
+        File dir = new File(context.getFilesDir(), "image");
+        String name = MODEL_INPAINT.equals(model) ? "sd15-inpainting-q4_0.gguf"
+                : MODEL_XL.equals(model) ? "sdxl-turbo-q4_0.gguf"
+                : MODEL_QUALITY.equals(model) ? "dreamshaper-7-lcm-q4_0.gguf"
+                : "sdxs-512.gguf";
+        return new File(dir, name);
+    }
+
+    /** 모델·속도 기준 예상 소요 시간(초). 진행 표시에 쓴다. */
+    public static long estimatedSeconds(Context context) {
+        String speed = selectedSpeed(context);
+        if (inpaintSelected(context)) return SPEED_FAST.equals(speed) ? 150 : 240;
+        if (xlSelected(context)) return 60;
+        if (qualitySelected(context)) {
+            if (SPEED_FAST.equals(speed)) return 40;
+            if (SPEED_QUALITY.equals(speed)) return 90;
+            return 60;
+        }
+        return 20;
+    }
+
+    public static int plannedSteps(Context context) { return modelSteps(context); }
 
     public static void selectModel(Context context, String model) {
         context.getSharedPreferences("owner", Context.MODE_PRIVATE)
@@ -324,10 +363,7 @@ public final class ImageEngine {
     public static File modelFile(Context context) {
         File dir = new File(context.getFilesDir(), "image");
         if (!dir.exists()) dir.mkdirs();
-        return new File(dir, inpaintSelected(context) ? "sd15-inpainting-q4_0.gguf"
-                : xlSelected(context) ? "sdxl-turbo-q4_0.gguf"
-                : qualitySelected(context)
-                ? "dreamshaper-7-lcm-q4_0.gguf" : "sdxs-512.gguf");
+        return modelFileFor(context, selectedModel(context));
     }
 
     public static boolean ready(Context context) {
@@ -402,8 +438,9 @@ public final class ImageEngine {
         if (handle == 0L) {
             // 두뇌 모델과 동시에 메모리에 올리지 않는다.
             LocalBrain.unloadModel();
+            // Vulkan(GPU) 백엔드를 먼저 쓰고, 안전 모드(이전 크래시)에서는 CPU로 내린다.
             handle = NativeSd.nativeCreate(modelFile(context).getAbsolutePath(),
-                    safeLevel(context) > 0 ? 2 : 6);
+                    safeLevel(context) > 0 ? 2 : 6, safeLevel(context) == 0);
             if (handle == 0L) {
                 throw new IllegalStateException("이미지 엔진을 불러오지 못했어요. "
                         + NativeSd.nativeLastError());
@@ -422,7 +459,7 @@ public final class ImageEngine {
             long handle = ensureNative(context);
             checkToken(token);
             int size = generationSize(context, false);
-            if (stepProgress != null) stepProgress.on(0, 1);
+            if (stepProgress != null) stepProgress.on(0, modelSteps(context));
             byte[] out = NativeSd.nativeTxt2Img(handle, prompt, size, size,
                     modelSteps(context), modelCfg(context),
                     System.currentTimeMillis() % 100000000L);
@@ -431,7 +468,7 @@ public final class ImageEngine {
                 throw new IllegalStateException("이미지를 만들지 못했어요. "
                         + NativeSd.nativeLastError());
             }
-            if (stepProgress != null) stepProgress.on(1, 1);
+            if (stepProgress != null) stepProgress.on(modelSteps(context), modelSteps(context));
             return rgbToBitmap(out, size, size);
         } finally {
             if (token != 0L) endGeneration(context, token);
@@ -490,7 +527,7 @@ public final class ImageEngine {
             Letterbox maskBox = letterboxMask(useMask, size, box);
             byte[] rgb = bitmapToRgb(box.canvas);
             byte[] maskGray = bitmapToGray(maskBox.canvas);
-            if (stepProgress != null) stepProgress.on(0, 1);
+            if (stepProgress != null) stepProgress.on(0, modelSteps(context));
             // 화면 슬라이더 표시와 실제 네이티브 강도를 일치시킨다.
             float useStrength = Math.max(0.20f, Math.min(0.90f, strength));
             byte[] out = NativeSd.nativeInpaint(handle, prompt,
@@ -502,7 +539,7 @@ public final class ImageEngine {
                 throw new IllegalStateException("사진을 수정하지 못했어요. "
                         + NativeSd.nativeLastError());
             }
-            if (stepProgress != null) stepProgress.on(1, 1);
+            if (stepProgress != null) stepProgress.on(modelSteps(context), modelSteps(context));
             Bitmap generated = rgbToBitmap(out, size, size);
             Bitmap restored = unletterbox(generated, box, source);
             return compositeMasked(source, restored, useMask);
@@ -555,8 +592,8 @@ public final class ImageEngine {
         } else if (clothing) {
             // 상의만 좁게: 목 아래부터 허리까지, 머리·팔·다리는 제외한다.
             float top = Math.min(0.72f, fcy + fr * 1.35f);
-            float bottom = Math.max(top + 0.16f, Math.min(0.80f, fcy + fr * 3.15f));
-            float halfW = Math.max(0.16f, Math.min(0.29f, fr * 1.35f));
+            float bottom = Math.max(top + 0.18f, Math.min(0.84f, fcy + fr * 3.4f));
+            float halfW = Math.max(0.18f, Math.min(0.32f, fr * 1.5f));
             float left = Math.max(0.08f, fcx - halfW);
             float right = Math.min(0.92f, fcx + halfW);
             canvas.drawRoundRect(new android.graphics.RectF(
