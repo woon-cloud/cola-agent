@@ -605,7 +605,7 @@ public final class ImageEngine {
             }
         }
         Bitmap useMask = protectClothingMask(src,
-                alignedMask != null ? alignedMask : autoMask(src, prompt), prompt);
+                alignedMask != null ? alignedMask : autoMask(src, prompt), prompt, keepFace);
         // v0.10.19: 직접 칠한 마스크가 얼굴을 덮어도 생성 마스크에서 얼굴 타원을
         // 잘라낸다. 최종 합성에서도 얼굴·머리카락은 원본 픽셀로 되돌린다.
         useMask = keepFace ? clipFaceFromMask(src, useMask, prompt)
@@ -967,9 +967,9 @@ public final class ImageEngine {
             // 목선·쇄골·어깨 라인이 함께 바뀌고, 양옆은 바깥 끝만 살짝 남겨
             // 어깨로 흘러내린 머리카락을 지킨다.
             float top = Math.min(0.44f, fcy + fr * 0.45f);
-            float bottom = Math.min(0.64f, top + Math.max(0.22f, fr * 1.55f));
-            bottom = Math.min(0.64f, Math.max(bottom, top + 0.20f));
-            float halfW = Math.max(0.17f, Math.min(0.24f, fr * 1.25f));
+            float bottom = Math.min(0.68f, top + Math.max(0.24f, fr * 1.70f));
+            bottom = Math.min(0.68f, Math.max(bottom, top + 0.22f));
+            float halfW = Math.max(0.22f, Math.min(0.28f, fr * 1.45f));
             float left = Math.max(0.16f, fcx - halfW);
             float right = Math.min(0.84f, fcx + halfW);
             // 어깨: 몸통보다 살짝 넓은 타원으로 어깨선이 자연스럽게 들어간다.
@@ -1015,7 +1015,7 @@ public final class ImageEngine {
      * 자동 마스크든 직접 칠한 마스크든 허리 아래(하단 32%)와 양쪽 팔
      * 바깥쪽은 원본 유지로 되돌려 손이 왜곡되지 않게 한다.
      */
-    private static Bitmap protectClothingMask(Bitmap source, Bitmap mask, String prompt) {
+    private static Bitmap protectClothingMask(Bitmap source, Bitmap mask, String prompt, boolean keepFace) {
         String lower = prompt == null ? "" : prompt.toLowerCase(java.util.Locale.ROOT);
         boolean clothing = lower.contains("outfit") || lower.contains("clothes")
                 || lower.contains("top") || lower.contains("dress") || lower.contains("shirt")
@@ -1036,15 +1036,20 @@ public final class ImageEngine {
         float fcx = face != null ? face[0] : 0.5f;
         float fcy = face != null ? face[1] : 0.24f;
         float fr = face != null ? face[2] : 0.20f;
-        float torsoHalf = Math.max(0.17f, Math.min(0.24f, fr * 1.25f));
-        float torsoTop = Math.min(0.44f, fcy + fr * 0.45f);
-        float torsoBottom = Math.min(0.64f, torsoTop + Math.max(0.22f, fr * 1.55f));
+        float torsoHalf = Math.max(0.22f, Math.min(0.28f, fr * 1.45f));
+        float torsoTop = keepFace ? Math.max(Math.min(0.48f, fcy + fr * 0.45f), fcy + fr * 0.90f)
+                : Math.min(0.44f, fcy + fr * 0.45f);
+        float torsoBottom = Math.min(0.68f, torsoTop + Math.max(0.24f, fr * 1.70f));
         // 몸통 밖(양팔·손·컵이 있는 영역)은 전부 원본 유지.
         canvas.drawRect(new android.graphics.RectF(0f, 0f, w * (fcx - torsoHalf), h), black);
         canvas.drawRect(new android.graphics.RectF(w * (fcx + torsoHalf), 0f, w, h), black);
         // 허리 아래(손·컵·팔 아래쪽)와 목선 위(머리카락·얼굴)도 원본 유지.
         canvas.drawRect(new android.graphics.RectF(0f, h * torsoBottom, w, h), black);
         canvas.drawRect(new android.graphics.RectF(0f, 0f, w, h * Math.max(0f, torsoTop - fr * 0.12f)), black);
+        // 몸매 라인은 몸통 안에서 바뀌되, 아래쪽 양옆 손·컵·팔은 보호한다.
+        float handTop = torsoBottom - 0.10f;
+        canvas.drawRect(new android.graphics.RectF(0f, h * handTop, w * (fcx - 0.16f), h), black);
+        canvas.drawRect(new android.graphics.RectF(w * (fcx + 0.16f), h * handTop, w, h), black);
         // 몸통 안으로 흘러내린 머리카락(어두운 원본 픽셀)은 마스크에서 지운다.
         // 가운데 V 쐐기(|dx|<0.08)는 가슴골이 그려질 자리라 건드리지 않는다.
         if (source != null && source.getWidth() == w && source.getHeight() == h) {
@@ -1119,6 +1124,14 @@ public final class ImageEngine {
                 android.graphics.Paint.ANTI_ALIAS_FLAG);
         black.setColor(android.graphics.Color.BLACK);
         drawFaceClip(canvas, copy.getWidth(), copy.getHeight(), fcx, fcy, fr, black);
+        // 얼굴 그대로일 때 마스크 상단은 턱 아래에서 시작한다. 얼굴·머리카락과
+        // 겹치는 부분은 넓게 잘라 마스크가 얼굴에 닿지 않게 한다.
+        int w = copy.getWidth(), h = copy.getHeight();
+        float chinY = fcy + fr * 0.90f;
+        canvas.drawRect(new android.graphics.RectF(0f, 0f, w, h * chinY), black);
+        canvas.drawOval(new android.graphics.RectF(
+                w * (fcx - fr * 1.45f), h * (fcy - fr * 1.55f),
+                w * (fcx + fr * 1.45f), h * (fcy + fr * 0.95f)), black);
         return copy;
     }
 
