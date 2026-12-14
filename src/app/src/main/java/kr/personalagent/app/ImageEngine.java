@@ -92,11 +92,12 @@ public final class ImageEngine {
     public static long estimatedSeconds(Context context) {
         String speed = selectedSpeed(context);
         if (inpaintSelected(context)) {
-            // 실측: 448px·8스텝이 240초를 넘겼다. 384px·6스텝은 픽셀·스텝
-            // 환산으로 약 55% 수준이라 160초로 잡는다(모델 로드 포함).
-            if (SPEED_FAST.equals(speed)) return 160;
-            if (SPEED_QUALITY.equals(speed)) return 230;
-            return 200;
+            // v0.10.24: 워치독이 샘플링 480초로 늘었고 모델 재사용이 되므로
+            // 448px·12스텝으로 올렸다. 384px·6스텝 대비 픽셀·스텝 환산 약
+            // 2.7배라 첫 판(모델 로드 포함) 기준으로 넉넉히 잡는다.
+            if (SPEED_FAST.equals(speed)) return 320;
+            if (SPEED_QUALITY.equals(speed)) return 400;
+            return 360;
         }
         if (xlSelected(context)) return 60;
         if (qualitySelected(context)) {
@@ -176,7 +177,7 @@ public final class ImageEngine {
             // 인페인팅 전용 모델 기준. 엔진이 slice_sigmas_by_strength로
             // floor(steps * strength) + 1 스텝만 남기므로 요청을 넉넉히 준다.
             // 강도 0.85에서 14요청 = 실제 12, 16요청 = 실제 14.
-            return SPEED_FAST.equals(speed) ? 6 : 8;
+            return SPEED_FAST.equals(speed) ? 12 : 14;
         }
         if (xlSelected(context)) {
             if (SPEED_FAST.equals(speed)) return 2;
@@ -215,7 +216,7 @@ public final class ImageEngine {
     private static volatile long phaseStartMs = 0L;
     private static volatile String timeoutPhase = "";
     /** 크롭 인페인팅 캔버스 한 변(px). 마스크 주변만 이 크기로 생성한다. */
-    private static final int INPAINT_CROP_SIZE = 384;
+    private static final int INPAINT_CROP_SIZE = 448;
     /** 전용 이미지 JNI 컨텍스트 핸들. 0이면 없음. */
     private static long nativeCtx = 0L;
     private static String nativeModelPath = null;
@@ -264,7 +265,7 @@ public final class ImageEngine {
         int level = safeLevel(context);
         if (level == 1) return 384;
         if (level == 2) return 320;
-        if (photoEdit && inpaintSelected(context)) return 384;
+        if (photoEdit && inpaintSelected(context)) return 448;
         String speed = selectedSpeed(context);
         if (SPEED_FAST.equals(speed)) return 384;
         if (SPEED_QUALITY.equals(speed)) return 512;
@@ -1116,9 +1117,9 @@ public final class ImageEngine {
             // 깊은 V넥라인이 들어갈 중앙 쐐기: 가슴 중앙까지 마스크를 열어
             // 모델이 피부·가슴골 라인을 새로 그릴 공간을 만든다.
             android.graphics.Path wedge = new android.graphics.Path();
-            wedge.moveTo(w * (fcx - 0.17f), h * top);
-            wedge.lineTo(w * (fcx + 0.17f), h * top);
-            wedge.lineTo(w * fcx, h * Math.max(top + 0.10f, bottom - 0.02f));
+            wedge.moveTo(w * (fcx - 0.23f), h * top);
+            wedge.lineTo(w * (fcx + 0.23f), h * top);
+            wedge.lineTo(w * fcx, h * bottom);
             wedge.close();
             canvas.drawPath(wedge, white);
             // 허리 아래(손·팔 아래쪽)는 무조건 원본 유지.
@@ -1178,8 +1179,12 @@ public final class ImageEngine {
         float handTop = torsoBottom - 0.10f;
         canvas.drawRect(new android.graphics.RectF(0f, h * handTop, w * (fcx - 0.16f), h), black);
         canvas.drawRect(new android.graphics.RectF(w * (fcx + 0.16f), h * handTop, w, h), black);
+        boolean deepNeck = lower.contains("cleavage") || lower.contains("neckline")
+                || lower.contains("plunging") || lower.contains("lace")
+                || lower.contains("sexy");
         // 몸통 안으로 흘러내린 머리카락(어두운 원본 픽셀)은 마스크에서 지운다.
-        // 가운데 V 쐐기(|dx|<0.08)는 가슴골이 그려질 자리라 건드리지 않는다.
+        // 단, 검은 상의까지 어두운 픽셀이라 지워 버리면 옷이 거의 안 바뀐다.
+        // 깊은 넥라인 지시면 가운데 V 쐐기(|dx|<0.23) 전체를 건드리지 않는다.
         if (source != null && source.getWidth() == w && source.getHeight() == h) {
             int[] srcPx = new int[w * h];
             int[] maskPx = new int[w * h];
@@ -1190,7 +1195,7 @@ public final class ImageEngine {
                 if (ny < torsoTop - fr * 0.12f || ny > torsoBottom) continue;
                 for (int x = 0; x < w; x++) {
                     float adx = Math.abs((float) x / w - fcx);
-                    if (adx < 0.08f || adx > torsoHalf) continue;
+                    if (adx < (deepNeck ? 0.23f : 0.08f) || adx > torsoHalf) continue;
                     int i = y * w + x;
                     int p = srcPx[i];
                     int lum = (((p >> 16) & 0xFF) * 77 + ((p >> 8) & 0xFF) * 151
@@ -1199,6 +1204,27 @@ public final class ImageEngine {
                 }
             }
             copy.setPixels(maskPx, 0, w, 0, 0, w, h);
+        }
+        if (deepNeck) {
+            // 보호 로직이 지운 자리까지 포함해 깊은 V 쐐기를 마지막에 다시 연다.
+            // 상단은 턱 아래(torsoTop)라 얼굴에 닿지 않고, 꼭짓점은 허리까지 내려간다.
+            android.graphics.Canvas wedgeCanvas = new android.graphics.Canvas(copy);
+            android.graphics.Paint white = new android.graphics.Paint(
+                    android.graphics.Paint.ANTI_ALIAS_FLAG);
+            white.setColor(android.graphics.Color.WHITE);
+            android.graphics.Path wedge = new android.graphics.Path();
+            wedge.moveTo(w * (fcx - 0.23f), h * torsoTop);
+            wedge.lineTo(w * (fcx + 0.23f), h * torsoTop);
+            wedge.lineTo(w * fcx, h * torsoBottom);
+            wedge.close();
+            wedgeCanvas.drawPath(wedge, white);
+            // 쐐기가 손·컵 보호 영역(아래쪽 양옆)까지 번지지 않게 다시 지운다.
+            android.graphics.Paint black2 = new android.graphics.Paint();
+            black2.setColor(android.graphics.Color.BLACK);
+            wedgeCanvas.drawRect(new android.graphics.RectF(
+                    0f, h * handTop, w * (fcx - 0.16f), h), black2);
+            wedgeCanvas.drawRect(new android.graphics.RectF(
+                    w * (fcx + 0.16f), h * handTop, w, h), black2);
         }
         return copy;
     }
