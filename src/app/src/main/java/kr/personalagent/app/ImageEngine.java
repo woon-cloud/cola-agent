@@ -33,6 +33,14 @@ public final class ImageEngine {
     private static final String QUALITY_MODEL_URL =
             "https://huggingface.co/darkmaniac7/TokForge-SD-GGUF-6GB/resolve/main/"
                     + "dreamshaper-7-lcm-q4_0-clipf16.gguf";
+    /** 대형 모델: SDXL-Turbo Q4_0 GGUF 약 2.7GB. 폰에서 512px 약 45초 수준(타 기기 실측).
+     *  라이선스는 Stability AI Community License(비상업 조건)라 개인용으로만 쓴다. */
+    public static final String MODEL_XL = "xl";
+    public static final String XL_MODEL_NAME = "SDXL-Turbo (Q4_0, 약 2.7GB)";
+    public static final long XL_MODEL_BYTES = 2700000000L;
+    private static final String XL_MODEL_URL =
+            "https://huggingface.co/FraserB-dev/sdxl-turbo-gguf/resolve/main/"
+                    + "sdxl_turbo-q4_0.gguf";
 
     public static String selectedModel(Context context) {
         return context.getSharedPreferences("owner", Context.MODE_PRIVATE)
@@ -45,20 +53,62 @@ public final class ImageEngine {
         if (!generating) closeNativeInternal();
     }
 
+    /** 속도 선택: 빠른/균형/고품질. 기본은 균형(해상도·스텝을 줄여 시간을 아낀다). */
+    public static final String SPEED_FAST = "fast";
+    public static final String SPEED_BALANCED = "balanced";
+    public static final String SPEED_QUALITY = "quality";
+
+    public static String selectedSpeed(Context context) {
+        return context.getSharedPreferences("owner", Context.MODE_PRIVATE)
+                .getString("image_speed", SPEED_BALANCED);
+    }
+
+    public static void selectSpeed(Context context, String speed) {
+        context.getSharedPreferences("owner", Context.MODE_PRIVATE)
+                .edit().putString("image_speed", speed).apply();
+    }
+
+    public static String speedLabel(Context context) {
+        String speed = selectedSpeed(context);
+        if (SPEED_FAST.equals(speed)) return "빠른";
+        if (SPEED_QUALITY.equals(speed)) return "고품질";
+        return "균형";
+    }
+
     public static boolean qualitySelected(Context context) {
         return MODEL_QUALITY.equals(selectedModel(context));
     }
 
+    public static boolean xlSelected(Context context) {
+        return MODEL_XL.equals(selectedModel(context));
+    }
+
     public static String selectedModelName(Context context) {
+        if (xlSelected(context)) return XL_MODEL_NAME;
         return qualitySelected(context) ? QUALITY_MODEL_NAME : MODEL_NAME;
     }
 
     public static long selectedModelBytes(Context context) {
+        if (xlSelected(context)) return XL_MODEL_BYTES;
         return qualitySelected(context) ? QUALITY_MODEL_BYTES : MODEL_BYTES;
     }
 
+    private static String selectedModelUrl(Context context) {
+        if (xlSelected(context)) return XL_MODEL_URL;
+        return qualitySelected(context) ? QUALITY_MODEL_URL : MODEL_URL;
+    }
+
     private static int modelSteps(Context context) {
-        return qualitySelected(context) ? 8 : 1;
+        String speed = selectedSpeed(context);
+        if (xlSelected(context)) {
+            if (SPEED_FAST.equals(speed)) return 2;
+            if (SPEED_QUALITY.equals(speed)) return 4;
+            return 3;
+        }
+        if (!qualitySelected(context)) return 1;
+        if (SPEED_FAST.equals(speed)) return 4;
+        if (SPEED_QUALITY.equals(speed)) return 8;
+        return 6;
     }
 
     private static float modelCfg(Context context) {
@@ -115,8 +165,12 @@ public final class ImageEngine {
 
     private static int generationSize(Context context, boolean photoEdit) {
         int level = safeLevel(context);
-        if (photoEdit) return level == 0 ? 512 : level == 1 ? 384 : 320;
-        return level == 0 ? 512 : level == 1 ? 384 : 320;
+        if (level == 1) return 384;
+        if (level == 2) return 320;
+        String speed = selectedSpeed(context);
+        if (SPEED_FAST.equals(speed)) return 384;
+        if (SPEED_QUALITY.equals(speed)) return 512;
+        return 448;
     }
 
     public static boolean isGenerating() { return generating; }
@@ -246,7 +300,8 @@ public final class ImageEngine {
     public static File modelFile(Context context) {
         File dir = new File(context.getFilesDir(), "image");
         if (!dir.exists()) dir.mkdirs();
-        return new File(dir, qualitySelected(context)
+        return new File(dir, xlSelected(context) ? "sdxl-turbo-q4_0.gguf"
+                : qualitySelected(context)
                 ? "dreamshaper-7-lcm-q4_0.gguf" : "sdxs-512.gguf");
     }
 
@@ -273,7 +328,7 @@ public final class ImageEngine {
             File part = new File(out.getParentFile(), out.getName() + ".part");
             long existing = part.exists() ? part.length() : 0L;
             HttpURLConnection conn = (HttpURLConnection) new URL(
-                    qualitySelected(context) ? QUALITY_MODEL_URL : MODEL_URL).openConnection();
+                    selectedModelUrl(context)).openConnection();
             conn.setInstanceFollowRedirects(true);
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(60000);
@@ -323,7 +378,7 @@ public final class ImageEngine {
             // 두뇌 모델과 동시에 메모리에 올리지 않는다.
             LocalBrain.unloadModel();
             handle = NativeSd.nativeCreate(modelFile(context).getAbsolutePath(),
-                    safeLevel(context) > 0 ? 2 : 4);
+                    safeLevel(context) > 0 ? 2 : 6);
             if (handle == 0L) {
                 throw new IllegalStateException("이미지 엔진을 불러오지 못했어요. "
                         + NativeSd.nativeLastError());
@@ -380,24 +435,42 @@ public final class ImageEngine {
     public static Bitmap img2img(Context context, Bitmap source, String prompt,
                                               String negativePrompt, float strength,
                                               StepProgress stepProgress) throws Exception {
+        // 전체를 다시 그리지 않는다. 지시 대상 영역만 마스크 인페인팅하고
+        // 나머지 픽셀은 원본 그대로 합성한다.
+        return inpaint(context, source, autoMask(source, prompt), prompt,
+                negativePrompt, strength, stepProgress);
+    }
+
+    /**
+     * 마스크 인페인팅 사진 수정.
+     * mask: source와 같은 비율의 흑백 비트맵. 흰색(255)=바꿀 영역, 검정=원본 유지.
+     * 생성은 stable-diffusion.cpp mask_image로 하고, 최종 합성에서도 마스크
+     * 밖 픽셀은 원본을 그대로 써서 얼굴·배경·팔·손이 바뀌지 않는다.
+     */
+    public static Bitmap inpaint(Context context, Bitmap source, Bitmap mask,
+                                              String prompt, String negativePrompt,
+                                              float strength,
+                                              StepProgress stepProgress) throws Exception {
         if (!NativeSd.available()) throw new IllegalStateException(IMG2IMG_UNSUPPORTED_MESSAGE);
         if (!ready(context)) throw new IllegalStateException("이미지 모델이 아직 없어요.");
+        Bitmap useMask = mask != null ? mask : autoMask(source, prompt);
         acquireEngine();
         long token = 0L;
         try {
-            token = beginGeneration(context, "img2img");
+            token = beginGeneration(context, "inpaint");
             long handle = ensureNative(context);
             checkToken(token);
             int size = generationSize(context, true);
-            // 가운데 정사각형 자르기는 구도를 깨뜨린다. 비율 유지 + 패딩으로 넣고
-            // 결과에서 패딩을 걷어내 원본 비율로 복원한다.
             Letterbox box = letterbox(source, size);
+            Letterbox maskBox = letterboxMask(useMask, size, box);
             byte[] rgb = bitmapToRgb(box.canvas);
+            byte[] maskGray = bitmapToGray(maskBox.canvas);
             if (stepProgress != null) stepProgress.on(0, 1);
-            float useStrength = Math.max(0.05f, Math.min(0.85f, strength));
-            byte[] out = NativeSd.nativeImg2Img(handle, prompt,
-                    negativePrompt == null ? "" : negativePrompt, rgb, size, size,
-                    useStrength, modelSteps(context), modelCfg(context),
+            // 마스크 안은 충분히 바뀌어야 하므로 강도를 보정한다.
+            float useStrength = Math.max(0.45f, Math.min(0.92f, 0.45f + strength * 0.6f));
+            byte[] out = NativeSd.nativeInpaint(handle, prompt,
+                    negativePrompt == null ? "" : negativePrompt, rgb, maskGray,
+                    size, size, useStrength, modelSteps(context), modelCfg(context),
                     System.currentTimeMillis() % 100000000L);
             checkToken(token);
             if (out == null || out.length != size * size * 3) {
@@ -407,11 +480,134 @@ public final class ImageEngine {
             if (stepProgress != null) stepProgress.on(1, 1);
             Bitmap generated = rgbToBitmap(out, size, size);
             Bitmap restored = unletterbox(generated, box, source);
-            return preserveOriginal(source, restored, prompt);
+            return compositeMasked(source, restored, useMask);
         } finally {
             if (token != 0L) endGeneration(context, token);
             releaseEngine();
         }
+    }
+
+    /**
+     * 지시에 맞는 자동 마스크를 만든다.
+     * 옷 변경이면 몸통/상의 영역, 배경 변경이면 인물 밖, 표정이면 얼굴만.
+     * 얼굴 영역은 옷 마스크에서 지워 얼굴이 바뀌지 않게 한다.
+     */
+    public static Bitmap autoMask(Bitmap source, String prompt) {
+        int w = source.getWidth(), h = source.getHeight();
+        Bitmap mask = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas canvas = new android.graphics.Canvas(mask);
+        canvas.drawColor(android.graphics.Color.BLACK);
+        android.graphics.Paint white = new android.graphics.Paint(
+                android.graphics.Paint.ANTI_ALIAS_FLAG);
+        white.setColor(android.graphics.Color.WHITE);
+        android.graphics.Paint black = new android.graphics.Paint(
+                android.graphics.Paint.ANTI_ALIAS_FLAG);
+        black.setColor(android.graphics.Color.BLACK);
+        String lower = prompt == null ? "" : prompt.toLowerCase(java.util.Locale.ROOT);
+        float[] face = detectFace(source);
+        float fcx = face != null ? face[0] : 0.5f;
+        float fcy = face != null ? face[1] : 0.24f;
+        float fr = face != null ? face[2] : 0.20f;
+        boolean background = lower.contains("background changed") || lower.contains("beach")
+                || lower.contains("cafe interior") || lower.contains("winter season")
+                || lower.contains("배경");
+        boolean faceEdit = lower.contains("smiling") || lower.contains("expression")
+                || lower.contains("표정");
+        boolean clothing = lower.contains("outfit") || lower.contains("clothes")
+                || lower.contains("top") || lower.contains("dress") || lower.contains("shirt")
+                || lower.contains("jacket") || lower.contains("coat") || lower.contains("bikini")
+                || lower.contains("lingerie") || lower.contains("swimwear")
+                || lower.contains("옷") || lower.contains("상의");
+        if (background) {
+            canvas.drawColor(android.graphics.Color.WHITE);
+            // 인물 영역(중앙 타원)과 얼굴은 원본 유지로 지운다.
+            canvas.drawOval(new android.graphics.RectF(
+                    w * (fcx - 0.34f), h * 0.02f, w * (fcx + 0.34f), h * 1.02f), black);
+        } else if (faceEdit) {
+            canvas.drawOval(new android.graphics.RectF(
+                    w * (fcx - fr), h * (fcy - fr * 1.25f),
+                    w * (fcx + fr), h * (fcy + fr * 1.25f)), white);
+        } else if (clothing) {
+            float top = Math.min(0.85f, fcy + fr * 1.15f);
+            float halfW = Math.max(0.27f, Math.min(0.44f, fr * 2.0f));
+            float left = Math.max(0.02f, fcx - halfW);
+            float right = Math.min(0.98f, fcx + halfW);
+            canvas.drawRoundRect(new android.graphics.RectF(
+                    w * left, h * top, w * right, h * 1.0f),
+                    w * 0.08f, w * 0.08f, white);
+        } else {
+            canvas.drawOval(new android.graphics.RectF(
+                    w * 0.14f, h * 0.30f, w * 0.86f, h * 0.98f), white);
+        }
+        if (!faceEdit) {
+            // 얼굴은 어떤 경우에도 원본 픽셀을 유지한다.
+            canvas.drawOval(new android.graphics.RectF(
+                    w * (fcx - fr * 1.15f), h * (fcy - fr * 1.45f),
+                    w * (fcx + fr * 1.15f), h * (fcy + fr * 1.45f)), black);
+        }
+        return mask;
+    }
+
+    /** 마스크를 이미지와 같은 letterbox 좌표로 넣는다. 패딩은 검정(원본 유지). */
+    private static Letterbox letterboxMask(Bitmap mask, int size, Letterbox box) {
+        Letterbox out = new Letterbox();
+        out.x = box.x; out.y = box.y; out.width = box.width; out.height = box.height;
+        Bitmap scaled = Bitmap.createScaledBitmap(mask, box.width, box.height, true);
+        out.canvas = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas canvas = new android.graphics.Canvas(out.canvas);
+        canvas.drawColor(android.graphics.Color.BLACK);
+        canvas.drawBitmap(scaled, box.x, box.y, null);
+        return out;
+    }
+
+    private static byte[] bitmapToGray(Bitmap bitmap) {
+        int width = bitmap.getWidth(), height = bitmap.getHeight();
+        int[] pixels = new int[width * height];
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height);
+        byte[] gray = new byte[width * height];
+        for (int i = 0; i < pixels.length; i++) {
+            int v = Math.max((pixels[i] >> 16) & 0xFF,
+                    Math.max((pixels[i] >> 8) & 0xFF, pixels[i] & 0xFF));
+            gray[i] = (byte) v;
+        }
+        return gray;
+    }
+
+    /**
+     * 마스크 영역만 생성 결과를 쓰고 나머지는 원본 픽셀 그대로 합성한다.
+     * 경계는 마스크를 흐리게 해 자연스럽게 잇는다.
+     */
+    private static Bitmap compositeMasked(Bitmap source, Bitmap generated, Bitmap mask) {
+        int w = source.getWidth(), h = source.getHeight();
+        int longest = Math.max(w, h);
+        if (longest > 2048) {
+            float ratio = 2048f / longest;
+            w = Math.round(w * ratio);
+            h = Math.round(h * ratio);
+        }
+        Bitmap original = (source.getWidth() == w && source.getHeight() == h)
+                ? source : Bitmap.createScaledBitmap(source, w, h, true);
+        Bitmap result = Bitmap.createScaledBitmap(generated, w, h, true);
+        // 마스크 경계 페더링: 줄였다가 다시 키워 부드러운 알파를 만든다.
+        int smallW = Math.max(8, w / 10), smallH = Math.max(8, h / 10);
+        Bitmap softMask = Bitmap.createScaledBitmap(
+                Bitmap.createScaledBitmap(mask, smallW, smallH, true), w, h, true);
+        int[] origPx = new int[w * h];
+        int[] resPx = new int[w * h];
+        int[] maskPx = new int[w * h];
+        original.getPixels(origPx, 0, w, 0, 0, w, h);
+        result.getPixels(resPx, 0, w, 0, 0, w, h);
+        softMask.getPixels(maskPx, 0, w, 0, 0, w, h);
+        for (int i = 0; i < origPx.length; i++) {
+            int v = Math.max((maskPx[i] >> 16) & 0xFF,
+                    Math.max((maskPx[i] >> 8) & 0xFF, maskPx[i] & 0xFF));
+            if (v == 0) {
+                resPx[i] = origPx[i]; // 마스크 밖은 원본 픽셀 100%
+            } else if (v < 255) {
+                resPx[i] = blend(origPx[i], resPx[i], v / 255f);
+            }
+        }
+        return Bitmap.createBitmap(resPx, w, h, Bitmap.Config.ARGB_8888);
     }
 
     private static byte[] bitmapToRgb(Bitmap bitmap) {
