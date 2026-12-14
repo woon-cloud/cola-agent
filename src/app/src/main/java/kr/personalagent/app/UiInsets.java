@@ -12,7 +12,8 @@ final class UiInsets {
     /** 스크롤 화면: 하단 내비게이션 바만큼 여백을 더하고, 내용 끝까지 스크롤되게 한다. */
     static void applyScroll(ScrollView scroll) {
         scroll.setFillViewport(true);
-        scroll.setClipToPadding(false);
+        // 하단 버튼이 내비게이션 바에 가리지 않게 스크롤 영역 자체를 시스템 바 안쪽으로 줄인다.
+        scroll.setClipToPadding(true);
         apply(scroll, 0, 0, 0, 0);
     }
 
