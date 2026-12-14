@@ -1,7 +1,7 @@
 {
-  "versionCode": 100,
-  "versionName": "0.10.25",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=100",
-  "sha256": "9d33ec1271af100fbb0c3ba282474065bb86e8aaf5636ebf8e826a6ad4ba1e3b",
-  "notes": "피클 조언을 반영했어요. 검은 상의 마스크가 사라지지 않게 하고, 합성 페더와 마스크 상·하한을 풀었으며, 밝은 색 기본·짧은 프롬프트로 옷이 확실히 바뀌게 했어요. 진단에 mask%와 cropBox도 표시해요."
+  "versionCode": 101,
+  "versionName": "0.10.26",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=101",
+  "sha256": "d1b66540e20169cdc615bda51e0764b6464f8924bb8f28197ff32f2b62977363",
+  "notes": "피클 조언을 반영했어요. 세로 오프셋을 fy=fr*w/h로 바꾸고, 얼굴 그대로일 때 마스크는 턱선 아래에서 시작하며 턱선 위는 마스크·합성 모두 원본으로 지켜요. 머리카락 복원 밴드는 머리 높이로만 제한했고, 진단에 faceBox·maskTop·faceInMask를 표시해요."
 }
