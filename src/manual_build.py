@@ -198,7 +198,7 @@ def main():
     run([d8, '--lib', ANDROID_JAR, '--min-api', '26', '--output', BUILD / 'dex'] + dex_inputs)
 
     # Add dex/assets/jni to APK
-    with zipfile.ZipFile(unsigned, 'a', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as apk:
+    with zipfile.ZipFile(unsigned, 'a', compression=zipfile.ZIP_DEFLATED) as apk:
         for dex in sorted((BUILD / 'dex').glob('*.dex')):
             apk.write(dex, dex.name)
         for assets_dir in assets:
@@ -214,17 +214,12 @@ def main():
                 if 'x86_64' in str(file.relative_to(jni_dir)):
                     continue
                 # llama CPU 변형은 전부 넣는다. 변형을 줄이면 기기에서 두뇌 로드가 깨질 수 있다.
-                # 디버그 심볼을 제거한 복사본을 넣는다.
-                stripped = BUILD / ('stripped-' + file.name)
-                try:
-                    run([Path.home() / 'workspace/tools/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip',
-                         '-o', stripped, file])
-                    apk.write(stripped, 'lib/' + str(file.relative_to(jni_dir)))
-                except Exception:
-                    apk.write(file, 'lib/' + str(file.relative_to(jni_dir)))
+                # 네이티브 라이브러리는 원본 그대로 넣는다. strip은 v0.10.10에서
+                # 도입된 뒤 실행 크래시가 보고돼 제거했다 (v0.10.9 방식 복원).
+                apk.write(file, 'lib/' + str(file.relative_to(jni_dir)))
 
     aligned = BUILD / 'aligned.apk'
-    run([BUILD_TOOLS / 'zipalign', '-f', '-p', '4', unsigned, aligned])
+    run([BUILD_TOOLS / 'zipalign', '-f', '-P', '16', '4', unsigned, aligned])
 
     keystore = Path(os.environ.get('KEYSTORE_PATH') or (ROOT / 'debug.keystore'))
     if not keystore.exists():
