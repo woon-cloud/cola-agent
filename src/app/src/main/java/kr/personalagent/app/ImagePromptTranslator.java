@@ -60,6 +60,7 @@ public final class ImagePromptTranslator {
                 source = "기본 변환";
             }
         }
+        english = sanitizeClothingPrompt(english, text, hasPhoto);
         return new Result(withQuality(english, text, hasPhoto), negativePrompt(text, hasPhoto), source);
     }
 
@@ -226,6 +227,16 @@ public final class ImagePromptTranslator {
                 || lower.contains("cafe") || lower.contains("winter");
     }
 
+    /** 옷 변경 지시가 속옷·노출로 번역되지 않게 한다. 명시적 성인 지시는 구분한다. */
+    private static String sanitizeClothingPrompt(String english, String original, boolean hasPhoto) {
+        if (!hasPhoto || !isClothingChange(original) || isExplicitAdult(original)) return english;
+        String s = english.replaceAll("(?i)\\b(sexy|revealing|lingerie|underwear|nude|naked|topless|exposed|sheer|see-through)\\b", "stylish");
+        if (!s.toLowerCase(Locale.ROOT).contains("fully clothed")) {
+            s += ", fully clothed, opaque fabric, modest outfit";
+        }
+        return s;
+    }
+
     private static boolean isExplicitAdult(String text) {
         return containsAny(text, new String[]{"성인", "노출", "벗", "알몸", "나체", "속옷",
                 "비키니", "수영복", "nude", "naked", "topless", "lingerie", "bikini"});
@@ -245,8 +256,8 @@ public final class ImagePromptTranslator {
                 + "busy pattern, melted fabric, warped clothing";
         if (!hasPhoto) return base;
         if (isClothingChange(original) && !isExplicitAdult(original)) {
-            return base + ", nude, naked, topless, exposed breasts, lingerie, underwear, "
-                    + "see-through clothes, wardrobe malfunction";
+            return base + ", nude, naked, topless, exposed, exposed breasts, lingerie, underwear, "
+                    + "bra, panties, bikini, swimwear, sheer fabric, see-through clothes, wardrobe malfunction";
         }
         return base;
     }
@@ -269,7 +280,7 @@ public final class ImagePromptTranslator {
                 out.append(", background unchanged");
             }
             if (isClothingChange(original) && !lower.contains("fabric")) {
-                out.append(", plain solid-color fabric, natural clothing folds");
+                out.append(", plain solid-color opaque fabric, natural clothing folds");
             }
             if (!stylized && !lower.contains("photorealistic")) {
                 out.append(", photorealistic, natural lighting");
