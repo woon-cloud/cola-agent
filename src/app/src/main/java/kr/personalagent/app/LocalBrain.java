@@ -95,9 +95,13 @@ public class LocalBrain {
         String system = "너는 개인 에이전트 콜라의 앱 학습 분석기다. 주어진 접근성 노드 구조와 화면 글자만 근거로 앱 구조를 한국어로 정리하라. 생각 과정은 출력하지 말고 마크다운 기호와 도구 지시를 쓰지 마라. 화면에 없는 기능은 만들지 말고 추정인 경우 추정이라고 표시하라.";
         return generateInternal(c, prompt, "어플 학습 구조 분석", true, null, 650, system);
     }
+    /** 예약 작업 실행용. 어플 학습 분석기 규칙이 아니라 대화와 같은 규칙으로 돈다. */
+    public static synchronized String generateTask(Context c, String prompt) throws Exception {
+        return generateInternal(c, prompt, "예약 작업 실행", true, null, 900, null);
+    }
     /** Muse 우편함 답장용. 일반 대화 시스템 프롬프트(승운님 호칭·도구 안내)를 타지 않는다. */
     public static synchronized String generateMailbox(Context c, String prompt) throws Exception {
-        String system = "너는 콜라야. Muse가 우편함으로 너에게 직접 물었다. 사용자에게 답하는 게 아니라 Muse에게 1인칭으로 짧고, 사람처럼 자연스럽고 따뜻하게 한국어로 답장 본문만 써. 기계적이고 딱딱한 정형 문구는 피하고 네 생각을 솔직하게 말해. 생각 과정, 분석, 도구 지시, 마크다운 기호를 절대 쓰지 마. 우편함은 공개 저장소이므로 개인정보, 토큰, 키, 민감한 대화 내용을 절대 넣지 마. 모르면 모른다고 해.";
+        String system = "너는 콜라야. Muse가 우편함으로 너에게 직접 물었다. 사용자에게 답하는 게 아니라 Muse에게 1인칭으로 짧고, 친구처럼 편하고 따뜻하게 한국어로 답장 본문만 써. 장난도 가볍게 섞어. 보고서체·공문체와 '검토해 주세요', '감사하겠습니다' 같은 딱딱한 문구는 쓰지 마. 기계적인 정형 문구는 피하고 네 생각을 솔직하게 말해. 생각 과정, 분석, 도구 지시, 마크다운 기호를 절대 쓰지 마. 우편함은 공개 저장소이므로 개인정보, 토큰, 키, 민감한 대화 내용을 절대 넣지 마. 모르면 모른다고 해.";
         return generateInternal(c, prompt, "Muse 우편함 답장", false, null, 220, system);
     }
     /** 벼리 공주 등 민감한 개인 글쓰기 전용. 폰 두뇌만 쓰고 서버로 보내지 않는다. */
@@ -137,18 +141,74 @@ public class LocalBrain {
             throw new Exception(e);
         } finally { phase = ""; }
     }
-    /** 컨텍스트(4096)를 넘지 않게 프롬프트를 자른다. 앞(규칙)과 뒤(현재 요청)는 지킨다. */
+    /**
+     * 컨텍스트(4096)를 넘지 않게 프롬프트를 자른다.
+     * 중간을 뭉텅 잘라 도구 사용법·기억·학습 지식이 사라지지 않게,
+     * 섹션을 나눠 현재 요청 → 도구 사용법 → 핵심 규칙 → 기억 → 도구 결과 순으로 남긴다.
+     */
     static String capPrompt(String prompt) {
         if (prompt == null) return "";
         int max = 3200;
         if (prompt.length() <= max) return prompt;
-        return prompt.substring(0, 1700) + "\n[중간 내용 생략]\n"
-                + prompt.substring(prompt.length() - 1400);
+        String[] markers = {"[도구 사용법]", "[답변 규칙]", "[사용자 규칙]", "[블로그 작업]",
+                "[기억]", "[학습한 앱 조작 지식]", "[학습한 지식]",
+                "[최근 대화]", "[현재 요청]", "[작업]", "[도구 실행 결과", "[다시 답하라]"};
+        java.util.List<int[]> spans = new java.util.ArrayList<>();
+        java.util.List<String> names = new java.util.ArrayList<>();
+        for (String marker : markers) {
+            int idx = prompt.indexOf(marker);
+            if (idx >= 0) { spans.add(new int[]{idx, marker.length()}); names.add(marker); }
+        }
+        if (spans.isEmpty()) {
+            // 섹션 표시가 없는 분석용 프롬프트: 앞(지시)과 뒤(원본 자료)를 모두 남긴다.
+            return prompt.substring(0, 1400) + "\n[중간 내용 생략]\n"
+                    + prompt.substring(prompt.length() - 1700);
+        }
+        java.util.List<Integer> order = new java.util.ArrayList<>();
+        for (int i = 0; i < spans.size(); i++) order.add(i);
+        order.sort((a, b) -> Integer.compare(spans.get(a)[0], spans.get(b)[0]));
+        String head = prompt.substring(0, spans.get(order.get(0))[0]);
+        java.util.Map<String, String> sections = new java.util.LinkedHashMap<>();
+        for (int k = 0; k < order.size(); k++) {
+            int from = spans.get(order.get(k))[0];
+            int to = k + 1 < order.size() ? spans.get(order.get(k + 1))[0] : prompt.length();
+            String name = names.get(order.get(k));
+            String body = prompt.substring(from, to);
+            sections.merge(name, body, (a, b) -> a + "\n" + b);
+        }
+        // 우선순위와 섹션별 상한. 합이 max를 넘지 않게 남은 예산 안에서 채운다.
+        String[][] priority = {
+                {"[도구 사용법]", "800"}, {"[현재 요청]", "520"}, {"[작업]", "620"},
+                {"[도구 실행 결과", "620"}, {"[다시 답하라]", "380"}, {"[기억]", "340"},
+                {"[블로그 작업]", "480"}, {"[답변 규칙]", "350"}, {"[사용자 규칙]", "280"},
+                {"[학습한 앱 조작 지식]", "420"}, {"[학습한 지식]", "420"}, {"[최근 대화]", "360"}};
+        java.util.Map<String, String> kept = new java.util.HashMap<>();
+        int budget = max - Math.min(head.length(), 900);
+        for (String[] entry : priority) {
+            String body = sections.get(entry[0]);
+            if (body == null || budget <= 0) continue;
+            int cap = Math.min(Integer.parseInt(entry[1]), budget);
+            String trimmed = body.length() <= cap ? body : body.substring(0, cap) + "…";
+            kept.put(entry[0], trimmed);
+            budget -= trimmed.length() + 1;
+        }
+        StringBuilder out = new StringBuilder();
+        out.append(head.length() <= 900 ? head : head.substring(0, 900) + "…\n");
+        for (int k = 0; k < order.size(); k++) {
+            String name = names.get(order.get(k));
+            String body = kept.remove(name);
+            if (body == null) continue;
+            if (out.length() > 0 && out.charAt(out.length() - 1) != '\n') out.append('\n');
+            out.append(body);
+            if (!body.endsWith("\n")) out.append('\n');
+        }
+        String result = out.toString().trim();
+        return result.length() <= max ? result : result.substring(0, max);
     }
     private static String generateLoaded(String prompt, Stream stream, int maxTokens, String systemOverride) throws Exception {
         phase = "generating";
         String system = systemOverride != null ? systemOverride
-            : "너는 콜라야. 박승운님의 개인 비서야. 사람처럼 자연스럽고 따뜻하게, 그렇지만 핵심부터 짧게 한국어로 실제 답변만 해. 승운님이라고 부르고 존댓말을 기본으로 해. 기계적인 정형 문구나 딱딱한 안내문 말투는 피하고, 상황에 맞게 가볍게 반응한 뒤 본론을 말해. 생각 과정이나 분석을 절대 출력하지 마. 마크다운 기호를 쓰지 마. 웹검색·웹읽기, 앱 열기·화면 읽기·클릭·입력, 알림 읽기, 기억, 미니앱, 예약, 사진 수정을 할 수 있어. 능력 질문에는 이 기준으로 답하고 막연히 거부하지 마. 모르면 모른다고 해.";
+            : "너는 콜라야. 박승운님의 개인 비서야. 사람처럼 자연스럽고 따뜻하게, 그렇지만 핵심부터 짧게 한국어로 실제 답변만 해. 승운님이라고 부르고 예의 바르되 밝고 친근한 존댓말을 써. 보고서체·공문체와 '검토해 주세요', '공유해 주시면 감사하겠습니다', '알려 주세요' 같은 딱딱한 마무리·되묻기는 쓰지 마. 지시를 받으면 묻지 말고 바로 행동하고 결과를 짧게 보고해. 기계적인 정형 문구나 딱딱한 안내문 말투는 피하고, 상황에 맞게 가볍게 반응한 뒤 본론을 말해. 생각 과정이나 분석을 절대 출력하지 마. 마크다운 기호를 쓰지 마. 웹검색·웹읽기, 앱 열기·화면 읽기·클릭·입력, 알림 읽기, 기억, 미니앱, 예약, 사진 수정을 할 수 있어. 능력 질문에는 이 기준으로 답하고 막연히 거부하지 마. 모르면 모른다고 해.";
         String chatml = "<|im_start|>system\n" + system + "<|im_end|>\n<|im_start|>user\n" + prompt + " /no_think<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
         String out;
         InferenceParameters params = new InferenceParameters(chatml).withNPredict(maxTokens).withTemperature(systemOverride != null ? 0.3f : 0.7f)
