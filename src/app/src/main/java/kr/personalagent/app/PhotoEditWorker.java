@@ -92,18 +92,18 @@ public final class PhotoEditWorker {
                 }
                 ImagePromptTranslator.Result translated =
                         ImagePromptTranslator.translate(app, instruction, true);
-                float strength = 0.55f;
+                float strength = 0.35f;
                 if (instruction.contains("배경") || instruction.contains("계절")
                         || instruction.contains("카페") || instruction.contains("바다")
                         || instruction.contains("애니") || instruction.contains("일러스트")
                         || instruction.contains("수채화") || instruction.contains("분위기")) {
-                    strength = 0.65f;
+                    strength = 0.45f;
                 } else if (instruction.contains("표정") || instruction.contains("옷")
                         || instruction.contains("색")) {
-                    strength = 0.5f;
+                    strength = 0.35f;
                 }
                 Bitmap converted = ImageEngine.img2img(
-                        app, bitmap, translated.englishPrompt, strength, null);
+                        app, bitmap, translated.englishPrompt, translated.negativePrompt, strength, null);
                 if (!saveToGallery(app, converted)) return "사진 저장에 실패했어요.";
                 expirePendingPhoto(app);
                 return "지시대로 수정해서 갤러리 Pictures/콜라에 저장했어요.\n그림 설명 ("
