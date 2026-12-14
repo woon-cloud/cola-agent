@@ -112,6 +112,10 @@
             android:name=".BackupActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".LogActivity"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="kr.personalagent.app.fileprovider"
