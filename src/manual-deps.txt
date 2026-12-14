@@ -5,9 +5,7 @@
 /home/hatch/workspace/personal-agent-app/manual-deps/jackson-databind-2.18.2.jar
 /home/hatch/workspace/personal-agent-app/manual-deps/jackson-core-2.18.2.jar
 /home/hatch/workspace/personal-agent-app/manual-deps/jackson-annotations-2.18.2.jar
-/home/hatch/workspace/personal-agent-app/manual-deps/llmedge-0.3.9.aar
 /home/hatch/workspace/personal-agent-app/manual-deps/kotlin-stdlib-2.0.0.jar
-/home/hatch/workspace/personal-agent-app/manual-deps/kotlinx-coroutines-core-jvm-1.10.1.jar
 /home/hatch/workspace/personal-agent-app/manual-deps/tracing-1.2.0.aar
 /home/hatch/workspace/personal-agent-app/manual-deps/jspecify-1.0.0.jar
 /home/hatch/workspace/personal-agent-app/manual-deps/annotation-1.8.1.jar
