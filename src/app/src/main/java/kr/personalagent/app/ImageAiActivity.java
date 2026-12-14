@@ -325,6 +325,7 @@ public final class ImageAiActivity extends Activity {
         showProgress(hasPhoto ? "지시대로 사진 수정을 시작했어요…" : "말한 대로 그림 만들기를 시작했어요…");
         scrollView.post(() -> scrollView.fullScroll(android.view.View.FOCUS_DOWN));
         startTicker(id);
+        startImageKeepAlive();
         new Thread(() -> {
             try {
                 // 한국어 지시를 폰 두뇌로 영어 프롬프트로 바꾼다. 사진은 보내지 않는다.
@@ -364,6 +365,8 @@ public final class ImageAiActivity extends Activity {
                         : hasPhoto
                                 ? "사진을 수정하지 못했어요. 원본 유지를 높이거나 지시를 조금 바꿔 다시 눌러주세요."
                                 : "그림을 만들지 못했어요. 설명을 조금 바꿔 다시 눌러주세요."));
+            } finally {
+                stopImageKeepAlive();
             }
         }, "cola-image-generate").start();
     }
@@ -373,6 +376,25 @@ public final class ImageAiActivity extends Activity {
         progressText.setText(text);
         progressText.setVisibility(android.view.View.VISIBLE);
         setStatus(text);
+    }
+
+    private void startImageKeepAlive() {
+        try {
+            Intent intent = new Intent(this, AgentForegroundService.class)
+                    .setAction(AgentForegroundService.ACTION_IMAGE_KEEP_ALIVE);
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                startForegroundService(intent);
+            } else {
+                startService(intent);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void stopImageKeepAlive() {
+        try {
+            startService(new Intent(this, AgentForegroundService.class)
+                    .setAction(AgentForegroundService.ACTION_STOP_IMAGE_KEEP_ALIVE));
+        } catch (Throwable ignored) {}
     }
 
     private void startTicker(int id) {
