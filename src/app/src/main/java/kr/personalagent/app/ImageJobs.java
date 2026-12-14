@@ -123,6 +123,16 @@ public final class ImageJobs {
                                          Bitmap mask, boolean userEditedMask,
                                          String instruction, int styleIndex,
                                          boolean keepFace, float strength) {
+        return start(context, kind, source, mask, userEditedMask, instruction,
+                styleIndex, keepFace, strength, "");
+    }
+
+    /** 예시 옷 사진 설명(색 참고 문구)을 함께 받는 시작. 예시 사진 자체는 받지 않는다. */
+    public static synchronized Job start(Context context, String kind, Bitmap source,
+                                         Bitmap mask, boolean userEditedMask,
+                                         String instruction, int styleIndex,
+                                         boolean keepFace, float strength,
+                                         String exampleDesc) {
         if (isRunning() || ImageEngine.isGenerating()) return null;
         final Context app = context.getApplicationContext();
         String title = KIND_PHOTO.equals(kind) ? "사진 수정"
@@ -144,7 +154,7 @@ public final class ImageJobs {
         current = job;
         final long card = cardId;
         Thread runner = new Thread(() -> run(app, job, card, source, mask, userEditedMask,
-                styleIndex, keepFace, strength), JOB_THREAD);
+                styleIndex, keepFace, strength, exampleDesc), JOB_THREAD);
         job.runner = runner;
         startKeepAlive(app, job);
         saveLast(app, job);
@@ -167,7 +177,7 @@ public final class ImageJobs {
 
     private static void run(Context app, Job job, long cardId, Bitmap source, Bitmap mask,
                             boolean userEditedMask, int styleIndex, boolean keepFace,
-                            float strength) {
+                            float strength, String exampleDesc) {
         AgentDb db = null;
         String message = "";
         boolean success = false;
@@ -202,7 +212,12 @@ public final class ImageJobs {
             ImagePromptTranslator.Result translated = ImagePromptTranslator.translate(
                     app, job.instruction, source != null,
                     ImagePromptTranslator.STYLE_PROMPTS[clampStyle(styleIndex)]);
-            job.englishPrompt = translated.englishPrompt == null ? "" : translated.englishPrompt;
+            String effectivePrompt = translated.englishPrompt == null ? "" : translated.englishPrompt;
+            // 예시 옷 사진은 색 참고 문구로만 반영한다(그대로 입히는 기능은 없음).
+            if (exampleDesc != null && !exampleDesc.trim().isEmpty() && source != null) {
+                effectivePrompt = exampleDesc.trim() + ", " + effectivePrompt;
+            }
+            job.englishPrompt = effectivePrompt;
             checkCancelled(job);
 
             job.phaseText = "모델 준비 중";
@@ -217,11 +232,11 @@ public final class ImageJobs {
             };
             Bitmap result;
             if (source == null) {
-                result = ImageEngine.generate(app, translated.englishPrompt, progress);
+                result = ImageEngine.generate(app, effectivePrompt, progress);
             } else {
                 Bitmap useMask = (userEditedMask && mask != null) ? mask
-                        : ImageEngine.autoMask(app, source, translated.englishPrompt);
-                result = ImageEngine.inpaint(app, source, useMask, translated.englishPrompt,
+                        : ImageEngine.autoMask(app, source, effectivePrompt);
+                result = ImageEngine.inpaint(app, source, useMask, effectivePrompt,
                         translated.negativePrompt, strength, progress, keepFace);
             }
             checkCancelled(job);
