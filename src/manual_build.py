@@ -213,10 +213,7 @@ def main():
                 # 휴대폰(arm64) 전용으로 배포해 APK 용량을 줄인다.
                 if 'x86_64' in str(file.relative_to(jni_dir)):
                     continue
-                # llama CPU 변형은 기본(armv8.0)과 최신(armv9.2)만 남겨 용량을 줄인다.
-                if file.name.startswith('libggml-cpu-android_') and not (
-                        'armv8.0_1' in file.name or 'armv9.2_2' in file.name):
-                    continue
+                # llama CPU 변형은 전부 넣는다. 변형을 줄이면 기기에서 두뇌 로드가 깨질 수 있다.
                 # 디버그 심볼을 제거한 복사본을 넣는다.
                 stripped = BUILD / ('stripped-' + file.name)
                 try:
