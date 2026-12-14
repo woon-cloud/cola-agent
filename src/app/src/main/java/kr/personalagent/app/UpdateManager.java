@@ -90,7 +90,8 @@ public final class UpdateManager {
                 info.notes = object.optString("notes", "");
                 info.mandatory = object.optBoolean("mandatory", false);
 
-                if (info.versionCode > currentVersionCode() && !info.apkUrl.isEmpty()) {
+                if (info.versionCode > currentVersionCode() && !info.apkUrl.isEmpty()
+                        && info.sha256 != null && info.sha256.trim().length() == 64) {
                     mainHandler.post(() -> callback.onUpdate(info));
                 } else {
                     mainHandler.post(() -> callback.onNoUpdate(
@@ -107,14 +108,27 @@ public final class UpdateManager {
             try {
                 File dir = new File(context.getCacheDir(), "updates");
                 if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("업데이트 폴더를 만들 수 없어요.");
+                if (info.sha256 == null || info.sha256.trim().length() != 64) {
+                    throw new SecurityException("업데이트 해시 정보가 없어 설치를 중단했어요.");
+                }
+                long free = dir.getUsableSpace();
+                if (free > 0 && free < 120L * 1024 * 1024) {
+                    throw new IllegalStateException("저장공간이 부족해 업데이트를 받을 수 없어요.");
+                }
                 File apk = new File(dir, "personal-agent-" + info.versionCode + ".apk");
-                download(info.apkUrl, apk, callback);
-
-                if (!info.sha256.isEmpty()) {
-                    String actual = sha256(apk);
-                    if (!actual.equalsIgnoreCase(info.sha256.trim())) {
-                        throw new SecurityException("APK 해시가 일치하지 않아 설치를 중단했어요.");
+                Exception last = null;
+                for (int attempt = 0; attempt < 3; attempt++) {
+                    try { download(info.apkUrl, apk, callback); last = null; break; }
+                    catch (Exception e) {
+                        last = e;
+                        try { Thread.sleep(1500L * (attempt + 1)); } catch (InterruptedException ie) { throw ie; }
                     }
+                }
+                if (last != null) throw last;
+                String actual = sha256(apk);
+                if (!actual.equalsIgnoreCase(info.sha256.trim())) {
+                    apk.delete();
+                    throw new SecurityException("APK 해시가 일치하지 않아 설치를 중단했어요.");
                 }
                 verifyApk(apk, info.versionCode);
                 install(apk);
@@ -145,14 +159,20 @@ public final class UpdateManager {
     }
 
     private void download(String urlText, File destination, InstallCallback callback) throws Exception {
+        long existing = destination.exists() ? destination.length() : 0L;
         HttpURLConnection connection = (HttpURLConnection) new URL(urlText).openConnection();
         connection.setConnectTimeout(20000);
         connection.setReadTimeout(60000);
         connection.setInstanceFollowRedirects(true);
+        if (existing > 0) connection.setRequestProperty("Range", "bytes=" + existing + "-");
+        int code = connection.getResponseCode();
+        boolean append = existing > 0 && code == 206;
+        if (!append) existing = 0L;
         try (InputStream input = connection.getInputStream();
-             OutputStream output = new FileOutputStream(destination)) {
-            long total = connection.getContentLengthLong();
-            long done = 0;
+             OutputStream output = new FileOutputStream(destination, append)) {
+            long contentLength = connection.getContentLengthLong();
+            final long total = contentLength > 0 ? contentLength + existing : contentLength;
+            long done = existing;
             long lastReport = 0;
             byte[] buffer = new byte[65536];
             int read;
