@@ -526,7 +526,7 @@ public final class PhotoEditActivity extends Activity {
             } catch (Throwable e) {
                 String reason = e.getMessage() == null ? "" : e.getMessage();
                 runOnUiThread(() -> finishGeneration(id, cancelledId == id
-                        ? "취소했어요. 다시 수정할 수 있어요."
+                        ? "사용자가 취소했어요. 다시 수정할 수 있어요."
                         : "수정하지 못했어요. " + reason
                                 + " 사진 없이 지시만으로 그림을 새로 그리는 방법도 있어요."));
             } finally {
@@ -562,7 +562,7 @@ public final class PhotoEditActivity extends Activity {
                 long elapsed = (System.currentTimeMillis() - generationStartMs) / 1000L;
                 if (elapsed > ImageEngine.GENERATION_TIMEOUT_SECONDS && !watchdogShown) {
                     watchdogShown = true;
-                    ImageEngine.cancelGeneration();
+                    ImageEngine.cancelGeneration("timeout");
                     busy = false;
                     convertButton.setEnabled(true);
                     cancelButton.setVisibility(android.view.View.GONE);
