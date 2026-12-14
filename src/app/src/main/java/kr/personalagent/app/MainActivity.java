@@ -916,6 +916,10 @@ public final class MainActivity extends Activity {
             refresh();
             return;
         }
+        if (handleWorkStatusQuestion(text)) {
+            refresh();
+            return;
+        }
         if (isBugReport(text)) {
             db.addMessage("agent", "맞아요, 승운님. 그건 버그예요. 화면을 열지 않고 건의로 남길게요. "
                     + "\"업데이트 확인해줘\"라고 하시면 새 버전이 있는지 바로 확인할게요.");
@@ -1023,6 +1027,41 @@ public final class MainActivity extends Activity {
         submitWork(cardId, () -> runModelTask(text, cardId));
     }
 
+
+    /**
+     * v0.10.28(103): 이미지 작업 중 "어디까지 됐어?" 같은 질문은 두뇌를 거치지 않고
+     * 실제 작업 상태(WorkCards·ImageJobs·엔진이 읽은 스텝)로만 답장한다.
+     * 두뇌는 그 상태를 모르기 때문에 그릴듯한 말을 지어내는 입구가 여기였다.
+     */
+    private boolean handleWorkStatusQuestion(String text) {
+        if (text == null) return false;
+        boolean running = ImageJobs.isRunning() || ImageEngine.isGenerating();
+        ImageJobs.Job recent = running ? null : ImageJobs.recentImageJob(this, 30L * 60L * 1000L);
+        if (!running && recent == null) return false;
+        if (!isWorkStatusQuestion(text, running)) return false;
+        db.addMessage("agent", ImageJobs.statusLine(this));
+        return true;
+    }
+
+    /**
+     * 작업이 도는 중이면 "지금 뭐 해?"처럼 이미지 단어 없이 물어도 상태로 답한다.
+     * 끝난 뒤에는 사진·이미지·그림을 콕 집어 말했을 때만 답한다.
+     */
+    private boolean isWorkStatusQuestion(String text, boolean running) {
+        String c = compactText(text);
+        if (c.isEmpty() || c.length() > 60) return false;
+        boolean imageWord = c.contains("사진") || c.contains("이미지") || c.contains("그림")
+                || c.contains("작업") || c.contains("엔진");
+        boolean statusWord = c.contains("진행") || c.contains("어디까지") || c.contains("얼마나")
+                || c.contains("몇스텝") || c.contains("스텝") || c.contains("끝났")
+                || c.contains("완료") || c.contains("돌아가") || c.contains("돌고있")
+                || c.contains("남았") || c.contains("걸려") || c.contains("아직")
+                || c.contains("상태") || c.contains("하고있") || c.contains("하는중")
+                || c.contains("됐어") || c.contains("되고있") || c.contains("뭐해")
+                || c.contains("어때") || c.contains("잘되") || c.contains("잘돼");
+        if (!statusWord) return false;
+        return imageWord || running;
+    }
 
     private static String compactText(String text) {
         return text == null ? "" : text.toLowerCase(java.util.Locale.ROOT)
@@ -2300,7 +2339,15 @@ public final class MainActivity extends Activity {
         if (!LocalBrain.ready(this)) {
             return "아직 두뇌가 준비 안 됐어요. 설정에서 서버 두뇌를 연결하거나 새 두뇌를 받아 주세요.";
         }
-        String local = LocalBrain.generate(this, prompt, userText, toolStep, stream);
+        String local;
+        try {
+            local = LocalBrain.generate(this, prompt, userText, toolStep, stream);
+        } catch (HeavyWorkGate.ImageBusyException busy) {
+            // v0.10.28(103): 이미지 작업 중엔 폰 두뇌를 올리지 않는다.
+            // 지어낸 답 대신 실제 작업 상태를 그대로 말한다.
+            clearStreamingBubble();
+            return ImageJobs.brainBusyReply(this);
+        }
         lastBrainLabel = LocalBrain.activeBrainLabel;
         if (workId > 0 && lastBrainLabel != null && !lastBrainLabel.isEmpty()) {
             WorkCards.setBrain(db, workId, lastBrainLabel);
@@ -2901,6 +2948,7 @@ public final class MainActivity extends Activity {
     private void cancelAllWork() {
         java.util.List<Long> ids = activeWorkCardIds();
         for (long id : ids) cancelWork(id, false, true);
+        ImageJobs.cancel(this, -1L);
         AgentForegroundService.cancelPhotoEdit(-1L);
         ImageEngine.forceStopGeneration();
         activeWorkCount.set(0);
@@ -2977,7 +3025,7 @@ public final class MainActivity extends Activity {
         if (future != null) future.cancel(true);
         // 사진 작업 취소일 때만 이미지 엔진을 강제 종료한다. 다른 작업 취소가 사진까지 죽이지 않는다.
         if (isPhotoWorkCard(workId)) {
-            AgentForegroundService.cancelPhotoEdit(workId);
+            if (!ImageJobs.cancel(this, workId)) AgentForegroundService.cancelPhotoEdit(workId);
             ImageEngine.forceStopGeneration();
         }
         WorkCards.update(db, workId, "취소됨",

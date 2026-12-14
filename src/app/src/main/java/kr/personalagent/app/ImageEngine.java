@@ -431,11 +431,14 @@ public final class ImageEngine {
             if (e instanceof Exception) throw (Exception) e;
             throw new Exception(e);
         }
+        // v0.10.28(103): 모델을 들고 있는 동안 폰 두뇌가 남은 칸을 잡지 못하게 표시한다.
+        HeavyWorkGate.beginImageWork();
     }
 
     private static void releaseEngine() {
         if (ENGINE_GATE.availablePermits() < 1) ENGINE_GATE.release();
         HeavyWorkGate.release();
+        HeavyWorkGate.endImageWork();
     }
 
     private static long beginGeneration(Context context, String mode) {

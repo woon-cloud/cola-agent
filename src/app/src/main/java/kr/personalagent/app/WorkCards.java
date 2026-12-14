@@ -19,6 +19,13 @@ public final class WorkCards {
     private static boolean recoveryDone = false;
 
     /**
+     * 이 프로세스에서 만든 카드. 다른 스레드가 서비스를 띄울 때 도는
+     * recoverInterrupted가 실제로 돌고 있는 작업을 중단됨으로 마감하지 않게 한다.
+     */
+    private static final java.util.Set<Long> LIVE =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+
+    /**
      * 앱이 꺼지거나 LMK에 잘린 뒤 다시 시작하면, 남아 있던 진행 중·대기 중 카드를
      * 경과 시간만 늘어나게 두지 않고 중단됨으로 마감한다.
      * 같은 프로세스 안에서는 한 번만 실행해 실제로 도는 작업을 건드리지 않는다.
@@ -33,6 +40,7 @@ public final class WorkCards {
                 String status = card.optString("status", "");
                 if (!"진행 중".equals(status) && !"대기 중".equals(status)) continue;
                 long id = Long.parseLong(item[0]);
+                if (LIVE.contains(id)) continue;
                 card.put("status", "중단됨");
                 card.put("detail", "앱이 꺼져 중단됐어요.");
                 card.put("summary", "답이 나가지 않았어요. 다시 말해 주시면 새로 시작할게요.");
@@ -72,7 +80,9 @@ public final class WorkCards {
             card.put("actualWork", false);
             card.put("toolCount", 0);
         } catch (Exception ignored) {}
-        return db.addMessage("work", card.toString());
+        long cardId = db.addMessage("work", card.toString());
+        if (cardId > 0) LIVE.add(cardId);
+        return cardId;
     }
 
     public static JSONObject read(AgentDb db, long id) {
@@ -99,6 +109,7 @@ public final class WorkCards {
                 card.put("endedAt", System.currentTimeMillis());
             }
         } catch (Exception ignored) {}
+        if (isTerminal(status)) LIVE.remove(id);
         db.updateMessage(id, card.toString());
     }
 

@@ -54,6 +54,8 @@ public final class PhotoEditActivity extends Activity {
     private volatile int cancelledId = -1;
     private volatile long generationStartMs = 0L;
     private volatile String stepText = "";
+    /** v0.10.28(103): 화면이 보고 있는 이미지 작업(레지스트리). 화면을 나가도 이 작업은 계속 돈다. */
+    private ImageJobs.Job job;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -76,8 +78,61 @@ public final class PhotoEditActivity extends Activity {
         refreshStatus();
         String crashNotice = ImageEngine.checkPreviousCrash(this);
         if (crashNotice != null) statusView.setText(crashNotice);
+        // v0.10.28(103): 돌고 있는 작업이나 방금 끝난 결과를 화면에 복원한다.
+        resumeJob();
         // 사진 화면 진입 시 이미지 모델을 미리 열어 생성 시작 로드를 줄인다.
         ImageEngine.preloadAsync(this);
+    }
+
+    /** 화면을 나갔다 다시 들어와도 진행 n/12·취소·결과가 그대로 보이게 복원한다. */
+    private void resumeJob() {
+        ImageJobs.Job active = ImageJobs.runningFor(ImageJobs.KIND_PHOTO);
+        if (active != null) {
+            job = active;
+            if (current == null) {
+                Bitmap source = ImageJobs.loadBitmap(active.sourcePath, 1600);
+                if (source != null) {
+                    current = source;
+                    preview.setPhoto(source);
+                }
+            }
+            bindRunning();
+            statusView.setText("돌고 있는 사진 수정 작업이에요. 진행 상황은 아래에 표시돼요.");
+            return;
+        }
+        ImageJobs.Job last = ImageJobs.lastFor(this, ImageJobs.KIND_PHOTO);
+        if (last == null || last.endedAt <= 0L) return;
+        if (ImageJobs.STATUS_DONE.equals(last.status) && current == null) {
+            Bitmap result = ImageJobs.loadBitmap(last.resultPath, 1600);
+            if (result != null) {
+                current = result;
+                preview.setPhoto(result);
+                statusView.setText("지난 사진 수정 결과예요.\n" + shortLine(last.message)
+                        + "\n새로 하려면 사진을 다시 골라주세요.");
+                if (!last.englishPrompt.isEmpty()) {
+                    englishPromptView.setText("그림 설명: " + last.englishPrompt);
+                    englishPromptView.setVisibility(android.view.View.VISIBLE);
+                }
+                return;
+            }
+        }
+        if (!ImageJobs.STATUS_DONE.equals(last.status)) {
+            statusView.setText(shortLine(last.message));
+        }
+    }
+
+    private String shortLine(String text) {
+        if (text == null) return "";
+        String line = text.trim();
+        return line.length() > 400 ? line.substring(0, 400) + "…" : line;
+    }
+
+    private void bindRunning() {
+        busy = true;
+        convertButton.setEnabled(false);
+        cancelButton.setVisibility(android.view.View.VISIBLE);
+        busyBar.setVisibility(android.view.View.VISIBLE);
+        startTicker(0);
     }
 
     private void buildUi() {
@@ -476,66 +531,19 @@ public final class PhotoEditActivity extends Activity {
         }
         float strength = strengthBar.getProgress() / 100f;
         Bitmap source = current;
-        final int id = ++generationId;
-        busy = true;
-        stepText = "";
-        generationStartMs = System.currentTimeMillis();
-        convertButton.setEnabled(false);
-        cancelButton.setVisibility(android.view.View.VISIBLE);
-        busyBar.setVisibility(android.view.View.VISIBLE);
+        Bitmap mask = preview.maskBitmap();
+        boolean userEdited = preview.userEditedMask() && mask != null && !maskIsEmpty(mask);
         englishPromptView.setVisibility(android.view.View.GONE);
+        // v0.10.28(103): 생성은 Activity가 아니라 ImageJobs(프로세스 공용)에서 돈다.
+        // 화면을 나갔다 들어와도 n/12·취소·결과가 그대로 남고, 채팅은 이 상태로 즉답한다.
+        job = ImageJobs.start(this, ImageJobs.KIND_PHOTO, source, mask, userEdited,
+                instruction, styleIndex, keepFace, strength);
+        if (job == null) {
+            statusView.setText("이미 다른 이미지 작업이 돌고 있어요. 그 작업이 끝난 뒤에 다시 눌러주세요.");
+            return;
+        }
         statusView.setText("지시대로 사진 수정을 시작했어요…");
-        startTicker(id);
-        startImageKeepAlive();
-        new Thread(() -> {
-            try {
-                // 한국어 지시를 폰 두뇌로 영어 프롬프트로 바꾼다. 사진은 보내지 않는다.
-                stepText = "지시 이해 중";
-                ImagePromptTranslator.Result translated =
-                        ImagePromptTranslator.translate(this, instruction, true,
-                                ImagePromptTranslator.STYLE_PROMPTS[styleIndex]);
-                runOnUiThread(() -> {
-                    englishPromptView.setText("그림 설명 (" + translated.sourceLabel + "): "
-                            + translated.englishPrompt);
-                    englishPromptView.setVisibility(android.view.View.VISIBLE);
-                });
-                stepText = "";
-                Bitmap mask = preview.maskBitmap();
-                if (!preview.userEditedMask() || mask == null || maskIsEmpty(mask)) {
-                    mask = ImageEngine.autoMask(source, translated.englishPrompt);
-                    Bitmap autoMask = mask;
-                    runOnUiThread(() -> preview.setMask(autoMask));
-                }
-                Bitmap result = ImageEngine.inpaint(this, source, mask, translated.englishPrompt, translated.negativePrompt, strength,
-                        (step, total) -> stepText = "생성 " + step + "/" + total + "스텝", keepFace);
-                long seconds = Math.max(1L, (System.currentTimeMillis() - generationStartMs) / 1000L);
-                runOnUiThread(() -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    if (cancelledId == id) {
-                        finishGeneration(id, "취소해서 결과를 버렸어요. 다시 수정할 수 있어요.");
-                        return;
-                    }
-                    current = result;
-                    preview.setPhoto(result);
-                    db.audit("photo_ai_edited", "instruction_edit");
-                    finishGeneration(id, "수정 완성했어요. " + seconds
-                            + "초 걸렸어요. 저장·공유로 갤러리에 남길 수 있어요."
-                            + (ImageEngine.lastDiagnostic.isEmpty() ? ""
-                                    : "\n" + ImageEngine.lastDiagnostic));
-                });
-            } catch (Throwable e) {
-                String reason = e.getMessage() == null ? "" : e.getMessage();
-                // v0.10.27: 실패 화면에도 진단 1줄(스텝·T·mask·cropBox·faceInMask)을 남긴다.
-                String diag = ImageEngine.lastDiagnostic;
-                runOnUiThread(() -> finishGeneration(id, cancelledId == id
-                        ? "사용자가 취소했어요. 다시 수정할 수 있어요."
-                        : "수정하지 못했어요. " + reason
-                                + " 사진 없이 지시만으로 그림을 새로 그리는 방법도 있어요."
-                                + (diag.isEmpty() ? "" : "\n" + diag)));
-            } finally {
-                stopImageKeepAlive();
-            }
-        }, "cola-photo-convert").start();
+        bindRunning();
     }
 
     private void startImageKeepAlive() {
@@ -561,26 +569,78 @@ public final class PhotoEditActivity extends Activity {
         ticker.removeCallbacksAndMessages(null);
         ticker.postDelayed(new Runnable() {
             @Override public void run() {
-                if (!busy || generationId != id || isFinishing() || isDestroyed()) return;
-                // UI 시계와 엔진 시계를 하나로 모은다. 취소 판단은 엔진 워치독만 한다.
+                if (isFinishing() || isDestroyed()) return;
+                ImageJobs.Job active = job;
+                if (active != null) {
+                    if (active.running) {
+                        showJobProgress(active);
+                        ticker.postDelayed(this, 1000L);
+                    } else {
+                        applyFinished(active);
+                    }
+                    return;
+                }
+                if (!busy || generationId != id) return;
+                // 서버 편집 경로: UI 시계와 엔진 시계를 하나로 모은다.
                 long elapsed = ImageEngine.isGenerating()
                         ? ImageEngine.generationElapsedSeconds()
                         : (System.currentTimeMillis() - generationStartMs) / 1000L;
                 String phase = ImageEngine.generationPhaseLabel();
-                // v0.10.27: 스텝 콜백이 없어도 엔진이 읽은 스텝을 그대로 보여준다.
                 String stepInfo = stepText.isEmpty() ? ImageEngine.progressText() : stepText;
                 String step = (phase.isEmpty() ? "" : " · " + phase + " 단계")
                         + (stepInfo.isEmpty() ? "" : " · " + stepInfo);
-                // 남은 시간은 3스텝을 지나 평균 T가 잡힌 뒤부터 보여준다.
                 long remain = ImageEngine.remainingSecondsEstimate();
                 statusView.setText("사진 수정 중이에요… " + elapsed + "초 경과" + step
-                        + (remain > 0 ? " · 남은 약 " + remain + "초" : "")
-                        + (remain > 0
-                                ? "\n진행이 보이는 동안은 끝까지 기다려 주세요. 취소 버튼으로 언제든 멈출 수 있어요."
-                                : "\n처음에는 모델을 불러오고 3스텝을 지나야 남은 시간이 잡혀요. 취소 버튼으로 언제든 멈출 수 있어요."));
+                        + (remain > 0 ? " · 남은 약 " + remain + "초" : ""));
                 ticker.postDelayed(this, 1000L);
             }
         }, 1000L);
+    }
+
+    /** 진행 중 카드·화면에 보이는 실제 상태(엔진이 읽은 스텝을 그대로 쓴다). */
+    private void showJobProgress(ImageJobs.Job active) {
+        long elapsed = ImageEngine.isGenerating()
+                ? ImageEngine.generationElapsedSeconds() : active.elapsedSeconds();
+        String phase = ImageEngine.generationPhaseLabel();
+        String stepInfo = ImageEngine.progressText();
+        if (stepInfo.isEmpty()) stepInfo = active.stepText;
+        String step = (phase.isEmpty() ? "" : " · " + phase + " 단계")
+                + (stepInfo.isEmpty() ? "" : " · " + stepInfo);
+        long remain = ImageEngine.remainingSecondsEstimate();
+        statusView.setText("사진 수정 중이에요… " + elapsed + "초 경과" + step
+                + (remain > 0 ? " · 남은 약 " + remain + "초" : "")
+                + (remain > 0
+                        ? "\n진행이 보이는 동안은 끝까지 기다려 주세요. 취소 버튼으로 언제든 멈출 수 있어요."
+                        : "\n처음에는 모델을 불러오고 3스텝을 지나야 남은 시간이 잡혀요. 취소 버튼으로 언제든 멈출 수 있어요."));
+        if (englishPromptView.getVisibility() != android.view.View.VISIBLE
+                && active.englishPrompt != null && !active.englishPrompt.isEmpty()) {
+            englishPromptView.setText("그림 설명: " + active.englishPrompt);
+            englishPromptView.setVisibility(android.view.View.VISIBLE);
+        }
+    }
+
+    /** 끝난 작업을 화면에 마감한다. 결과 사진은 파일에서 다시 읽어 보여준다. */
+    private void applyFinished(ImageJobs.Job finished) {
+        ticker.removeCallbacksAndMessages(null);
+        busy = false;
+        convertButton.setEnabled(true);
+        cancelButton.setVisibility(android.view.View.GONE);
+        busyBar.setVisibility(android.view.View.GONE);
+        if (ImageJobs.STATUS_DONE.equals(finished.status)) {
+            Bitmap result = ImageJobs.loadBitmap(finished.resultPath, 1600);
+            if (result != null) {
+                current = result;
+                preview.setPhoto(result);
+                try { db.audit("photo_ai_edited", "instruction_edit"); } catch (Throwable ignored) {}
+            }
+        }
+        statusView.setText(shortLine(finished.message));
+        if (englishPromptView.getVisibility() != android.view.View.VISIBLE
+                && finished.englishPrompt != null && !finished.englishPrompt.isEmpty()) {
+            englishPromptView.setText("그림 설명: " + finished.englishPrompt);
+            englishPromptView.setVisibility(android.view.View.VISIBLE);
+        }
+        job = null;
     }
 
     private void finishGeneration(int id, String message) {
@@ -595,6 +655,12 @@ public final class PhotoEditActivity extends Activity {
     }
 
     private void cancelGeneration() {
+        ImageJobs.Job active = job;
+        if (active != null) {
+            ImageJobs.cancel(this, active.cardId);
+            statusView.setText("취소 요청을 보냈어요. 엔진이 멈추는 중이에요…");
+            return;
+        }
         if (!busy) return;
         cancelledId = generationId;
         ImageEngine.cancelGeneration();
