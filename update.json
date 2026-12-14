@@ -1,1 +1,7 @@
-{"apkUrl":"https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=97","notes":"사진 수정이 240초 시간 초과로 실패하던 문제를 고쳤어요. 크롭 448px·8스텝에서 384px·6스텝으로 줄여 예상 시간을 160초로 맞췄고, 모델은 한 번 로드하면 재사용해요. 진단 한 줄에 스레드 수와 모델 재사용/로드 시간을 표시해요.","sha256":"11b33980948a1908776eadb4f9e673324a798f2e1b88f62d52a40abbc44a23bd","versionCode":97,"versionName":"0.10.22"}
+{
+  "versionCode": 98,
+  "versionName": "0.10.23",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=98",
+  "sha256": "da5ee2509c6024ff549581174cb55879cf3a2f7f7bdddf40a9f55f71d21027c5",
+  "notes": "피클 조언을 반영했어요. 사진 수정 워치독을 샘플링 480초로 올리고 준비(모델 로드)와 샘플링 시계를 나눴으며, 실패해도 이미지 모델을 닫지 않고 재사용해요. batched_cfg·conv_direct·vae_tiling 옵션을 켜고, 사진 화면에 들어가면 모델을 미리 열며, 몇 스텝 중 몇 번째인지 보여줘요."
+}
