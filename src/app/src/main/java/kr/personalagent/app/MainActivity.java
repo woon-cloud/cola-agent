@@ -2469,6 +2469,11 @@ public final class MainActivity extends Activity {
                     deliverSuggestion(arg);
                     return SuggestionSync.connected(this) ? "건의 기록했어요. 전달 중이에요." : "건의로 기록했어요. 설정에서 건의 연결을 하면 Muse에게 자동 전달돼요.";
                 }
+                case "로그확인": {
+                    java.util.List<String> lines = db.recentAuditLines(30, arg);
+                    return lines.isEmpty() ? "최근 로그가 없어요."
+                            : "최근 로그 " + lines.size() + "건이에요.\n- " + String.join("\n- ", lines);
+                }
                 case "알림읽기": {
                     java.util.List<String> notes = db.recentNotifications(10);
                     if (notes.isEmpty()) return "최근 알림이 없어요.";
@@ -3078,6 +3083,13 @@ public final class MainActivity extends Activity {
         if (text.contains("설정") && (text.contains("열어") || text.contains("보여") || text.contains("켜"))) {
             startActivity(new Intent(this, AdminActivity.class));
             return "설정 열었어요.";
+        }
+        if (text.contains("로그") && (text.contains("보여") || text.contains("확인") || text.contains("열어") || text.contains("읽"))) {
+            if (text.contains("화면") || text.contains("열어")) {
+                startActivity(new Intent(this, LogActivity.class));
+                return "로그 화면 열었어요.";
+            }
+            return executeTool("로그확인", "");
         }
         if (text.contains("시스템 알림") && (text.contains("정리") || text.contains("지워") || text.contains("삭제"))) {
             int removed = db.deleteSystemNotices();
