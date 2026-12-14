@@ -59,6 +59,7 @@ public final class AutoSegmentation {
         public final int faceWpx;
         public final int chestRunWpx;
         public final float skinWedgePct;
+        public final float wedgeSkinPct;
         public final float chestMaskPct;
         public final float hairEatenPct;
         public final float hairInMaskPct;
@@ -72,7 +73,7 @@ public final class AutoSegmentation {
                float facePct, float hairPct, float clothesPct, float maskPct,
                float clothesCoveragePct, int faceProtectPx, int hairProtectPx,
                long inferenceMs, int chestWpx, float chestWPct, int faceWpx, int chestRunWpx,
-               float skinWedgePct, float chestMaskPct,
+               float skinWedgePct, float wedgeSkinPct, float chestMaskPct,
                float hairEatenPct, float hairInMaskPct, float[] wedge) {
             this.mask = mask;
             this.faceBox = faceBox;
@@ -97,19 +98,20 @@ public final class AutoSegmentation {
             this.faceWpx = faceWpx;
             this.chestRunWpx = chestRunWpx;
             this.skinWedgePct = skinWedgePct;
+            this.wedgeSkinPct = wedgeSkinPct;
             this.chestMaskPct = chestMaskPct;
             this.hairEatenPct = hairEatenPct;
             this.hairInMaskPct = hairInMaskPct;
             this.wedge = wedge;
             // 105: 핵심 숫자(chestW 등)를 앞줄에 둬 잘리지 않게 하고 2줄로 나눈다.
             this.diagnostic = String.format(java.util.Locale.US,
-                    "wedgeW=%dpx(%.0f%%) · faceW=%dpx · chestRun=%dpx · skinWedge%%=%.1f"
+                    "wedgeW=%dpx(%.0f%%) · faceW=%dpx · chestRun=%dpx · wedgeCut%%=%.1f · wedgeSkin%%=%.1f"
                             + " · hairEaten%%=%.1f · hairInMask%%=%.1f · clothesCover%%=%.1f"
                             + "\nchestMask%%=%.1f · armProtect=on · shoulderProtect=on"
                             + " · faceSrc=분할 · trim[%d,%d,%d,%d] · segFace %.1f%% · segHair %.1f%%"
                             + " · segClothes %.1f%% · segMask %.1f%%"
                             + " · protectFace %dpx · protectHair %dpx · segMs %d",
-                    chestWpx, chestWPct, faceWpx, chestRunWpx, skinWedgePct,
+                    chestWpx, chestWPct, faceWpx, chestRunWpx, skinWedgePct, wedgeSkinPct,
                     hairEatenPct, hairInMaskPct, clothesCoveragePct, chestMaskPct,
                     trimCrop[0], trimCrop[1], trimCrop[2], trimCrop[3],
                     facePct, hairPct, clothesPct, maskPct,
@@ -456,7 +458,7 @@ public final class AutoSegmentation {
         long bandMask = 0, bandHair = 0, bandHairEaten = 0;
         long allMask = 0, allHairInMask = 0;
         int centerX = Math.max(0, Math.min(workW - 1, Math.round(wedgeCx * workW)));
-        long wedgePx = 0, wedgeSkinPx = 0;
+        long wedgePx = 0, wedgeSkinPx = 0, wedgeKeptPx = 0;
         for (int y = 0; y < workH; y++) {
             float ny = (y + 0.5f) / workH;
             boolean inWedgeRow = ny >= wedgeTop && ny <= wedgeBottom;
@@ -472,6 +474,10 @@ public final class AutoSegmentation {
                 if (inWedgeRow && Math.abs((x + 0.5f) / workW - wedgeCx) <= wedgeHalf) {
                     wedgePx++;
                     if (bodySkin[i]) wedgeSkinPx++;
+                    // skinWedge는 피클 의도대로 '팔 보호가 쐐기 안에서 지운 비율'이다.
+                    // 107은 쐐기 안에서 지우지 않으므로 0이어야 정상이다. 107까지는
+                    // 쐐기 안 몸피부 비율을 세어 실기기에서 63.1로 찍혔다.
+                    if (armProtected[i] && !chosenMask[i]) wedgeKeptPx++;
                 }
                 if (y >= bandY0 && y <= bandY1) {
                     if (chosenMask[i]) bandMask++;
@@ -492,7 +498,8 @@ public final class AutoSegmentation {
                 rowWidths.add(width);
             }
         }
-        float skinWedgePct = wedgePx == 0 ? 0f : wedgeSkinPx * 100f / wedgePx;
+        float skinWedgePct = wedgePx == 0 ? 0f : wedgeKeptPx * 100f / wedgePx;
+        float skinBodyPct = wedgePx == 0 ? 0f : wedgeSkinPx * 100f / wedgePx;
         java.util.Collections.sort(rowWidths);
         int chestRunWwork = rowWidths.isEmpty() ? 0
                 : rowWidths.get(rowWidths.size() / 2);
@@ -508,14 +515,17 @@ public final class AutoSegmentation {
                 / Math.max(1f, (bandY1 - bandY0 + 1) * (float) workW);
         float hairEatenPct = bandHair == 0 ? 0f : bandHairEaten * 100f / bandHair;
         float hairInMaskPct = allMask == 0 ? 0f : allHairInMask * 100f / allMask;
-        // 이상한 결과 방지 가드: 예상 범위(피클 측정 hairEaten 8.8%, chestW 25%)를
-        // 크게 벗어나면 생성 전에 멈춘다. 무리한 확장은 하지 않는다.
-        if (hairEatenPct > 20f || chestWPct > 40f) {
+        // 이상한 결과 방지 가드. 108: hairEaten 정상값은 피클 재현 24.2%,
+        // 107 실기기 23.4%로, 가드 20이 정상 마스크를 막았다. 35로 올려
+        // 정상에는 여유를 두고 쐐기 과확장(0.55 재현 37.7%)은 여전히 막는다.
+        if (hairEatenPct > 35f || chestWPct > 40f) {
             throw new IllegalStateException(String.format(java.util.Locale.US,
                     "생성 영역이 예상보다 넓어 이상한 결과가 나올 수 있어 생성 전에 멈췄어요."
-                            + " wedgeW=%dpx(%.0f%%) · chestRun=%dpx · skinWedge%%=%.1f"
-                            + " · hairEaten%%=%.1f · armProtect=on · shoulderProtect=on",
-                    chestWpx, chestWPct, chestRunWpx, skinWedgePct, hairEatenPct));
+                            + " wedgeW=%dpx(%.0f%%) · chestRun=%dpx · wedgeCut%%=%.1f"
+                            + " · wedgeSkin%%=%.1f · hairEaten%%=%.1f"
+                            + " · armProtect=on · shoulderProtect=on",
+                    chestWpx, chestWPct, chestRunWpx, skinWedgePct, skinBodyPct,
+                    hairEatenPct));
         }
 
         long maskHit = 0;
@@ -562,7 +572,7 @@ public final class AutoSegmentation {
                 facePct, hairPct, clothesPct, maskPct,
                 chosenCoverage, faceProtectPx, chosenHairPx, inferenceMs,
                 chestWpx, chestWPct, Math.round(trimmedFaceBox[2] * trimmed.getWidth()),
-                chestRunWpx, skinWedgePct, chestMaskPct, hairEatenPct, hairInMaskPct,
+                chestRunWpx, skinWedgePct, skinBodyPct, chestMaskPct, hairEatenPct, hairInMaskPct,
                 wedge);
     }
 
