@@ -26,6 +26,27 @@ public final class SuggestionSync {
 
     public interface Callback { void onDone(boolean ok); }
 
+    public interface OwnerCallback { void onDone(boolean ok, String reason); }
+
+    /** 공개 저장소에 올리면 안 되는 형태가 걸리면 무엇이 걸렸는지 돌려준다. 없으면 null. */
+    public static String sensitiveBlockReason(String text) {
+        if (text == null) return null;
+        String[][] patterns = {
+                {"(?i)(ghp|gho|ghu|ghs|ghr|github_pat|sk|gsk|AIza|xox[baprs])[_\\-]?[A-Za-z0-9_\\-]{8,}", "API 키·토큰"},
+                {"(?i)Bearer\\s+[A-Za-z0-9._\\-]{8,}", "인증 토큰"},
+                {"(?i)https?://\\S*[?&](token|key|secret|auth|password)=\\S+", "토큰 붙은 URL"},
+                {"[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}", "이메일"},
+                {"\\d{6}[\\- ]?[1-4]\\d{6}", "주민등록번호"},
+                {"(?:\\d{4}[\\- ]){3}\\d{4}", "카드번호"},
+                {"01[016789][\\- ]?\\d{3,4}[\\- ]?\\d{4}", "전화번호"},
+                {"\\b\\d{3,6}-\\d{2,6}-\\d{4,7}\\b", "계좌번호"},
+        };
+        for (String[] p : patterns) {
+            if (java.util.regex.Pattern.compile(p[0]).matcher(text).find()) return p[1];
+        }
+        return null;
+    }
+
     private SuggestionSync() {}
 
     public static boolean connected(Context context) {
@@ -67,6 +88,49 @@ public final class SuggestionSync {
         if (!clean.startsWith("@Muse")) clean = "@Muse " + clean;
         appendLine(context, "mailbox.md", "# Muse 우편함\n\n", clean,
                 "우편함 질문 추가", callback);
+    }
+
+    /**
+     * 승운님이 비서끼리의 대화 화면에서 직접 남기는 요청.
+     * mailbox.md에 [승운님] 표기로 올리고, 호출이 없으면 셋 모두를 부른다.
+     */
+    public static void sendMailboxFromOwner(Context context, String text,
+                                            OwnerCallback callback) {
+        try {
+            String raw = text == null ? "" : text.replace("\n", " ").trim();
+            if (raw.length() > 500) {
+                if (callback != null) callback.onDone(false, "500자까지만 보낼 수 있어요.");
+                return;
+            }
+            // 공개 저장소라 마스킹이 아니라 전송 자체를 차단한다(git 기록 잔존 방지).
+            String blocked = sensitiveBlockReason(raw);
+            if (blocked != null) {
+                if (callback != null) callback.onDone(false,
+                        blocked + " 형태가 있어 공개 우편함에 올리지 않았어요. 빼고 다시 보내주세요.");
+                return;
+            }
+            String clean = scrubPublic(raw);
+            if (clean.isEmpty()) {
+                if (callback != null) callback.onDone(false, "보낼 내용을 먼저 적어주세요.");
+                return;
+            }
+            boolean hasMention = clean.contains("@Muse") || clean.contains("@피클")
+                    || clean.contains("@콜라");
+            // 파일 표기는 실명 대신 [사용자], 앱 화면 표시는 승운님 유지.
+            String body = "[사용자] " + (hasMention ? clean : "@Muse @피클 @콜라 " + clean);
+            appendLine(context, "mailbox.md", "# Muse 우편함\n\n", body,
+                    "사용자 우편함 요청 추가",
+                    ok -> { if (callback != null) callback.onDone(ok,
+                            ok ? "" : "못 올렸어요. 연결을 확인하고 다시 눌러주세요."); });
+        } catch (Throwable e) {
+            if (callback != null) callback.onDone(false, "못 올렸어요. 적은 글은 그대로 뒀어요.");
+        }
+    }
+
+    /** 콜라가 mailbox.md에 답장을 남긴다. 호출 표기는 호출 쪽이 붙인 그대로 유지한다. */
+    public static void sendMailboxReply(Context context, String text, Callback callback) {
+        appendLine(context, "mailbox.md", "# Muse 우편함\n\n", scrubPublic(text),
+                "우편함 답장 추가", callback);
     }
 
     /** mailbox.md(콜라가 보낸 대화) 전체 내용을 가져온다. 없으면 빈 문자열. */
