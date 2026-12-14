@@ -34,7 +34,20 @@ public final class ImagePromptTranslator {
      * @param instruction 사용자가 말한 지시 (한국어/영어)
      * @param hasPhoto    true면 실제 사진 지시 편집(img2img), false면 그림 생성(txt2img)
      */
+    /** 옷 스타일 선택지(사진 수정 화면). 기본값은 깊은 V넥 레이스. */
+    public static final String[] STYLE_LABELS = {"깊은 V넥 레이스", "오프숄더 니트", "홀터넥", "클럽룩"};
+    public static final String[] STYLE_PROMPTS = {
+            "black lace top, plunging deep V-neckline, visible cleavage, tight form-fitting",
+            "black off-shoulder knit top, deep V-neckline, visible cleavage, tight form-fitting",
+            "black halter-neck top, plunging deep V-neckline, visible cleavage, tight form-fitting, bare shoulders",
+            "black club mini dress, plunging deep V-neckline, visible cleavage, tight form-fitting"};
+
     public static Result translate(Context context, String instruction, boolean hasPhoto) {
+        return translate(context, instruction, hasPhoto, null);
+    }
+
+    public static Result translate(Context context, String instruction, boolean hasPhoto,
+                                   String stylePrompt) {
         String text = instruction == null ? "" : instruction.trim();
         if (text.isEmpty()) return new Result("", "기본 변환");
         // 미성년자 관련 성적 내용은 설정과 무관하게 절대 차단한다.
@@ -60,7 +73,7 @@ public final class ImagePromptTranslator {
                 source = "기본 변환";
             }
         }
-        english = sanitizeClothingPrompt(english, text, hasPhoto);
+        english = sanitizeClothingPrompt(english, text, hasPhoto, stylePrompt);
         return new Result(withQuality(english, text, hasPhoto), negativePrompt(text, hasPhoto), source);
     }
 
@@ -174,14 +187,14 @@ public final class ImagePromptTranslator {
                 {"가슴", "bust"},
                 {"몸매가 드러나게", "figure-hugging outfit showing body curves"},
                 {"몸매", "body curves"},
-                {"상의 섹시한걸로", "black off-shoulder knit top, deep V-neckline, visible cleavage, form-fitting"},
-                {"오프숄더", "white off-shoulder knit top, deep V-neckline, visible cleavage, form-fitting"},
+                {"상의 섹시한걸로", "black lace top, plunging deep V-neckline, visible cleavage, tight form-fitting"},
+                {"오프숄더", "tight form-fitting white lace top, plunging deep V-neckline, visible cleavage, off-shoulder"},
                 {"니트", "wearing a plain knit sweater top, smooth knit fabric"},
                 {"검은 옷", "wearing plain solid black clothes, simple fabric"},
                 {"흰 옷", "wearing plain solid white clothes, simple fabric"},
-                {"섹시한 옷", "black off-shoulder knit top, deep V-neckline, visible cleavage, form-fitting"},
-                {"섹시하게", "black off-shoulder knit top, deep V-neckline, visible cleavage, form-fitting"},
-                {"섹시", "black off-shoulder knit top, deep V-neckline, visible cleavage, form-fitting"},
+                {"섹시한 옷", "black lace top, plunging deep V-neckline, visible cleavage, tight form-fitting"},
+                {"섹시하게", "black lace top, plunging deep V-neckline, visible cleavage, tight form-fitting"},
+                {"섹시", "black lace top, plunging deep V-neckline, visible cleavage, tight form-fitting"},
                 {"의상", "different outfit"},
                 {"노출", "more revealing outfit"},
                 {"비키니", "wearing a bikini"},
@@ -230,15 +243,15 @@ public final class ImagePromptTranslator {
 
     /** 옷 변경 지시가 속옷·노출로 번역되지 않게 한다. 명시적 성인 지시는 구분한다. */
     private static boolean isSexyClothing(String text) {
-        return containsAny(text, new String[]{"섹시", "sexy"});
+        return containsAny(text, new String[]{"섹시", "sexy", "가슴골", "클리비지", "cleavage", "plunging"});
     }
 
-    private static String sanitizeClothingPrompt(String english, String original, boolean hasPhoto) {
+    private static String sanitizeClothingPrompt(String english, String original, boolean hasPhoto, String stylePrompt) {
         if (!hasPhoto || !isClothingChange(original) || isExplicitAdult(original)) return english;
         if (isSexyClothing(original)) {
             // 두뇌가 "A sexy woman in a elegant outfit"처럼 흐리게 번역하면 저스텝 모델에서는
             // 옷이 거의 안 바뀌었다. 색을 안 정했으면 눈에 확실히 띄는 옷을 콕 집어 준다.
-            return explicitSexyOutfit(original);
+            return explicitSexyOutfit(original, stylePrompt);
         }
         String s = english.replaceAll("(?i)\\b(sexy|revealing|lingerie|underwear|nude|naked|topless|exposed|sheer|see-through)\\b", "stylish");
         if (!s.toLowerCase(Locale.ROOT).contains("fully clothed")) {
@@ -252,7 +265,10 @@ public final class ImagePromptTranslator {
      * 저스텝 모델에서도 확실히 바뀌는 옷을 지정한다. burgundy는 저스텝에서
      * 파랗게 나와서 쓰지 않는다. 토큰은 15개 안쪽으로 유지한다.
      */
-    private static String explicitSexyOutfit(String original) {
+    private static String explicitSexyOutfit(String original, String stylePrompt) {
+        if (stylePrompt != null && !stylePrompt.trim().isEmpty()) {
+            return stylePrompt.trim() + ", different outfit, opaque fabric";
+        }
         String color = null;
         if (containsAny(original, new String[]{"빨간", "빨강", "레드", "red"})) color = "red";
         else if (containsAny(original, new String[]{"흰", "하양", "화이트", "white"})) color = "white";
@@ -262,12 +278,12 @@ public final class ImagePromptTranslator {
         else if (containsAny(original, new String[]{"분홍", "핑크", "pink"})) color = "pink";
         if (containsAny(original, new String[]{"오프숄더", "오프 숄더", "off-shoulder", "off shoulder"})) {
             return (color == null ? "black" : color)
-                    + " off-shoulder knit top, deep V-neckline, visible cleavage,"
-                    + " form-fitting, different outfit, opaque fabric";
+                    + " tight form-fitting lace top, plunging deep V-neckline,"
+                    + " visible cleavage, off-shoulder, different outfit, opaque fabric";
         }
         return (color == null ? "black" : color)
-                + " off-shoulder knit top, deep V-neckline, visible cleavage,"
-                + " form-fitting, different outfit, opaque fabric";
+                + " tight form-fitting lace top, plunging deep V-neckline,"
+                + " visible cleavage, off-shoulder, different outfit, opaque fabric";
     }
 
     private static boolean isExplicitAdult(String text) {
@@ -277,7 +293,8 @@ public final class ImagePromptTranslator {
 
     private static boolean isClothingChange(String text) {
         return containsAny(text, new String[]{"옷", "상의", "하의", "의상", "차림", "드레스", "원피스",
-                "셔츠", "자켓", "재킷", "코트", "outfit", "clothes", "top", "dress"});
+                "셔츠", "자켓", "재킷", "코트", "섹시", "가슴골", "넥라인", "오프숄더",
+                "outfit", "clothes", "top", "dress", "sexy", "cleavage", "neckline", "off-shoulder"});
     }
 
     /** 왜곡·과노출을 줄이는 네거티브 프롬프트. 명시적 성인 지시와 옷 변경을 구분한다. */
@@ -285,7 +302,9 @@ public final class ImagePromptTranslator {
         String base = "blurry, deformed, artifacts, extra limbs, striped blur, low quality";
         if (!hasPhoto) return base;
         if (isClothingChange(original) && !isExplicitAdult(original)) {
-            return base + ", nude, naked, lingerie, underwear, bra, exposed nipples, topless";
+            return base + ", nude, naked, underwear, bra, exposed nipples, topless"
+                    + (isSexyClothing(original)
+                            ? ", high neckline, crew neck, turtleneck, modest outfit, flat chest" : "");
         }
         return base;
     }
