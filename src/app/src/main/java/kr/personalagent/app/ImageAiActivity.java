@@ -233,7 +233,7 @@ public final class ImageAiActivity extends Activity {
         strengthSection.addView(strengthLabel);
         strengthBar = new SeekBar(this);
         strengthBar.setMax(100);
-        strengthBar.setProgress(55); // 표시와 실제 강도 모두 55% (기본)
+        strengthBar.setProgress(70); // 표시와 실제 강도 모두 70% (기본, 변화가 보이게)
         strengthBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
                 refreshStrengthLabel();
@@ -422,9 +422,9 @@ public final class ImageAiActivity extends Activity {
                 Bitmap mask = source != null ? currentMask(source, translated.englishPrompt) : null;
                 Bitmap bitmap = source != null
                         ? ImageEngine.inpaint(this, source, mask, translated.englishPrompt, translated.negativePrompt, strength,
-                                (step, total) -> stepText = step + "/" + total)
+                                (step, total) -> stepText = "생성 " + total + "스텝 중")
                         : ImageEngine.generate(this, translated.englishPrompt,
-                                (step, total) -> stepText = step + "/" + total);
+                                (step, total) -> stepText = "생성 " + total + "스텝 중");
                 long seconds = Math.max(1L, (System.currentTimeMillis() - generationStartMs) / 1000L);
                 if (cancelledId == id) {
                     runOnUiThread(() -> finishGeneration(id,
@@ -595,8 +595,10 @@ public final class ImageAiActivity extends Activity {
                             + "계속 이러면 콜라를 껐다 켜주세요.");
                     return;
                 }
-                progressText.setText("작업 중이에요… " + elapsed + "초" + step
-                        + "\n처음에는 모델을 불러오느라 조금 걸려요. 화면은 그대로 쓸 수 있어요.");
+                long eta = ImageEngine.estimatedSeconds(ImageAiActivity.this);
+                progressText.setText("작업 중이에요… " + elapsed + "초 경과 · 약 " + eta + "초 예상" + step
+                        + (elapsed > eta ? "\n예상보다 오래 걸리고 있어요. 취소 버튼으로 멈출 수 있어요."
+                        : "\n처음에는 모델을 불러오느라 조금 걸려요. 취소 버튼으로 언제든 멈출 수 있어요."));
                 progressText.setVisibility(android.view.View.VISIBLE);
                 ticker.postDelayed(this, 1000L);
             }
