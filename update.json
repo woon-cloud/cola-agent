@@ -1,7 +1,7 @@
 {
   "versionCode": 102,
   "versionName": "0.10.27",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=102",
   "sha256": "6740b36cc80c372cbf2f08167ab4e4dfb85372a34d6b0374561f54e90c973460",
-  "notes": "자동 빌드 v0.10.27"
+  "notes": "v0.10.27: 480초 벽시계 제한을 없애고, 진행이 살아 있으면 끝까지 완주해요(스텝이 150초 넘게 멈출 때만 중단, 마지막 안전장치 30분). 사진 수정은 448px·12스텝 고정이라 속도 설정과 상관없이 같은 품질로 돌아요. 화면에 '생성 3/12 스텝'이 실시간으로 뜨고, 3스텝이 지나면 '남은 약 N초'를 보여줘요. 성공·실패 모두 진단 1줄(스텝·평균 T초·mask%·cropBox·faceInMask·모델 재사용)이 남아요. 화면 꺼짐으로 중단되지 않게 웨이크락도 스텝마다 늘려 잡았어요."
 }
