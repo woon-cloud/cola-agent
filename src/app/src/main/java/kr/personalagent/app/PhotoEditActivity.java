@@ -179,7 +179,7 @@ public final class PhotoEditActivity extends Activity {
         root.addView(strengthLabel);
         strengthBar = new SeekBar(this);
         strengthBar.setMax(100);
-        strengthBar.setProgress(75); // 인페인팅 전용 모델 기준 기본 강도 75%
+        strengthBar.setProgress(95); // 기본 강도 95%: 75%에서는 원본 옷으로 복원됐다
         strengthBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
                 refreshStrengthLabel();
@@ -460,7 +460,9 @@ public final class PhotoEditActivity extends Activity {
                     preview.setPhoto(result);
                     db.audit("photo_ai_edited", "instruction_edit");
                     finishGeneration(id, "수정 완성했어요. " + seconds
-                            + "초 걸렸어요. 저장·공유로 갤러리에 남길 수 있어요.");
+                            + "초 걸렸어요. 저장·공유로 갤러리에 남길 수 있어요."
+                            + (ImageEngine.lastDiagnostic.isEmpty() ? ""
+                                    : "\n" + ImageEngine.lastDiagnostic));
                 });
             } catch (Throwable e) {
                 String reason = e.getMessage() == null ? "" : e.getMessage();
