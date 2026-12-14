@@ -676,9 +676,33 @@ public final class ImageEngine {
                                 : "");
     }
 
-    /** v0.10.25 피클 ⑧: 진단 줄에 마스크 비율과 크롭 박스를 붙인다. */
-    private static String maskDiag(Bitmap mask, int[] cropBox) {
+    /** 얼굴 반경 fr은 가로(w) 기준 비율이다. 세로 오프셋은 fy=fr*w/h로 환산한다. */
+    private static float faceFy(float fr, int w, int h) {
+        return h > 0 ? fr * (float) w / h : fr;
+    }
+
+    /** 턱선 y(세로 비율). 얼굴 그대로일 때 마스크·합성 가드의 경계다. */
+    private static float jawY(float fcy, float fy) {
+        return fcy + fy * 1.05f;
+    }
+
+    /**
+     * 진단 줄에 마스크 비율·크롭 박스와 얼굴 검출 박스·마스크 상단·
+     * 얼굴 타원 안 마스크 비율을 붙인다. faceInMask가 0%가 아니면
+     * 얼굴 그대로인데도 얼굴이 생성 영역에 들어갔다는 뜻이다.
+     */
+    private static String maskDiag(Bitmap source, Bitmap mask, int[] cropBox) {
         int pct = 0;
+        float maskTop = -1f;
+        int faceInMaskPct = 0;
+        float[] face = source == null ? null : detectFace(source);
+        int sw0 = source == null ? 0 : source.getWidth();
+        int sh0 = source == null ? 0 : source.getHeight();
+        float fcx = face != null ? face[0] : 0.5f;
+        float fcy = face != null ? face[1] : 0.24f;
+        float fr = face != null ? face[2] : 0.20f;
+        float fy = faceFy(fr, Math.max(1, sw0), Math.max(1, sh0));
+        float jaw = jawY(fcy, fy);
         if (mask != null && mask.getWidth() > 0 && mask.getHeight() > 0) {
             int sw = Math.min(256, mask.getWidth());
             int sh = Math.max(1, Math.round(mask.getHeight() * (float) sw / mask.getWidth()));
@@ -686,17 +710,40 @@ public final class ImageEngine {
                     ? mask : Bitmap.createScaledBitmap(mask, sw, sh, true);
             int[] px = new int[sw * sh];
             small.getPixels(px, 0, sw, 0, 0, sw, sh);
-            long hit = 0;
-            for (int p : px) {
-                int v = Math.max((p >> 16) & 0xFF,
-                        Math.max((p >> 8) & 0xFF, p & 0xFF));
-                if (v > 32) hit++;
+            long hit = 0, faceTotal = 0, faceHit = 0;
+            for (int y = 0; y < sh; y++) {
+                float ny = (y + 0.5f) / sh;
+                for (int x = 0; x < sw; x++) {
+                    float nx = (x + 0.5f) / sw;
+                    int p = px[y * sw + x];
+                    int v = Math.max((p >> 16) & 0xFF,
+                            Math.max((p >> 8) & 0xFF, p & 0xFF));
+                    if (v > 32) {
+                        hit++;
+                        if (maskTop < 0f) maskTop = ny;
+                    }
+                    if (ellipse(nx - fcx, ny - (fcy - fy * 0.08f),
+                            fr * 0.92f, fy * 0.82f)) {
+                        faceTotal++;
+                        if (v > 32) faceHit++;
+                    }
+                }
             }
             pct = Math.round(hit * 100f / Math.max(1, px.length));
+            faceInMaskPct = faceTotal == 0 ? 0
+                    : Math.round(faceHit * 100f / faceTotal);
         }
         String box = cropBox == null ? "없음"
                 : "[" + cropBox[0] + "," + cropBox[1] + "," + cropBox[2] + "," + cropBox[3] + "]";
-        return " · mask " + pct + "% · cropBox " + box;
+        String faceBox = String.format(java.util.Locale.US,
+                "[%.3f,%.3f,%.3f,%.3f]%s",
+                fcx - fr * 0.92f, fcy - fy * 0.90f, fr * 1.84f, fy * 1.64f,
+                face == null ? "(추정)" : "");
+        return " · mask " + pct + "% · cropBox " + box
+                + " · faceBox " + faceBox
+                + String.format(java.util.Locale.US,
+                        " · maskTop %.3f · jawY %.3f · faceInMask=%d%%",
+                        maskTop, jaw, faceInMaskPct);
     }
 
     public static Bitmap img2img(Context context, Bitmap source, String prompt,
@@ -778,7 +825,7 @@ public final class ImageEngine {
                     lastDiagnostic = "진단: 크롭 인페인팅 " + INPAINT_CROP_SIZE + "px · 강도 "
                             + Math.round(Math.max(0.50f, Math.min(1.0f, strength)) * 100)
                             + "% · " + steps + "스텝 · " + modelDiag(context)
-                            + maskDiag(useMask, cropBox);
+                            + maskDiag(src, useMask, cropBox);
                     if (stepProgress != null) stepProgress.on(steps, steps);
                     // 마스크 밖은 compositeMasked가 원본 픽셀 100%로 되돌린다.
                     return trimBlackBorders(compositeMasked(src, cropped, useMask, prompt, keepFace));
@@ -789,7 +836,7 @@ public final class ImageEngine {
                         + NativeSd.nativeLastError()
                         + " 진단: 크롭 인페인팅 " + INPAINT_CROP_SIZE + "px · "
                         + steps + "스텝 · " + modelDiag(context)
-                        + maskDiag(useMask, cropBox));
+                        + maskDiag(src, useMask, cropBox));
             }
             int size = generationSize(context, true);
             Letterbox box = letterbox(src, size);
@@ -819,11 +866,11 @@ public final class ImageEngine {
                 // 내지 않는다. 기존 고품질 모델이 있으면 마스크 없이
                 // img2img + 얼굴·배경 원본 합성으로 돌아간다.
                 Bitmap fallback = fallbackImg2Img(context, src, prompt,
-                        negativePrompt, useStrength, stepProgress, token);
+                        negativePrompt, useStrength, stepProgress, token, keepFace);
                 if (fallback != null) {
                     lastDiagnostic = "진단: 인페인팅 실패로 폴백(img2img) 사용 · 강도 "
                             + Math.round(useStrength * 100) + "% · " + modelDiag(context)
-                            + maskDiag(useMask, null)
+                            + maskDiag(src, useMask, null)
                             + (inpaintError.isEmpty() ? "" : " · 오류: " + inpaintError);
                     return trimBlackBorders(fallback);
                 }
@@ -832,7 +879,7 @@ public final class ImageEngine {
             }
             lastDiagnostic = "진단: 전체 프레임 인페인팅 " + size + "px · 강도 "
                     + Math.round(useStrength * 100) + "% · " + modelSteps(context)
-                    + "스텝 · " + modelDiag(context) + maskDiag(useMask, null);
+                    + "스텝 · " + modelDiag(context) + maskDiag(src, useMask, null);
             if (stepProgress != null) stepProgress.on(modelSteps(context), modelSteps(context));
             Bitmap generated = rgbToBitmap(out, size, size);
             Bitmap restored = unletterbox(generated, box, src);
@@ -975,7 +1022,8 @@ public final class ImageEngine {
      */
     private static Bitmap fallbackImg2Img(Context context, Bitmap src, String prompt,
                                           String negativePrompt, float strength,
-                                          StepProgress stepProgress, long token) {
+                                          StepProgress stepProgress, long token,
+                                          boolean keepFace) {
         try {
             File quality = modelFileFor(context, MODEL_QUALITY);
             if (!quality.exists() || quality.length() < QUALITY_MODEL_BYTES * 9 / 10) {
@@ -997,7 +1045,7 @@ public final class ImageEngine {
             if (out == null || out.length != size * size * 3) return null;
             if (stepProgress != null) stepProgress.on(4, 4);
             Bitmap restored = unletterbox(rgbToBitmap(out, size, size), box, src);
-            return preserveOriginal(src, restored, prompt);
+            return preserveOriginal(src, restored, prompt, keepFace);
         } catch (Throwable e) {
             if (generationToken.get() != token) {
                 throw new IllegalStateException(cancelMessage());
@@ -1095,6 +1143,8 @@ public final class ImageEngine {
         float fcx = face != null ? face[0] : 0.5f;
         float fcy = face != null ? face[1] : 0.24f;
         float fr = face != null ? face[2] : 0.20f;
+        float fy = faceFy(fr, w, h);
+        float jaw = jawY(fcy, fy);
         boolean background = lower.contains("background changed") || lower.contains("beach")
                 || lower.contains("cafe interior") || lower.contains("winter season")
                 || lower.contains("배경");
@@ -1115,23 +1165,23 @@ public final class ImageEngine {
                     w * (fcx - 0.34f), h * 0.02f, w * (fcx + 0.34f), h * 1.02f), black);
         } else if (faceEdit) {
             canvas.drawOval(new android.graphics.RectF(
-                    w * (fcx - fr), h * (fcy - fr * 1.25f),
-                    w * (fcx + fr), h * (fcy + fr * 1.25f)), white);
+                    w * (fcx - fr), h * (fcy - fy * 1.25f),
+                    w * (fcx + fr), h * (fcy + fy * 1.25f)), white);
         } else if (clothing) {
             // 상의만: 목선 아래부터 허리 위까지. 어깨선(양옆 둥근 타원)까지 넓게 잡아
             // 목선·쇄골·어깨 라인이 함께 바뀌고, 양옆은 바깥 끝만 살짝 남겨
             // 어깨로 흘러내린 머리카락을 지킨다.
-            // v0.10.25 피클 ②: 마스크 상·하한을 풀어 목선~허리 아래까지 연다.
-            // 얼굴은 아래 얼굴 타원 클립이 따로 지킨다.
-            float top = Math.min(0.40f, fcy + fr * 0.30f);
-            float bottom = Math.min(0.80f, top + Math.max(0.30f, fr * 2.10f));
+            // v0.10.26: 얼굴 그대로가 기본이라 마스크 상단은 턱선 아래
+            // (fcy+fy*1.05)에서 시작한다. 세로 오프셋은 fy=fr*w/h 기준이다.
+            float top = Math.max(0f, Math.min(0.80f, jaw));
+            float bottom = Math.min(0.80f, top + Math.max(0.30f, fy * 2.10f));
             bottom = Math.min(0.80f, Math.max(bottom, top + 0.28f));
             float halfW = Math.max(0.22f, Math.min(0.28f, fr * 1.45f));
             float left = Math.max(0.16f, fcx - halfW);
             float right = Math.min(0.84f, fcx + halfW);
             // 어깨: 몸통보다 살짝 넓은 타원으로 어깨선이 자연스럽게 들어간다.
             canvas.drawOval(new android.graphics.RectF(
-                    w * Math.max(0f, fcx - halfW), h * (top - fr * 0.06f),
+                    w * Math.max(0f, fcx - halfW), h * Math.max(top, top - fy * 0.06f),
                     w * Math.min(1f, fcx + halfW), h * bottom), white);
             canvas.drawRoundRect(new android.graphics.RectF(
                     w * left, h * top, w * right, h * bottom),
@@ -1163,6 +1213,10 @@ public final class ImageEngine {
             // 얼굴 타원만 지운다. 예전 타원은 아래로 너무 길어 목선·가슴골이
             // 그려질 자리까지 지웠고, 페더링이 얼굴로 번져 다른 사람이 됐다.
             drawFaceClip(canvas, w, h, fcx, fcy, fr, black);
+            // v0.10.26: 턱선 위 전폭 가드. 얼굴·머리카락·배경 상단은
+            // 생성 마스크에 절대 들어가지 않는다(표정 변경만 예외).
+            canvas.drawRect(new android.graphics.RectF(
+                    0f, 0f, w, h * Math.max(0f, Math.min(1f, jaw))), black);
         }
         return mask;
     }
@@ -1193,17 +1247,20 @@ public final class ImageEngine {
         float fcx = face != null ? face[0] : 0.5f;
         float fcy = face != null ? face[1] : 0.24f;
         float fr = face != null ? face[2] : 0.20f;
+        float fy = faceFy(fr, w, h);
+        float jaw = jawY(fcy, fy);
         float torsoHalf = Math.max(0.22f, Math.min(0.28f, fr * 1.45f));
-        // v0.10.25 피클 ②: 상·하한을 풀었다. 얼굴 보호는 전폭 rect가 아니라
-        // clipFaceFromMask의 얼굴 타원 클립이 맡는다.
-        float torsoTop = Math.min(0.40f, fcy + fr * 0.30f);
-        float torsoBottom = Math.min(0.80f, torsoTop + Math.max(0.30f, fr * 2.10f));
+        // v0.10.26: 얼굴 그대로면 마스크 상단은 턱선 아래(fcy+fy*1.05)부터다.
+        // 얼굴도 바꾸는 경우에만 예전처럼 목선 위쪽까지 연다.
+        float torsoTop = keepFace ? Math.max(0f, Math.min(0.80f, jaw))
+                : Math.min(0.40f, fcy + fy * 0.30f);
+        float torsoBottom = Math.min(0.80f, torsoTop + Math.max(0.30f, fy * 2.10f));
         // 몸통 밖(양팔·손·컵이 있는 영역)은 전부 원본 유지.
         canvas.drawRect(new android.graphics.RectF(0f, 0f, w * (fcx - torsoHalf), h), black);
         canvas.drawRect(new android.graphics.RectF(w * (fcx + torsoHalf), 0f, w, h), black);
         // 허리 아래(손·컵·팔 아래쪽)와 목선 위(머리카락·얼굴)도 원본 유지.
         canvas.drawRect(new android.graphics.RectF(0f, h * torsoBottom, w, h), black);
-        canvas.drawRect(new android.graphics.RectF(0f, 0f, w, h * Math.max(0f, torsoTop - fr * 0.12f)), black);
+        canvas.drawRect(new android.graphics.RectF(0f, 0f, w, h * Math.max(0f, keepFace ? jaw : torsoTop - fy * 0.12f)), black);
         // 몸매 라인은 몸통 안에서 바뀌되, 아래쪽 양옆 손·컵·팔은 보호한다.
         float handTop = torsoBottom - 0.10f;
         canvas.drawRect(new android.graphics.RectF(0f, h * handTop, w * (fcx - 0.16f), h), black);
@@ -1225,7 +1282,7 @@ public final class ImageEngine {
             if (torsoMedianLuminance(srcPx, w, h, fcx, torsoHalf, torsoTop, torsoBottom) >= 90) {
             for (int y = 0; y < h; y++) {
                 float ny = (float) y / h;
-                if (ny < torsoTop - fr * 0.12f || ny > torsoBottom) continue;
+                if (ny < torsoTop || ny > torsoBottom) continue;
                 for (int x = 0; x < w; x++) {
                     float adx = Math.abs((float) x / w - fcx);
                     if (adx < (deepNeck ? 0.23f : 0.08f) || adx > torsoHalf) continue;
@@ -1299,14 +1356,15 @@ public final class ImageEngine {
     private static void drawFaceClip(android.graphics.Canvas canvas, int w, int h,
                                      float fcx, float fcy, float fr,
                                      android.graphics.Paint paint) {
-        // 얼굴 본체
+        float fy = faceFy(fr, w, h);
+        // 얼굴 본체 (세로 반경은 fy 기준)
         canvas.drawOval(new android.graphics.RectF(
-                w * (fcx - fr * 0.92f), h * (fcy - fr * 0.90f),
-                w * (fcx + fr * 0.92f), h * (fcy + fr * 0.74f)), paint);
+                w * (fcx - fr * 0.92f), h * (fcy - fy * 0.90f),
+                w * (fcx + fr * 0.92f), h * (fcy + fy * 0.74f)), paint);
         // 머리 윗부분(정수리·앞머리)
         canvas.drawOval(new android.graphics.RectF(
-                w * (fcx - fr * 1.22f), h * (fcy - fr * 1.30f),
-                w * (fcx + fr * 1.22f), h * (fcy + fr * 0.20f)), paint);
+                w * (fcx - fr * 1.22f), h * (fcy - fy * 1.30f),
+                w * (fcx + fr * 1.22f), h * (fcy + fy * 0.20f)), paint);
     }
 
     /** "얼굴도 바꾸기" 선택 시 얼굴 타원을 생성 마스크에 넣는다. */
@@ -1343,41 +1401,55 @@ public final class ImageEngine {
                 android.graphics.Paint.ANTI_ALIAS_FLAG);
         black.setColor(android.graphics.Color.BLACK);
         drawFaceClip(canvas, copy.getWidth(), copy.getHeight(), fcx, fcy, fr, black);
-        // v0.10.25 피클 ②: 얼굴 전폭 삭제 rect를 제거했다. 전폭으로 지우면
-        // 목선·쇄골·어깨 마스크까지 사라져 넥라인이 안 바뀐다.
-        // 얼굴 타원 클립만으로 얼굴을 지키고, 양옆 목선은 열어 둔다.
+        // v0.10.26: 턱선 위 전폭 가드를 되살렸다. v0.10.25에서 전폭 rect를
+        // 빼고 세로 오프셋까지 가로 기준으로 잘못 잡아, 얼굴 그대로인데도
+        // 얼굴이 생성 영역에 들어가 다른 사람이 됐다. 턱선(fcy+fy*1.05)
+        // 아래 목선·쇄골·가슴 마스크는 그대로 열어 둔다.
+        float fy = faceFy(fr, copy.getWidth(), copy.getHeight());
+        float jaw = jawY(fcy, fy);
+        android.graphics.Paint guard = new android.graphics.Paint();
+        guard.setColor(android.graphics.Color.BLACK);
+        canvas.drawRect(new android.graphics.RectF(
+                0f, 0f, copy.getWidth(),
+                copy.getHeight() * Math.max(0f, Math.min(1f, jaw))), guard);
         return copy;
     }
 
     /** 최종 합성에서 얼굴·머리카락을 원본 픽셀 100%로 되돌린다. */
     private static void restoreFaceAndHair(Bitmap original, int[] origPx, int[] resPx,
-                                           int w, int h, boolean clothingChange) {
+                                           int w, int h) {
         float[] face = detectFace(original);
         float fcx = face != null ? face[0] : 0.5f;
         float fcy = face != null ? face[1] : 0.24f;
         float fr = face != null ? face[2] : 0.20f;
+        float fy = faceFy(fr, w, h);
+        float jaw = jawY(fcy, fy);
         for (int y = 0; y < h; y++) {
             float ny = (float) y / h;
             for (int x = 0; x < w; x++) {
+                int i = y * w + x;
+                // v0.10.26: 얼굴 그대로면 턱선 위 픽셀은 무조건 원본이다.
+                // 생성 결과가 얼굴·머리카락·배경 상단을 바꿔도 합성에서 버린다.
+                if (ny < jaw) {
+                    resPx[i] = origPx[i];
+                    continue;
+                }
                 float nx = (float) x / w;
                 float dx = nx - fcx;
-                boolean inFace = ellipse(dx, ny - (fcy - fr * 0.08f),
-                        fr * 0.92f, fr * 0.82f);
-                boolean inCrown = ellipse(dx, ny - (fcy - fr * 0.55f),
-                        fr * 1.22f, fr * 0.75f);
-                int i = y * w + x;
+                boolean inFace = ellipse(dx, ny - (fcy - fy * 0.08f),
+                        fr * 0.92f, fy * 0.82f);
+                boolean inCrown = ellipse(dx, ny - (fcy - fy * 0.55f),
+                        fr * 1.22f, fy * 0.75f);
                 if (inFace || inCrown) {
                     resPx[i] = origPx[i];
                     continue;
                 }
-                // v0.10.25 피클 ⑤: 옷 변경 시 얼굴 옆 어두운 픽셀 복원 밴드를 끈다.
-                // 검은 상의·어깨까지 원본으로 되돌려 옷이 안 바뀌던 원인이다.
-                if (clothingChange) continue;
-                // 양옆으로 흘러내린 머리카락: 어두운 원본 픽셀만 되돌려
-                // 가운데 가슴골·넥라인이 그려질 자리는 막지 않는다.
+                // 머리카락 복원 밴드는 끄지 않는다. 다만 세로 범위를 머리
+                // 높이(fy 기준)로만 제한해 가슴·옷 영역까지 원본으로
+                // 되돌리지 않는다. 양옆 어두운 원본 픽셀만 되돌린다.
                 float adx = Math.abs(dx);
                 if (adx > fr * 0.70f && adx < fr * 1.30f
-                        && ny > fcy - fr * 0.40f && ny < fcy + fr * 1.60f) {
+                        && ny > fcy - fy * 0.40f && ny < fcy + fy * 1.60f) {
                     int p = origPx[i];
                     int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
                     int lum = (r * 77 + g * 151 + b * 28) >> 8;
@@ -1501,13 +1573,8 @@ public final class ImageEngine {
         String lower = prompt == null ? "" : prompt.toLowerCase(java.util.Locale.ROOT);
         boolean faceEdit = lower.contains("smiling") || lower.contains("expression")
                 || lower.contains("표정");
-        boolean clothingChange = lower.contains("outfit") || lower.contains("clothes")
-                || lower.contains("top") || lower.contains("dress") || lower.contains("sexy")
-                || lower.contains("cleavage") || lower.contains("neckline")
-                || lower.contains("lace") || lower.contains("옷") || lower.contains("상의")
-                || lower.contains("의상") || lower.contains("섹시");
         if (keepFace && !faceEdit) {
-            restoreFaceAndHair(original, origPx, resPx, w, h, clothingChange);
+            restoreFaceAndHair(original, origPx, resPx, w, h);
         }
         return Bitmap.createBitmap(resPx, w, h, Bitmap.Config.ARGB_8888);
     }
@@ -1624,7 +1691,8 @@ public final class ImageEngine {
      * 얼굴 영역은 원본을 강하게, 가장자리 배경은 중간으로, 가운데는 결과를 쓴다.
      * 배경 변경 지시면 배경 보존을 약하게 한다.
      */
-    private static Bitmap preserveOriginal(Bitmap source, Bitmap result, String prompt) {
+    private static Bitmap preserveOriginal(Bitmap source, Bitmap result, String prompt,
+                                           boolean keepFace) {
         int w = result.getWidth(), h = result.getHeight();
         Bitmap original = Bitmap.createScaledBitmap(source, w, h, true);
         String lower = prompt == null ? "" : prompt.toLowerCase(java.util.Locale.ROOT);
@@ -1648,8 +1716,11 @@ public final class ImageEngine {
                 float fcx = face != null ? face[0] : 0.5f;
                 float fcy = face != null ? face[1] : 0.24f;
                 float fr = face != null ? face[2] : 0.20f;
+                float fy = faceFy(fr, w, h);
+                // 얼굴 그대로면 턱선 위는 무조건 원본이다.
+                if (keepFace && ny < jawY(fcy, fy)) alpha = 0f;
                 float dx = (nx - fcx) / Math.max(0.05f, fr);
-                float dy = (ny - fcy) / Math.max(0.05f, fr * 1.25f);
+                float dy = (ny - fcy) / Math.max(0.05f, fy * 1.25f);
                 float dist = (float) Math.sqrt(dx * dx + dy * dy);
                 if (dist < 1.4f) {
                     float faceAlpha = dist <= 0.85f ? 0f
