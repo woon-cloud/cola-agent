@@ -24,7 +24,7 @@ final class NativeSd {
         }
     }
 
-    static native long nativeCreate(String modelPath, int threads);
+    static native long nativeCreate(String modelPath, int threads, boolean useVulkan);
 
     static native byte[] nativeImg2Img(long ctx, String prompt, String negativePrompt,
                                        byte[] rgb, int width, int height,
