@@ -119,6 +119,19 @@ public class LocalBrain {
         return generateInternal(c, prompt, "이미지 프롬프트 변환", false, null, 140, system);
     }
     private static synchronized String generateInternal(Context c, String prompt, String userText, boolean toolStep, Stream stream, int maxTokens, String systemOverride) throws Exception {
+        // 이미지 생성 중에는 폰 두뇌를 같이 올리지 않는다(메모리 겹침·속도 저하 방지).
+        // 이미지 작업이 끝날 때까지 기다렸다가 시작한다.
+        long waitStart = System.currentTimeMillis();
+        while (ImageEngine.isGenerating()
+                && System.currentTimeMillis() - waitStart < 600000L) {
+            try { Thread.sleep(1000L); } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("대기가 중단됐어요.");
+            }
+        }
+        if (ImageEngine.isGenerating()) {
+            throw new IllegalStateException("이미지 작업이 오래 걸려 두뇌를 시작하지 못했어요. 잠시 뒤 다시 말해주세요.");
+        }
         // 무거운 작업 동시 실행을 최대 2개로 제한한다. 무한 대기는 하지 않는다.
         if (!HeavyWorkGate.tryAcquire(180L)) {
             throw new IllegalStateException("다른 무거운 작업이 오래 걸려 두뇌를 시작하지 못했어요. 잠시 뒤 다시 말해주세요.");
