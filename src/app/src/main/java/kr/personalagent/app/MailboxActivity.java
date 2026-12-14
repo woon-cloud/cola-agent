@@ -218,7 +218,10 @@ public final class MailboxActivity extends Activity {
         String who = "Muse".equals(entry.sender) ? "Muse"
                 : "pickle".equals(entry.sender) ? "🥒 피클" : "콜라";
         if (mine && !entry.brain.isEmpty()) who += " · " + entry.brain;
-        meta.setText(who + " · " + entry.stamp);
+        String mentionBadge = entry.body.contains("@콜라") ? " · 📣 @콜라 호출"
+                : entry.body.contains("@Muse") ? " · 📣 @Muse 호출"
+                : entry.body.contains("@피클") ? " · 📣 @피클 호출" : "";
+        meta.setText(who + " · " + entry.stamp + mentionBadge);
         meta.setTextSize(11);
         if ("pickle".equals(entry.sender)) {
             meta.setTextColor(0xFF9CCC9C);
@@ -230,20 +233,34 @@ public final class MailboxActivity extends Activity {
         wrap.addView(meta);
 
         TextView bubble = new TextView(this);
-        bubble.setText(entry.body);
+        android.text.SpannableString span = new android.text.SpannableString(entry.body);
+        for (String mention : new String[]{"@콜라", "@Muse", "@피클"}) {
+            int from = 0;
+            while (true) {
+                int at = entry.body.indexOf(mention, from);
+                if (at < 0) break;
+                span.setSpan(new android.text.style.ForegroundColorSpan(0xFFFFC46B),
+                        at, at + mention.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                span.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
+                        at, at + mention.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                from = at + mention.length();
+            }
+        }
+        bubble.setText(span);
         bubble.setTextSize(15);
         bubble.setLineSpacing(0, 1.3f);
         bubble.setTextIsSelectable(true);
         bubble.setPadding(dp(15), dp(11), dp(15), dp(11));
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(20));
+        boolean calledCola = entry.body.contains("@콜라");
         if ("pickle".equals(entry.sender)) {
             bg.setColor(0xFF1E2B1E);
             bg.setStroke(dp(1), 0xFF4C7A4C);
             bubble.setTextColor(UiTheme.TEXT);
         } else if (!mine) {
             bg.setColor(UiTheme.SURFACE_2);
-            bg.setStroke(dp(1), UiTheme.BORDER);
+            bg.setStroke(dp(calledCola ? 2 : 1), calledCola ? 0xFFFFC46B : UiTheme.BORDER);
             bubble.setTextColor(UiTheme.TEXT);
         } else {
             bg.setColor(UiTheme.ACCENT_SOFT);
