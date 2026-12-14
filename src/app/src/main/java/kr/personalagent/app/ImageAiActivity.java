@@ -199,7 +199,7 @@ public final class ImageAiActivity extends Activity {
         strengthSection.addView(strengthLabel);
         strengthBar = new SeekBar(this);
         strengthBar.setMax(100);
-        strengthBar.setProgress(70); // 표시와 실제 강도 모두 70% (기본, 변화가 보이게)
+        strengthBar.setProgress(75); // 인페인팅 전용 모델 기준 기본 강도 75%
         strengthBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
                 refreshStrengthLabel();
@@ -230,7 +230,9 @@ public final class ImageAiActivity extends Activity {
 
         resultView = new ImageView(this);
         resultView.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        resultView.setBackground(UiTheme.card(this)); UiTheme.roundedClip(resultView, 20);
+        // 배경을 투명하게 둬 미리보기 자체에서 검은 띠가 생기지 않게 한다.
+        resultView.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+        UiTheme.roundedClip(resultView, 20);
         resultView.setVisibility(android.view.View.GONE);
         LinearLayout.LayoutParams imageParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(340));
@@ -268,7 +270,7 @@ public final class ImageAiActivity extends Activity {
         } else {
             StatFs stat = new StatFs(getFilesDir().getAbsolutePath());
             long freeGb = stat.getAvailableBytes() / (1024L * 1024L * 1024L);
-            statusView.setText("사진 수정 모델이 아직 없어요. 약 "
+            statusView.setText("사진 수정 전용 모델이 아직 없어요. 약 "
                     + mb(ImageEngine.selectedModelBytes(this)) + "를 한 번만 받으면 돼요.\n"
                     + (have > 0 ? "받는 중이거나 끊겼어요. " + mb(have) + " / "
                             + mb(ImageEngine.selectedModelBytes(this)) + "\n" : "")
@@ -420,10 +422,12 @@ public final class ImageAiActivity extends Activity {
 
     /** 결과 비율대로 높이를 맞춰 위아래 검은 띠가 생기지 않게 보여준다. */
     private void showResult(Bitmap bitmap) {
+        bitmap = ImageEngine.trimBlackBorders(bitmap);
         resultView.setImageBitmap(bitmap);
         int width = getResources().getDisplayMetrics().widthPixels - dp(36);
-        int height = Math.max(dp(200), Math.min(dp(560),
-                width * bitmap.getHeight() / Math.max(1, bitmap.getWidth())));
+        // 높이 상한·하한 없이 사진 비율 그대로. 그래야 위아래 검은 띠가 없다.
+        int height = Math.max(1,
+                width * bitmap.getHeight() / Math.max(1, bitmap.getWidth()));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, height);
         params.setMargins(0, dp(14), 0, 0);
