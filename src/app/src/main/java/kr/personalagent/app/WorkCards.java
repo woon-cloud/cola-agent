@@ -30,6 +30,8 @@ public final class WorkCards {
             card.put("filePath", "");
             card.put("brain", "");
             card.put("plan", "");
+            card.put("actualWork", false);
+            card.put("toolCount", 0);
         } catch (Exception ignored) {}
         return db.addMessage("work", card.toString());
     }
@@ -54,11 +56,33 @@ public final class WorkCards {
                 card.put("fileName", file.getName());
                 card.put("filePath", file.getAbsolutePath());
             }
-            if ("완료".equals(status) || "실패".equals(status)) {
+            if ("완료".equals(status) || "실패".equals(status) || "답변 완료".equals(status) || "취소".equals(status) || "취소됨".equals(status)) {
                 card.put("endedAt", System.currentTimeMillis());
             }
         } catch (Exception ignored) {}
         db.updateMessage(id, card.toString());
+    }
+
+    /** 실제 도구 실행이 있었을 때만 작업 완료로 표시하기 위한 기록. */
+    public static void markToolExecuted(AgentDb db, long id, String toolName) {
+        if (id <= 0) return;
+        JSONObject card = read(db, id);
+        try {
+            card.put("actualWork", true);
+            card.put("toolCount", card.optInt("toolCount", 0) + 1);
+            if (toolName != null && !toolName.trim().isEmpty()) {
+                card.put("lastTool", toolName.trim());
+            }
+        } catch (Exception ignored) {}
+        db.updateMessage(id, card.toString());
+    }
+
+    public static boolean hasActualWork(AgentDb db, long id) {
+        if (id <= 0) return false;
+        JSONObject card = read(db, id);
+        return card.optBoolean("actualWork", false)
+                || card.optInt("toolCount", 0) > 0
+                || !card.optString("filePath", "").isEmpty();
     }
 
     public static void setBrain(AgentDb db, long id, String brain) {
