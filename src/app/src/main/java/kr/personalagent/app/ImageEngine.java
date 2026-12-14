@@ -515,6 +515,15 @@ public final class ImageEngine {
 
     public static boolean img2imgSupported() { return NativeSd.available(); }
 
+    /** 마지막 사진 수정이 실제로 탄 경로 1줄 진단. 화면 완료 문구에 붙여 보여준다. */
+    public static volatile String lastDiagnostic = "";
+
+    private static String modelDiag(Context context) {
+        File f = modelFile(context);
+        return selectedModelName(context) + " · " + f.getName()
+                + " (" + (f.exists() ? (f.length() / 1048576L) + "MB" : "파일 없음") + ")";
+    }
+
     public static Bitmap img2img(Context context, Bitmap source, String prompt,
                                               float strength, StepProgress stepProgress) throws Exception {
         return img2img(context, source, prompt, "", strength, stepProgress);
@@ -574,6 +583,9 @@ public final class ImageEngine {
                 Bitmap cropped = inpaintCropped(context, src, useMask, cropBox,
                         prompt, negativePrompt, strength, token);
                 if (cropped != null) {
+                    lastDiagnostic = "진단: 크롭 인페인팅 512px · 강도 "
+                            + Math.round(Math.max(0.50f, Math.min(1.0f, strength)) * 100)
+                            + "% · " + steps + "스텝 · " + modelDiag(context);
                     if (stepProgress != null) stepProgress.on(steps, steps);
                     // 마스크 밖은 compositeMasked가 원본 픽셀 100%로 되돌린다.
                     return trimBlackBorders(compositeMasked(src, cropped, useMask));
@@ -584,8 +596,9 @@ public final class ImageEngine {
             Letterbox maskBox = letterboxMask(useMask, size, box);
             byte[] rgb = bitmapToRgb(box.canvas);
             byte[] maskGray = bitmapToGray(maskBox.canvas);
-            // 인페인팅 전용 모델 기준 강도 0.75 안팎. 슬라이더 표시와 일치시킨다.
-            float useStrength = Math.max(0.50f, Math.min(0.90f, strength));
+            // 기본 강도 95%. 75%에서는 원본 검은 옷 형태로 복원돼 버렸다.
+            // 상한도 1.0까지 열어 슬라이더 95~100%가 실제로 적용되게 한다.
+            float useStrength = Math.max(0.50f, Math.min(1.0f, strength));
             byte[] out = null;
             String inpaintError = "";
             try {
@@ -606,10 +619,18 @@ public final class ImageEngine {
                 // img2img + 얼굴·배경 원본 합성으로 돌아간다.
                 Bitmap fallback = fallbackImg2Img(context, src, prompt,
                         negativePrompt, useStrength, stepProgress, token);
-                if (fallback != null) return trimBlackBorders(fallback);
+                if (fallback != null) {
+                    lastDiagnostic = "진단: 인페인팅 실패로 폴백(img2img) 사용 · 강도 "
+                            + Math.round(useStrength * 100) + "% · " + modelDiag(context)
+                            + (inpaintError.isEmpty() ? "" : " · 오류: " + inpaintError);
+                    return trimBlackBorders(fallback);
+                }
                 throw new IllegalStateException("사진을 수정하지 못했어요. "
                         + (inpaintError.isEmpty() ? NativeSd.nativeLastError() : inpaintError));
             }
+            lastDiagnostic = "진단: 전체 프레임 인페인팅 " + size + "px · 강도 "
+                    + Math.round(useStrength * 100) + "% · " + modelSteps(context)
+                    + "스텝 · " + modelDiag(context);
             if (stepProgress != null) stepProgress.on(modelSteps(context), modelSteps(context));
             Bitmap generated = rgbToBitmap(out, size, size);
             Bitmap restored = unletterbox(generated, box, src);
