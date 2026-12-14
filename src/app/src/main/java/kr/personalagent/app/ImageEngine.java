@@ -50,15 +50,71 @@ public final class ImageEngine {
     private static StableDiffusion loaded;
     private static android.os.PowerManager.WakeLock generationWakeLock;
     private static String loadedPath;
+    /** 이미지 엔진 동시 사용은 1개만. 대기에도 제한을 둬 다음 요청이 무한 대기하지 않는다. */
+    private static final java.util.concurrent.Semaphore ENGINE_GATE =
+            new java.util.concurrent.Semaphore(1, true);
+    private static final long ENGINE_WAIT_SECONDS = 60L;
+    private static final Object STATE_LOCK = new Object();
 
     public static boolean isGenerating() { return generating; }
 
-    /** 진행 중인 네이티브 생성에 취소 요청을 보낸다. 멈추는 데 시간이 걸릴 수 있다. */
+    /**
+     * 진행 중인 네이티브 생성을 취소한다.
+     * 표시만 취소하고 엔진이 계속 도는 일이 없게 generating을 강제로 내리고,
+     * 엔진을 닫아 다음 요청이 새로 로드하게 한다.
+     */
     public static void cancelGeneration() {
-        StableDiffusion current = loaded;
+        forceStopGeneration();
+    }
+
+    public static void forceStopGeneration() {
+        generationToken.incrementAndGet();
+        generating = false;
+        releaseWakeLock();
+        StableDiffusion current;
+        synchronized (STATE_LOCK) {
+            current = loaded;
+            loaded = null;
+            loadedPath = null;
+        }
         if (current != null) {
             try { current.cancelGeneration(); } catch (Throwable ignored) {}
+            try { current.close(); } catch (Throwable ignored) {}
         }
+    }
+
+    private static void releaseWakeLock() {
+        try {
+            if (generationWakeLock != null && generationWakeLock.isHeld()) {
+                generationWakeLock.release();
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static void checkToken(long token) {
+        if (generationToken.get() != token || !generating) {
+            throw new IllegalStateException("이미지 작업을 취소했어요.");
+        }
+    }
+
+    private static void acquireEngine() throws Exception {
+        if (!HeavyWorkGate.tryAcquire(ENGINE_WAIT_SECONDS)) {
+            throw new IllegalStateException("다른 무거운 작업이 오래 걸려 이미지 작업을 시작하지 못했어요. 잠시 뒤 다시 해주세요.");
+        }
+        try {
+            if (!ENGINE_GATE.tryAcquire(ENGINE_WAIT_SECONDS, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("이전 이미지 작업이 아직 끝나지 않아 시작하지 못했어요. 잠시 뒤 다시 해주세요.");
+            }
+        } catch (Throwable e) {
+            HeavyWorkGate.release();
+            if (e instanceof Exception) throw (Exception) e;
+            throw new Exception(e);
+        }
+    }
+
+    private static void releaseEngine() {
+        if (ENGINE_GATE.availablePermits() < 1) ENGINE_GATE.release();
+        HeavyWorkGate.release();
     }
 
     private static long beginGeneration(Context context) {
@@ -88,7 +144,7 @@ public final class ImageEngine {
             } catch (InterruptedException ignored) {
                 return;
             }
-            if (generating && generationToken.get() == token) cancelGeneration();
+            if (generating && generationToken.get() == token) forceStopGeneration();
         }, "cola-image-watchdog");
         watchdog.setDaemon(true);
         watchdog.start();
@@ -98,7 +154,7 @@ public final class ImageEngine {
     private static void endGeneration(long token) {
         if (generationToken.get() == token) {
             generating = false;
-            if (generationWakeLock != null && generationWakeLock.isHeld()) generationWakeLock.release();
+            releaseWakeLock();
         }
     }
 
@@ -185,7 +241,7 @@ public final class ImageEngine {
             holder.set(result);
         } else {
             if (!latch.await(timeoutSeconds, TimeUnit.SECONDS)) {
-                cancelGeneration();
+                forceStopGeneration();
                 throw new IllegalStateException("이미지 생성이 너무 오래 걸려서 중단했어요.");
             }
         }
@@ -208,7 +264,7 @@ public final class ImageEngine {
         };
     }
 
-    private static void ensureLoaded(Context context) throws Exception {
+    private static void ensureLoaded(Context context, long token) throws Exception {
         if (!ready(context)) throw new IllegalStateException("이미지 모델이 아직 없어요.");
         File model = modelFile(context);
         if (loaded == null || !model.getAbsolutePath().equals(loadedPath)) {
@@ -232,19 +288,31 @@ public final class ImageEngine {
                     0, false, false, false, false, false, null,
                     false, false, false, null, false, 0f, null, null,
                     continuation(latch, holder), mask, null);
-            loaded = await(result, latch, holder, 180L);
-            if (loaded == null) throw new IllegalStateException("이미지 엔진을 불러오지 못했어요.");
-            loadedPath = model.getAbsolutePath();
+            StableDiffusion fresh = await(result, latch, holder, 180L);
+            if (fresh == null) throw new IllegalStateException("이미지 엔진을 불러오지 못했어요.");
+            synchronized (STATE_LOCK) {
+                if (generationToken.get() != token || !generating) {
+                    try { fresh.close(); } catch (Throwable ignored) {}
+                    throw new IllegalStateException("이미지 작업을 취소했어요.");
+                }
+                loaded = fresh;
+                loadedPath = model.getAbsolutePath();
+            }
         }
     }
 
-    public static synchronized Bitmap generate(Context context, String prompt,
+    public static Bitmap generate(Context context, String prompt,
                                                StepProgress stepProgress) throws Exception {
-        long token = beginGeneration(context);
+        acquireEngine();
+        long token = 0L;
         try {
-            ensureLoaded(context);
+            token = beginGeneration(context);
+            ensureLoaded(context, token);
+            checkToken(token);
+            StableDiffusion engine = loaded;
+            if (engine == null) throw new IllegalStateException("이미지 엔진을 불러오지 못했어요.");
             if (stepProgress != null) {
-                loaded.setProgressCallback((step, total, frame, frames, seconds) ->
+                engine.setProgressCallback((step, total, frame, frames, seconds) ->
                         stepProgress.on(step, total));
             }
             GenerateParams params = new GenerateParams(
@@ -252,12 +320,14 @@ public final class ImageEngine {
                     System.currentTimeMillis() % 100000000L, false, new EasyCacheParams());
             CountDownLatch latch = new CountDownLatch(1);
             AtomicReference<Object> holder = new AtomicReference<>();
-            Object result = loaded.txt2img(params, continuation(latch, holder));
+            Object result = engine.txt2img(params, continuation(latch, holder));
             Bitmap bitmap = await(result, latch, holder);
+            checkToken(token);
             if (bitmap == null) throw new IllegalStateException("이미지를 만들지 못했어요.");
             return bitmap;
         } finally {
-            endGeneration(token);
+            if (token != 0L) endGeneration(token);
+            releaseEngine();
         }
     }
 
@@ -273,21 +343,26 @@ public final class ImageEngine {
      * 이 호출은 부른 스레드를 막으므로 반드시 백그라운드 스레드에서 불러야 한다.
      * strength(0~1)가 클수록 원본에서 멀어진다.
      */
-    public static synchronized Bitmap img2img(Context context, Bitmap source, String prompt,
+    public static Bitmap img2img(Context context, Bitmap source, String prompt,
                                               float strength, StepProgress stepProgress) throws Exception {
         if (source == null) throw new IllegalStateException("변환할 사진이 없어요.");
-        long token = beginGeneration(context);
+        acquireEngine();
+        long token = 0L;
         try {
-            ensureLoaded(context);
+            token = beginGeneration(context);
+            ensureLoaded(context, token);
+            checkToken(token);
+            StableDiffusion engine = loaded;
+            if (engine == null) throw new IllegalStateException("이미지 엔진을 불러오지 못했어요.");
             Bitmap init = centerCrop512(source);
             if (stepProgress != null) {
-                loaded.setProgressCallback((step, total, frame, frames, seconds) ->
+                engine.setProgressCallback((step, total, frame, frames, seconds) ->
                         stepProgress.on(step, total));
             }
             float denoise = Math.max(0.05f, Math.min(0.95f, strength));
-            kotlin.Triple<byte[], Integer, Integer> rgb = loaded.bitmapToRgbBytes(init);
+            kotlin.Triple<byte[], Integer, Integer> rgb = engine.bitmapToRgbBytes(init);
             EasyCacheParams easy = new EasyCacheParams();
-            byte[][] frames = loaded.txt2vid(
+            byte[][] frames = engine.txt2vid(
                     prompt, "blurry, low quality, distorted", 512, 512, 1, 1, 1.0f,
                     System.currentTimeMillis() % 100000000L,
                     SampleMethod.DEFAULT, Scheduler.DEFAULT, denoise,
@@ -297,14 +372,17 @@ public final class ImageEngine {
             if (frames == null || frames.length == 0 || frames[0] == null) {
                 throw new IllegalStateException("사진 변환 결과를 받지 못했어요.");
             }
-            java.util.List<Bitmap> bitmaps = loaded.convertFramesToBitmaps(
+            checkToken(token);
+            java.util.List<Bitmap> bitmaps = engine.convertFramesToBitmaps(
                     normalizeRgb24(frames, 512, 512), 512, 512);
             if (bitmaps == null || bitmaps.isEmpty() || bitmaps.get(0) == null) {
                 throw new IllegalStateException("사진 변환 결과를 받지 못했어요.");
             }
+            checkToken(token);
             return bitmaps.get(0);
         } finally {
-            endGeneration(token);
+            if (token != 0L) endGeneration(token);
+            releaseEngine();
         }
     }
 
@@ -348,12 +426,18 @@ public final class ImageEngine {
         return Bitmap.createScaledBitmap(cropped, 512, 512, true);
     }
 
-    public static synchronized void release() { closeLoaded(); }
-    public static synchronized void closeLoaded() {
-        if (loaded != null) {
-            try { loaded.close(); } catch (Throwable ignored) {}
+    /** 엔진을 닫는다. 생성 중이면 강제 종료까지 해서 다음 요청이 새로 로드한다. */
+    public static void release() { forceStopGeneration(); }
+
+    public static void closeLoaded() {
+        StableDiffusion current;
+        synchronized (STATE_LOCK) {
+            current = loaded;
             loaded = null;
             loadedPath = null;
+        }
+        if (current != null) {
+            try { current.close(); } catch (Throwable ignored) {}
         }
     }
 }
