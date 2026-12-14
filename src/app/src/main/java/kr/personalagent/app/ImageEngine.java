@@ -48,6 +48,7 @@ public final class ImageEngine {
     /** 네이티브 생성이 이 시간(초)을 넘기면 취소 요청을 보낸다. */
     public static final long GENERATION_TIMEOUT_SECONDS = 300L;
     private static StableDiffusion loaded;
+    private static android.os.PowerManager.WakeLock generationWakeLock;
     private static String loadedPath;
 
     public static boolean isGenerating() { return generating; }
@@ -60,7 +61,25 @@ public final class ImageEngine {
         }
     }
 
-    private static long beginGeneration() {
+    private static long beginGeneration(Context context) {
+        android.app.ActivityManager am = context.getSystemService(android.app.ActivityManager.class);
+        if (am != null) {
+            android.app.ActivityManager.MemoryInfo info = new android.app.ActivityManager.MemoryInfo();
+            am.getMemoryInfo(info);
+            if (info.lowMemory || info.availMem < 700L * 1024 * 1024) {
+                LocalBrain.unloadModel();
+            }
+            if (info.availMem < 350L * 1024 * 1024) {
+                throw new IllegalStateException("메모리가 부족해 이미지 생성을 시작하지 않았어요. 다른 앱을 닫고 다시 해주세요.");
+            }
+        }
+        android.os.PowerManager pm = context.getSystemService(android.os.PowerManager.class);
+        if (pm != null && (generationWakeLock == null || !generationWakeLock.isHeld())) {
+            generationWakeLock = pm.newWakeLock(
+                    android.os.PowerManager.PARTIAL_WAKE_LOCK, "PersonalAgent:ImageGeneration");
+            generationWakeLock.setReferenceCounted(false);
+            generationWakeLock.acquire(6 * 60 * 1000L);
+        }
         long token = generationToken.incrementAndGet();
         generating = true;
         Thread watchdog = new Thread(() -> {
@@ -77,7 +96,10 @@ public final class ImageEngine {
     }
 
     private static void endGeneration(long token) {
-        if (generationToken.get() == token) generating = false;
+        if (generationToken.get() == token) {
+            generating = false;
+            if (generationWakeLock != null && generationWakeLock.isHeld()) generationWakeLock.release();
+        }
     }
 
     private ImageEngine() {}
@@ -218,7 +240,7 @@ public final class ImageEngine {
 
     public static synchronized Bitmap generate(Context context, String prompt,
                                                StepProgress stepProgress) throws Exception {
-        long token = beginGeneration();
+        long token = beginGeneration(context);
         try {
             ensureLoaded(context);
             if (stepProgress != null) {
@@ -254,7 +276,7 @@ public final class ImageEngine {
     public static synchronized Bitmap img2img(Context context, Bitmap source, String prompt,
                                               float strength, StepProgress stepProgress) throws Exception {
         if (source == null) throw new IllegalStateException("변환할 사진이 없어요.");
-        long token = beginGeneration();
+        long token = beginGeneration(context);
         try {
             ensureLoaded(context);
             Bitmap init = centerCrop512(source);
@@ -326,6 +348,7 @@ public final class ImageEngine {
         return Bitmap.createScaledBitmap(cropped, 512, 512, true);
     }
 
+    public static synchronized void release() { closeLoaded(); }
     public static synchronized void closeLoaded() {
         if (loaded != null) {
             try { loaded.close(); } catch (Throwable ignored) {}
