@@ -232,12 +232,16 @@ public final class AgentDb extends SQLiteOpenHelper {
     public List<String> searchMemories(String query, int limit) {
         List<String> result = new ArrayList<>();
         String q = query == null ? "" : query.trim();
+        String selection = q.isEmpty() ? null : "body LIKE ?";
+        String[] args = q.isEmpty() ? null : new String[]{"%" + q + "%"};
         try (Cursor cursor = getReadableDatabase().query(
-                "memories", new String[]{"body"}, null, null, null, null,
-                "id DESC", "300")) {
+                "memories", new String[]{"body", "source"}, selection, args, null, null,
+                "id DESC", String.valueOf(Math.max(1, limit)))) {
             while (cursor.moveToNext() && result.size() < limit) {
                 String body = cursor.getString(0);
-                if (q.isEmpty() || (body != null && body.contains(q))) result.add(body);
+                String source = cursor.getString(1);
+                if (body != null) result.add("owner_correction".equals(source)
+                        ? "[최신·이전 기억 대체] " + body : body);
             }
         } catch (Exception ignored) {}
         return result;
@@ -248,7 +252,7 @@ public final class AgentDb extends SQLiteOpenHelper {
         if (oldText == null || oldText.trim().isEmpty()
                 || newText == null || newText.trim().isEmpty()) return false;
         try (Cursor cursor = getReadableDatabase().query(
-                "memories", new String[]{"id", "body"}, null, null, null, null, "id DESC", "300")) {
+                "memories", new String[]{"id", "body"}, null, null, null, null, "id DESC", null)) {
             while (cursor.moveToNext()) {
                 String body = cursor.getString(1);
                 if (body != null && body.contains(oldText.trim())) {
@@ -271,7 +275,7 @@ public final class AgentDb extends SQLiteOpenHelper {
         if (text == null || text.trim().isEmpty()) return 0;
         int deleted = 0;
         try (Cursor cursor = getReadableDatabase().query(
-                "memories", new String[]{"id", "body"}, null, null, null, null, "id DESC", "300")) {
+                "memories", new String[]{"id", "body"}, null, null, null, null, "id DESC", null)) {
             while (cursor.moveToNext()) {
                 String body = cursor.getString(1);
                 if (body != null && body.contains(text.trim())) {
@@ -725,6 +729,31 @@ public final class AgentDb extends SQLiteOpenHelper {
         return false;
     }
 
+    /** 오래된 운영 기록을 정리해 DB가 계속 커지지 않게 한다. 사용자 대화·기억은 지우지 않는다. */
+    public void pruneOldRecords() {
+        try {
+            SQLiteDatabase db = getWritableDatabase();
+            long now = System.currentTimeMillis();
+            db.delete("screen_events", "created_at < ?", new String[]{String.valueOf(now - 7L*24*3600*1000)});
+            db.delete("notifications", "created_at < ?", new String[]{String.valueOf(now - 14L*24*3600*1000)});
+            db.delete("audit", "created_at < ?", new String[]{String.valueOf(now - 30L*24*3600*1000)});
+            db.execSQL("DELETE FROM screen_events WHERE id NOT IN (SELECT id FROM screen_events ORDER BY id DESC LIMIT 500)");
+            db.execSQL("DELETE FROM audit WHERE id NOT IN (SELECT id FROM audit ORDER BY id DESC LIMIT 2000)");
+            db.execSQL("DELETE FROM notifications WHERE id NOT IN (SELECT id FROM notifications ORDER BY id DESC LIMIT 500)");
+            // 끝난 작업 카드는 30일 뒤 정리한다(사용자·에이전트 대화는 유지).
+            db.delete("messages", "role='work' AND created_at < ?",
+                    new String[]{String.valueOf(now - 30L*24*3600*1000)});
+        } catch (Exception ignored) {}
+    }
+
+    public int deleteKnowledgeBySourcePrefix(String prefix) {
+        if (prefix == null || prefix.isEmpty()) return 0;
+        return getWritableDatabase().delete("knowledge", "source LIKE ?",
+                new String[]{prefix + "%"});
+    }
+
+    public long tableCount(String table) { return count(table); }
+
     public void audit(String event, String detail) {
         ContentValues values = new ContentValues();
         values.put("event", event);
@@ -768,6 +797,22 @@ public final class AgentDb extends SQLiteOpenHelper {
     }
 
     public void importJson(JSONObject tables) throws Exception {
+        if (tables == null) throw new IllegalArgumentException("백업 표 데이터가 없어요.");
+        for (String table : BACKUP_TABLES) {
+            Object rows = tables.opt(table);
+            if (rows != null && !(rows instanceof JSONArray)) {
+                throw new IllegalArgumentException("백업 형식이 올바르지 않아요: " + table);
+            }
+        }
+        JSONArray memories = tables.optJSONArray("memories");
+        JSONArray messages = tables.optJSONArray("messages");
+        if ((memories == null || memories.length() == 0) && count("memories") > 0) {
+            throw new IllegalArgumentException("빈 백업이라 현재 기억을 지우지 않았어요.");
+        }
+        if ((messages == null || messages.length() == 0) && count("messages") > 0
+                && (memories == null || memories.length() == 0)) {
+            throw new IllegalArgumentException("빈 백업이라 불러오지 않았어요.");
+        }
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         try {
