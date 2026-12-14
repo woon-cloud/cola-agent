@@ -100,6 +100,11 @@ def main():
             if (out / 'jni').exists():
                 native_libs.append(out / 'jni')
 
+    # 앱 자체 네이티브 라이브러리 (전용 img2img JNI 등)
+    app_jni = ROOT / 'app/src/main/jniLibs'
+    if app_jni.exists():
+        native_libs.append(app_jni)
+
     # Merge manifests: app manifest is base, add permissions and application children from AARs.
     app_manifest_path = ROOT / 'app/src/main/AndroidManifest.xml'
     tree = ET.parse(app_manifest_path)
@@ -202,8 +207,8 @@ def main():
                     apk.write(file, 'assets/' + str(file.relative_to(assets_dir)))
         for jni_dir in native_libs:
             for file in jni_dir.rglob('*.so'):
-                # llmedge에서는 이미지 엔진(libsdcpp)과 OpenMP만 넣는다. 나머지는 안 쓰는 런타임이다.
-                if 'llmedge' in str(jni_dir) and file.name not in ('libsdcpp.so', 'libomp.so'):
+                # 이미지 엔진은 전용 JNI(libcola_sd.so)로 교체했다. llmedge 네이티브는 넣지 않는다.
+                if 'llmedge' in str(jni_dir):
                     continue
                 # 휴대폰(arm64) 전용으로 배포해 APK 용량을 줄인다.
                 if 'x86_64' in str(file.relative_to(jni_dir)):
