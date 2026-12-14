@@ -119,6 +119,17 @@ public final class MiniAppWebActivity extends Activity {
         });
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
+            public boolean onConsoleMessage(android.webkit.ConsoleMessage message) {
+                if (message != null && message.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR) {
+                    String error = message.message();
+                    runOnUiThread(() -> android.widget.Toast.makeText(MiniAppWebActivity.this,
+                            "미니앱 오류가 있어요. 자동으로 고치는 기능은 준비 중이에요: "
+                                    + (error == null ? "" : error.substring(0, Math.min(80, error.length()))),
+                            android.widget.Toast.LENGTH_LONG).show());
+                }
+                return true;
+            }
+            @Override
             public boolean onShowFileChooser(WebView view,
                     ValueCallback<android.net.Uri[]> callback,
                     FileChooserParams params) {
@@ -143,6 +154,19 @@ public final class MiniAppWebActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         UiInsets.apply(frame, 0, 0, 0, 0);
         setContentView(frame);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (webView != null) {
+            webView.stopLoading();
+            webView.loadUrl("about:blank");
+            webView.clearHistory();
+            webView.removeAllViews();
+            webView.destroy();
+            webView = null;
+        }
+        super.onDestroy();
     }
 
     @Override
