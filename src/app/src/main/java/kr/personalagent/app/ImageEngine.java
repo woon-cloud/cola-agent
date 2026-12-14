@@ -55,21 +55,17 @@ public final class ImageEngine {
     public static String selectedModel(Context context) {
         android.content.SharedPreferences prefs =
                 context.getSharedPreferences("owner", Context.MODE_PRIVATE);
+        if (!prefs.getBoolean("image_defaults_v1013_migrated", false)) {
+            // v0.10.13: 모델·속도 선택 버튼을 없앴다. 콜라가 알아서
+            // 고품질 모델(DreamShaper LCM) + 빠른 속도를 기본으로 쓴다.
+            // 이전에 실험/대형 모델이나 균형 속도로 잡혀 있던 것도 되돌린다.
+            prefs.edit().putString("image_model", MODEL_QUALITY)
+                    .putString("image_speed", SPEED_FAST)
+                    .putBoolean("image_defaults_v1013_migrated", true).apply();
+            return MODEL_QUALITY;
+        }
         String model = prefs.getString("image_model", null);
-        if (model == null) {
-            // 기본은 빠른 LCM(고품질) 모델. 아직 안 받았으면 빠른 1스텝 모델부터 쓴다.
-            return modelFileFor(context, MODEL_QUALITY).exists() ? MODEL_QUALITY : MODEL_FAST;
-        }
-        if (MODEL_INPAINT.equals(model) && !prefs.getBoolean("image_model_v1010_migrated", false)) {
-            // v0.10.9에서 인페인팅 실험 모델(12스텝)로 잡혀 236초가 걸렸다.
-            // 기본은 빠른 LCM으로 되돌리고, 실험 모델은 직접 고를 때만 쓴다.
-            String fallback = modelFileFor(context, MODEL_QUALITY).exists()
-                    ? MODEL_QUALITY : MODEL_FAST;
-            prefs.edit().putString("image_model", fallback)
-                    .putBoolean("image_model_v1010_migrated", true).apply();
-            return fallback;
-        }
-        return model;
+        return model == null ? MODEL_QUALITY : model;
     }
 
     private static File modelFileFor(Context context, String model) {
@@ -87,9 +83,10 @@ public final class ImageEngine {
         if (inpaintSelected(context)) return SPEED_FAST.equals(speed) ? 150 : 240;
         if (xlSelected(context)) return 60;
         if (qualitySelected(context)) {
-            if (SPEED_FAST.equals(speed)) return 40;
-            if (SPEED_QUALITY.equals(speed)) return 90;
-            return 60;
+            // 실기기: 고품질 모델 384px·4스텝이 모델 로드 포함 129초 걸렸다.
+            if (SPEED_FAST.equals(speed)) return 90;
+            if (SPEED_QUALITY.equals(speed)) return 220;
+            return 150;
         }
         return 20;
     }
@@ -102,14 +99,16 @@ public final class ImageEngine {
         if (!generating) closeNativeInternal();
     }
 
-    /** 속도 선택: 빠른/균형/고품질. 기본은 균형(해상도·스텝을 줄여 시간을 아낀다). */
+    /** 속도: 빠른(기본)/균형/고품질. 화면 선택 버튼은 없앴고 빠른이 기본이다. */
     public static final String SPEED_FAST = "fast";
     public static final String SPEED_BALANCED = "balanced";
     public static final String SPEED_QUALITY = "quality";
 
     public static String selectedSpeed(Context context) {
+        // v0.10.13 기본값 마이그레이션(고품질 모델+빠른 속도)을 먼저 적용한다.
+        selectedModel(context);
         return context.getSharedPreferences("owner", Context.MODE_PRIVATE)
-                .getString("image_speed", SPEED_BALANCED);
+                .getString("image_speed", SPEED_FAST);
     }
 
     public static void selectSpeed(Context context, String speed) {
@@ -168,9 +167,10 @@ public final class ImageEngine {
             return 3;
         }
         if (!qualitySelected(context)) return 1;
-        if (SPEED_FAST.equals(speed)) return 3;
-        if (SPEED_QUALITY.equals(speed)) return 6;
-        return 4;
+        // 고품질 모델 기본(빠른)은 384px·4스텝. 균형/고품질은 더 오래 걸리는 선택지다.
+        if (SPEED_FAST.equals(speed)) return 4;
+        if (SPEED_QUALITY.equals(speed)) return 8;
+        return 6;
     }
 
     private static float modelCfg(Context context) {
@@ -231,9 +231,9 @@ public final class ImageEngine {
         if (level == 1) return 384;
         if (level == 2) return 320;
         String speed = selectedSpeed(context);
-        if (SPEED_FAST.equals(speed)) return 320;
-        if (SPEED_QUALITY.equals(speed)) return 448;
-        return 384;
+        if (SPEED_FAST.equals(speed)) return 384;
+        if (SPEED_QUALITY.equals(speed)) return 512;
+        return 448;
     }
 
     public static boolean isGenerating() { return generating; }
@@ -515,7 +515,8 @@ public final class ImageEngine {
                                               StepProgress stepProgress) throws Exception {
         if (!NativeSd.available()) throw new IllegalStateException(IMG2IMG_UNSUPPORTED_MESSAGE);
         if (!ready(context)) throw new IllegalStateException("이미지 모델이 아직 없어요.");
-        Bitmap useMask = mask != null ? mask : autoMask(source, prompt);
+        Bitmap useMask = protectClothingMask(
+                mask != null ? mask : autoMask(source, prompt), prompt);
         acquireEngine();
         long token = 0L;
         try {
@@ -590,23 +591,27 @@ public final class ImageEngine {
                     w * (fcx - fr), h * (fcy - fr * 1.25f),
                     w * (fcx + fr), h * (fcy + fr * 1.25f)), white);
         } else if (clothing) {
-            // 상의만 좁게: 목 아래부터 허리까지, 머리·팔·다리는 제외한다.
-            float top = Math.min(0.72f, fcy + fr * 1.35f);
-            float bottom = Math.max(top + 0.18f, Math.min(0.84f, fcy + fr * 3.4f));
-            float halfW = Math.max(0.18f, Math.min(0.32f, fr * 1.5f));
-            float left = Math.max(0.08f, fcx - halfW);
-            float right = Math.min(0.92f, fcx + halfW);
+            // 상의만 좁게: 목 아래부터 허리 위까지만. 손이 있는 아래쪽과
+            // 팔 아래쪽은 마스크에서 빼서 원본 픽셀 그대로 남긴다.
+            float top = Math.min(0.62f, fcy + fr * 1.35f);
+            float bottom = Math.min(0.66f, top + Math.max(0.16f, fr * 1.35f));
+            bottom = Math.max(top + 0.10f, bottom);
+            float halfW = Math.max(0.16f, Math.min(0.27f, fr * 1.35f));
+            float left = Math.max(0.14f, fcx - halfW);
+            float right = Math.min(0.86f, fcx + halfW);
             canvas.drawRoundRect(new android.graphics.RectF(
                     w * left, h * top, w * right, h * bottom),
                     w * 0.06f, w * 0.06f, white);
             // 긴 머리 양쪽과 팔 쪽은 원본으로 되돌린다.
             float hairHalf = Math.max(0.10f, fr * 0.82f);
             canvas.drawRect(new android.graphics.RectF(
-                    w * Math.max(0f, fcx - hairHalf - 0.10f), h * top,
+                    w * Math.max(0f, fcx - hairHalf - 0.12f), h * top,
                     w * Math.max(0f, fcx - hairHalf), h * bottom), black);
             canvas.drawRect(new android.graphics.RectF(
                     w * Math.min(1f, fcx + hairHalf), h * top,
-                    w * Math.min(1f, fcx + hairHalf + 0.10f), h * bottom), black);
+                    w * Math.min(1f, fcx + hairHalf + 0.12f), h * bottom), black);
+            // 허리 아래(손·팔 아래쪽)는 무조건 원본 유지.
+            canvas.drawRect(new android.graphics.RectF(0f, h * bottom, w, h), black);
         } else {
             canvas.drawOval(new android.graphics.RectF(
                     w * 0.24f, h * 0.36f, w * 0.76f, h * 0.82f), white);
@@ -618,6 +623,31 @@ public final class ImageEngine {
                     w * (fcx + fr * 1.15f), h * (fcy + fr * 1.45f)), black);
         }
         return mask;
+    }
+
+    /**
+     * 옷 변경 마스크에서 손·팔 아래쪽을 강제로 제외한다.
+     * 자동 마스크든 직접 칠한 마스크든 허리 아래(하단 32%)와 양쪽 팔
+     * 바깥쪽은 원본 유지로 되돌려 손이 왜곡되지 않게 한다.
+     */
+    private static Bitmap protectClothingMask(Bitmap mask, String prompt) {
+        String lower = prompt == null ? "" : prompt.toLowerCase(java.util.Locale.ROOT);
+        boolean clothing = lower.contains("outfit") || lower.contains("clothes")
+                || lower.contains("top") || lower.contains("dress") || lower.contains("shirt")
+                || lower.contains("jacket") || lower.contains("coat") || lower.contains("sexy")
+                || lower.contains("옷") || lower.contains("상의");
+        if (!clothing || mask == null) return mask;
+        Bitmap copy = mask.copy(Bitmap.Config.ARGB_8888, true);
+        int w = copy.getWidth(), h = copy.getHeight();
+        android.graphics.Canvas canvas = new android.graphics.Canvas(copy);
+        android.graphics.Paint black = new android.graphics.Paint();
+        black.setColor(android.graphics.Color.BLACK);
+        // 손이 있는 아래쪽 영역은 원본 유지.
+        canvas.drawRect(new android.graphics.RectF(0f, h * 0.68f, w, h), black);
+        // 팔 바깥쪽 열도 원본 유지.
+        canvas.drawRect(new android.graphics.RectF(0f, h * 0.40f, w * 0.10f, h), black);
+        canvas.drawRect(new android.graphics.RectF(w * 0.90f, h * 0.40f, w, h), black);
+        return copy;
     }
 
     /** 마스크를 이미지와 같은 letterbox 좌표로 넣는다. 패딩은 검정(원본 유지). */
@@ -743,34 +773,39 @@ public final class ImageEngine {
         int x, y, width, height;
     }
 
-    /** 원본 비율을 유지한 채 정사각 캔버스에 넣는다. 빈곳은 가장자리 색으로 채운다. */
+    /**
+     * 원본 비율을 유지한 채 정사각 캔버스에 넣는다.
+     * 긴 쪽은 캔버스를 꽉 채우고, 짧은 쪽 패딩은 검은색이 아니라
+     * 가장자리 픽셀을 그대로 복제(edge replicate)해 채운다.
+     * 결과에서는 unletterbox로 패딩을 정확히 걷어낸다.
+     */
     private static Letterbox letterbox(Bitmap source, int size) {
         Letterbox box = new Letterbox();
-        float scale = Math.min((float) size / source.getWidth(),
-                (float) size / source.getHeight());
-        box.width = Math.max(8, Math.round(source.getWidth() * scale) / 8 * 8);
-        box.height = Math.max(8, Math.round(source.getHeight() * scale) / 8 * 8);
+        int sw = source.getWidth(), sh = source.getHeight();
+        if (sw >= sh) {
+            box.width = size;
+            box.height = Math.max(8, Math.min(size,
+                    Math.round((float) size * sh / sw / 8f) * 8));
+        } else {
+            box.height = size;
+            box.width = Math.max(8, Math.min(size,
+                    Math.round((float) size * sw / sh / 8f) * 8));
+        }
         box.x = (size - box.width) / 2;
         box.y = (size - box.height) / 2;
         Bitmap scaled = Bitmap.createScaledBitmap(source, box.width, box.height, true);
-        box.canvas = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
-        android.graphics.Canvas canvas = new android.graphics.Canvas(box.canvas);
-        canvas.drawColor(averageEdgeColor(source));
-        canvas.drawBitmap(scaled, box.x, box.y, null);
-        return box;
-    }
-
-    private static int averageEdgeColor(Bitmap source) {
-        long r = 0, g = 0, b = 0;
-        int n = 0;
-        int w = source.getWidth(), h = source.getHeight();
-        for (int i = 0; i < 16; i++) {
-            int x = w * i / 16, y = h * i / 16;
-            int[] pts = {source.getPixel(x, 0), source.getPixel(x, h - 1),
-                    source.getPixel(0, y), source.getPixel(w - 1, y)};
-            for (int c : pts) { r += (c >> 16) & 0xFF; g += (c >> 8) & 0xFF; b += c & 0xFF; n++; }
+        int[] scaledPx = new int[box.width * box.height];
+        scaled.getPixels(scaledPx, 0, box.width, 0, 0, box.width, box.height);
+        int[] canvasPx = new int[size * size];
+        for (int y = 0; y < size; y++) {
+            int sy = Math.max(0, Math.min(box.height - 1, y - box.y));
+            for (int x = 0; x < size; x++) {
+                int sx = Math.max(0, Math.min(box.width - 1, x - box.x));
+                canvasPx[y * size + x] = scaledPx[sy * box.width + sx];
+            }
         }
-        return android.graphics.Color.rgb((int) (r / n), (int) (g / n), (int) (b / n));
+        box.canvas = Bitmap.createBitmap(canvasPx, size, size, Bitmap.Config.ARGB_8888);
+        return box;
     }
 
     /** 패딩을 걷어내고 원본 비율(최대 1024px)로 복원한다. */
