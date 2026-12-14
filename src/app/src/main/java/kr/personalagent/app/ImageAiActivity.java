@@ -130,6 +130,10 @@ public final class ImageAiActivity extends Activity {
             ImageEngine.selectModel(this, ImageEngine.MODEL_XL);
             refreshStatus();
         }));
+        xlRow.addView(rowButton("인페인팅 전용 (약 1.75GB, 실험·느림)", v -> {
+            ImageEngine.selectModel(this, ImageEngine.MODEL_INPAINT);
+            refreshStatus();
+        }));
         root.addView(xlRow);
         LinearLayout speedRow = new LinearLayout(this);
         speedRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -213,10 +217,11 @@ public final class ImageAiActivity extends Activity {
 
         editModeRow = new LinearLayout(this);
         editModeRow.setOrientation(LinearLayout.HORIZONTAL);
-        phoneModeButton = rowButton("폰 마스크 수정", v -> setServerMode(false));
-        serverModeButton = rowButton("서버 편집 (동의 필요)", v -> setServerMode(true));
+        phoneModeButton = rowButton("폰 마스크 수정 (무료)", v -> setServerMode(false));
+        // 유료 서버 편집은 사용자가 안 한다고 해 기본 화면에서 숨긴다.
+        serverModeButton = rowButton("서버 편집 (유료·숨김)", v -> setServerMode(true));
+        serverModeButton.setVisibility(android.view.View.GONE);
         editModeRow.addView(phoneModeButton);
-        editModeRow.addView(serverModeButton);
         editModeRow.setVisibility(android.view.View.GONE);
         root.addView(editModeRow);
 
@@ -227,8 +232,8 @@ public final class ImageAiActivity extends Activity {
         strengthLabel.setPadding(0, dp(14), 0, dp(4));
         strengthSection.addView(strengthLabel);
         strengthBar = new SeekBar(this);
-        strengthBar.setMax(90);
-        strengthBar.setProgress(60); // 원본 유지 65% = 지시대로 바꾸는 정도 35% (기본)
+        strengthBar.setMax(100);
+        strengthBar.setProgress(55); // 표시와 실제 강도 모두 55% (기본)
         strengthBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
                 refreshStrengthLabel();
@@ -278,9 +283,8 @@ public final class ImageAiActivity extends Activity {
                 startActivity(new Intent(this, HelperAppsActivity.class)));
 
         TextView note = new TextView(this);
-        note.setText("\n폰 마스크 수정은 휴대폰 안에서만 처리해요(민감 사진용, 품질 중간). "
-                + "서버 편집은 동의한 비민감 사진만 EXIF를 지우고 Gemini로 보내요. 얼굴·배경을 그대로 두는 품질은 서버가 훨씬 좋지만, "
-                + "Gemini 이미지 모델은 무료 등급이 없어 본인 계정의 유료 프로젝트 키가 필요할 수 있어요. "
+        note.setText("\n폰 마스크 수정은 무료로 휴대폰 안에서만 처리해요. 유료 서버 편집은 기본 화면에서 숨겼어요. "
+                + "인페인팅 전용 모델은 마스크 경계용으로 학습됐지만 실험 선택지라 현재 엔진 호환과 속도는 실기기 확인이 필요해요. "
                 + "한국어 지시는 폰 두뇌가 그림 설명(영어)으로 바꿔서 사용해요.");
         note.setTextColor(UiTheme.MUTED);
         root.addView(note);
@@ -296,7 +300,9 @@ public final class ImageAiActivity extends Activity {
         StatFs stat = new StatFs(getFilesDir().getAbsolutePath());
         long freeGb = stat.getAvailableBytes() / (1024L * 1024L * 1024L);
         String text = "모델: " + ImageEngine.selectedModelName(this) + " · 속도 " + ImageEngine.speedLabel(this) + "\n"
-                + (ImageEngine.xlSelected(this)
+                + (ImageEngine.inpaintSelected(this)
+                        ? "SD1.5 인페인팅 전용 모델이에요(약 1.75GB, CreativeML OpenRAIL-M). 마스크 경계는 일반 모델보다 나을 수 있지만 LCM이 아니라 느리고, 현재 엔진 호환은 실험 단계예요.\n"
+                        : ImageEngine.xlSelected(this)
                         ? "대형 SDXL-Turbo예요. 약 2.7GB, 512px에 수십 초 걸리고 개인용 라이선스예요.\n"
                         : ImageEngine.qualitySelected(this)
                         ? "고품질 모델이에요. 더 오래 걸리지만 얼굴·구도가 덜 깨져요.\n"
@@ -387,7 +393,7 @@ public final class ImageAiActivity extends Activity {
             return;
         }
         final Bitmap source = inputBitmap;
-        final float strength = 1f - (strengthBar.getProgress() + 5) / 100f;
+        final float strength = strengthBar.getProgress() / 100f;
         final int id = ++generationId;
         busy = true;
         watchdogShown = false;
@@ -469,8 +475,11 @@ public final class ImageAiActivity extends Activity {
     /** 사용자가 칠한 마스크가 있으면 쓰고, 비어 있으면 자동 마스크를 쓴다. */
     private Bitmap currentMask(Bitmap source, String englishPrompt) {
         Bitmap mask = inputView.maskBitmap();
-        if (mask == null || maskIsEmpty(mask)) {
-            return ImageEngine.autoMask(source, englishPrompt);
+        // 직접 칠한 마스크만 유지한다. 자동 마스크는 지시를 읽은 뒤 다시 계산한다.
+        if (!inputView.userEditedMask() || mask == null || maskIsEmpty(mask)) {
+            Bitmap auto = ImageEngine.autoMask(source, englishPrompt);
+            runOnUiThread(() -> inputView.setMask(auto));
+            return auto;
         }
         return mask;
     }
@@ -722,8 +731,7 @@ public final class ImageAiActivity extends Activity {
     }
 
     private void refreshStrengthLabel() {
-        int keep = strengthBar.getProgress() + 5;
-        strengthLabel.setText("마스크 영역 바꾸는 정도 " + (100 - keep) + "%"
+        strengthLabel.setText("마스크 영역 바꾸는 정도 " + strengthBar.getProgress() + "%"
                 + "\n빨간 영역만 바뀌고 나머지는 원본 픽셀 그대로예요. 정도를 높이면 영역 안이 더 크게 바뀌어요.");
     }
 
