@@ -452,6 +452,11 @@ public final class AgentForegroundService extends Service {
                     int deleted = db.deleteMemoryBySearch(arg);
                     return deleted > 0 ? "기억 " + deleted + "건을 지웠어요." : "지울 기억을 못 찾았어요.";
                 }
+                case "로그확인": {
+                    java.util.List<String> lines = db.recentAuditLines(30, arg);
+                    return lines.isEmpty() ? "최근 로그가 없어요."
+                            : "최근 로그 " + lines.size() + "건이에요.\n- " + String.join("\n- ", lines);
+                }
                 case "파일": {
                     String[] parts = arg.split("\\|", 2);
                     java.io.File file = WorkCards.saveResultFile(this, parts[0].trim(),
