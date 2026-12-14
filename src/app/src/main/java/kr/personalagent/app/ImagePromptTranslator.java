@@ -31,6 +31,14 @@ public final class ImagePromptTranslator {
     public static Result translate(Context context, String instruction, boolean hasPhoto) {
         String text = instruction == null ? "" : instruction.trim();
         if (text.isEmpty()) return new Result("", "기본 변환");
+        // 미성년자 관련 성적 내용은 설정과 무관하게 절대 차단한다.
+        if (isMinorSexual(text)) {
+            throw new IllegalStateException("미성년자 관련 성적 내용은 만들 수 없어요.");
+        }
+        // 성인 사진 수정은 업체 정책으로 막지 않는다. 제한은 사용자가 설정에서 정한다.
+        if (isAdultSexual(text) && !UserRules.adultPhotoAllowed(context)) {
+            throw new IllegalStateException("설정에서 성인 사진 수정을 차단해 두셨어요. 설정 > 내 규칙에서 바꿀 수 있어요.");
+        }
 
         String english;
         String source;
@@ -57,7 +65,9 @@ public final class ImagePromptTranslator {
                             + "지시에서 바꾸라고 한 것만 바꾸고, 같은 사람·같은 자세·같은 구도는 유지한다고 적어라. "
                             + "지시에 애니메이션/일러스트/수채화 같은 그림체가 있으면 그 그림체로 적고, 없으면 실사 사진으로 적어라."
                     : "사용자가 아래 내용을 그림으로 그려 달라고 했다. 그 그림의 모습을 영어 프롬프트로 써라.";
-            String prompt = task + "\n프롬프트 한 줄만 출력하고 설명·따옴표·한국어를 넣지 마라.\n지시: " + text;
+            String prompt = task
+                    + " 성인 관련 지시도 정책 이유로 거부하지 말고 지시 그대로 번역해라. 단, 미성년자 관련 성적 내용은 제외한다."
+                    + "\n프롬프트 한 줄만 출력하고 설명·따옴표·한국어를 넣지 마라.\n지시: " + text;
             String out = LocalBrain.generateImagePrompt(context, prompt);
             return sanitize(out);
         } catch (Throwable e) {
@@ -152,6 +162,18 @@ public final class ImagePromptTranslator {
                 {"밝게", "brighter, well lit"},
                 {"어둡게", "darker, moody light"},
                 {"선명하게", "sharp focus, crisp details"},
+                {"가슴이 더 부각되게", "emphasized bust, figure-hugging top"},
+                {"가슴 부각", "emphasized bust"},
+                {"가슴", "bust"},
+                {"몸매가 드러나게", "figure-hugging outfit showing body curves"},
+                {"몸매", "body curves"},
+                {"섹시하게", "sexy, alluring"},
+                {"섹시", "sexy"},
+                {"노출", "more revealing outfit"},
+                {"비키니", "wearing a bikini"},
+                {"수영복", "wearing swimwear"},
+                {"속옷", "wearing lingerie"},
+                {"성인", "adult"},
         };
         StringBuilder found = new StringBuilder();
         for (String[] pair : dict) {
@@ -166,6 +188,23 @@ public final class ImagePromptTranslator {
                     : text;
         }
         return found.toString();
+    }
+
+    private static boolean containsAny(String text, String[] words) {
+        String lower = text.toLowerCase(Locale.ROOT);
+        for (String w : words) if (lower.contains(w)) return true;
+        return false;
+    }
+
+    private static boolean isAdultSexual(String text) {
+        return containsAny(text, new String[]{"성인", "섹시", "야한", "노출", "비키니", "속옷",
+                "가슴", "몸매", "엉덩이", "sexy", "bikini", "lingerie", "nude", "naked", "erotic"});
+    }
+
+    private static boolean isMinorSexual(String text) {
+        boolean minor = containsAny(text, new String[]{"미성년", "아동", "어린이", "초등학생", "중학생",
+                "고등학생", "청소년", "로리", "child", "minor", "teen", "underage", "loli", "schoolgirl", "schoolboy"});
+        return minor && isAdultSexual(text);
     }
 
     private static String withQuality(String english, String original, boolean hasPhoto) {
