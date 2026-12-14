@@ -154,8 +154,9 @@ public final class PhotoEditWorker {
             return "사진 수정해서 갤러리 Pictures/콜라에 저장했어요.";
         } catch (Throwable e) {
             String message = e.getMessage() == null ? "" : e.getMessage();
+            if (message.contains("시간 초과")) return "사진 수정을 " + message + " 답은 나가지 않았어요.";
             if (message.contains("취소")) return "사진 수정을 취소했어요. 답은 나가지 않았어요.";
-            return "사진을 수정하지 못했어요. 답은 나가지 않았어요. 사진은 그대로 뒀으니 지시를 조금 바꿔 다시 말해주세요.";
+            return "사진을 수정하지 못했어요. " + message + " 답은 나가지 않았어요. 사진은 그대로 뒀으니 지시를 조금 바꿔 다시 말해주세요.";
         }
     }
 
