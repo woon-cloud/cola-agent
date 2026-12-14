@@ -41,13 +41,14 @@ public final class MaskEditorView extends View {
     }
 
     public void setPhoto(Bitmap bitmap) {
-        photo = bitmap;
+        // 원본에 박힌 검은 띠는 미리보기에서도 잘라 보여준다.
+        photo = bitmap == null ? null : ImageEngine.trimBlackBorders(bitmap);
         userEdited = false;
         if (bitmap == null) {
             mask = null;
             maskCanvas = null;
         } else {
-            mask = Bitmap.createBitmap(bitmap.getWidth(), bitmap.getHeight(),
+            mask = Bitmap.createBitmap(photo.getWidth(), photo.getHeight(),
                     Bitmap.Config.ARGB_8888);
             maskCanvas = new Canvas(mask);
             maskCanvas.drawColor(Color.BLACK);
@@ -67,10 +68,9 @@ public final class MaskEditorView extends View {
             return;
         }
         // 사진 비율대로 높이를 잡아 위아래 빈 띠 없이 보여준다.
+        // 상한을 두면 fit-center에서 빈 띠가 생기므로 비율 그대로 쓴다.
         int height = width * photo.getHeight() / Math.max(1, photo.getWidth());
-        int maxHeight = (int) (560 * getResources().getDisplayMetrics().density);
-        int minHeight = (int) (200 * getResources().getDisplayMetrics().density);
-        setMeasuredDimension(width, Math.max(minHeight, Math.min(maxHeight, height)));
+        setMeasuredDimension(width, Math.max(1, height));
     }
 
     public void setMask(Bitmap newMask) {
