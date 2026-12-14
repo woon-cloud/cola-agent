@@ -324,6 +324,7 @@ public final class PhotoEditActivity extends Activity {
         englishPromptView.setVisibility(android.view.View.GONE);
         statusView.setText("지시대로 사진 수정을 시작했어요…");
         startTicker(id);
+        startImageKeepAlive();
         new Thread(() -> {
             try {
                 // 한국어 지시를 폰 두뇌로 영어 프롬프트로 바꾼다. 사진은 보내지 않는다.
@@ -355,8 +356,29 @@ public final class PhotoEditActivity extends Activity {
                 runOnUiThread(() -> finishGeneration(id, cancelledId == id
                         ? "취소했어요. 다시 수정할 수 있어요."
                         : "수정하지 못했어요. 원본 유지를 높이거나 지시를 조금 바꿔 다시 눌러주세요."));
+            } finally {
+                stopImageKeepAlive();
             }
         }, "cola-photo-convert").start();
+    }
+
+    private void startImageKeepAlive() {
+        try {
+            Intent intent = new Intent(this, AgentForegroundService.class)
+                    .setAction(AgentForegroundService.ACTION_IMAGE_KEEP_ALIVE);
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                startForegroundService(intent);
+            } else {
+                startService(intent);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void stopImageKeepAlive() {
+        try {
+            startService(new Intent(this, AgentForegroundService.class)
+                    .setAction(AgentForegroundService.ACTION_STOP_IMAGE_KEEP_ALIVE));
+        } catch (Throwable ignored) {}
     }
 
     private void startTicker(int id) {
