@@ -174,14 +174,14 @@ public final class ImagePromptTranslator {
                 {"가슴", "bust"},
                 {"몸매가 드러나게", "figure-hugging outfit showing body curves"},
                 {"몸매", "body curves"},
-                {"상의 섹시한걸로", "wearing a deep burgundy elegant sexy form-fitting off-shoulder ribbed knit top with a deep scoop neckline, opaque fabric, clearly different color and neckline from the original top"},
-                {"오프숄더", "wearing an elegant sexy form-fitting off-shoulder top with a deep scoop neckline, opaque fabric, clearly different from the original top"},
+                {"상의 섹시한걸로", "black off-shoulder knit top, scoop neck"},
+                {"오프숄더", "off-shoulder knit top, scoop neck"},
                 {"니트", "wearing a plain knit sweater top, smooth knit fabric"},
                 {"검은 옷", "wearing plain solid black clothes, simple fabric"},
                 {"흰 옷", "wearing plain solid white clothes, simple fabric"},
-                {"섹시한 옷", "wearing an elegant sexy form-fitting off-shoulder top with a deep scoop neckline, opaque fabric, clearly different color and neckline from the original top"},
-                {"섹시하게", "wearing an elegant sexy form-fitting off-shoulder top with a deep scoop neckline, opaque fabric, clearly different color and neckline from the original top"},
-                {"섹시", "wearing an elegant sexy form-fitting off-shoulder top with a deep scoop neckline, opaque fabric, clearly different color and neckline from the original top"},
+                {"섹시한 옷", "black off-shoulder knit top, scoop neck"},
+                {"섹시하게", "off-shoulder knit top, scoop neck"},
+                {"섹시", "off-shoulder knit top, scoop neck"},
                 {"노출", "more revealing outfit"},
                 {"비키니", "wearing a bikini"},
                 {"수영복", "wearing swimwear"},
@@ -235,24 +235,20 @@ public final class ImagePromptTranslator {
     private static String sanitizeClothingPrompt(String english, String original, boolean hasPhoto) {
         if (!hasPhoto || !isClothingChange(original) || isExplicitAdult(original)) return english;
         if (isSexyClothing(original)) {
-            // 섹시한 옷 지시는 사용자 규칙대로 눈에 보이게 구체화한다.
-            // 단 속옷·노출 과다로는 가지 않게 불투명 원단을 유지한다.
+            // 섹시한 옷 지시는 속옷·노출로 번역되지 않게만 막고,
+            // 저스텝 모델이 읽을 수 있게 꼭 필요한 한 마디만 덧붙인다.
             String s = english.replaceAll(
                     "(?i)\\b(revealing|lingerie|underwear|nude|naked|topless|exposed|sheer|see-through)\\b",
                     "elegant");
-            String lower = s.toLowerCase(Locale.ROOT);
             StringBuilder out = new StringBuilder(s);
-            if (!lower.contains("sexy")) out.append(", elegant sexy outfit");
-            if (!lower.contains("form-fitting")) out.append(", form-fitting");
-            if (!lower.contains("off-shoulder")) out.append(", off-shoulder");
-            if (!lower.contains("scoop neckline")) out.append(", deep scoop neckline");
-            if (!lower.contains("opaque")) out.append(", opaque fabric");
-            if (!lower.contains("fully clothed")) out.append(", fully clothed");
+            if (!s.toLowerCase(Locale.ROOT).contains("fully clothed")) {
+                out.append(", fully clothed");
+            }
             return out.toString();
         }
         String s = english.replaceAll("(?i)\\b(sexy|revealing|lingerie|underwear|nude|naked|topless|exposed|sheer|see-through)\\b", "stylish");
         if (!s.toLowerCase(Locale.ROOT).contains("fully clothed")) {
-            s += ", fully clothed, opaque fabric, modest outfit";
+            s += ", fully clothed";
         }
         return s;
     }
@@ -269,16 +265,10 @@ public final class ImagePromptTranslator {
 
     /** 왜곡·과노출을 줄이는 네거티브 프롬프트. 명시적 성인 지시와 옷 변경을 구분한다. */
     private static String negativePrompt(String original, boolean hasPhoto) {
-        String base = "deformed, distorted face, distorted body, bad anatomy, extra fingers, "
-                + "missing fingers, fused fingers, deformed hands, blurry, low quality, "
-                + "duplicate person, changed identity, different person, "
-                + "excessive lace, lace pattern, frills, ruffles, embroidery, "
-                + "busy pattern, melted fabric, warped clothing, "
-                + "changed hands, changed arms, extra arms, distorted fingers";
+        String base = "blurry, deformed, artifacts, extra limbs, striped blur, low quality";
         if (!hasPhoto) return base;
         if (isClothingChange(original) && !isExplicitAdult(original)) {
-            return base + ", nude, naked, topless, exposed, exposed breasts, lingerie, underwear, "
-                    + "bra, panties, bikini, swimwear, sheer fabric, see-through clothes, wardrobe malfunction";
+            return base + ", nude, naked";
         }
         return base;
     }
@@ -293,30 +283,15 @@ public final class ImagePromptTranslator {
                 || original.contains("수채화") || original.contains("그림처럼");
         StringBuilder out = new StringBuilder(s);
         if (hasPhoto) {
-            if (!lower.contains("same person")) out.append(", same person");
-            if (!lower.contains("same face")) out.append(", same face");
-            if (!lower.contains("same pose")) out.append(", same pose and composition");
-            if (!isBackgroundChange(original, lower)
-                    && !lower.contains("background unchanged")) {
-                out.append(", background unchanged");
-            }
-            if (isClothingChange(original)) {
-                if (!lower.contains("hands unchanged")) {
-                    out.append(", hands unchanged, arms unchanged, "
-                            + "hands and arms exactly as in the original photo");
-                }
-                if (!lower.contains("fabric")) {
-                    out.append(", plain solid-color opaque fabric, natural clothing folds");
-                }
-                if (!lower.contains("different")) {
-                    out.append(", completely different outfit from the original, "
-                            + "new color, new neckline and fabric texture, clearly visible clothing change");
-                }
+            // 마스크 합성이 마스크 밖 픽셀(얼굴·손·배경)을 원본 그대로 보존하므로
+            // 그 보장을 문장으로 다시 늘어놓지 않는다. CLIP 77토큰 앞부분에
+            // 바꿀 의상 키워드가 온전히 들어가야 저스텝 모델도 읽는다.
+            if (isClothingChange(original) && !lower.contains("different")) {
+                out.append(", different outfit");
             }
             if (!stylized && !lower.contains("photorealistic")) {
                 out.append(", photorealistic, natural lighting");
             }
-            // 품질 태그를 겹겹이 붙이면 1스텝 모델에서 왜곡이 커진다. 사진 수정엔 붙이지 않는다.
             return out.toString();
         }
         if (!lower.contains("high quality")) out.append(", high quality, detailed");

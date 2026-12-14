@@ -87,6 +87,10 @@ public final class PhotoEditWorker {
                     && !instruction.contains("카페") && !instruction.contains("바다")
                     && !instruction.contains("계절") && !instruction.contains("분위기");
             if (!simpleOnly) {
+                // 엔진 미탑재 기기에서는 뭉개진 안내 대신 전용 안내를 돌려준다.
+                if (!ImageEngine.img2imgSupported()) {
+                    return ImageEngine.IMG2IMG_UNSUPPORTED_MESSAGE;
+                }
                 if (!ImageEngine.ready(app)) {
                     return "사진을 AI로 수정하려면 이미지 모델이 필요해요. 이미지 AI 화면에서 사진 수정 전용 모델(약 1.75GB)을 한 번 받아주세요. 사진은 그대로 보관해 둘게요.";
                 }

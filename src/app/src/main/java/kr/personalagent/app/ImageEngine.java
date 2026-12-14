@@ -11,11 +11,17 @@ import java.net.URL;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 콜라 내장 이미지 생성 엔진.
+ * 콜라 내장 이미지 엔진(사진 수정 = 마스크 인페인팅 중심).
  * 엔진: stable-diffusion.cpp(MIT)를 직접 빌드한 전용 JNI(libcola_sd.so).
- * 모델: SDXS-512 tinySDdistilled Q8_0 GGUF (CreativeML Open RAIL++-M), 약 651MB.
- * 모델은 APK에 넣지 않고 설정/이미지 AI 화면에서 내려받는다.
- * SDXS는 1스텝 전용 증류 모델이라 512x512, steps=1, cfg=1 로 생성한다.
+ * 기본 모델: SD1.5 인페인팅 전용 Q4_0 GGUF(약 1.75GB, 9채널 마스크 조건).
+ * 모델은 APK에 넣지 않고 이미지 AI 화면에서 한 번 내려받는다.
+ *
+ * 사진 수정은 마스크 영역을 중심으로 512x512 정사각으로 잘라 생성하고,
+ * 결과를 원본 위에 되붙인 뒤 마스크 밖 픽셀(얼굴·손·배경)은 원본을 그대로 쓴다.
+ * cfg는 7.0 고정(LCM 1.5와 섞지 않는다), 요청 스텝은 14~16이고
+ * 강도로 잘려 실제 샘플링은 12~14스텝이 된다.
+ * 사진 없이 지시만으로 그리는 그림은 SDXS-512(1스텝)·SDXL-Turbo(txt2img) 경로를 쓴다.
+ * 사진과 지시는 폰 밖으로 나가지 않는다.
  */
 public final class ImageEngine {
     /** 빠른 모델: SDXS 1스텝 증류. 빠르지만 얼굴·손·구도 품질 한계가 크다. */
@@ -78,7 +84,12 @@ public final class ImageEngine {
     /** 모델·속도 기준 예상 소요 시간(초). 진행 표시에 쓴다. */
     public static long estimatedSeconds(Context context) {
         String speed = selectedSpeed(context);
-        if (inpaintSelected(context)) return 240;
+        if (inpaintSelected(context)) {
+            // 512 크롭·실제 12~14스텝 기준(모델 로드 포함). 실측값이 나오면 이 값으로 바꾼다.
+            if (SPEED_FAST.equals(speed)) return 240;
+            if (SPEED_QUALITY.equals(speed)) return 360;
+            return 300;
+        }
         if (xlSelected(context)) return 60;
         if (qualitySelected(context)) {
             // 실기기: 고품질 모델 384px·4스텝이 모델 로드 포함 129초 걸렸다.
@@ -154,8 +165,10 @@ public final class ImageEngine {
     private static int modelSteps(Context context) {
         String speed = selectedSpeed(context);
         if (inpaintSelected(context)) {
-            // 인페인팅 전용 모델 기준: 12스텝, CFG 7.
-            return 12;
+            // 인페인팅 전용 모델 기준. 엔진이 slice_sigmas_by_strength로
+            // floor(steps * strength) + 1 스텝만 남기므로 요청을 넉넉히 준다.
+            // 강도 0.85에서 14요청 = 실제 12, 16요청 = 실제 14.
+            return SPEED_FAST.equals(speed) ? 14 : 16;
         }
         if (xlSelected(context)) {
             if (SPEED_FAST.equals(speed)) return 2;
@@ -183,6 +196,8 @@ public final class ImageEngine {
             new java.util.concurrent.atomic.AtomicLong(0L);
     /** 네이티브 생성이 이 시간(초)을 넘기면 취소 요청을 보낸다. */
     public static final long GENERATION_TIMEOUT_SECONDS = 600L;
+    /** 크롭 인페인팅 캔버스 한 변(px). 마스크 주변만 이 크기로 생성한다. */
+    private static final int INPAINT_CROP_SIZE = 512;
     /** 전용 이미지 JNI 컨텍스트 핸들. 0이면 없음. */
     private static long nativeCtx = 0L;
     private static String nativeModelPath = null;
@@ -549,12 +564,26 @@ public final class ImageEngine {
         long token = 0L;
         try {
             token = beginGeneration(context, "inpaint");
+            int steps = modelSteps(context);
+            if (stepProgress != null) stepProgress.on(0, steps);
+            // 마스크 주변만 잘라 512 정사각으로 인페인팅한다. 사진 전체를 448에
+            // 욱여넣으면 바꿀 옷 영역이 실제 생성 픽셀로는 수십 픽셀밖에 안 된다.
+            // 메모리 안전 단계에서는 크롭을 건너뛰고 예전처럼 전체 프레임으로 간다.
+            int[] cropBox = safeLevel(context) > 0 ? null : inpaintCropBox(useMask, src);
+            if (cropBox != null) {
+                Bitmap cropped = inpaintCropped(context, src, useMask, cropBox,
+                        prompt, negativePrompt, strength, token);
+                if (cropped != null) {
+                    if (stepProgress != null) stepProgress.on(steps, steps);
+                    // 마스크 밖은 compositeMasked가 원본 픽셀 100%로 되돌린다.
+                    return trimBlackBorders(compositeMasked(src, cropped, useMask));
+                }
+            }
             int size = generationSize(context, true);
             Letterbox box = letterbox(src, size);
             Letterbox maskBox = letterboxMask(useMask, size, box);
             byte[] rgb = bitmapToRgb(box.canvas);
             byte[] maskGray = bitmapToGray(maskBox.canvas);
-            if (stepProgress != null) stepProgress.on(0, modelSteps(context));
             // 인페인팅 전용 모델 기준 강도 0.75 안팎. 슬라이더 표시와 일치시킨다.
             float useStrength = Math.max(0.50f, Math.min(0.90f, strength));
             byte[] out = null;
@@ -589,6 +618,130 @@ public final class ImageEngine {
             if (token != 0L) endGeneration(context, token);
             releaseEngine();
         }
+    }
+
+    /**
+     * 최종 마스크(protectClothingMask 통과 후)의 non-zero 픽셀로 정사각 크롭 박스를 잡는다.
+     * 상하좌우에 25%씩 여백을 두는 이유: 인페인팅 모델이 마스크 안쪽만 그리면서도
+     * 주변 목선·어깨·옷깃을 컨텍스트로 읽어 경계를 잇는다. 여백이 부족하면
+     * 네크라인에서 옷 색이 끊긴다. 마스크가 비어 있으면 null(전체 프레임 경로).
+     */
+    private static int[] inpaintCropBox(Bitmap mask, Bitmap content) {
+        int[] bounds = maskBounds(mask);
+        if (bounds == null || content == null) return null;
+        int cw = content.getWidth(), ch = content.getHeight();
+        if (cw < INPAINT_CROP_SIZE / 2 || ch < INPAINT_CROP_SIZE / 2) return null;
+        int side = Math.round(Math.max(bounds[2], bounds[3]) * 1.5f);
+        side = Math.max(INPAINT_CROP_SIZE, side);
+        side = Math.min(side, Math.min(cw, ch));
+        int cx = bounds[0] + bounds[2] / 2;
+        int cy = bounds[1] + bounds[3] / 2;
+        int left = Math.max(0, Math.min(cx - side / 2, cw - side));
+        int top = Math.max(0, Math.min(cy - side / 2, ch - side));
+        return new int[]{left, top, side, side};
+    }
+
+    /**
+     * 마스크 주변 크롭 영역만 512x512로 인페인팅하고 원본 위에 되붙인 사본을 돌려준다.
+     * 실패하면 null을 돌려 전체 프레임 경로가 이어받게 한다.
+     */
+    private static Bitmap inpaintCropped(Context context, Bitmap src, Bitmap mask, int[] box,
+                                         String prompt, String negativePrompt, float strength,
+                                         long token) {
+        try {
+            Bitmap initRegion = Bitmap.createBitmap(src, box[0], box[1], box[2], box[3]);
+            Bitmap maskRegion = Bitmap.createBitmap(mask, box[0], box[1], box[2], box[3]);
+            Bitmap initCrop = Bitmap.createScaledBitmap(
+                    initRegion, INPAINT_CROP_SIZE, INPAINT_CROP_SIZE, true);
+            Bitmap maskCrop = Bitmap.createScaledBitmap(
+                    maskRegion, INPAINT_CROP_SIZE, INPAINT_CROP_SIZE, true);
+            // 줄일 때 부드러운 필터가 얇은 획을 지울 수 있다. 필터 없이 만든 것과
+            // 면적을 비교해 90% 미만으로 줄었으면 필터 없이 다시 만들어 살린다.
+            Bitmap maskRaw = Bitmap.createScaledBitmap(
+                    maskRegion, INPAINT_CROP_SIZE, INPAINT_CROP_SIZE, false);
+            if (maskPixels(maskCrop) * 100L < maskPixels(maskRaw) * 90L) {
+                maskCrop = maskRaw;
+            }
+            byte[] rgb = bitmapToRgb(initCrop);
+            byte[] maskGray = bitmapToGray(maskCrop);
+            // 크롭 경로는 마스크 영역을 채우는 일만 하므로 강도 상한을 1.0까지 연다.
+            float useStrength = Math.max(0.50f, Math.min(1.0f, strength));
+            long handle = ensureNative(context);
+            checkToken(token);
+            byte[] out = NativeSd.nativeInpaint(handle, prompt,
+                    negativePrompt == null ? "" : negativePrompt, rgb, maskGray,
+                    INPAINT_CROP_SIZE, INPAINT_CROP_SIZE, useStrength,
+                    modelSteps(context), 7.0f, System.currentTimeMillis() % 100000000L);
+            checkToken(token);
+            if (out == null || out.length != INPAINT_CROP_SIZE * INPAINT_CROP_SIZE * 3) {
+                return null;
+            }
+            Bitmap generated = rgbToBitmap(out, INPAINT_CROP_SIZE, INPAINT_CROP_SIZE);
+            Bitmap restored = Bitmap.createScaledBitmap(generated, box[2], box[3], true);
+            Bitmap full = src.copy(Bitmap.Config.ARGB_8888, true);
+            if (full == null) return null;
+            new android.graphics.Canvas(full).drawBitmap(restored, box[0], box[1], null);
+            return full;
+        } catch (IllegalStateException e) {
+            if (generationToken.get() != token) throw e;
+            return null;
+        } catch (Throwable e) {
+            if (generationToken.get() != token) {
+                throw new IllegalStateException("이미지 작업을 취소했어요.");
+            }
+            return null;
+        }
+    }
+
+    /** 마스크에서 값이 32보다 큰 픽셀의 바운딩 박스 {x, y, width, height}. 없으면 null. */
+    private static int[] maskBounds(Bitmap mask) {
+        if (mask == null) return null;
+        int w = mask.getWidth(), h = mask.getHeight();
+        if (w < 1 || h < 1) return null;
+        // 큰 사진에서 풀사이즈 int 배열을 만들지 않게 마스크를 512 이하로 줄여 본다.
+        float scale = Math.min(1f, 512f / Math.max(w, h));
+        int sw = Math.max(1, Math.round(w * scale));
+        int sh = Math.max(1, Math.round(h * scale));
+        Bitmap small = (sw == w && sh == h)
+                ? mask : Bitmap.createScaledBitmap(mask, sw, sh, true);
+        int[] px = new int[sw * sh];
+        small.getPixels(px, 0, sw, 0, 0, sw, sh);
+        int minX = sw, minY = sh, maxX = -1, maxY = -1;
+        for (int y = 0; y < sh; y++) {
+            int row = y * sw;
+            for (int x = 0; x < sw; x++) {
+                if (((px[row + x] >> 16) & 0xFF) > 32) {
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+        if (maxX < minX || maxY < minY) return null;
+        int x0 = Math.max(0, Math.min(w - 1,
+                (int) Math.floor(minX * (double) w / sw)));
+        int y0 = Math.max(0, Math.min(h - 1,
+                (int) Math.floor(minY * (double) h / sh)));
+        int x1 = Math.max(0, Math.min(w - 1,
+                (int) Math.ceil((maxX + 1) * (double) w / sw) - 1));
+        int y1 = Math.max(0, Math.min(h - 1,
+                (int) Math.ceil((maxY + 1) * (double) h / sh) - 1));
+        if (x1 < x0 || y1 < y0) return null;
+        return new int[]{x0, y0, x1 - x0 + 1, y1 - y0 + 1};
+    }
+
+    /** 마스크에서 값이 32보다 큰 픽셀 수. 축소 후 얇은 획 손실을 재는 데 쓴다. */
+    private static long maskPixels(Bitmap mask) {
+        if (mask == null) return 0L;
+        int w = mask.getWidth(), h = mask.getHeight();
+        int[] px = new int[w * h];
+        mask.getPixels(px, 0, w, 0, 0, w, h);
+        long count = 0L;
+        for (int p : px) {
+            if (((p >> 16) & 0xFF) > 32) count++;
+        }
+        return count;
     }
 
     /**
@@ -634,22 +787,10 @@ public final class ImageEngine {
         int[] full = {0, 0, w, h};
         if (w < 32 || h < 32) return full;
         int stepX = Math.max(1, w / 64), stepY = Math.max(1, h / 64);
-        java.util.function.IntPredicate rowBlack = y -> {
-            for (int x = 0; x < w; x += stepX) {
-                int px = bitmap.getPixel(x, y);
-                if (((px >> 16) & 0xFF) > 24 || ((px >> 8) & 0xFF) > 24
-                        || (px & 0xFF) > 24) return false;
-            }
-            return true;
-        };
-        java.util.function.IntPredicate colBlack = x -> {
-            for (int y = 0; y < h; y += stepY) {
-                int px = bitmap.getPixel(x, y);
-                if (((px >> 16) & 0xFF) > 24 || ((px >> 8) & 0xFF) > 24
-                        || (px & 0xFF) > 24) return false;
-            }
-            return true;
-        };
+        java.util.function.IntPredicate rowBlack =
+                y -> isBandPixels(bitmap, 0, y, w, stepX, true);
+        java.util.function.IntPredicate colBlack =
+                x -> isBandPixels(bitmap, x, 0, h, stepY, false);
         int top = 0, bottom = h - 1, left = 0, right = w - 1;
         while (top < h / 3 && rowBlack.test(top)) top++;
         while (bottom > h * 2 / 3 && rowBlack.test(bottom)) bottom--;
@@ -659,6 +800,34 @@ public final class ImageEngine {
         if (cw < w / 2 || ch < h / 2) return full;
         if (top == 0 && left == 0 && cw == w && ch == h) return full;
         return new int[]{left, top, cw, ch};
+    }
+
+    /**
+     * 한 줄(가로 또는 세로)이 검은 띠인지 본다.
+     * ① 모든 채널이 24 이하인 순수 검은 줄이거나,
+     * ② 아주 어둡고(평균 휘도 32 미만) 휘도 편차가 거의 없는(표준편차 6 미만) 줄이다.
+     * ②는 압축 잡음이 섞인 검은 띠를 잡으면서, 어두운 사진 하단처럼 부드러운 결이
+     * 있는 부분은 편차가 커서 띠로 보지 않는다(어두운 사진 하단 오탐 방지).
+     */
+    private static boolean isBandPixels(Bitmap bitmap, int startX, int startY,
+                                        int length, int step, boolean horizontal) {
+        boolean pureBlack = true;
+        long sum = 0L, sumSq = 0L;
+        int n = 0;
+        for (int i = 0; i < length; i += step) {
+            int px = horizontal ? bitmap.getPixel(i, startY) : bitmap.getPixel(startX, i);
+            int r = (px >> 16) & 0xFF, g = (px >> 8) & 0xFF, b = px & 0xFF;
+            if (r > 24 || g > 24 || b > 24) pureBlack = false;
+            int lum = (r * 77 + g * 151 + b * 28) >> 8;
+            sum += lum;
+            sumSq += (long) lum * lum;
+            n++;
+        }
+        if (pureBlack) return true;
+        if (n == 0) return false;
+        double mean = (double) sum / n;
+        double variance = (double) sumSq / n - mean * mean;
+        return mean < 32.0 && variance < 36.0;
     }
 
     private static Bitmap cropBitmap(Bitmap bitmap, int[] crop) {
