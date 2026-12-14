@@ -164,6 +164,15 @@ public final class AdminActivity extends Activity {
                     ? "성인 사진 수정을 허용했어요. 사진과 지시는 휴대폰 안에서만 처리해요."
                     : "성인 사진 수정을 차단했어요.", Toast.LENGTH_LONG).show();
         });
+        addButton(root, "서버 사진 편집 동의: " + (UserRules.serverPhotoEditConsent(this) ? "동의함 (비민감 사진만·EXIF 제거)" : "동의 안 함 (폰 안에서만)"), v -> {
+            boolean next = !UserRules.serverPhotoEditConsent(this);
+            UserRules.setServerPhotoEditConsent(this, next);
+            ((Button) v).setText("서버 사진 편집 동의: " + (next ? "동의함 (비민감 사진만·EXIF 제거)" : "동의 안 함 (폰 안에서만)"));
+            Toast.makeText(this, next
+                    ? "서버 사진 편집에 동의했어요. 성인·민감 사진은 그래도 폰 안에서만 처리해요."
+                    : "서버 사진 편집 동의를 껐어요. 사진은 폰 안에서만 처리해요.", Toast.LENGTH_LONG).show();
+        });
+        addButton(root, "콜라 로그 확인", v -> startActivity(new Intent(this, LogActivity.class)));
         addButton(root, "사용자 모드 지시 적기", v -> showCustomModeDialog());
         addGroup(root, "데이터");
         addButton(root, "업데이트 확인", v -> {
