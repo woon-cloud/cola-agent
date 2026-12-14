@@ -154,9 +154,14 @@ public final class PhotoEditWorker {
             return "사진 수정해서 갤러리 Pictures/콜라에 저장했어요.";
         } catch (Throwable e) {
             String message = e.getMessage() == null ? "" : e.getMessage();
-            if (message.contains("시간 초과")) return "사진 수정을 " + message + " 답은 나가지 않았어요.";
-            if (message.contains("취소")) return "사진 수정을 취소했어요. 답은 나가지 않았어요.";
-            return "사진을 수정하지 못했어요. " + message + " 답은 나가지 않았어요. 사진은 그대로 뒀으니 지시를 조금 바꿔 다시 말해주세요.";
+            // v0.10.27: 채팅 경로도 실패하면 진단 1줄을 같이 돌려준다.
+            String diag = ImageEngine.lastDiagnostic.isEmpty() ? "" : "\n" + ImageEngine.lastDiagnostic;
+            if (message.contains("시간 초과")) return "사진 수정을 " + message + " 답은 나가지 않았어요." + diag;
+            if (message.contains("멈춰") || message.contains("멈춰서") || message.contains("진행되지 않아")) {
+                return "사진 수정을 " + message + " 답은 나가지 않았어요." + diag;
+            }
+            if (message.contains("취소")) return "사진 수정을 취소했어요. 답은 나가지 않았어요." + diag;
+            return "사진을 수정하지 못했어요. " + message + " 답은 나가지 않았어요. 사진은 그대로 뒀으니 지시를 조금 바꿔 다시 말해주세요." + diag;
         }
     }
 

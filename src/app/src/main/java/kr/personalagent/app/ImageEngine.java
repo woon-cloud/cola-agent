@@ -18,8 +18,8 @@ import java.util.concurrent.TimeUnit;
  *
  * 사진 수정은 마스크 영역을 중심으로 512x512 정사각으로 잘라 생성하고,
  * 결과를 원본 위에 되붙인 뒤 마스크 밖 픽셀(얼굴·손·배경)은 원본을 그대로 쓴다.
- * cfg는 7.0 고정(LCM 1.5와 섞지 않는다), 요청 스텝은 14~16이고
- * 강도로 잘려 실제 샘플링은 12~14스텝이 된다.
+ * cfg는 7.0 고정(LCM 1.5와 섞지 않는다), 사진 수정 스텝은 v0.10.27부터
+ * 속도 등급과 무관하게 12로 고정한다(강도 95%에서 실제 12스텝).
  * 사진 없이 지시만으로 그리는 그림은 SDXS-512(1스텝)·SDXL-Turbo(txt2img) 경로를 쓴다.
  * 사진과 지시는 폰 밖으로 나가지 않는다.
  */
@@ -92,12 +92,10 @@ public final class ImageEngine {
     public static long estimatedSeconds(Context context) {
         String speed = selectedSpeed(context);
         if (inpaintSelected(context)) {
-            // v0.10.24: 워치독이 샘플링 480초로 늘었고 모델 재사용이 되므로
-            // 448px·12스텝으로 올렸다. 384px·6스텝 대비 픽셀·스텝 환산 약
-            // 2.7배라 첫 판(모델 로드 포함) 기준으로 넉넉히 잡는다.
-            if (SPEED_FAST.equals(speed)) return 320;
-            if (SPEED_QUALITY.equals(speed)) return 400;
-            return 360;
+            // v0.10.27: 크롭 448px·12스텝·cfg 7.0 고정. 실패한 판의 실측(스텝당
+            // 40초 안팎, 발열 스로틀 시 50~60초)으로 역산하면 샘플링만 480~720초라
+            // 예상치를 거기에 맞춘다. 실제 남은 시간은 3스텝 뒤 평균 T로 계산한다.
+            return 540;
         }
         if (xlSelected(context)) return 60;
         if (qualitySelected(context)) {
@@ -174,10 +172,9 @@ public final class ImageEngine {
     private static int modelSteps(Context context) {
         String speed = selectedSpeed(context);
         if (inpaintSelected(context)) {
-            // 인페인팅 전용 모델 기준. 엔진이 slice_sigmas_by_strength로
-            // floor(steps * strength) + 1 스텝만 남기므로 요청을 넉넉히 준다.
-            // 강도 0.85에서 14요청 = 실제 12, 16요청 = 실제 14.
-            return SPEED_FAST.equals(speed) ? 12 : 14;
+            // v0.10.27: 속도 등급이 저장되어 있어도 12스텝으로 고정한다.
+            // (예전엔 균형/고품질이 14스텝이라 같은 버튼으로 17% 더 걸렸다.)
+            return INPAINT_STEPS;
         }
         if (xlSelected(context)) {
             if (SPEED_FAST.equals(speed)) return 2;
@@ -205,16 +202,36 @@ public final class ImageEngine {
     private static volatile String cancelReason = "";
     private static final java.util.concurrent.atomic.AtomicLong generationToken =
             new java.util.concurrent.atomic.AtomicLong(0L);
-    /** 샘플링(실제 생성) 단계가 이 시간(초)을 넘기면 취소 요청을 보낸다.
-     *  피클 조언으로 240→480초로 올렸다. 준비(모델 로드) 시계와 분리한다. */
-    public static final long GENERATION_TIMEOUT_SECONDS = 480L;
+    /** v0.10.27: 480초 벽시계 제한(GENERATION_TIMEOUT_SECONDS)을 없앴다.
+     *  448px·12스텝은 이 기기에서 로드 제외 8분 안팎이라, 진행이 살아 있으면
+     *  끝까지 완주시키고 진짜 멈춤만 잡는다. 아래는 그 마지막 안전장치다. */
+    public static final long SAMPLING_HARD_CAP_SECONDS = 1800L; // 30분
+    /** 스텝 진행이 이 시간(초) 동안 없으면 멈춘 것으로 본다.
+     *  실패한 판에서 스텝당 40초 이상, 발열 스로틀에서 50~60초가 나왔다.
+     *  45~60초로 잡으면 첫 스텝만 느려져도 정상 판을 끊는다. 150초로 둔다. */
+    public static final long STEP_STALL_SECONDS = 150L;
     /** 준비(모델 로드 등) 단계 제한(초). 샘플링 시계와 따로 잰다. */
     public static final long PREPARE_TIMEOUT_SECONDS = 240L;
+    /** 사진 수정 요청 스텝. 속도 등급(빠른/균형/고품질)과 무관하게 12로 고정한다.
+     *  인페인팅은 12와 14의 결과 차이가 거의 없고, 등급이 스텝을 바꾸면
+     *  같은 버튼인데 시간이 달라져 진단 숫자의 의미가 없어진다. */
+    public static final int INPAINT_STEPS = 12;
     /** 현재 단계: "prepare"=준비, "sampling"=샘플링, ""=대기. UI도 이 시계를 쓴다. */
     private static volatile String generationPhase = "";
     private static volatile long generationStartMs = 0L;
     private static volatile long phaseStartMs = 0L;
     private static volatile String timeoutPhase = "";
+    /** 진행률 폴러가 마지막으로 읽은 스텝. UI 표시·진단·멈춤 감지에 쓴다. */
+    private static volatile int lastStepNumber = 0;
+    private static volatile int lastStepTotal = 0;
+    /** 마지막으로 스텝 번호가 바뀐 시각(ms). 멈춤 감지의 기준점이다. */
+    private static volatile long lastStepAtMs = 0L;
+    /** 스텝 사이 간격의 합과 개수. 평균 T(초)를 여기서 낸다. */
+    private static volatile long stepIntervalSumMs = 0L;
+    private static volatile int stepIntervalCount = 0;
+    /** 이 기기의 .so가 진행 콜백(JNI)을 갖고 있는지. 없으면 스텝 표시·멈춤 감지를 건다. */
+    private static volatile boolean stepProgressSupported = false;
+    private static volatile boolean stepProgressUnsupported = false;
     /** 크롭 인페인팅 캔버스 한 변(px). 마스크 주변만 이 크기로 생성한다. */
     private static final int INPAINT_CROP_SIZE = 448;
     /** 전용 이미지 JNI 컨텍스트 핸들. 0이면 없음. */
@@ -291,11 +308,44 @@ public final class ImageEngine {
         return "sampling".equals(generationPhase) ? "샘플링" : "준비";
     }
 
+    /** 화면 표시용 진행 문구. 예: "생성 3/12 스텝". 아직 모르면 "". */
+    public static String progressText() {
+        if (!generating || lastStepNumber <= 0) return "";
+        int total = lastStepTotal > 0 ? lastStepTotal : INPAINT_STEPS;
+        return "생성 " + lastStepNumber + "/" + total + " 스텝";
+    }
+
+    /** 3스텝 이상 지나 평균 T가 잡혔을 때만 남은 시간(초)을 낸다. 모르면 -1. */
+    public static long remainingSecondsEstimate() {
+        if (!generating || !"sampling".equals(generationPhase)) return -1L;
+        int total = lastStepTotal;
+        int step = lastStepNumber;
+        if (total <= 0 || step < 3 || step >= total) return -1L;
+        long avgMs = averageStepMillis();
+        if (avgMs <= 0L) return -1L;
+        return Math.max(1L, Math.round((total - step) * (double) avgMs / 1000.0));
+    }
+
+    /** 이 기기 .so가 진행 콜백을 갖고 있는지. 진단 줄에 그대로 남긴다. */
+    public static boolean stepProgressAvailable() { return stepProgressSupported; }
+
+    /** 최근 판에서 잰 스텝 평균 시간(ms). 모르면 0. */
+    private static long averageStepMillis() {
+        int count = stepIntervalCount;
+        return count > 0 ? stepIntervalSumMs / count : 0L;
+    }
+
     /** 네이티브 호출 직전에 샘플링 시계를 새로 시작한다. */
     private static void markSamplingStart(long token) {
         if (generationToken.get() != token) return;
         generationPhase = "sampling";
         phaseStartMs = System.currentTimeMillis();
+        lastStepNumber = 0;
+        lastStepTotal = 0;
+        lastStepAtMs = phaseStartMs;
+        stepIntervalSumMs = 0L;
+        stepIntervalCount = 0;
+        diag("준비", Math.max(0L, (phaseStartMs - generationStartMs) / 1000L) + "초");
     }
 
     /**
@@ -337,6 +387,16 @@ public final class ImageEngine {
         } catch (Throwable ignored) {}
     }
 
+    /** 스텝이 하나 끝날 때마다 웨이크락 만료를 뒤로 민다.
+     *  한 번 잡은 시간만 믿으면 긴 판에서 화면이 꺼질 수 있다. */
+    private static void renewWakeLock() {
+        try {
+            if (generationWakeLock != null && generationWakeLock.isHeld()) {
+                generationWakeLock.acquire((STEP_STALL_SECONDS * 4L + 300L) * 1000L);
+            }
+        } catch (Throwable ignored) {}
+    }
+
     private static void checkToken(long token) {
         if (generationToken.get() != token) {
             throw new IllegalStateException(cancelMessage());
@@ -344,11 +404,18 @@ public final class ImageEngine {
     }
 
     private static String cancelMessage() {
+        if ("stall".equals(cancelReason)) {
+            int total = lastStepTotal > 0 ? lastStepTotal : INPAINT_STEPS;
+            return "샘플링이 " + lastStepNumber + "/" + total + " 스텝에서 "
+                    + STEP_STALL_SECONDS + "초 넘게 진행되지 않아 중단했어요.";
+        }
         if (!"timeout".equals(cancelReason)) return "사용자가 취소했어요.";
-        boolean prepare = "prepare".equals(timeoutPhase);
-        return "시간 초과로 중단했어요. " + (prepare ? "준비" : "샘플링") + " 단계가 "
-                + (prepare ? PREPARE_TIMEOUT_SECONDS : GENERATION_TIMEOUT_SECONDS)
-                + "초 안에 끝나지 않아 멈췄어요.";
+        if ("prepare".equals(timeoutPhase)) {
+            return "시간 초과로 중단했어요. 모델 준비 단계가 "
+                    + PREPARE_TIMEOUT_SECONDS + "초 안에 끝나지 않았어요.";
+        }
+        return "시간 초과로 중단했어요. 샘플링이 "
+                + SAMPLING_HARD_CAP_SECONDS + "초를 넘어 멈췄어요.";
     }
 
     private static void acquireEngine() throws Exception {
@@ -389,7 +456,11 @@ public final class ImageEngine {
             generationWakeLock = pm.newWakeLock(
                     android.os.PowerManager.PARTIAL_WAKE_LOCK, "PersonalAgent:ImageGeneration");
             generationWakeLock.setReferenceCounted(false);
-            generationWakeLock.acquire((PREPARE_TIMEOUT_SECONDS + GENERATION_TIMEOUT_SECONDS + 120L) * 1000L);
+            // v0.10.27: 448·12는 샘플링만 8분을 넘길 수 있다. 실제로는 스텝이
+            // 바뀔 때마다 renewWakeLock()이 다시 늘리지만, 한 번 잡을 때도
+            // 준비(240초) + 샘플링 상한(30분) + 여유를 덮게 잡는다.
+            generationWakeLock.acquire(
+                    (PREPARE_TIMEOUT_SECONDS + SAMPLING_HARD_CAP_SECONDS + 300L) * 1000L);
         }
         // 네이티브 크래시 감지용 표시를 먼저 남긴다. 정상 종료하면 지운다.
         try {
@@ -414,10 +485,24 @@ public final class ImageEngine {
                     return;
                 }
                 if (!generating || generationToken.get() != token) return;
-                long limit = "sampling".equals(generationPhase)
-                        ? GENERATION_TIMEOUT_SECONDS : PREPARE_TIMEOUT_SECONDS;
-                if (phaseElapsedSeconds() > limit) {
-                    timeoutPhase = generationPhase;
+                if ("sampling".equals(generationPhase)) {
+                    // v0.10.27: 480초 벽시계 제한을 없앴다. 진행이 살아 있으면
+                    // 30분까지 기다리고, 스텝이 150초 넘게 멈추면 그때만 끊는다.
+                    if (phaseElapsedSeconds() > SAMPLING_HARD_CAP_SECONDS) {
+                        timeoutPhase = "sampling";
+                        cancelGeneration("timeout");
+                        return;
+                    }
+                    if (lastStepAtMs > 0L && lastStepTotal > 0
+                            && lastStepNumber > 0 && lastStepNumber < lastStepTotal
+                            && System.currentTimeMillis() - lastStepAtMs
+                                    > STEP_STALL_SECONDS * 1000L) {
+                        timeoutPhase = "stall";
+                        cancelGeneration("stall");
+                        return;
+                    }
+                } else if (phaseElapsedSeconds() > PREPARE_TIMEOUT_SECONDS) {
+                    timeoutPhase = "prepare";
                     cancelGeneration("timeout");
                     return;
                 }
@@ -429,6 +514,18 @@ public final class ImageEngine {
     }
 
     private static void endGeneration(Context context, long token) {
+        // v0.10.27: 이번 판의 샘플링 경과와 스텝 평균 T를 진단에 남긴다.
+        // T는 저장해 다음 판의 남은 시간 안내(3스텝 뒤부터)에 쓴다.
+        if (phaseStartMs > 0L) {
+            diag("샘플링", Math.max(0L, (System.currentTimeMillis() - phaseStartMs) / 1000L) + "초");
+        }
+        long avgMs = averageStepMillis();
+        if (avgMs > 0L) {
+            try {
+                context.getSharedPreferences("owner", Context.MODE_PRIVATE).edit()
+                        .putLong("image_step_ms", avgMs).apply();
+            } catch (Throwable ignored) {}
+        }
         generating = false;
         generationPhase = "";
         releaseWakeLock();
@@ -548,21 +645,39 @@ public final class ImageEngine {
         }, "cola-image-preload").start();
     }
 
-    /** 네이티브 진행률(현재 스텝/전체)을 폴링해 화면 콜백으로 넘긴다. */
+    /** 네이티브 진행률(현재 스텝/전체)을 폴링해 화면 콜백으로 넘긴다.
+     *  v0.10.27: 읽은 스텝을 엔진 상태로도 남겨 진행 표시·멈춤 감지·진단에 쓴다.
+     *  스텝 사이 시간을 모아 평균 T를 내고, 스텝이 바뀔 때마다 웨이크락을 민다. */
     private static Thread startProgressPoller(StepProgress stepProgress, long token) {
-        if (stepProgress == null || !NativeSd.available()) return null;
+        if (stepProgressUnsupported || !NativeSd.available()) return null;
         Thread poller = new Thread(() -> {
             int lastStep = -1, lastTotal = -1;
+            long lastAt = 0L;
             while (generating && generationToken.get() == token) {
                 try {
                     int step = NativeSd.nativeProgressStep();
                     int total = NativeSd.nativeProgressTotal();
+                    stepProgressSupported = true;
                     if (total > 0 && (step != lastStep || total != lastTotal)) {
+                        long now = System.currentTimeMillis();
+                        if (lastAt > 0L && lastTotal == total && lastStep >= 0 && step > lastStep) {
+                            stepIntervalSumMs += Math.max(0L, now - lastAt);
+                            stepIntervalCount++;
+                        }
                         lastStep = step;
                         lastTotal = total;
-                        stepProgress.on(step, total);
+                        lastAt = now;
+                        lastStepNumber = step;
+                        lastStepTotal = total;
+                        lastStepAtMs = now;
+                        renewWakeLock();
+                        if (stepProgress != null) stepProgress.on(step, total);
                     }
                     Thread.sleep(500L);
+                } catch (LinkageError e) {
+                    // .so에 진행 콜백 JNI가 없으면 여기서 한 번만 표시하고 끝낸다.
+                    stepProgressUnsupported = true;
+                    return;
                 } catch (InterruptedException ignored) {
                     return;
                 } catch (Throwable ignored) {
@@ -661,18 +776,56 @@ public final class ImageEngine {
 
     public static boolean img2imgSupported() { return NativeSd.available(); }
 
-    /** 마지막 사진 수정이 실제로 탄 경로 1줄 진단. 화면 완료 문구에 붙여 보여준다. */
+    /** 마지막 사진 수정이 실제로 탄 경로 1줄 진단. 성공·실패 모두 남는다.
+     *  화면은 완료 문구와 실패 문구 뒤에 이 줄을 그대로 붙여 보여준다. */
     public static volatile String lastDiagnostic = "";
 
+    /** 진단 줄을 만드는 조각들. 값이 확인된 것만 넣는다(fix 적용 여부를 섞지 않는다). */
+    private static final java.util.LinkedHashMap<String, String> diagParts =
+            new java.util.LinkedHashMap<>();
+    private static final Object DIAG_LOCK = new Object();
+
+    private static void diagReset() {
+        synchronized (DIAG_LOCK) { diagParts.clear(); }
+    }
+
+    private static void diag(String key, String value) {
+        if (key == null || value == null || value.isEmpty()) return;
+        synchronized (DIAG_LOCK) { diagParts.put(key, value); }
+    }
+
+    /** 지금까지 모인 값을 한 줄로 만든다. 진행 스텝·평균 T는 그 시점 값으로 채운다. */
+    private static String diagText(int steps) {
+        if (lastStepTotal > 0) diag("진행", lastStepNumber + "/" + lastStepTotal);
+        else diag("요청스텝", steps + "개");
+        long avgMs = averageStepMillis();
+        if (avgMs > 0L) {
+            diag("스텝평균T", String.format(java.util.Locale.US, "%.1f초", avgMs / 1000.0));
+        }
+        diag("진행콜백", stepProgressSupported ? "ok" : "없음");
+        synchronized (DIAG_LOCK) {
+            StringBuilder b = new StringBuilder();
+            for (java.util.Map.Entry<String, String> e : diagParts.entrySet()) {
+                if (b.length() > 0) b.append(" · ");
+                b.append(e.getKey()).append('=').append(e.getValue());
+            }
+            return b.toString();
+        }
+    }
+
+    /** 모델·스레드·재사용 여부는 자바가 직접 확인한 값이다.
+     *  batched_cfg·conv_direct·vae_tiling 셋은 엔진 .so 안에서 생성 옵션으로
+     *  박혀 있어 자바에서 값을 확인할 수 없다. v0.10.27: 예전 줄은 옵션 이름만
+     *  찍어 "적용됨"처럼 보였으므로, 출처를 글자에 적어 증거와 구분한다. */
     private static String modelDiag(Context context) {
         File f = modelFile(context);
-        return selectedModelName(context) + " · " + f.getName()
-                + " (" + (f.exists() ? (f.length() / 1048576L) + "MB" : "파일 없음") + ")"
-                + " · 스레드 " + NATIVE_THREADS
-                + " · batched_cfg·conv_direct·vae_tiling"
-                + (lastModelReused ? " · 모델 재사용"
+        return selectedModelName(context) + " " + f.getName()
+                + " " + (f.exists() ? (f.length() / 1048576L) + "MB" : "파일없음")
+                + " 스레드" + NATIVE_THREADS
+                + " 옵션(so고정)=batched_cfg·conv_direct·vae_tiling=on"
+                + (lastModelReused ? " 재사용"
                         : lastModelLoadMs >= 0
-                                ? " · 모델 로드 " + Math.round(lastModelLoadMs / 1000.0) + "초"
+                                ? " 로드" + Math.round(lastModelLoadMs / 1000.0) + "초"
                                 : "");
     }
 
@@ -691,7 +844,7 @@ public final class ImageEngine {
      * 얼굴 타원 안 마스크 비율을 붙인다. faceInMask가 0%가 아니면
      * 얼굴 그대로인데도 얼굴이 생성 영역에 들어갔다는 뜻이다.
      */
-    private static String maskDiag(Bitmap source, Bitmap mask, int[] cropBox) {
+    private static void recordMaskDiag(Bitmap source, Bitmap mask, int[] cropBox) {
         int pct = 0;
         float maskTop = -1f;
         int faceInMaskPct = 0;
@@ -739,11 +892,12 @@ public final class ImageEngine {
                 "[%.3f,%.3f,%.3f,%.3f]%s",
                 fcx - fr * 0.92f, fcy - fy * 0.90f, fr * 1.84f, fy * 1.64f,
                 face == null ? "(추정)" : "");
-        return " · mask " + pct + "% · cropBox " + box
-                + " · faceBox " + faceBox
-                + String.format(java.util.Locale.US,
-                        " · maskTop %.3f · jawY %.3f · faceInMask=%d%%",
-                        maskTop, jaw, faceInMaskPct);
+        diag("mask", pct + "%");
+        diag("cropBox", box);
+        diag("faceBox", faceBox);
+        diag("maskTop", String.format(java.util.Locale.US, "%.3f", maskTop));
+        diag("jawY", String.format(java.util.Locale.US, "%.3f", jaw));
+        diag("faceInMask", faceInMaskPct + "%");
     }
 
     public static Bitmap img2img(Context context, Bitmap source, String prompt,
@@ -774,8 +928,31 @@ public final class ImageEngine {
                 stepProgress, true);
     }
 
-    /** keepFace=true면 얼굴·머리카락 원본 100% 복원, false면 얼굴도 생성에 맡긴다. */
+    /** keepFace=true면 얼굴·머리카락 원본 100% 복원, false면 얼굴도 생성에 맡긴다.
+     *  v0.10.27: 성공·실패와 무관하게 lastDiagnostic에 1줄 진단이 남는다.
+     *  실패는 예외를 그대로 던지고 화면이 lastDiagnostic을 이어 붙여 보여준다. */
     public static Bitmap inpaint(Context context, Bitmap source, Bitmap mask,
+                                              String prompt, String negativePrompt,
+                                              float strength,
+                                              StepProgress stepProgress,
+                                              boolean keepFace) throws Exception {
+        diagReset();
+        diag("속도", speedLabel(context));
+        try {
+            Bitmap out = inpaintInternal(context, source, mask, prompt, negativePrompt,
+                    strength, stepProgress, keepFace);
+            lastDiagnostic = "진단: " + diagText(INPAINT_STEPS);
+            return out;
+        } catch (Exception e) {
+            lastDiagnostic = "진단: " + diagText(INPAINT_STEPS);
+            throw e;
+        } catch (Throwable e) {
+            lastDiagnostic = "진단: " + diagText(INPAINT_STEPS);
+            throw new IllegalStateException(cancelMessage());
+        }
+    }
+
+    private static Bitmap inpaintInternal(Context context, Bitmap source, Bitmap mask,
                                               String prompt, String negativePrompt,
                                               float strength,
                                               StepProgress stepProgress,
@@ -822,21 +999,24 @@ public final class ImageEngine {
                 Bitmap cropped = inpaintCropped(context, src, useMask, cropBox,
                         prompt, negativePrompt, strength, token);
                 if (cropped != null) {
-                    lastDiagnostic = "진단: 크롭 인페인팅 " + INPAINT_CROP_SIZE + "px · 강도 "
-                            + Math.round(Math.max(0.50f, Math.min(1.0f, strength)) * 100)
-                            + "% · " + steps + "스텝 · " + modelDiag(context)
-                            + maskDiag(src, useMask, cropBox);
+                    diag("경로", "크롭 인페인팅");
+                    diag("캔버스", INPAINT_CROP_SIZE + "px");
+                    diag("강도", Math.round(Math.max(0.50f, Math.min(1.0f, strength)) * 100) + "%");
+                    diag("모델", modelDiag(context));
+                    recordMaskDiag(src, useMask, cropBox);
                     if (stepProgress != null) stepProgress.on(steps, steps);
                     // 마스크 밖은 compositeMasked가 원본 픽셀 100%로 되돌린다.
                     return trimBlackBorders(compositeMasked(src, cropped, useMask, prompt, keepFace));
                 }
                 // 크롭이 실패했는데 전체 프레임으로 다시 돌리면 같은 시간을 또 써서
                 // 10분 타임아웃에 걸렸다. 재시도 없이 이유를 바로 보여준다.
+                diag("경로", "크롭 인페인팅");
+                diag("캔버스", INPAINT_CROP_SIZE + "px");
+                diag("강도", Math.round(Math.max(0.50f, Math.min(1.0f, strength)) * 100) + "%");
+                diag("모델", modelDiag(context));
+                recordMaskDiag(src, useMask, cropBox);
                 throw new IllegalStateException("크롭 인페인팅에 실패했어요. "
-                        + NativeSd.nativeLastError()
-                        + " 진단: 크롭 인페인팅 " + INPAINT_CROP_SIZE + "px · "
-                        + steps + "스텝 · " + modelDiag(context)
-                        + maskDiag(src, useMask, cropBox));
+                        + NativeSd.nativeLastError());
             }
             int size = generationSize(context, true);
             Letterbox box = letterbox(src, size);
@@ -868,18 +1048,22 @@ public final class ImageEngine {
                 Bitmap fallback = fallbackImg2Img(context, src, prompt,
                         negativePrompt, useStrength, stepProgress, token, keepFace);
                 if (fallback != null) {
-                    lastDiagnostic = "진단: 인페인팅 실패로 폴백(img2img) 사용 · 강도 "
-                            + Math.round(useStrength * 100) + "% · " + modelDiag(context)
-                            + maskDiag(src, useMask, null)
-                            + (inpaintError.isEmpty() ? "" : " · 오류: " + inpaintError);
+                    diag("경로", "폴백(img2img)");
+                    diag("캔버스", "384px");
+                    diag("강도", Math.round(useStrength * 100) + "%");
+                    diag("모델", modelDiag(context));
+                    recordMaskDiag(src, useMask, null);
+                    diag("오류", inpaintError);
                     return trimBlackBorders(fallback);
                 }
                 throw new IllegalStateException("사진을 수정하지 못했어요. "
                         + (inpaintError.isEmpty() ? NativeSd.nativeLastError() : inpaintError));
             }
-            lastDiagnostic = "진단: 전체 프레임 인페인팅 " + size + "px · 강도 "
-                    + Math.round(useStrength * 100) + "% · " + modelSteps(context)
-                    + "스텝 · " + modelDiag(context) + maskDiag(src, useMask, null);
+            diag("경로", "전체 프레임 인페인팅");
+            diag("캔버스", size + "px");
+            diag("강도", Math.round(useStrength * 100) + "%");
+            diag("모델", modelDiag(context));
+            recordMaskDiag(src, useMask, null);
             if (stepProgress != null) stepProgress.on(modelSteps(context), modelSteps(context));
             Bitmap generated = rgbToBitmap(out, size, size);
             Bitmap restored = unletterbox(generated, box, src);

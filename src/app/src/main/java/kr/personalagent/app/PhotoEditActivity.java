@@ -525,10 +525,13 @@ public final class PhotoEditActivity extends Activity {
                 });
             } catch (Throwable e) {
                 String reason = e.getMessage() == null ? "" : e.getMessage();
+                // v0.10.27: 실패 화면에도 진단 1줄(스텝·T·mask·cropBox·faceInMask)을 남긴다.
+                String diag = ImageEngine.lastDiagnostic;
                 runOnUiThread(() -> finishGeneration(id, cancelledId == id
                         ? "사용자가 취소했어요. 다시 수정할 수 있어요."
                         : "수정하지 못했어요. " + reason
-                                + " 사진 없이 지시만으로 그림을 새로 그리는 방법도 있어요."));
+                                + " 사진 없이 지시만으로 그림을 새로 그리는 방법도 있어요."
+                                + (diag.isEmpty() ? "" : "\n" + diag)));
             } finally {
                 stopImageKeepAlive();
             }
@@ -564,12 +567,17 @@ public final class PhotoEditActivity extends Activity {
                         ? ImageEngine.generationElapsedSeconds()
                         : (System.currentTimeMillis() - generationStartMs) / 1000L;
                 String phase = ImageEngine.generationPhaseLabel();
+                // v0.10.27: 스텝 콜백이 없어도 엔진이 읽은 스텝을 그대로 보여준다.
+                String stepInfo = stepText.isEmpty() ? ImageEngine.progressText() : stepText;
                 String step = (phase.isEmpty() ? "" : " · " + phase + " 단계")
-                        + (stepText.isEmpty() ? "" : " · " + stepText);
-                long eta = ImageEngine.estimatedSeconds(PhotoEditActivity.this);
-                statusView.setText("사진 수정 중이에요… " + elapsed + "초 경과 · 약 " + eta + "초 예상" + step
-                        + (elapsed > eta ? "\n예상보다 오래 걸리고 있어요. 취소 버튼으로 멈출 수 있어요."
-                        : "\n처음에는 모델을 불러오느라 조금 걸려요. 취소 버튼으로 언제든 멈출 수 있어요."));
+                        + (stepInfo.isEmpty() ? "" : " · " + stepInfo);
+                // 남은 시간은 3스텝을 지나 평균 T가 잡힌 뒤부터 보여준다.
+                long remain = ImageEngine.remainingSecondsEstimate();
+                statusView.setText("사진 수정 중이에요… " + elapsed + "초 경과" + step
+                        + (remain > 0 ? " · 남은 약 " + remain + "초" : "")
+                        + (remain > 0
+                                ? "\n진행이 보이는 동안은 끝까지 기다려 주세요. 취소 버튼으로 언제든 멈출 수 있어요."
+                                : "\n처음에는 모델을 불러오고 3스텝을 지나야 남은 시간이 잡혀요. 취소 버튼으로 언제든 멈출 수 있어요."));
                 ticker.postDelayed(this, 1000L);
             }
         }, 1000L);
