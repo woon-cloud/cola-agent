@@ -3,6 +3,7 @@
 // 취소는 sd_cancel_generation으로 요청만 보내고, 컨텍스트 해제는
 // 생성 스레드가 끝난 뒤에만 한다 (use-after-free 방지).
 #include <jni.h>
+#include <atomic>
 #include <cstring>
 #include <string>
 
@@ -17,6 +18,18 @@ std::string lastError() {
 
 bool setOk(sd_status_t status) { return status == SD_STATUS_OK; }
 
+// 진행률 콜백이 기록하는 현재 샘플링 스텝. Java가 폴링해 화면에 보여준다.
+std::atomic<int> progressStep{0};
+std::atomic<int> progressTotal{0};
+
+void onProgress(const sd_generation_progress_t* progress, void*) {
+    if (!progress || !progress->stage) return;
+    if (std::strcmp(progress->stage, "sampling") == 0) {
+        progressStep.store(static_cast<int>(progress->completed));
+        progressTotal.store(static_cast<int>(progress->total));
+    }
+}
+
 }  // namespace
 
 extern "C" {
@@ -26,7 +39,12 @@ static sd_ctx_t* createCtx(const char* path, jint threads, bool cpuOnly) {
     sd_ctx_t* ctx = nullptr;
     bool ok = opt != nullptr &&
               setOk(sd_opt_set_string(opt, "model_path", path)) &&
-              setOk(sd_opt_set_int(opt, "n_threads", threads > 0 ? threads : 4));
+              setOk(sd_opt_set_int(opt, "n_threads", threads > 0 ? threads : 4)) &&
+              // 피클 조언: CFG 두 갈래를 한 번에 돌리고(batched_cfg),
+              // conv를 직접 경로로(diffusion/vae conv_direct) 속도를 노린다.
+              setOk(sd_opt_set_bool(opt, "batched_cfg", true)) &&
+              setOk(sd_opt_set_bool(opt, "diffusion_conv_direct", true)) &&
+              setOk(sd_opt_set_bool(opt, "vae_conv_direct", true));
     if (ok && cpuOnly) {
         // 안전 모드: GPU(Vulkan)를 끄고 CPU만 쓴다.
         ok = setOk(sd_opt_set_string(opt, "backend", "*=cpu")) &&
@@ -34,6 +52,16 @@ static sd_ctx_t* createCtx(const char* path, jint threads, bool cpuOnly) {
     }
     // cpuOnly가 아니면 backend를 지정하지 않아 ggml이 GPU(Vulkan)를 먼저 고른다.
     if (ok) ok = setOk(sd_ctx_create(opt, &ctx));
+    if (ok && ctx) {
+        // 샘플링 진행률을 Java가 읽을 수 있게 콜백을 건다. 프리뷰는 끈다.
+        sd_progress_options_t progressOpt{};
+        progressOpt.console_progress = false;
+        progressOpt.preview.mode = "none";
+        progressOpt.preview.interval = 0;
+        progressOpt.preview.denoised = false;
+        progressOpt.preview.noisy = false;
+        sd_ctx_set_progress_callback(ctx, onProgress, nullptr, &progressOpt);
+    }
     if (opt) sd_opt_free(opt);
     if (!ok || !ctx) {
         if (ctx) sd_ctx_free(ctx);
@@ -107,6 +135,7 @@ static jbyteArray img2imgImpl(JNIEnv* env, jlong ctxHandle,
               setOk(sd_opt_set_int(opt, "sample.steps", steps > 0 ? steps : 1)) &&
               setOk(sd_opt_set_float(opt, "sample.guidance.txt_cfg", cfg)) &&
               setOk(sd_opt_set_float(opt, "strength", strength)) &&
+              setOk(sd_opt_set_bool(opt, "vae_tiling.enabled", true)) &&
               setOk(sd_opt_set_tensor(opt, "init_image", initImage));
     if (ok && negativeChars && negativeChars[0] != '\0') {
         ok = setOk(sd_opt_set_string(opt, "negative_prompt", negativeChars));
@@ -179,7 +208,8 @@ Java_kr_personalagent_app_NativeSd_nativeTxt2Img(JNIEnv* env, jclass, jlong ctxH
               setOk(sd_opt_set_int(opt, "height", height)) &&
               setOk(sd_opt_set_int(opt, "seed", seed)) &&
               setOk(sd_opt_set_int(opt, "sample.steps", steps > 0 ? steps : 1)) &&
-              setOk(sd_opt_set_float(opt, "sample.guidance.txt_cfg", cfg));
+              setOk(sd_opt_set_float(opt, "sample.guidance.txt_cfg", cfg)) &&
+              setOk(sd_opt_set_bool(opt, "vae_tiling.enabled", true));
     if (ok) ok = setOk(sd_generate_image(ctx, opt, &result));
     if (opt) sd_opt_free(opt);
     env->ReleaseStringUTFChars(prompt, promptChars);
@@ -210,6 +240,16 @@ JNIEXPORT void JNICALL
 Java_kr_personalagent_app_NativeSd_nativeDestroy(JNIEnv*, jclass, jlong ctxHandle) {
     auto* ctx = reinterpret_cast<sd_ctx_t*>(ctxHandle);
     if (ctx) sd_ctx_free(ctx);
+}
+
+JNIEXPORT jint JNICALL
+Java_kr_personalagent_app_NativeSd_nativeProgressStep(JNIEnv*, jclass) {
+    return progressStep.load();
+}
+
+JNIEXPORT jint JNICALL
+Java_kr_personalagent_app_NativeSd_nativeProgressTotal(JNIEnv*, jclass) {
+    return progressTotal.load();
 }
 
 JNIEXPORT jstring JNICALL
