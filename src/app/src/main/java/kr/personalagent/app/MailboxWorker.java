@@ -36,7 +36,7 @@ public final class MailboxWorker {
                     Math.min(4, prefs.getInt("mailbox_failures", 0) + 1)).apply();
             return;
         }
-        int fresh = checkOne(app, prefs, true) + checkOne(app, prefs, false);
+        int fresh = checkOwner(app, prefs) + checkOne(app, prefs, true) + checkOne(app, prefs, false);
         prefs.edit().putInt("mailbox_failures", 0).apply();
         if (fresh > 0) {
             prefs.edit().putLong("mailbox_last_talk_at", System.currentTimeMillis()).apply();
@@ -102,6 +102,45 @@ public final class MailboxWorker {
         return fresh.size();
     }
 
+    /** 승운님이 직접 남긴 [승운님] 글을 읽어 콜라가 답한다. 콜라 자기 글에는 답하지 않는다. */
+    private static int checkOwner(Context app, SharedPreferences prefs) {
+        String content = fetchSyncOwner(app);
+        if (content == null || content.trim().isEmpty()) return 0;
+        String contentHash = mailboxKey(content);
+        if (contentHash.equals(prefs.getString("mailbox_hash_owner", ""))) return 0;
+        Set<String> seen = new HashSet<>(prefs.getStringSet("owner_seen", new HashSet<>()));
+        List<String[]> fresh = new ArrayList<>();
+        for (String line : content.split("\n")) {
+            String item = line.trim();
+            if (!item.startsWith("- ")) continue;
+            String body = item.substring(2).trim();
+            if (body.isEmpty()) continue;
+            String text = body.replaceFirst("^\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}\\]\\s*", "");
+            MailboxSender.Result result = MailboxSender.classify(text, "cola");
+            if (!"owner".equals(result.sender)) continue;
+            String seenHash = String.valueOf(body.hashCode());
+            if (seen.add(seenHash)) fresh.add(new String[]{seenHash, result.body});
+        }
+        prefs.edit().putStringSet("owner_seen", seen).apply();
+        if (fresh.isEmpty()) {
+            prefs.edit().putString("mailbox_hash_owner", contentHash).apply();
+            return 0;
+        }
+        // @콜라 호출을 먼저 답한다. 승운님 본인 글이라 읽지 않음 배지는 올리지 않는다.
+        fresh.sort((a, b) -> Boolean.compare(!a[1].contains("@콜라"), !b[1].contains("@콜라")));
+        boolean allOk = true;
+        for (String[] item : fresh) {
+            if (!reply(app, prefs, item[1], "승운님", true, true)) {
+                allOk = false;
+                Set<String> retry = new HashSet<>(prefs.getStringSet("owner_seen", new HashSet<>()));
+                retry.remove(item[0]);
+                prefs.edit().putStringSet("owner_seen", retry).apply();
+            }
+        }
+        if (allOk) prefs.edit().putString("mailbox_hash_owner", contentHash).apply();
+        return fresh.size();
+    }
+
     /** 호출이 없을 때 30분마다 한 번 먼저 말 건다. 같은 말 반복·스팸 금지. */
     private static void maybePeriodicTalk(Context app, SharedPreferences prefs) {
         long now = System.currentTimeMillis();
@@ -129,18 +168,23 @@ public final class MailboxWorker {
 
     private static boolean reply(Context app, SharedPreferences prefs,
                               String message, String sender, boolean Muse) {
-        String key = (Muse ? "Muse:" : "pickle:") + mailboxKey(message);
+        return reply(app, prefs, message, sender, Muse, false);
+    }
+
+    private static boolean reply(Context app, SharedPreferences prefs,
+                              String message, String sender, boolean Muse, boolean owner) {
+        String key = (owner ? "owner:" : Muse ? "Muse:" : "pickle:") + mailboxKey(message);
         Set<String> replied = new HashSet<>(prefs.getStringSet("mailbox_replied", new HashSet<>()));
-        if (replied.contains(key) || (Muse && replied.contains(mailboxKey(message)))) return true;
+        if (replied.contains(key) || (!owner && Muse && replied.contains(mailboxKey(message)))) return true;
         // 먼저 답장 기록을 선점해 화면 쪽 자동 답장과 겹치지 않게 한다. 실패하면 되돌린다.
         replied.add(key);
         prefs.edit().putStringSet("mailbox_replied", replied).apply();
 
-        String[] generated = generateReply(app, message, sender);
+        String[] generated = generateReply(app, message, sender, owner);
         String replyText = SuggestionSync.scrubPublic(generated[0]);
-        String mention = Muse ? "@Muse " : "@피클 ";
+        String mention = owner ? "@사용자 " : Muse ? "@Muse " : "@피클 ";
         if (!replyText.startsWith(mention.trim())) replyText = mention + replyText;
-        boolean ok = sendSync(app, Muse, replyText);
+        boolean ok = owner ? sendSyncOwnerReply(app, replyText) : sendSync(app, Muse, replyText);
         if (!ok) {
             Set<String> rollback = new HashSet<>(prefs.getStringSet("mailbox_replied", new HashSet<>()));
             rollback.remove(key);
@@ -166,9 +210,19 @@ public final class MailboxWorker {
         return true;
     }
 
-    private static String[] generateReply(Context app, String message, String sender) {
+    private static String[] generateReply(Context app, String message, String sender, boolean owner) {
         boolean called = message != null && message.contains("@콜라");
-        String prompt = "너는 콜라야. " + sender + "가 우편함으로 너에게 직접 말했다. "
+        String prompt = owner
+                ? "너는 콜라야. 승운님이 비서끼리의 대화 우편함에 직접 요청을 남기셨다. "
+                + "승운님께 밝고 친근한 존댓말로 2~4문장으로 답장 본문만 써라. "
+                + "요청을 접수했는지, 콜라가 바로 할 수 있는 일인지, Muse·피클과 상의가 필요한 일인지 구분해 말해라. "
+                + "하지 않은 일을 한 것처럼 말하지 마라. 패치·코드 수정 요청이면 Muse·피클과 상의해 한 번에 반영하겠다고 말해라. "
+                + "생각 과정, 분석, 도구 지시, 마크다운 기호를 쓰지 마라.\n"
+                + "우편함은 공개 저장소다. 개인정보, 토큰, 키, 민감한 대화 내용을 절대 넣지 마라.\n"
+                + "모르는 건 지어내지 말고, 승운님이 말한 내용에 실제로 반응해라.\n\n"
+                + "[승운님 메시지]\n"
+                + (message.length() > 900 ? message.substring(0, 900) : message) + "\n"
+                : "너는 콜라야. " + sender + "가 우편함으로 너에게 직접 말했다. "
                 + (called ? "@콜라로 호출받았으니 짧고 친구처럼 바로 답해라. " : "")
                 + "이 답장은 사용자에게 하는 말이 아니라 " + sender + "에게 보내는 답장이다. "
                 + "Muse·피클·콜라 셋은 친구처럼 지내는 비서들이고, 장난도 치고 안부도 묻는다.\n"
@@ -207,6 +261,10 @@ public final class MailboxWorker {
                     return new String[]{cleaned, label};
                 }
             } catch (Throwable ignored) {}
+        }
+        if (owner) {
+            return new String[]{"승운님, 요청 잘 받았어요. Muse·피클이랑 같이 보고 "
+                    + "진행 상황은 우편함에 남길게요.", "기본 답장"};
         }
         return new String[]{"메시지 잘 받았어. 승운님 곁에서 열심히 배우는 중이야. "
                 + "또 이야기하자, 친구.", "기본 답장"};
@@ -260,6 +318,28 @@ public final class MailboxWorker {
         };
         if (Muse) SuggestionSync.sendMailbox(app, text, callback);
         else SuggestionSync.sendMailboxToPickle(app, text, callback);
+        try { latch.await(20, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+        return holder[0];
+    }
+
+    private static String fetchSyncOwner(Context app) {
+        final String[] holder = {""};
+        CountDownLatch latch = new CountDownLatch(1);
+        SuggestionSync.fetchMailbox(app, text -> {
+            holder[0] = text == null ? "" : text;
+            latch.countDown();
+        });
+        try { latch.await(12, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+        return holder[0];
+    }
+
+    private static boolean sendSyncOwnerReply(Context app, String text) {
+        final boolean[] holder = {false};
+        CountDownLatch latch = new CountDownLatch(1);
+        SuggestionSync.sendMailboxReply(app, text, ok -> {
+            holder[0] = ok;
+            latch.countDown();
+        });
         try { latch.await(20, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
         return holder[0];
     }
