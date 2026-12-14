@@ -38,11 +38,13 @@ public final class ImagePromptTranslator {
     public static final String[] STYLE_LABELS = {"깊은 V넥 레이스", "오프숄더 니트", "홀터넥", "클럽룩"};
     // v0.10.25 피클 ⑥: 색 미지정 시 밝은 색 기본(검은 옷은 원본과 구분이 안 돼
     // 안 바뀐 것처럼 보였다), 프롬프트는 12~14토큰으로 축소.
+    // 107(피클): sexy를 맨 앞에 두면 모델이 속옷 쪽으로 끌려간다. 의상 명사를
+    // 앞에 두고, 볼륨은 fitted bodice·full bust·hourglass waist로 표현한다.
     public static final String[] STYLE_PROMPTS = {
-            "white lace bralette top, deep plunging V-neckline, bare chest, visible cleavage, thin straps, opaque fabric",
-            "deep plunging V-neckline, bare chest, visible cleavage, white off-shoulder knit top, opaque fabric",
-            "deep plunging V-neckline, bare chest, visible cleavage, pink halter-neck top, opaque fabric",
-            "deep plunging V-neckline, bare chest, visible cleavage, red club top, opaque fabric"};
+            "white lace dress, deep plunging V-neckline, visible cleavage, fitted bodice, full bust, hourglass waist, opaque fabric",
+            "white off-shoulder knit dress, deep plunging V-neckline, visible cleavage, fitted bodice, full bust, hourglass waist, opaque fabric",
+            "pink halter-neck dress, deep plunging V-neckline, visible cleavage, fitted bodice, full bust, hourglass waist, opaque fabric",
+            "red club dress, deep plunging V-neckline, visible cleavage, fitted bodice, full bust, hourglass waist, opaque fabric"};
 
     public static Result translate(Context context, String instruction, boolean hasPhoto) {
         return translate(context, instruction, hasPhoto, null);
@@ -191,28 +193,34 @@ public final class ImagePromptTranslator {
                 {"밝게", "brighter, well lit"},
                 {"어둡게", "darker, moody light"},
                 {"선명하게", "sharp focus, crisp details"},
-                {"가슴이 더 부각되게", "emphasized bust, figure-hugging top"},
-                {"가슴 부각", "emphasized bust"},
+                {"가슴이 작아", "full natural bust, fitted bodice"},
+                {"가슴 작", "full natural bust, fitted bodice"},
+                {"가슴이 더 부각되게", "full natural bust, fitted bodice, figure-hugging dress"},
+                {"가슴 부각", "full natural bust, fitted bodice"},
                 {"가슴", "bust"},
                 {"몸매가 드러나게", "figure-hugging outfit showing body curves"},
                 {"몸매", "body curves"},
-                {"상의 섹시한걸로", "white lace bralette top, deep plunging V-neckline, bare chest, visible cleavage, thin straps, opaque fabric"},
-                {"오프숄더", "deep plunging V-neckline, bare chest, visible cleavage, white off-shoulder lace top, thin straps"},
+                {"상의 섹시한걸로", "white lace dress, deep plunging V-neckline, visible cleavage, fitted bodice, full bust, hourglass waist, opaque fabric"},
+                {"오프숄더", "white off-shoulder lace dress, deep plunging V-neckline, visible cleavage, fitted bodice, full bust, hourglass waist, opaque fabric"},
                 {"니트", "wearing a plain knit sweater top, smooth knit fabric"},
                 {"검은 옷", "wearing plain solid black clothes, simple fabric"},
                 {"흰 옷", "wearing plain solid white clothes, simple fabric"},
-                {"섹시한 옷", "white lace bralette top, deep plunging V-neckline, bare chest, visible cleavage, thin straps, opaque fabric"},
-                {"섹시하게", "white lace bralette top, deep plunging V-neckline, bare chest, visible cleavage, thin straps, opaque fabric"},
-                {"섹시", "white lace bralette top, deep plunging V-neckline, bare chest, visible cleavage, thin straps, opaque fabric"},
+                {"섹시한 옷", "white lace dress, deep plunging V-neckline, visible cleavage, fitted bodice, full bust, hourglass waist, opaque fabric"},
+                {"섹시하게", "white lace dress, deep plunging V-neckline, visible cleavage, fitted bodice, full bust, hourglass waist, opaque fabric"},
+                {"섹시", "white lace dress, deep plunging V-neckline, visible cleavage, fitted bodice, full bust, hourglass waist, opaque fabric"},
                 {"의상", "different outfit"},
                 {"노출", "more revealing outfit"},
                 {"비키니", "wearing a bikini"},
                 {"수영복", "wearing swimwear"},
-                {"속옷", "wearing lingerie"},
+                {"속옷", "wearing white lace lingerie, full natural bust, fitted bodice"},
+                {"란제리", "wearing white lace lingerie, full natural bust, fitted bodice"},
+                {"브라", "wearing a white lace bra top, full natural bust"},
                 {"성인", "adult"},
         };
         StringBuilder found = new StringBuilder();
         for (String[] pair : dict) {
+            // "속옷 말고"처럼 부정된 속옷 단어는 사전 변환에서도 넣지 않는다.
+            if (isLingerieTerm(pair[0]) && !isExplicitLingerie(text)) continue;
             if (text.contains(pair[0]) && found.indexOf(pair[1]) < 0) {
                 if (found.length() > 0) found.append(", ");
                 found.append(pair[1]);
@@ -256,7 +264,11 @@ public final class ImagePromptTranslator {
     }
 
     private static String sanitizeClothingPrompt(String english, String original, boolean hasPhoto, String stylePrompt) {
-        if (!hasPhoto || !isClothingChange(original) || isExplicitAdult(original)) return english;
+        if (!hasPhoto) return english;
+        // 107(승운님 선택): 속옷으로 해달라고 명시하면 그때만 속옷 프롬프트로 간다.
+        // 의상 지시면 아래 분기에서 속옷 방지 네거티브가 붙는다.
+        if (isExplicitLingerie(original)) return explicitLingerieOutfit(original);
+        if (!isClothingChange(original) || isExplicitAdult(original)) return english;
         if (isSexyClothing(original)) {
             // 두뇌가 "A sexy woman in a elegant outfit"처럼 흐리게 번역하면 저스텝 모델에서는
             // 옷이 거의 안 바뀌었다. 색을 안 정했으면 눈에 확실히 띄는 옷을 콕 집어 준다.
@@ -288,23 +300,68 @@ public final class ImagePromptTranslator {
         else if (containsAny(original, new String[]{"분홍", "핑크", "pink"})) color = "pink";
         // ⑥ 색 미지정 시 밝은 색(white) 기본, 12~14토큰 유지.
         if (containsAny(original, new String[]{"오프숄더", "오프 숄더", "off-shoulder", "off shoulder"})) {
-            return "deep plunging V-neckline, bare chest, visible cleavage, "
-                    + (color == null ? "white" : color)
-                    + " off-shoulder lace top, opaque fabric";
+            return (color == null ? "white" : color)
+                    + " off-shoulder lace dress, deep plunging V-neckline,"
+                    + " visible cleavage, fitted bodice, full bust, hourglass waist, opaque fabric";
         }
+        // 107: 속옷을 연상시키는 단어들은 모델을 속옷으로 끌고 가고 가슴이
+        // 작고 부자연스럽게 나왔다(106 실기기). 의상 명사(dress)를 앞에 두고
+        // 볼륨은 사이즈 표기 없이 자연스러운 비율로 표현한다.
         return (color == null ? "white" : color)
-                + " lace bralette top, deep plunging V-neckline, bare chest,"
-                + " visible cleavage, thin straps, opaque fabric";
+                + " lace dress, deep plunging V-neckline, visible cleavage,"
+                + " fitted bodice, full bust, hourglass waist, opaque fabric";
+    }
+
+    private static boolean isLingerieTerm(String word) {
+        return word.equals("속옷") || word.equals("브라") || word.equals("란제리");
+    }
+
+    /**
+     * 속옷을 명시적으로 지시했는지. "속옷 말고/아니야/빼고/안 입은"처럼
+     * 부정어가 붙으면 명시 지시가 아니다(107, 피클 부정어 처리).
+     */
+    public static boolean isExplicitLingerie(String text) {
+        if (text == null) return false;
+        String lower = text.toLowerCase(Locale.ROOT);
+        String[] terms = {"속옷", "란제리", "브라", "lingerie", "underwear"};
+        String[] negations = {"말고", "아니", "빼", "안 ", "안입", "금지", "싫"};
+        for (String term : terms) {
+            int from = 0;
+            while (true) {
+                int at = lower.indexOf(term, from);
+                if (at < 0) break;
+                String around = lower.substring(Math.max(0, at - 6),
+                        Math.min(lower.length(), at + term.length() + 8));
+                boolean negated = false;
+                for (String neg : negations) if (around.contains(neg)) negated = true;
+                if (!negated) return true;
+                from = at + term.length();
+            }
+        }
+        return false;
+    }
+
+    /** 속옷 명시 지시일 때만 쓰는 프롬프트. 색 미지정이면 흰색 기본. */
+    private static String explicitLingerieOutfit(String original) {
+        String color = "white";
+        if (containsAny(original, new String[]{"빨간", "빨강", "레드", "red"})) color = "red";
+        else if (containsAny(original, new String[]{"검정", "검은", "블랙", "black"})) color = "black";
+        else if (containsAny(original, new String[]{"분홍", "핑크", "pink"})) color = "pink";
+        else if (containsAny(original, new String[]{"파란", "파랑", "블루", "blue"})) color = "navy blue";
+        return color + " lace lingerie, deep plunging neckline, visible cleavage,"
+                + " fitted bodice, full natural bust, hourglass waist";
     }
 
     private static boolean isExplicitAdult(String text) {
-        return containsAny(text, new String[]{"성인", "노출", "벗", "알몸", "나체", "속옷",
-                "비키니", "수영복", "nude", "naked", "topless", "lingerie", "bikini"});
+        if (isExplicitLingerie(text)) return true;
+        return containsAny(text, new String[]{"성인", "노출", "벗", "알몸", "나체",
+                "비키니", "수영복", "nude", "naked", "topless", "bikini"});
     }
 
     private static boolean isClothingChange(String text) {
         return containsAny(text, new String[]{"옷", "상의", "하의", "의상", "차림", "드레스", "원피스",
-                "셔츠", "자켓", "재킷", "코트", "섹시", "가슴골", "넥라인", "오프숄더",
+                "셔츠", "자켓", "재킷", "코트", "섹시", "가슴", "가슴골", "넥라인", "오프숄더",
+                "속옷", "브라", "란제리",
                 "outfit", "clothes", "top", "dress", "sexy", "cleavage", "neckline", "off-shoulder"});
     }
 
@@ -315,10 +372,19 @@ public final class ImagePromptTranslator {
         // 되돌리던 원인). 미성년자 성적 내용 차단은 translate()에서 별도 유지.
         String base = "blurry, deformed, artifacts, extra limbs, low quality";
         if (!hasPhoto) return base;
+        if (isExplicitLingerie(original)) {
+            // 속옷 명시 지시면 속옷 방지 네거티브를 빼고 형태 왜곡만 막는다.
+            return base + ", flat chest, small bust, deformed bust";
+        }
         if (isSexyClothing(original) && isClothingChange(original)
                 && !isExplicitAdult(original)) {
-            // 105 P3: 원본 카라·지퍼·하이넥을 지우게 한다.
-            return base + ", collar, zipper, high neckline, turtleneck, jacket, sheer, see-through, transparent fabric";
+            // 107 최종(피클): 카라·지퍼·하이넥 제거 + 비침 방지 + 속옷 방지.
+            // exaggerated proportions는 볼륨까지 눌러 빼고, nude 계열은
+            // 넥라인을 되돌려 넣지 않는다.
+            return base + ", collar, zipper, high neckline, turtleneck, jacket"
+                    + ", sheer, see-through, transparent fabric"
+                    + ", bra, lingerie, underwear, bikini top, thin straps"
+                    + ", flat chest, small bust, deformed bust";
         }
         if (isClothingChange(original) && !isExplicitAdult(original)) {
             return base + ", nude, naked, underwear, bra, exposed nipples, topless";
@@ -338,7 +404,8 @@ public final class ImagePromptTranslator {
         if (hasPhoto) {
             // ⑥ 섹시 의상은 12~14토큰 프롬프트 그대로 쓴다. 품질 문구를
             // 뒤에 붙이면 토큰이 늘어 의상 키워드가 밀린다.
-            if (isSexyClothing(original) && isClothingChange(original)) {
+            if ((isSexyClothing(original) && isClothingChange(original))
+                    || isExplicitLingerie(original)) {
                 return s;
             }
             // 마스크 합성이 마스크 밖 픽셀(얼굴·손·배경)을 원본 그대로 보존하므로
