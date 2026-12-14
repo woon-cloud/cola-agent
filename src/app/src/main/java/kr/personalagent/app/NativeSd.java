@@ -1,0 +1,41 @@
+package kr.personalagent.app;
+
+/**
+ * 콜라 전용 img2img 네이티브 엔진 (stable-diffusion.cpp, MIT).
+ * llmedge에는 img2img API가 없어 전용 JNI(libcola_sd.so)로 직접 호출한다.
+ * 취소는 요청만 보내고, 컨텍스트 해제는 생성 스레드가 끝난 뒤에만 한다.
+ */
+final class NativeSd {
+    private static volatile boolean libraryLoaded = false;
+    private static volatile boolean libraryFailed = false;
+
+    private NativeSd() {}
+
+    static synchronized boolean available() {
+        if (libraryLoaded) return true;
+        if (libraryFailed) return false;
+        try {
+            System.loadLibrary("cola_sd");
+            libraryLoaded = true;
+            return true;
+        } catch (Throwable e) {
+            libraryFailed = true;
+            return false;
+        }
+    }
+
+    static native long nativeCreate(String modelPath, int threads);
+
+    static native byte[] nativeImg2Img(long ctx, String prompt, String negativePrompt,
+                                       byte[] rgb, int width, int height,
+                                       float strength, int steps, float cfg, long seed);
+
+    static native byte[] nativeTxt2Img(long ctx, String prompt, int width, int height,
+                                       int steps, float cfg, long seed);
+
+    static native void nativeCancel(long ctx);
+
+    static native void nativeDestroy(long ctx);
+
+    static native String nativeLastError();
+}
