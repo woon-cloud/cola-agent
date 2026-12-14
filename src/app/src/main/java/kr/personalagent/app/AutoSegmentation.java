@@ -98,6 +98,7 @@ public final class AutoSegmentation {
             this.diagnostic = String.format(java.util.Locale.US,
                     "chestW=%dpx(%.0f%%) · chestMask%%=%.1f · hairEaten%%=%.1f"
                             + " · hairInMask%%=%.1f · clothesCover%%=%.1f"
+                            + " · armProtect=on · shoulderProtect=on"
                             + "\nfaceSrc=분할 · trim[%d,%d,%d,%d] · segFace %.1f%% · segHair %.1f%%"
                             + " · segClothes %.1f%% · segMask %.1f%%"
                             + " · protectFace %dpx · protectHair %dpx · segMs %d",
@@ -324,6 +325,7 @@ public final class AutoSegmentation {
         boolean[] face = new boolean[workW * workH];
         boolean[] hair = new boolean[workW * workH];
         boolean[] clothes = new boolean[workW * workH];
+        boolean[] bodySkin = new boolean[workW * workH];
         for (int y = 0; y < workH; y++) {
             int sy = Math.min(SIZE - 1, y * SIZE / workH);
             for (int x = 0; x < workW; x++) {
@@ -332,12 +334,16 @@ public final class AutoSegmentation {
                 int i = y * workW + x;
                 face[i] = c == 3;
                 hair[i] = c == 1;
+                // 몸 피부(팔·어깨·목)는 생성 영역에서 제외한다(104 팔 얇아짐 지적).
+                bodySkin[i] = c == 2 && (y + 0.5f) / workH >= trimmedJawY;
                 clothes[i] = c == 4 && (y + 0.5f) / workH >= trimmedJawY;
             }
         }
         boolean[] genDilated = dilate(clothes, workW, workH, genDilatePx);
         boolean[] faceProtected = dilate(face, workW, workH, faceProtectPx);
 
+        int armProtectPx = Math.max(2, Math.round(6f * pxScale));
+        boolean[] armProtected = dilate(bodySkin, workW, workH, armProtectPx);
         int[] hairCandidates = {
                 Math.max(1, Math.round(9f * pxScale)),
                 Math.max(1, Math.round(7f * pxScale)),
@@ -355,7 +361,8 @@ public final class AutoSegmentation {
                 for (int x = 0; x < workW; x++) {
                     int i = y * workW + x;
                     candidate[i] = belowJaw && genDilated[i]
-                            && !faceProtected[i] && !hairProtected[i];
+                            && !faceProtected[i] && !hairProtected[i]
+                            && !armProtected[i];
                     // 커버리지 기준: 머리카락 보호와 겹치는 옷 픽셀은 분모에서 제외.
                     if (clothes[i] && !hairProtected[i]) {
                         denominator++;
@@ -403,8 +410,27 @@ public final class AutoSegmentation {
             for (int x = 0; x < workW; x++) {
                 float nx = (x + 0.5f) / workW;
                 int i = y * workW + x;
-                if (Math.abs(nx - wedgeCx) <= half && !faceProtected[i]) {
+                if (Math.abs(nx - wedgeCx) <= half && !faceProtected[i]
+                        && !armProtected[i]) {
                     chosenMask[i] = true;
+                }
+            }
+        }
+        // 어깨·소매 경계 보호: 턱~+14%h에서 얼굴폭 0.62배 밖(양쪽 어깨선)은
+        // 생성에서 제외해 원본 어깨·소매를 그대로 둔다. 쐐기는 가슴 중앙에만 닿는다.
+        long armKept = 0, shoulderKept = 0;
+        float shoulderHalf = 0.62f * trimmedFaceBox[2];
+        for (int y = 0; y < workH; y++) {
+            float ny = (y + 0.5f) / workH;
+            for (int x = 0; x < workW; x++) {
+                int i = y * workW + x;
+                if (!chosenMask[i]) continue;
+                float nx = (x + 0.5f) / workW;
+                if (armProtected[i]) {
+                    chosenMask[i] = false; armKept++;
+                } else if (ny >= trimmedJawY && ny <= trimmedJawY + 0.14f
+                        && Math.abs(nx - wedgeCx) > shoulderHalf) {
+                    chosenMask[i] = false; shoulderKept++;
                 }
             }
         }
@@ -444,6 +470,15 @@ public final class AutoSegmentation {
                 / Math.max(1f, (bandY1 - bandY0 + 1) * (float) workW);
         float hairEatenPct = bandHair == 0 ? 0f : bandHairEaten * 100f / bandHair;
         float hairInMaskPct = allMask == 0 ? 0f : allHairInMask * 100f / allMask;
+        // 이상한 결과 방지 가드: 예상 범위(피클 측정 hairEaten 8.8%, chestW 25%)를
+        // 크게 벗어나면 생성 전에 멈춘다. 무리한 확장은 하지 않는다.
+        if (hairEatenPct > 15f || chestWPct > 40f) {
+            throw new IllegalStateException(String.format(java.util.Locale.US,
+                    "생성 영역이 예상보다 넓어 이상한 결과가 나올 수 있어 생성 전에 멈췄어요."
+                            + " chestW=%dpx(%.0f%%) · chestMask%%=%.1f · hairEaten%%=%.1f"
+                            + " · armProtect=on · shoulderProtect=on",
+                    chestWpx, chestWPct, chestMaskPct, hairEatenPct));
+        }
 
         long maskHit = 0;
         int maskTopY = workH;
