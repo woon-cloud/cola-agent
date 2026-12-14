@@ -65,6 +65,12 @@ public final class AutoSegmentation {
         public final float hairInMaskPct;
         /** 중앙 쐐기(트림 좌표 비율): cx, top, bottom, halfTop, halfBottom. */
         public final float[] wedge;
+        public final float clothInMaskPct;
+        public final float shlCutPct;
+        public final float armCutPct;
+        public final String armCls;
+        public final float neckSkinPct;
+        public final Bitmap hairMask;
         public final String diagnostic;
 
         Result(Bitmap mask, float[] faceBox, float jawY, float maskTop,
@@ -74,7 +80,9 @@ public final class AutoSegmentation {
                float clothesCoveragePct, int faceProtectPx, int hairProtectPx,
                long inferenceMs, int chestWpx, float chestWPct, int faceWpx, int chestRunWpx,
                float skinWedgePct, float wedgeSkinPct, float chestMaskPct,
-               float hairEatenPct, float hairInMaskPct, float[] wedge) {
+               float hairEatenPct, float hairInMaskPct, float[] wedge,
+               float clothInMaskPct, float shlCutPct, float armCutPct,
+               String armCls, float neckSkinPct, Bitmap hairMask) {
             this.mask = mask;
             this.faceBox = faceBox;
             this.jawY = jawY;
@@ -103,16 +111,24 @@ public final class AutoSegmentation {
             this.hairEatenPct = hairEatenPct;
             this.hairInMaskPct = hairInMaskPct;
             this.wedge = wedge;
+            this.clothInMaskPct = clothInMaskPct;
+            this.shlCutPct = shlCutPct;
+            this.armCutPct = armCutPct;
+            this.armCls = armCls;
+            this.neckSkinPct = neckSkinPct;
+            this.hairMask = hairMask;
             // 105: 핵심 숫자(chestW 등)를 앞줄에 둬 잘리지 않게 하고 2줄로 나눈다.
             this.diagnostic = String.format(java.util.Locale.US,
                     "wedgeW=%dpx(%.0f%%) · faceW=%dpx · chestRun=%dpx · wedgeCut%%=%.1f · wedgeSkin%%=%.1f"
                             + " · hairEaten%%=%.1f · hairInMask%%=%.1f · clothesCover%%=%.1f"
-                            + "\nchestMask%%=%.1f · armProtect=on · shoulderProtect=on"
+                            + "\nchestMask%%=%.1f · clothInMask%%=%.1f · shlCut%%=%.1f · armCut%%=%.1f"
+                            + " · armCls %s · neckSkin%%=%.1f · armProtect=on · shoulderProtect=on"
                             + " · faceSrc=분할 · trim[%d,%d,%d,%d] · segFace %.1f%% · segHair %.1f%%"
                             + " · segClothes %.1f%% · segMask %.1f%%"
                             + " · protectFace %dpx · protectHair %dpx · segMs %d",
                     chestWpx, chestWPct, faceWpx, chestRunWpx, skinWedgePct, wedgeSkinPct,
                     hairEatenPct, hairInMaskPct, clothesCoveragePct, chestMaskPct,
+                    clothInMaskPct, shlCutPct, armCutPct, armCls, neckSkinPct,
                     trimCrop[0], trimCrop[1], trimCrop[2], trimCrop[3],
                     facePct, hairPct, clothesPct, maskPct,
                     faceProtectPx, hairProtectPx, inferenceMs);
@@ -369,6 +385,9 @@ public final class AutoSegmentation {
                 boolean belowJaw = (y + 0.5f) / workH >= trimmedJawY;
                 for (int x = 0; x < workW; x++) {
                     int i = y * workW + x;
+                    // 109(피클): 옷 클래스를 팔 보호에서 통째로 예외로 열면
+                    // 어깨·팔 실루엣을 모델이 다시 그려 팔 얇아짐 회귀가 난다.
+                    // 소매는 armCls 지표로 천/머리카락을 먼저 가른다.
                     candidate[i] = belowJaw && genDilated[i]
                             && !faceProtected[i] && !hairProtected[i]
                             && !armProtected[i];
@@ -518,7 +537,7 @@ public final class AutoSegmentation {
         // 이상한 결과 방지 가드. 108: hairEaten 정상값은 피클 재현 24.2%,
         // 107 실기기 23.4%로, 가드 20이 정상 마스크를 막았다. 35로 올려
         // 정상에는 여유를 두고 쐐기 과확장(0.55 재현 37.7%)은 여전히 막는다.
-        if (hairEatenPct > 35f || chestWPct > 40f) {
+        if (hairEatenPct > 35f) { // 109: chestW 가드는 죽은 가드라 제거, 멈춤은 hairEaten만
             throw new IllegalStateException(String.format(java.util.Locale.US,
                     "생성 영역이 예상보다 넓어 이상한 결과가 나올 수 있어 생성 전에 멈췄어요."
                             + " wedgeW=%dpx(%.0f%%) · chestRun=%dpx · wedgeCut%%=%.1f"
@@ -526,6 +545,69 @@ public final class AutoSegmentation {
                             + " · armProtect=on · shoulderProtect=on",
                     chestWpx, chestWPct, chestRunWpx, skinWedgePct, skinBodyPct,
                     hairEatenPct));
+        }
+
+        // 109 지표(피클): 소매가 마스크 밖인지, 천인지 머리카락인지 가른다.
+        long clothesTotal = 0, clothesInMask = 0, shlCutPx = 0, armCutPx = 0;
+        long armCls4 = 0, armCls1 = 0, armCls2 = 0, armCls5 = 0;
+        long neckTotal = 0, neckSkinPx = 0;
+        float faceWfrac = trimmedFaceBox[2];
+        for (int y = 0; y < workH; y++) {
+            float ny = (y + 0.5f) / workH;
+            boolean inWedgeRow2 = ny >= wedgeTop && ny <= wedgeBottom;
+            float wt2 = wedgeBottom > wedgeTop
+                    ? (ny - wedgeTop) / (wedgeBottom - wedgeTop) : 0f;
+            float wedgeHalf2 = wedgeHalfTop + (wedgeHalfBottom - wedgeHalfTop) * wt2;
+            for (int x = 0; x < workW; x++) {
+                int i = y * workW + x;
+                float nx = (x + 0.5f) / workW;
+                float adxFace = faceWfrac > 0 ? Math.abs(nx - wedgeCx) / faceWfrac : 99f;
+                boolean inWedge2 = inWedgeRow2 && Math.abs(nx - wedgeCx) <= wedgeHalf2;
+                if (clothes[i]) {
+                    clothesTotal++;
+                    if (chosenMask[i]) clothesInMask++;
+                    else {
+                        if (armProtected[i] && !inWedge2) armCutPx++;
+                        if (ny >= trimmedJawY && ny <= trimmedJawY + 0.08f
+                                && Math.abs(nx - wedgeCx) > shoulderHalf) shlCutPx++;
+                    }
+                }
+                if (ny >= trimmedJawY + 0.08f && ny <= trimmedJawY + 0.22f
+                        && adxFace >= 0.85f && adxFace <= 1.35f) {
+                    if (clothes[i]) armCls4++;
+                    else if (hair[i]) armCls1++;
+                    else if (bodySkin[i]) armCls2++;
+                    else armCls5++;
+                }
+                if (ny >= trimmedJawY && ny <= trimmedJawY + 0.20f
+                        && adxFace >= 0.45f && adxFace <= 0.90f) {
+                    neckTotal++;
+                    if (bodySkin[i]) neckSkinPx++;
+                }
+            }
+        }
+        float clothInMaskPct = clothesTotal == 0 ? 0f : clothesInMask * 100f / clothesTotal;
+        float shlCutPct = clothesTotal == 0 ? 0f : shlCutPx * 100f / clothesTotal;
+        float armCutPct = clothesTotal == 0 ? 0f : armCutPx * 100f / clothesTotal;
+        long armClsTotal = Math.max(1, armCls4 + armCls1 + armCls2 + armCls5);
+        String armCls = String.format(java.util.Locale.US, "4:%d/1:%d/2:%d/5:%d",
+                Math.round(armCls4 * 100f / armClsTotal),
+                Math.round(armCls1 * 100f / armClsTotal),
+                Math.round(armCls2 * 100f / armClsTotal),
+                Math.round(armCls5 * 100f / armClsTotal));
+        float neckSkinPct = neckTotal == 0 ? 0f : neckSkinPx * 100f / neckTotal;
+        // genΔ머리용 머리카락 마스크(트림 좌표, 원본 크기로 확장)
+        int[] hairPx = new int[workW * workH];
+        for (int i = 0; i < hairPx.length; i++) hairPx[i] = hair[i] ? 0xFFFFFFFF : 0xFF000000;
+        Bitmap hairWork = Bitmap.createBitmap(hairPx, workW, workH, Bitmap.Config.ARGB_8888);
+        Bitmap hairTrimmed = (workW == trimmed.getWidth() && workH == trimmed.getHeight())
+                ? hairWork : Bitmap.createScaledBitmap(hairWork, trimmed.getWidth(), trimmed.getHeight(), false);
+        Bitmap hairMask = hairTrimmed;
+        if (trimmed.getWidth() != source.getWidth() || trimmed.getHeight() != source.getHeight()) {
+            hairMask = Bitmap.createBitmap(source.getWidth(), source.getHeight(), Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas hc = new android.graphics.Canvas(hairMask);
+            hc.drawColor(android.graphics.Color.BLACK);
+            hc.drawBitmap(hairTrimmed, trimCrop[0], trimCrop[1], null);
         }
 
         long maskHit = 0;
@@ -573,7 +655,7 @@ public final class AutoSegmentation {
                 chosenCoverage, faceProtectPx, chosenHairPx, inferenceMs,
                 chestWpx, chestWPct, Math.round(trimmedFaceBox[2] * trimmed.getWidth()),
                 chestRunWpx, skinWedgePct, skinBodyPct, chestMaskPct, hairEatenPct, hairInMaskPct,
-                wedge);
+                wedge, clothInMaskPct, shlCutPct, armCutPct, armCls, neckSkinPct, hairMask);
     }
 
     /** 정사각 팽창을 가로·세로 분리 슬라이딩 윈도우로 계산한다. */
