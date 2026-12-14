@@ -114,10 +114,16 @@ public final class AgentForegroundService extends Service {
             AgentDb db = new AgentDb(this);
             BuiltInKnowledge.ensureSeeded(db);
             String[] details = taskId > 0 ? db.taskDetails(taskId) : null;
-            String title = details == null ? "예약 작업" : details[0];
-            String body = details == null ? title : details[1];
-            long runAt = details == null ? System.currentTimeMillis() : Long.parseLong(details[3]);
-            if (taskId > 0) db.updateTaskStatus(taskId, "running");
+            if (details == null || "completed".equals(details[2]) || "cancelled".equals(details[2])) {
+                // 취소됐거나 없는 예약의 알람이 늦게 와도 헛소리 알림 없이 조용히 끝낸다.
+                db.close();
+                releaseLocks();
+                return;
+            }
+            String title = details[0];
+            String body = details[1];
+            long runAt = Long.parseLong(details[3]);
+            db.updateTaskStatus(taskId, "running");
             NotificationHelper.showWork(this, "💻 " + title,
                     "예약 작업을 실행하고 있어요 · 그동안 다른 얘기 하셔도 돼요", System.currentTimeMillis());
             long workId = WorkCards.create(db, title, "예약 작업을 실행하고 있어요.");
@@ -137,7 +143,7 @@ public final class AgentForegroundService extends Service {
             NotificationHelper.clearWork(this);
             db.addMessage("agent", result);
             db.audit("background_task_executed", title);
-            if (taskId > 0) {
+            {
                 long next = nextRunAt(body, runAt);
                 if (next > 0) {
                     db.rescheduleTask(taskId, next);
@@ -159,39 +165,58 @@ public final class AgentForegroundService extends Service {
         if (task.startsWith("[감시]") || task.contains("바뀌면 알려")) {
             return executeWatch(db, title, task, workId);
         }
-        // 예약 시각에도 대화와 같은 도구 루프를 돈다
+        // 예약 시각에도 대화와 같은 규칙·도구·단계로 돈다.
         String memories = String.join("\n", db.recentMemories(5));
-        String prompt = BuiltInKnowledge.CORE_RULES + "\n\n"
-                + "예약 작업을 지금 실행하라. 먼저 조사·초안을 차리고, 확인된 사실만 쓰며, 확인 못 한 내용은 구분하라. "
-                + "링크는 백틱 없이 한 줄씩 보내라. 결과부터 짧고 구체적으로 보고하라.\n"
-                + "[도구 사용법] 일을 해야 하면 답변 첫 줄에 [도구:이름:인자] 한 줄만 써라. "
-                + "도구: 열기(앱이름), 화면읽기, 클릭(버튼글자), 아이디클릭(id), 좌표클릭(x,y), 롱프레스(글자), "
-                + "스와이프(왼쪽/오른쪽/위/아래), 입력(글자), 입력칸채우기(이름=값;주소=값), 웹검색(검색어), 웹읽기(URL), "
-                + "기억(내용), 파일(제목|내용), 파일만들기(제목|확장자|내용). "
-                + "결제·전송·삭제·발행 버튼은 승인 없이 누르지 마라. 로그인·캡차·2단계 인증은 사용자에게 넘겨라.\n\n"
-                + "[작업]\n" + task + "\n\n[기억]\n" + memories;
-        String current = prompt;
+        StringBuilder prompt = new StringBuilder();
+        prompt.append("너는 이 휴대폰 주인만을 위해 일하는 개인 에이전트다. 승운님이라고 부르고 존댓말을 기본으로 핵심부터 짧게 보고하라. 마크다운 기호를 쓰지 마라. 주인님이라고 부르지 마라.\n");
+        prompt.append(BuiltInKnowledge.CORE_RULES).append("\n");
+        prompt.append(BuiltInKnowledge.TOOL_USAGE).append("\n");
+        prompt.append("[답변 규칙] 예약 작업을 지금 실행하라. 먼저 조사·초안을 차리고, 확인된 사실만 쓰며, 확인 못 한 내용은 구분하라. 링크는 백틱 없이 한 줄씩 보내라. 결과부터 짧고 구체적으로 보고하라. 도구 실행 결과가 없으면 실행했다고 거짓말하지 마라. 생각 과정을 출력하지 마라.\n");
+        prompt.append(UserRules.summaryForPrompt(this)).append("\n");
+        if (task.contains("블로그") || task.contains("티스토리")) {
+            prompt.append("[블로그 작업] 글 구조는 30초 요약, 목차, H2/H3, 표 3열 이하, Q&A 2~3개, 체크리스트, 공식 출처 순서다. 분량은 2,000자 이상 보통 공백 제외 3,000~4,000자다. 숫자·법령·스펙은 공식 페이지 교차 확인만 쓰고 확인 안 된 값은 지어내지 마라. 순수 정보성으로 쓴다. 발행 확정은 승인 후에만 하고, 발행 후에는 실제 페이지를 열어 레이아웃을 확인하라.\n");
+        }
+        if (!memories.isEmpty()) prompt.append("[기억]\n").append(memories).append("\n");
+        prompt.append("[현재 요청]\n예약 작업: ").append(title).append("\n").append(task);
+        String basePrompt = prompt.toString();
+        String current = basePrompt;
         String lastResult = "";
-        for (int step = 0; step < 12; step++) {
-            String reply = generateForTask(task, current);
+        String lastSignature = "";
+        int repeated = 0;
+        for (int step = 0; step < 16; step++) {
+            String reply = generateForTask(db, title, task, current);
             if (reply == null || reply.trim().isEmpty()) break;
             String[] tool = parseToolLine(reply);
-            if (tool == null) return reply.trim();
+            if (tool == null) return stripToolSyntax(reply);
+            String signature = tool[0] + ":" + tool[1];
+            repeated = signature.equals(lastSignature) ? repeated + 1 : 0;
+            lastSignature = signature;
+            if (repeated >= 2 && !lastResult.isEmpty()) {
+                return lastResult + "\n\n같은 도구를 반복해서 여기서 멈췄어요. 이어서 하려면 \"이어서 계속해줘\"라고 말해주세요.";
+            }
             WorkCards.addEvent(db, workId, tool[0] + " 실행 중");
             lastResult = executeBackgroundTool(db, tool[0], tool[1]);
             try { Thread.sleep(900); } catch (InterruptedException ignored) {}
             String observed = "";
             if (AgentAccessibilityService.isRunning()
-                    && (tool[0].equals("열기") || tool[0].equals("클릭") || tool[0].equals("입력"))) {
+                    && (tool[0].equals("열기") || tool[0].equals("클릭") || tool[0].equals("스크롤")
+                    || tool[0].equals("스와이프") || tool[0].equals("입력") || tool[0].equals("뒤로"))) {
                 String snap = AgentAccessibilityService.latestSnapshot();
                 if (snap != null && !snap.isEmpty()) {
                     observed = "\n[행동 후 화면]\n" + snap.substring(0, Math.min(700, snap.length()));
                 }
             }
-            if (step == 11) return lastResult;
-            String capped = lastResult.length() > 1500 ? lastResult.substring(0, 1500) + "…" : lastResult;
-            current = prompt + "\n\n[도구 실행 결과: " + tool[0] + "]\n" + capped + observed
-                    + "\n목표가 달성됐으면 도구 없이 최종 보고만 해라. 아직이면 다음 도구를 첫 줄에 [도구:이름:인자]로 써라.";
+            if (step == 15) {
+                return lastResult + "\n\n아직 끝나지 않았으면 \"이어서 계속해줘\"라고 하면 이어서 할게요.";
+            }
+            boolean toolFailed = lastResult.contains("실패") || lastResult.contains("못 찾")
+                    || lastResult.contains("모르는 도구") || lastResult.contains("꺼져 있어요");
+            String capped = lastResult.length() > 1200 ? lastResult.substring(0, 1200) + "…" : lastResult;
+            current = basePrompt + "\n\n[도구 실행 결과: " + tool[0] + "]\n" + capped + observed
+                    + "\n목표가 달성됐으면 도구 없이 최종 보고만 해라. 아직이면 다음 도구를 [도구:이름:인자]로 써라. "
+                    + (toolFailed ? "방금 도구가 실패했으니 같은 방법을 반복하지 말고 화면읽기·다른 버튼·웹검색 등 대안을 써라. " : "")
+                    + (repeated > 0 ? "같은 도구를 반복했으니 다른 방법을 써라. " : "")
+                    + "민감한 버튼은 승인 없이 누르지 마라.";
         }
         if (!lastResult.isEmpty()) return lastResult;
         // 두뇌가 없으면 검색 자료라도 보고한다
@@ -199,29 +224,54 @@ public final class AgentForegroundService extends Service {
         return task + " 자료예요.\n" + search;
     }
 
-    private String generateForTask(String task, String prompt) {
+    private String stripToolSyntax(String reply) {
+        return reply.replaceAll("\\[도구:[^\\]]*\\]", "").trim();
+    }
+
+    private String generateForTask(AgentDb db, String title, String task, String prompt) {
         try {
-            if (!ServerBrain.isSensitive(task) && ServerBrain.anyConnected(this)) {
-                ServerBrain.Result result = ServerBrain.generateAnalysisChain(this, prompt);
+            if (ServerBrain.isSensitive(task)) {
+                // 민감한 내용은 서버로 보내지 않는다. 대신 폰 두뇌로 대화와 같은 규칙을 써서 제대로 실행한다.
+                if (LocalBrain.ready(this)) {
+                    return LocalBrain.generateTask(this, prompt).trim();
+                }
+                long approvalId = db.addApproval("예약 작업 확인: " + title,
+                        "민감한 내용이 있어 서버 두뇌로 보내지 않았고, 폰 두뇌도 준비되지 않았어요. "
+                                + "폰 두뇌를 준비하거나 직접 확인해 주세요: " + task);
+                NotificationHelper.showApproval(this, approvalId, "예약 작업 확인: " + title,
+                        "민감한 내용이라 서버로 보내지 않았어요. 확인해 주세요.");
+                return "민감한 내용이 있는 예약이라 서버 두뇌로 보내지 않았어요. 폰 두뇌가 준비되지 않아 승인 요청을 보냈으니 확인해 주세요.";
+            }
+            if (ServerBrain.anyConnected(this)) {
+                ServerBrain.Result result = ServerBrain.generateTaskChain(this, prompt);
                 if (result != null && !result.text.trim().isEmpty()) return result.text.trim();
             }
             if (LocalBrain.ready(this)) {
-                return LocalBrain.generateAnalysis(this, prompt).trim();
+                return LocalBrain.generateTask(this, prompt).trim();
             }
         } catch (Throwable ignored) {}
         return null;
     }
 
+    private static final java.util.Set<String> KNOWN_TOOLS = new java.util.HashSet<>(
+            java.util.Arrays.asList("열기", "화면읽기", "클릭", "아이디클릭", "좌표클릭", "롱프레스",
+                    "스와이프", "스크롤", "뒤로", "홈", "입력", "입력칸채우기", "웹검색", "웹읽기",
+                    "웹열기", "기억", "건의", "알림읽기", "미니앱", "예약목록", "일정조회",
+                    "파일", "파일만들기", "파일읽기", "다운로드", "메일"));
+
+    /** 도구 줄이 첫 줄이 아니어도 찾아서 실행한다. */
     private String[] parseToolLine(String reply) {
         if (reply == null) return null;
-        String first = reply.trim().split("\n")[0].trim();
         java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("^\\[도구:([^\\]]+)\\].*$").matcher(first);
-        if (!m.matches()) return null;
-        String inner = m.group(1);
-        int colon = inner.indexOf(':');
-        if (colon < 0) return new String[]{inner.trim(), ""};
-        return new String[]{inner.substring(0, colon).trim(), inner.substring(colon + 1).trim()};
+                .compile("\\[도구:([^\\]]+)\\]").matcher(reply);
+        while (m.find()) {
+            String inner = m.group(1);
+            int colon = inner.indexOf(':');
+            String name = (colon < 0 ? inner : inner.substring(0, colon)).trim();
+            if (!KNOWN_TOOLS.contains(name)) continue;
+            return new String[]{name, colon < 0 ? "" : inner.substring(colon + 1).trim()};
+        }
+        return null;
     }
 
     private String executeBackgroundTool(AgentDb db, String name, String arg) {
@@ -239,6 +289,7 @@ public final class AgentForegroundService extends Service {
                     if (Tools.isSensitive(arg)) return "'" + arg + "'는 민감한 버튼이라 승인 없이 누르지 않았어요.";
                     return AgentAccessibilityService.clickText(arg) ? arg + " 눌렀어요." : arg + " 버튼을 못 찾았어요.";
                 case "아이디클릭":
+                    if (Tools.isSensitive(arg)) return "'" + arg + "'는 민감할 수 있어 승인 없이 누르지 않았어요.";
                     return AgentAccessibilityService.clickById(arg) ? arg + " 눌렀어요." : arg + " id를 못 찾았어요.";
                 case "좌표클릭": {
                     String[] xy = arg.split("[,\\s]+");
@@ -271,11 +322,126 @@ public final class AgentForegroundService extends Service {
                             parts[1].trim().toLowerCase());
                     return file == null ? "파일을 만들지 못했어요." : "파일 '" + file.getName() + "'을 만들었어요.";
                 }
+                case "스크롤": return AgentAccessibilityService.scroll(true) ? "스크롤했어요." : "스크롤할 화면이 없어요.";
+                case "뒤로": return AgentAccessibilityService.globalAction(
+                        android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+                        ? "뒤로 갔어요." : "앱 제어가 꺼져 있어요.";
+                case "홈": return AgentAccessibilityService.globalAction(
+                        android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME)
+                        ? "홈으로 갔어요." : "앱 제어가 꺼져 있어요.";
+                case "웹열기": {
+                    String[] parts = arg.split("\\|", 2);
+                    String pageUrl = parts[0].trim();
+                    if (!pageUrl.startsWith("http")) return "열 페이지 주소(URL)를 알려주세요.";
+                    Intent web = new Intent(this, WebBrowseActivity.class)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            .putExtra(WebBrowseActivity.EXTRA_URL, pageUrl);
+                    if (parts.length > 1) web.putExtra(WebBrowseActivity.EXTRA_FILL_TEXT, parts[1].trim());
+                    startActivity(web);
+                    return "로그인 세션을 유지하는 웹 열람 화면을 열었어요. 로그인·캡차·인증번호는 직접 입력해 주세요."
+                            + (parts.length > 1 ? " 위쪽 '에디터에 글 넣기' 버튼으로 글을 넣을 수 있어요." : "");
+                }
+                case "알림읽기": {
+                    java.util.List<String> notes = db.recentNotifications(10);
+                    return notes.isEmpty() ? "최근 알림이 없어요."
+                            : "최근 알림 " + notes.size() + "개예요.\n- " + String.join("\n- ", notes);
+                }
+                case "건의": {
+                    android.content.SharedPreferences prefs =
+                            getSharedPreferences("owner", MODE_PRIVATE);
+                    String old = prefs.getString("suggestions", "");
+                    prefs.edit().putString("suggestions",
+                            old.isEmpty() ? "- " + arg : old + "\n- " + arg).apply();
+                    db.audit("suggestion_added", arg);
+                    return "건의로 기록했어요.";
+                }
+                case "미니앱": {
+                    String[] parts = arg.split("\\|", 2);
+                    String appName = parts[0].trim();
+                    String desc = parts.length > 1 ? parts[1].trim() : appName;
+                    long existingId = db.findMiniAppByName(appName);
+                    if (existingId > 0) {
+                        db.updateMiniApp(existingId, desc, Tools.miniAppTemplate(appName, desc));
+                        return "미니앱 '" + appName + "'를 고쳤어요.";
+                    }
+                    db.addMiniApp(appName, desc, Tools.miniAppTemplate(appName, desc));
+                    return "미니앱 '" + appName + "' 만들었어요.";
+                }
+                case "예약목록": {
+                    java.util.List<String[]> tasks = db.listTasks();
+                    if (tasks.isEmpty()) return "예약된 작업이 없어요.";
+                    StringBuilder sb = new StringBuilder("예약 목록이에요.\n");
+                    java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat(
+                            "M월 d일 HH:mm", java.util.Locale.KOREA);
+                    for (String[] t : tasks) {
+                        sb.append(t[0]).append("번 · ").append(t[1]).append(" · ")
+                                .append(fmt.format(new java.util.Date(Long.parseLong(t[4]))))
+                                .append("\n");
+                    }
+                    return sb.toString().trim();
+                }
+                case "일정조회": {
+                    if (checkSelfPermission(android.Manifest.permission.READ_CALENDAR)
+                            != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        return "일정 권한이 없어 조회하지 못했어요. 콜라에서 \"일정 보여줘\"라고 하면 권한을 요청해요.";
+                    }
+                    long now = System.currentTimeMillis();
+                    StringBuilder sb = new StringBuilder();
+                    try (android.database.Cursor cursor = getContentResolver().query(
+                            android.provider.CalendarContract.Instances.CONTENT_URI,
+                            new String[]{android.provider.CalendarContract.Instances.TITLE,
+                                    android.provider.CalendarContract.Instances.BEGIN},
+                            android.provider.CalendarContract.Instances.BEGIN + ">=? AND "
+                                    + android.provider.CalendarContract.Instances.BEGIN + "<?",
+                            new String[]{String.valueOf(now), String.valueOf(now + 7L * 86400000L)},
+                            android.provider.CalendarContract.Instances.BEGIN + " ASC")) {
+                        java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat(
+                                "M월 d일 HH:mm", java.util.Locale.KOREA);
+                        while (cursor != null && cursor.moveToNext() && sb.length() < 1200) {
+                            sb.append("- ").append(fmt.format(new java.util.Date(cursor.getLong(1))))
+                                    .append(" ").append(cursor.getString(0)).append("\n");
+                        }
+                    }
+                    return sb.length() == 0 ? "앞으로 7일 안에 잡힌 일정이 없어요."
+                            : "앞으로 7일 일정이에요.\n" + sb.toString().trim();
+                }
+                case "파일읽기": {
+                    java.io.File file = findLocalFile(arg.trim());
+                    if (file == null) return "'" + arg + "' 파일을 못 찾았어요.";
+                    return Tools.readLocalFile(file);
+                }
+                case "다운로드": {
+                    String[] parts = arg.split("\\|", 2);
+                    String fileUrl = parts[0].trim();
+                    String fileName = parts.length > 1 ? parts[1].trim()
+                            : fileUrl.substring(fileUrl.lastIndexOf('/') + 1);
+                    try {
+                        java.io.File file = Tools.downloadToFiles(this, fileUrl, fileName);
+                        return "파일 '" + file.getName() + "'을 다운로드했어요.";
+                    } catch (Exception e) {
+                        return "다운로드하지 못했어요. 주소나 연결을 확인해 주세요.";
+                    }
+                }
+                case "메일":
+                    return "메일 계정 연동은 아직 준비 중이에요. 지금은 알림으로 온 메일 제목만 확인할 수 있어요.";
                 default: return "모르는 도구예요: " + name;
             }
         } catch (Throwable e) {
             return "도구 실행에 실패했어요.";
         }
+    }
+
+    private java.io.File findLocalFile(String name) {
+        String[] dirs = {"results", "downloads", "miniapp_files"};
+        for (String dirName : dirs) {
+            java.io.File dir = new java.io.File(getFilesDir(), dirName);
+            java.io.File[] files = dir.listFiles();
+            if (files == null) continue;
+            for (java.io.File file : files) {
+                if (file.getName().equals(name) || file.getName().contains(name)) return file;
+            }
+        }
+        return null;
     }
 
     private String executeWatch(AgentDb db, String title, String task, long workId) {
