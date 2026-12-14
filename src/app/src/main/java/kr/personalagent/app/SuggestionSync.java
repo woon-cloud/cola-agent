@@ -159,19 +159,33 @@ public final class SuggestionSync {
                 "피클에게 답장 추가", callback);
     }
 
+    // 파일별 ETag·본문 캐시. 안 바뀐 파일은 304로 받아 파싱·전송을 건너뛴다.
+    private static final java.util.Map<String, String[]> FETCH_CACHE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     private static void fetchFile(Context context, String path, TextCallback callback) {
         String token = token(context);
         new Thread(() -> {
             String text = "";
             try {
                 HttpURLConnection get = open(token, "GET", API_BASE + path);
-                if (get.getResponseCode() == 200) {
+                String[] cached = FETCH_CACHE.get(path);
+                if (cached != null && !cached[0].isEmpty()) {
+                    get.setRequestProperty("If-None-Match", cached[0]);
+                }
+                int code = get.getResponseCode();
+                if (code == 304 && cached != null) {
+                    text = cached[1];
+                } else if (code == 200) {
                     JSONObject json = new JSONObject(read(get.getInputStream()));
                     String content = json.optString("content", "").replace("\n", "");
                     text = new String(Base64.decode(content, Base64.DEFAULT), StandardCharsets.UTF_8);
+                    String etag = get.getHeaderField("ETag");
+                    FETCH_CACHE.put(path, new String[]{etag == null ? "" : etag, text});
                 }
             } catch (Exception ignored) {
-                text = "";
+                String[] cached = FETCH_CACHE.get(path);
+                text = cached == null ? "" : cached[1];
             }
             if (callback != null) callback.onDone(text);
         }).start();
