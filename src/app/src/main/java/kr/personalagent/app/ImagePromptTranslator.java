@@ -39,10 +39,10 @@ public final class ImagePromptTranslator {
     // v0.10.25 피클 ⑥: 색 미지정 시 밝은 색 기본(검은 옷은 원본과 구분이 안 돼
     // 안 바뀐 것처럼 보였다), 프롬프트는 12~14토큰으로 축소.
     public static final String[] STYLE_PROMPTS = {
-            "white lace dress, plunging deep V-neckline, visible cleavage, tight form-fitting, curvy figure",
-            "white off-shoulder knit dress, plunging deep V-neckline, visible cleavage, tight form-fitting",
-            "pink halter-neck dress, plunging deep V-neckline, visible cleavage, tight form-fitting, bare shoulders",
-            "red club mini dress, plunging deep V-neckline, visible cleavage, tight form-fitting, curvy figure"};
+            "white lace bralette top, deep plunging V-neckline, bare chest, visible cleavage, thin straps",
+            "deep plunging V-neckline, bare chest, visible cleavage, white off-shoulder knit top, thin straps",
+            "deep plunging V-neckline, bare chest, visible cleavage, pink halter-neck top, bare shoulders",
+            "deep plunging V-neckline, bare chest, visible cleavage, red club top, thin straps"};
 
     public static Result translate(Context context, String instruction, boolean hasPhoto) {
         return translate(context, instruction, hasPhoto, null);
@@ -196,14 +196,14 @@ public final class ImagePromptTranslator {
                 {"가슴", "bust"},
                 {"몸매가 드러나게", "figure-hugging outfit showing body curves"},
                 {"몸매", "body curves"},
-                {"상의 섹시한걸로", "white lace dress, plunging deep V-neckline, visible cleavage, tight form-fitting, curvy figure"},
-                {"오프숄더", "white off-shoulder lace dress, plunging deep V-neckline, visible cleavage, tight form-fitting"},
+                {"상의 섹시한걸로", "white lace bralette top, deep plunging V-neckline, bare chest, visible cleavage, thin straps"},
+                {"오프숄더", "deep plunging V-neckline, bare chest, visible cleavage, white off-shoulder lace top, thin straps"},
                 {"니트", "wearing a plain knit sweater top, smooth knit fabric"},
                 {"검은 옷", "wearing plain solid black clothes, simple fabric"},
                 {"흰 옷", "wearing plain solid white clothes, simple fabric"},
-                {"섹시한 옷", "white lace dress, plunging deep V-neckline, visible cleavage, tight form-fitting, curvy figure"},
-                {"섹시하게", "white lace dress, plunging deep V-neckline, visible cleavage, tight form-fitting, curvy figure"},
-                {"섹시", "white lace dress, plunging deep V-neckline, visible cleavage, tight form-fitting, curvy figure"},
+                {"섹시한 옷", "white lace bralette top, deep plunging V-neckline, bare chest, visible cleavage, thin straps"},
+                {"섹시하게", "white lace bralette top, deep plunging V-neckline, bare chest, visible cleavage, thin straps"},
+                {"섹시", "white lace bralette top, deep plunging V-neckline, bare chest, visible cleavage, thin straps"},
                 {"의상", "different outfit"},
                 {"노출", "more revealing outfit"},
                 {"비키니", "wearing a bikini"},
@@ -288,13 +288,13 @@ public final class ImagePromptTranslator {
         else if (containsAny(original, new String[]{"분홍", "핑크", "pink"})) color = "pink";
         // ⑥ 색 미지정 시 밝은 색(white) 기본, 12~14토큰 유지.
         if (containsAny(original, new String[]{"오프숄더", "오프 숄더", "off-shoulder", "off shoulder"})) {
-            return (color == null ? "white" : color)
-                    + " off-shoulder lace dress, plunging deep V-neckline,"
-                    + " visible cleavage, tight form-fitting";
+            return "deep plunging V-neckline, bare chest, visible cleavage, "
+                    + (color == null ? "white" : color)
+                    + " off-shoulder lace top, thin straps";
         }
         return (color == null ? "white" : color)
-                + " lace dress, plunging deep V-neckline,"
-                + " visible cleavage, tight form-fitting, curvy figure";
+                + " lace bralette top, deep plunging V-neckline, bare chest,"
+                + " visible cleavage, thin straps";
     }
 
     private static boolean isExplicitAdult(String text) {
@@ -317,7 +317,8 @@ public final class ImagePromptTranslator {
         if (!hasPhoto) return base;
         if (isSexyClothing(original) && isClothingChange(original)
                 && !isExplicitAdult(original)) {
-            return base;
+            // 105 P3: 원본 카라·지퍼·하이넥을 지우게 한다.
+            return base + ", collar, zipper, high neckline, turtleneck, jacket";
         }
         if (isClothingChange(original) && !isExplicitAdult(original)) {
             return base + ", nude, naked, underwear, bra, exposed nipples, topless";
