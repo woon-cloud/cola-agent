@@ -91,7 +91,7 @@ public final class PhotoEditActivity extends Activity {
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("빨간 영역(마스크)만 수정하고 얼굴·배경·손은 원본 그대로 남아요. 성인·민감 사진은 휴대폰 안에서만 수정해요. 서버 편집은 동의한 비민감 사진만 EXIF를 지우고 가능해요.");
+        subtitle.setText("빨간 영역(마스크)만 무료로 휴대폰 안에서 수정하고 얼굴·배경·손은 원본 그대로 남아요. 유료 서버 편집은 숨겼어요.");
         subtitle.setTextSize(14);
         subtitle.setTextColor(UiTheme.MUTED);
         subtitle.setPadding(0, dp(4), 0, dp(12));
@@ -137,15 +137,11 @@ public final class PhotoEditActivity extends Activity {
         root.addView(speedRow);
 
         LinearLayout modeRow = row();
-        modeRow.addView(button("폰 마스크 수정", v -> {
+        modeRow.addView(button("폰 마스크 수정 (무료)", v -> {
             serverMode = false;
             statusView.setText("폰 마스크 수정이에요. 사진이 휴대폰 밖으로 나가지 않아요.");
         }));
-        modeRow.addView(button("서버 편집 (동의 필요)", v -> {
-            serverMode = true;
-            statusView.setText("서버 편집이에요. 동의한 비민감 사진만 EXIF를 지우고 Gemini로 보내요. "
-                    + "유료 프로젝트 키가 필요할 수 있어요.");
-        }));
+        // 유료 서버 편집 버튼은 기본 화면에서 숨긴다.
         root.addView(modeRow);
 
         TextView instructionLabel = label("이 사진을 어떻게 바꿀까요?");
@@ -197,8 +193,8 @@ public final class PhotoEditActivity extends Activity {
         strengthLabel = label("");
         root.addView(strengthLabel);
         strengthBar = new SeekBar(this);
-        strengthBar.setMax(90);
-        strengthBar.setProgress(60); // 원본 유지 65% = 지시대로 바꾸는 정도 35% (기본)
+        strengthBar.setMax(100);
+        strengthBar.setProgress(55); // 표시와 실제 강도 모두 55% (기본)
         strengthBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
                 refreshStrengthLabel();
@@ -330,8 +326,7 @@ public final class PhotoEditActivity extends Activity {
     }
 
     private void refreshStrengthLabel() {
-        int keep = strengthBar.getProgress() + 5;
-        strengthLabel.setText("마스크 영역 바꾸는 정도 " + (100 - keep) + "%"
+        strengthLabel.setText("마스크 영역 바꾸는 정도 " + strengthBar.getProgress() + "%"
                 + "\n빨간 영역만 바뀌고 나머지는 원본 픽셀 그대로예요.");
     }
 
@@ -435,7 +430,7 @@ public final class PhotoEditActivity extends Activity {
             startActivity(new Intent(this, ImageAiActivity.class));
             return;
         }
-        float strength = 1f - (strengthBar.getProgress() + 5) / 100f;
+        float strength = strengthBar.getProgress() / 100f;
         Bitmap source = current;
         final int id = ++generationId;
         busy = true;
@@ -462,8 +457,10 @@ public final class PhotoEditActivity extends Activity {
                 });
                 stepText = "";
                 Bitmap mask = preview.maskBitmap();
-                if (mask == null || maskIsEmpty(mask)) {
+                if (!preview.userEditedMask() || mask == null || maskIsEmpty(mask)) {
                     mask = ImageEngine.autoMask(source, translated.englishPrompt);
+                    Bitmap autoMask = mask;
+                    runOnUiThread(() -> preview.setMask(autoMask));
                 }
                 Bitmap result = ImageEngine.inpaint(this, source, mask, translated.englishPrompt, translated.negativePrompt, strength,
                         (step, total) -> stepText = step + "/" + total);
