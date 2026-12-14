@@ -1,7 +1,1 @@
-{
-  "versionCode": 90,
-  "versionName": "0.10.15",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk",
-  "sha256": "edea956f9d47f10a5c11ab9480c9c5f5214d5ad0d7934563a2281484a587cba4",
-  "notes": "자동 빌드 v0.10.15"
-}
+{"apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=89", "mandatory": false, "notes": "사진 수정 근본 수정이에요. LCM 모델+마스크 조합이 파란 블러로 뭉개져서, 사진 수정은 인페인팅 전용 모델(약 1.75GB) 하나만 기본으로 써요. 모델이 없으면 이미지 AI 화면에서 다운로드 안내만 보여줘요. 검은 띠는 원본에 박힌 띠까지 잘라내 결과·미리보기에서 없앴어요. 인페인팅 모델이 실패하면 기존 모델로 마스크 없는 수정+원본 합성으로 돌아가요.", "sha256": "aa18c031ddff39210c78d9a8b848abef6b6757c2ea824a12e0f96dd547abe4e2", "versionCode": 89, "versionName": "0.10.14"}
