@@ -766,10 +766,47 @@ public final class AgentDb extends SQLiteOpenHelper {
 
     public long tableCount(String table) { return count(table); }
 
+    /** 로그에 개인정보·토큰·키가 남지 않게 가린다. */
+    public static String maskSensitive(String text) {
+        if (text == null) return "";
+        String masked = text;
+        masked = masked.replaceAll("(?i)(api[_-]?key|token|secret|password|authorization|bearer)\\s*[:=]?\\s*\\S+", "$1=[가림]");
+        masked = masked.replaceAll("gh[pousr]_[A-Za-z0-9_]{20,}", "[토큰 가림]");
+        masked = masked.replaceAll("sk-[A-Za-z0-9_-]{16,}", "[키 가림]");
+        masked = masked.replaceAll("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[이메일 가림]");
+        masked = masked.replaceAll("\\b\\d{6}[- ]?\\d{7}\\b", "[번호 가림]");
+        masked = masked.replaceAll("\\b01[0-9][- ]?\\d{3,4}[- ]?\\d{4}\\b", "[전화번호 가림]");
+        return masked.length() > 500 ? masked.substring(0, 500) + "…" : masked;
+    }
+
+    /** 최근 로그를 사람이 읽는 줄 목록으로 돌려준다. 콜라 자기 로그 확인용. */
+    public java.util.List<String> recentAuditLines(int limit, String filter) {
+        java.util.List<String> lines = new java.util.ArrayList<>();
+        String sql = "SELECT event, detail, created_at FROM audit";
+        String[] args = null;
+        if (filter != null && !filter.trim().isEmpty()) {
+            sql += " WHERE event LIKE ? OR detail LIKE ?";
+            String like = "%" + filter.trim() + "%";
+            args = new String[]{like, like};
+        }
+        sql += " ORDER BY id DESC LIMIT " + Math.max(1, Math.min(200, limit));
+        java.text.SimpleDateFormat format =
+                new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.KOREA);
+        try (Cursor cursor = getReadableDatabase().rawQuery(sql, args)) {
+            while (cursor.moveToNext()) {
+                String when = format.format(new java.util.Date(cursor.getLong(2)));
+                String detail = maskSensitive(cursor.getString(1));
+                lines.add(when + " " + cursor.getString(0)
+                        + (detail.isEmpty() ? "" : " · " + detail));
+            }
+        }
+        return lines;
+    }
+
     public void audit(String event, String detail) {
         ContentValues values = new ContentValues();
         values.put("event", event);
-        values.put("detail", detail);
+        values.put("detail", maskSensitive(detail));
         values.put("created_at", System.currentTimeMillis());
         getWritableDatabase().insert("audit", null, values);
     }
