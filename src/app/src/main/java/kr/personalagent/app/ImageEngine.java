@@ -14,8 +14,6 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import io.aatricks.llmedge.image.diffusion.EasyCacheParams;
 import io.aatricks.llmedge.image.diffusion.GenerateParams;
-import io.aatricks.llmedge.image.diffusion.SampleMethod;
-import io.aatricks.llmedge.image.diffusion.Scheduler;
 import io.aatricks.llmedge.image.diffusion.StableDiffusion;
 import io.aatricks.llmedge.image.diffusion.StableDiffusion.Companion;
 import kotlin.Result;
@@ -103,19 +101,17 @@ public final class ImageEngine {
         forceStopGeneration();
     }
 
+    /**
+     * 취소 요청만 보낸다. 생성 스레드가 네이티브 호출 안에 있을 때 close()를
+     * 부르면 use-after-free로 앱이 죽으므로, close는 생성 스레드의 finally
+     * (endGeneration)에서만 한다.
+     */
     public static void forceStopGeneration() {
         generationToken.incrementAndGet();
-        generating = false;
-        releaseWakeLock();
         StableDiffusion current;
-        synchronized (STATE_LOCK) {
-            current = loaded;
-            loaded = null;
-            loadedPath = null;
-        }
+        synchronized (STATE_LOCK) { current = loaded; }
         if (current != null) {
             try { current.cancelGeneration(); } catch (Throwable ignored) {}
-            try { current.close(); } catch (Throwable ignored) {}
         }
     }
 
@@ -128,7 +124,7 @@ public final class ImageEngine {
     }
 
     private static void checkToken(long token) {
-        if (generationToken.get() != token || !generating) {
+        if (generationToken.get() != token) {
             throw new IllegalStateException("이미지 작업을 취소했어요.");
         }
     }
@@ -195,10 +191,23 @@ public final class ImageEngine {
     }
 
     private static void endGeneration(Context context, long token) {
-        if (generationToken.get() == token) {
-            generating = false;
-            releaseWakeLock();
-            try { markerFile(context).delete(); } catch (Throwable ignored) {}
+        boolean cancelled = generationToken.get() != token;
+        generating = false;
+        releaseWakeLock();
+        try { markerFile(context).delete(); } catch (Throwable ignored) {}
+        // 취소됐던 엔진은 생성 스레드가 끝난 지금(finally)에서만 닫는다.
+        if (cancelled) closeLoadedInternal();
+    }
+
+    private static void closeLoadedInternal() {
+        StableDiffusion current;
+        synchronized (STATE_LOCK) {
+            current = loaded;
+            loaded = null;
+            loadedPath = null;
+        }
+        if (current != null) {
+            try { current.close(); } catch (Throwable ignored) {}
         }
     }
 
@@ -335,7 +344,7 @@ public final class ImageEngine {
             StableDiffusion fresh = await(result, latch, holder, 180L);
             if (fresh == null) throw new IllegalStateException("이미지 엔진을 불러오지 못했어요.");
             synchronized (STATE_LOCK) {
-                if (generationToken.get() != token || !generating) {
+                if (generationToken.get() != token) {
                     try { fresh.close(); } catch (Throwable ignored) {}
                     throw new IllegalStateException("이미지 작업을 취소했어요.");
                 }
@@ -378,59 +387,22 @@ public final class ImageEngine {
 
 
     /**
-     * 실제 사진 지시 수정(img2img). prompt는 지시를 영어로 바꾼 최종 사진 설명이다.
-     * llmedge 0.3.9의 suspend txt2vid는 (1) 프레임 수 5~64 검증과
-     * (2) "비디오 모델이 아님" 검사 때문에 이미지 모델(SDXS)로 1프레임 변환을
-     * 할 수 없다. v0.8.5까지 이 경로를 써서 변환이 항상 실패했고, 오류 표시가
-     * 화면 위쪽에만 떠서 먹통처럼 보였다.
-     * 그래서 검증 없는 원시 바이트 경로(txt2vid byte[][])를 직접 호출한다.
-     * 네이티브 라이브러리 안에는 stable-diffusion.cpp의 IMG2IMG 모드가 들어 있다.
-     * 이 호출은 부른 스레드를 막으므로 반드시 백그라운드 스레드에서 불러야 한다.
-     * strength(0~1)가 클수록 원본에서 멀어진다.
+     * 실제 사진 지시 수정(img2img)은 현재 llmedge 0.3.9에 올바른 API가 없다.
+     * AAR의 StableDiffusion에는 txt2img와 비디오용 txt2vid(init image 포함)만 있고
+     * img2img 메서드가 없다. 원시 txt2vid를 이미지 모델·1프레임으로 호출하면
+     * 실기기에서 네이티브 크래시가 반복돼, 이 경로는 기본으로 쓰지 않는다.
+     * 전용 JNI(img2img)로 교체하기 전까지 안전하게 중단하고 대안을 안내한다.
      */
+    public static final String IMG2IMG_UNSUPPORTED_MESSAGE =
+            "지금 이미지 엔진에는 사진 수정(img2img) 기능이 없어서, 앱이 튕기지 않게 사진 AI 수정을 멈춰뒀어요. "
+                    + "밝게·흑백·회전·자르기 같은 간단 보정은 되고, 사진 없이 지시만으로 그림을 새로 그릴 수도 있어요. "
+                    + "전용 엔진이 붙으면 다시 열게요.";
+
+    public static boolean img2imgSupported() { return false; }
+
     public static Bitmap img2img(Context context, Bitmap source, String prompt,
                                               float strength, StepProgress stepProgress) throws Exception {
-        if (source == null) throw new IllegalStateException("변환할 사진이 없어요.");
-        acquireEngine();
-        long token = 0L;
-        try {
-            token = beginGeneration(context, "img2img");
-            ensureLoaded(context, token);
-            checkToken(token);
-            StableDiffusion engine = loaded;
-            if (engine == null) throw new IllegalStateException("이미지 엔진을 불러오지 못했어요.");
-            int size = generationSize(context, true);
-            Bitmap init = centerCrop(source, size);
-            if (stepProgress != null) {
-                engine.setProgressCallback((step, total, frame, frames, seconds) ->
-                        stepProgress.on(step, total));
-            }
-            float denoise = Math.max(0.05f, Math.min(0.95f, strength));
-            kotlin.Triple<byte[], Integer, Integer> rgb = engine.bitmapToRgbBytes(init);
-            // img2img에서는 EasyCache를 끈다. 캐시 경로가 네이티브 크래시 후보였다.
-            EasyCacheParams easy = new EasyCacheParams(false, 0f, 0f, 0f);
-            byte[][] frames = engine.txt2vid(
-                    prompt, "blurry, low quality, distorted", size, size, 1, 1, 1.0f,
-                    System.currentTimeMillis() % 100000000L,
-                    SampleMethod.DEFAULT, Scheduler.DEFAULT, denoise,
-                    rgb.getFirst(), rgb.getSecond(), rgb.getThird(), 0f,
-                    easy.getEnabled(), easy.getReuseThreshold(),
-                    easy.getStartPercent(), easy.getEndPercent());
-            if (frames == null || frames.length == 0 || frames[0] == null) {
-                throw new IllegalStateException("사진 변환 결과를 받지 못했어요.");
-            }
-            checkToken(token);
-            java.util.List<Bitmap> bitmaps = engine.convertFramesToBitmaps(
-                    normalizeRgb24(frames, size, size), size, size);
-            if (bitmaps == null || bitmaps.isEmpty() || bitmaps.get(0) == null) {
-                throw new IllegalStateException("사진 변환 결과를 받지 못했어요.");
-            }
-            checkToken(token);
-            return bitmaps.get(0);
-        } finally {
-            if (token != 0L) endGeneration(context, token);
-            releaseEngine();
-        }
+        throw new IllegalStateException(IMG2IMG_UNSUPPORTED_MESSAGE);
     }
 
     /** 네이티브 프레임이 RGBA/회색조로 오면 RGB24로 맞춘다. */
@@ -473,18 +445,14 @@ public final class ImageEngine {
         return Bitmap.createScaledBitmap(cropped, target, target, true);
     }
 
-    /** 엔진을 닫는다. 생성 중이면 강제 종료까지 해서 다음 요청이 새로 로드한다. */
-    public static void release() { forceStopGeneration(); }
+    /** 엔진을 닫는다. 생성 중이면 취소만 보내고 close는 생성 스레드 finally에서 한다. */
+    public static void release() {
+        if (generating) forceStopGeneration();
+        else closeLoadedInternal();
+    }
 
     public static void closeLoaded() {
-        StableDiffusion current;
-        synchronized (STATE_LOCK) {
-            current = loaded;
-            loaded = null;
-            loadedPath = null;
-        }
-        if (current != null) {
-            try { current.close(); } catch (Throwable ignored) {}
-        }
+        if (generating) { forceStopGeneration(); return; }
+        closeLoadedInternal();
     }
 }
