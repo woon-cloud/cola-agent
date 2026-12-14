@@ -204,8 +204,16 @@ public final class ImageEngine {
     private static volatile String cancelReason = "";
     private static final java.util.concurrent.atomic.AtomicLong generationToken =
             new java.util.concurrent.atomic.AtomicLong(0L);
-    /** 네이티브 생성이 이 시간(초)을 넘기면 취소 요청을 보낸다. */
-    public static final long GENERATION_TIMEOUT_SECONDS = 240L;
+    /** 샘플링(실제 생성) 단계가 이 시간(초)을 넘기면 취소 요청을 보낸다.
+     *  피클 조언으로 240→480초로 올렸다. 준비(모델 로드) 시계와 분리한다. */
+    public static final long GENERATION_TIMEOUT_SECONDS = 480L;
+    /** 준비(모델 로드 등) 단계 제한(초). 샘플링 시계와 따로 잰다. */
+    public static final long PREPARE_TIMEOUT_SECONDS = 240L;
+    /** 현재 단계: "prepare"=준비, "sampling"=샘플링, ""=대기. UI도 이 시계를 쓴다. */
+    private static volatile String generationPhase = "";
+    private static volatile long generationStartMs = 0L;
+    private static volatile long phaseStartMs = 0L;
+    private static volatile String timeoutPhase = "";
     /** 크롭 인페인팅 캔버스 한 변(px). 마스크 주변만 이 크기로 생성한다. */
     private static final int INPAINT_CROP_SIZE = 384;
     /** 전용 이미지 JNI 컨텍스트 핸들. 0이면 없음. */
@@ -265,6 +273,30 @@ public final class ImageEngine {
 
     public static boolean isGenerating() { return generating; }
 
+    /** UI·엔진이 함께 쓰는 단일 시계: 전체 경과(초). */
+    public static long generationElapsedSeconds() {
+        return generating && generationStartMs > 0L
+                ? Math.max(0L, (System.currentTimeMillis() - generationStartMs) / 1000L) : 0L;
+    }
+
+    /** 현재 단계 경과(초). 준비/샘플링 시계가 따로 돈다. */
+    public static long phaseElapsedSeconds() {
+        return generating && phaseStartMs > 0L
+                ? Math.max(0L, (System.currentTimeMillis() - phaseStartMs) / 1000L) : 0L;
+    }
+
+    public static String generationPhaseLabel() {
+        if (!generating) return "";
+        return "sampling".equals(generationPhase) ? "샘플링" : "준비";
+    }
+
+    /** 네이티브 호출 직전에 샘플링 시계를 새로 시작한다. */
+    private static void markSamplingStart(long token) {
+        if (generationToken.get() != token) return;
+        generationPhase = "sampling";
+        phaseStartMs = System.currentTimeMillis();
+    }
+
     /**
      * 진행 중인 네이티브 생성을 취소한다.
      * 표시만 취소하고 엔진이 계속 도는 일이 없게 generating을 강제로 내리고,
@@ -306,18 +338,16 @@ public final class ImageEngine {
 
     private static void checkToken(long token) {
         if (generationToken.get() != token) {
-            throw new IllegalStateException("timeout".equals(cancelReason)
-                    ? "시간 초과로 중단했어요. " + GENERATION_TIMEOUT_SECONDS
-                            + "초 안에 끝나지 않아 멈췄어요."
-                    : "사용자가 취소했어요.");
+            throw new IllegalStateException(cancelMessage());
         }
     }
 
     private static String cancelMessage() {
-        return "timeout".equals(cancelReason)
-                ? "시간 초과로 중단했어요. " + GENERATION_TIMEOUT_SECONDS
-                        + "초 안에 끝나지 않아 멈췄어요."
-                : "사용자가 취소했어요.";
+        if (!"timeout".equals(cancelReason)) return "사용자가 취소했어요.";
+        boolean prepare = "prepare".equals(timeoutPhase);
+        return "시간 초과로 중단했어요. " + (prepare ? "준비" : "샘플링") + " 단계가 "
+                + (prepare ? PREPARE_TIMEOUT_SECONDS : GENERATION_TIMEOUT_SECONDS)
+                + "초 안에 끝나지 않아 멈췄어요.";
     }
 
     private static void acquireEngine() throws Exception {
@@ -358,7 +388,7 @@ public final class ImageEngine {
             generationWakeLock = pm.newWakeLock(
                     android.os.PowerManager.PARTIAL_WAKE_LOCK, "PersonalAgent:ImageGeneration");
             generationWakeLock.setReferenceCounted(false);
-            generationWakeLock.acquire(5 * 60 * 1000L);
+            generationWakeLock.acquire((PREPARE_TIMEOUT_SECONDS + GENERATION_TIMEOUT_SECONDS + 120L) * 1000L);
         }
         // 네이티브 크래시 감지용 표시를 먼저 남긴다. 정상 종료하면 지운다.
         try {
@@ -367,15 +397,30 @@ public final class ImageEngine {
             markerOut.close();
         } catch (Throwable ignored) {}
         cancelReason = "";
+        timeoutPhase = "";
         long token = generationToken.incrementAndGet();
         generating = true;
+        generationPhase = "prepare";
+        generationStartMs = System.currentTimeMillis();
+        phaseStartMs = generationStartMs;
+        // 워치독은 엔진 하나만 둔다(UI는 이 시계를 읽기만 한다).
+        // 준비 시계와 샘플링 시계를 나눠 각 단계 제한을 따로 잰다.
         Thread watchdog = new Thread(() -> {
-            try {
-                Thread.sleep(GENERATION_TIMEOUT_SECONDS * 1000L);
-            } catch (InterruptedException ignored) {
-                return;
+            while (generating && generationToken.get() == token) {
+                try {
+                    Thread.sleep(1000L);
+                } catch (InterruptedException ignored) {
+                    return;
+                }
+                if (!generating || generationToken.get() != token) return;
+                long limit = "sampling".equals(generationPhase)
+                        ? GENERATION_TIMEOUT_SECONDS : PREPARE_TIMEOUT_SECONDS;
+                if (phaseElapsedSeconds() > limit) {
+                    timeoutPhase = generationPhase;
+                    cancelGeneration("timeout");
+                    return;
+                }
             }
-            if (generating && generationToken.get() == token) cancelGeneration("timeout");
         }, "cola-image-watchdog");
         watchdog.setDaemon(true);
         watchdog.start();
@@ -383,12 +428,13 @@ public final class ImageEngine {
     }
 
     private static void endGeneration(Context context, long token) {
-        boolean cancelled = generationToken.get() != token;
         generating = false;
+        generationPhase = "";
         releaseWakeLock();
         try { markerFile(context).delete(); } catch (Throwable ignored) {}
-        // 취소됐던 엔진은 생성 스레드가 끝난 지금(finally)에서만 닫는다.
-        if (cancelled) closeNativeInternal();
+        // 피클 조언: 타임아웃·취소·실패 때 컨텍스트를 닫지 않고 살려 재사용한다.
+        // 닫으면 다음 시도에서 1.75GB 모델을 다시 로드해 더 느려진다.
+        // 취소 요청(sd_cancel_generation) 뒤 컨텍스트는 다음 생성에 그대로 쓴다.
     }
 
     private static void closeNativeInternal() {
@@ -476,6 +522,58 @@ public final class ImageEngine {
         }
     }
 
+    private static final Object ENSURE_LOCK = new Object();
+    private static final java.util.concurrent.atomic.AtomicBoolean PRELOADING =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    /**
+     * 사진 화면 진입 시 모델을 미리 연다. 생성 시작 때 로드 시간을 줄인다.
+     * 이미 열려 있거나 생성 중이면 아무것도 하지 않는다.
+     */
+    public static void preloadAsync(Context context) {
+        if (generating || !NativeSd.available() || !ready(context)) return;
+        synchronized (STATE_LOCK) {
+            if (nativeCtx != 0L) return;
+        }
+        if (!PRELOADING.compareAndSet(false, true)) return;
+        Context app = context.getApplicationContext();
+        new Thread(() -> {
+            try {
+                if (!generating) ensureNative(app);
+            } catch (Throwable ignored) {
+            } finally {
+                PRELOADING.set(false);
+            }
+        }, "cola-image-preload").start();
+    }
+
+    /** 네이티브 진행률(현재 스텝/전체)을 폴링해 화면 콜백으로 넘긴다. */
+    private static Thread startProgressPoller(StepProgress stepProgress, long token) {
+        if (stepProgress == null || !NativeSd.available()) return null;
+        Thread poller = new Thread(() -> {
+            int lastStep = -1, lastTotal = -1;
+            while (generating && generationToken.get() == token) {
+                try {
+                    int step = NativeSd.nativeProgressStep();
+                    int total = NativeSd.nativeProgressTotal();
+                    if (total > 0 && (step != lastStep || total != lastTotal)) {
+                        lastStep = step;
+                        lastTotal = total;
+                        stepProgress.on(step, total);
+                    }
+                    Thread.sleep(500L);
+                } catch (InterruptedException ignored) {
+                    return;
+                } catch (Throwable ignored) {
+                    return;
+                }
+            }
+        }, "cola-image-progress");
+        poller.setDaemon(true);
+        poller.start();
+        return poller;
+    }
+
     private static long ensureNative(Context context) throws Exception {
         if (!NativeSd.available()) throw new IllegalStateException(IMG2IMG_UNSUPPORTED_MESSAGE);
         if (!ready(context)) throw new IllegalStateException("이미지 모델이 아직 없어요.");
@@ -483,6 +581,12 @@ public final class ImageEngine {
     }
 
     private static long ensureNativeModel(Context context, String model) throws Exception {
+        synchronized (ENSURE_LOCK) {
+            return ensureNativeModelLocked(context, model);
+        }
+    }
+
+    private static long ensureNativeModelLocked(Context context, String model) throws Exception {
         File file = modelFileFor(context, model);
         long handle;
         synchronized (STATE_LOCK) { handle = nativeCtx; }
@@ -521,10 +625,12 @@ public final class ImageEngine {
         long token = 0L;
         try {
             token = beginGeneration(context, "txt2img");
+            startProgressPoller(stepProgress, token);
             long handle = ensureNative(context);
             checkToken(token);
             int size = generationSize(context, false);
             if (stepProgress != null) stepProgress.on(0, modelSteps(context));
+            markSamplingStart(token);
             byte[] out = NativeSd.nativeTxt2Img(handle, prompt, size, size,
                     modelSteps(context), modelCfg(context),
                     System.currentTimeMillis() % 100000000L);
@@ -562,6 +668,7 @@ public final class ImageEngine {
         return selectedModelName(context) + " · " + f.getName()
                 + " (" + (f.exists() ? (f.length() / 1048576L) + "MB" : "파일 없음") + ")"
                 + " · 스레드 " + NATIVE_THREADS
+                + " · batched_cfg·conv_direct·vae_tiling"
                 + (lastModelReused ? " · 모델 재사용"
                         : lastModelLoadMs >= 0
                                 ? " · 모델 로드 " + Math.round(lastModelLoadMs / 1000.0) + "초"
@@ -631,6 +738,7 @@ public final class ImageEngine {
         long token = 0L;
         try {
             token = beginGeneration(context, "inpaint");
+            startProgressPoller(stepProgress, token);
             int steps = modelSteps(context);
             if (stepProgress != null) stepProgress.on(0, steps);
             // 마스크 주변만 잘라 512 정사각으로 인페인팅한다. 사진 전체를 448에
@@ -670,6 +778,7 @@ public final class ImageEngine {
             try {
                 long handle = ensureNative(context);
                 checkToken(token);
+                markSamplingStart(token);
                 out = NativeSd.nativeInpaint(handle, prompt,
                         negativePrompt == null ? "" : negativePrompt, rgb, maskGray,
                         size, size, useStrength, modelSteps(context), modelCfg(context),
@@ -755,6 +864,7 @@ public final class ImageEngine {
             float useStrength = Math.max(0.50f, Math.min(1.0f, strength));
             long handle = ensureNative(context);
             checkToken(token);
+            markSamplingStart(token);
             byte[] out = NativeSd.nativeInpaint(handle, prompt,
                     negativePrompt == null ? "" : negativePrompt, rgb, maskGray,
                     INPAINT_CROP_SIZE, INPAINT_CROP_SIZE, useStrength,
@@ -851,6 +961,7 @@ public final class ImageEngine {
             Letterbox box = letterbox(src, size);
             byte[] rgb = bitmapToRgb(box.canvas);
             if (stepProgress != null) stepProgress.on(0, 4);
+            markSamplingStart(token);
             byte[] out = NativeSd.nativeImg2Img(handle, prompt,
                     negativePrompt == null ? "" : negativePrompt, rgb,
                     size, size, Math.min(0.65f, strength), 4, 1.5f,
