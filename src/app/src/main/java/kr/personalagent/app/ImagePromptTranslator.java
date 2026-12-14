@@ -36,11 +36,13 @@ public final class ImagePromptTranslator {
      */
     /** 옷 스타일 선택지(사진 수정 화면). 기본값은 깊은 V넥 레이스. */
     public static final String[] STYLE_LABELS = {"깊은 V넥 레이스", "오프숄더 니트", "홀터넥", "클럽룩"};
+    // v0.10.25 피클 ⑥: 색 미지정 시 밝은 색 기본(검은 옷은 원본과 구분이 안 돼
+    // 안 바뀐 것처럼 보였다), 프롬프트는 12~14토큰으로 축소.
     public static final String[] STYLE_PROMPTS = {
-            "black lace dress, plunging neckline down to waist, deep cleavage, tight form-fitting, curvy hourglass figure, accentuated bustline",
-            "black off-shoulder knit dress, plunging neckline down to waist, deep cleavage, tight form-fitting, curvy hourglass figure, accentuated bustline",
-            "black halter-neck dress, plunging neckline down to waist, deep cleavage, tight form-fitting, bare shoulders, curvy hourglass figure, accentuated bustline",
-            "black club mini dress, plunging neckline down to waist, deep cleavage, tight form-fitting, curvy hourglass figure, accentuated bustline"};
+            "white lace dress, plunging deep V-neckline, visible cleavage, tight form-fitting, curvy figure",
+            "white off-shoulder knit dress, plunging deep V-neckline, visible cleavage, tight form-fitting",
+            "pink halter-neck dress, plunging deep V-neckline, visible cleavage, tight form-fitting, bare shoulders",
+            "red club mini dress, plunging deep V-neckline, visible cleavage, tight form-fitting, curvy figure"};
 
     public static Result translate(Context context, String instruction, boolean hasPhoto) {
         return translate(context, instruction, hasPhoto, null);
@@ -194,14 +196,14 @@ public final class ImagePromptTranslator {
                 {"가슴", "bust"},
                 {"몸매가 드러나게", "figure-hugging outfit showing body curves"},
                 {"몸매", "body curves"},
-                {"상의 섹시한걸로", "black lace dress, plunging neckline down to waist, deep cleavage, tight form-fitting, curvy hourglass figure, accentuated bustline"},
-                {"오프숄더", "tight form-fitting white lace dress, plunging neckline down to waist, deep cleavage, off-shoulder"},
+                {"상의 섹시한걸로", "white lace dress, plunging deep V-neckline, visible cleavage, tight form-fitting, curvy figure"},
+                {"오프숄더", "white off-shoulder lace dress, plunging deep V-neckline, visible cleavage, tight form-fitting"},
                 {"니트", "wearing a plain knit sweater top, smooth knit fabric"},
                 {"검은 옷", "wearing plain solid black clothes, simple fabric"},
                 {"흰 옷", "wearing plain solid white clothes, simple fabric"},
-                {"섹시한 옷", "black lace dress, plunging neckline down to waist, deep cleavage, tight form-fitting, curvy hourglass figure, accentuated bustline"},
-                {"섹시하게", "black lace dress, plunging neckline down to waist, deep cleavage, tight form-fitting, curvy hourglass figure, accentuated bustline"},
-                {"섹시", "black lace dress, plunging neckline down to waist, deep cleavage, tight form-fitting, curvy hourglass figure, accentuated bustline"},
+                {"섹시한 옷", "white lace dress, plunging deep V-neckline, visible cleavage, tight form-fitting, curvy figure"},
+                {"섹시하게", "white lace dress, plunging deep V-neckline, visible cleavage, tight form-fitting, curvy figure"},
+                {"섹시", "white lace dress, plunging deep V-neckline, visible cleavage, tight form-fitting, curvy figure"},
                 {"의상", "different outfit"},
                 {"노출", "more revealing outfit"},
                 {"비키니", "wearing a bikini"},
@@ -274,7 +276,8 @@ public final class ImagePromptTranslator {
      */
     private static String explicitSexyOutfit(String original, String stylePrompt) {
         if (stylePrompt != null && !stylePrompt.trim().isEmpty()) {
-            return stylePrompt.trim() + ", different outfit, opaque fabric";
+            // ⑥ 토큰 예산: 뒤에 different outfit/opaque fabric를 붙이지 않는다.
+            return stylePrompt.trim();
         }
         String color = null;
         if (containsAny(original, new String[]{"빨간", "빨강", "레드", "red"})) color = "red";
@@ -283,14 +286,15 @@ public final class ImagePromptTranslator {
         else if (containsAny(original, new String[]{"파란", "파랑", "남색", "블루", "blue"})) color = "navy blue";
         else if (containsAny(original, new String[]{"보라", "퍼플", "purple"})) color = "purple";
         else if (containsAny(original, new String[]{"분홍", "핑크", "pink"})) color = "pink";
+        // ⑥ 색 미지정 시 밝은 색(white) 기본, 12~14토큰 유지.
         if (containsAny(original, new String[]{"오프숄더", "오프 숄더", "off-shoulder", "off shoulder"})) {
-            return (color == null ? "black" : color)
-                    + " tight form-fitting lace dress, plunging neckline down to waist,"
-                    + " deep cleavage, off-shoulder, curvy hourglass figure, accentuated bustline, different outfit, opaque fabric";
+            return (color == null ? "white" : color)
+                    + " off-shoulder lace dress, plunging deep V-neckline,"
+                    + " visible cleavage, tight form-fitting";
         }
-        return (color == null ? "black" : color)
-                + " tight form-fitting lace dress, plunging neckline down to waist,"
-                + " deep cleavage, off-shoulder, curvy hourglass figure, accentuated bustline, different outfit, opaque fabric";
+        return (color == null ? "white" : color)
+                + " lace dress, plunging deep V-neckline,"
+                + " visible cleavage, tight form-fitting, curvy figure";
     }
 
     private static boolean isExplicitAdult(String text) {
@@ -306,12 +310,17 @@ public final class ImagePromptTranslator {
 
     /** 왜곡·과노출을 줄이는 네거티브 프롬프트. 명시적 성인 지시와 옷 변경을 구분한다. */
     private static String negativePrompt(String original, boolean hasPhoto) {
-        String base = "blurry, deformed, artifacts, extra limbs, striped blur, low quality";
+        // v0.10.25 피클 ③: base 다섯 항목만. 섹시 의상 분기에서는 여기에
+        // 아무것도 더 붙이지 않는다(nude/high neckline 등이 파인 넥라인을
+        // 되돌리던 원인). 미성년자 성적 내용 차단은 translate()에서 별도 유지.
+        String base = "blurry, deformed, artifacts, extra limbs, low quality";
         if (!hasPhoto) return base;
+        if (isSexyClothing(original) && isClothingChange(original)
+                && !isExplicitAdult(original)) {
+            return base;
+        }
         if (isClothingChange(original) && !isExplicitAdult(original)) {
-            return base + ", nude, naked, underwear, bra, exposed nipples, topless"
-                    + (isSexyClothing(original)
-                            ? ", high neckline, crew neck, turtleneck, modest outfit, flat chest" : "");
+            return base + ", nude, naked, underwear, bra, exposed nipples, topless";
         }
         return base;
     }
@@ -326,6 +335,11 @@ public final class ImagePromptTranslator {
                 || original.contains("수채화") || original.contains("그림처럼");
         StringBuilder out = new StringBuilder(s);
         if (hasPhoto) {
+            // ⑥ 섹시 의상은 12~14토큰 프롬프트 그대로 쓴다. 품질 문구를
+            // 뒤에 붙이면 토큰이 늘어 의상 키워드가 밀린다.
+            if (isSexyClothing(original) && isClothingChange(original)) {
+                return s;
+            }
             // 마스크 합성이 마스크 밖 픽셀(얼굴·손·배경)을 원본 그대로 보존하므로
             // 그 보장을 문장으로 다시 늘어놓지 않는다. CLIP 77토큰 앞부분에
             // 바꿀 의상 키워드가 온전히 들어가야 저스텝 모델도 읽는다.
