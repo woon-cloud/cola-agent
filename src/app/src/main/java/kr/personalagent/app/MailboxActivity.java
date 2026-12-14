@@ -35,7 +35,14 @@ public final class MailboxActivity extends Activity {
     private EditText ownerInput;
     private Button ownerSend;
     private boolean sendingOwner;
+    private boolean refreshing;
+    private long lastRefreshAt;
+    private List<Entry> allEntries = new ArrayList<>();
+    private int visibleLimit = PAGE;
     private SharedPreferences prefs;
+
+    /** 한 번에 그리는 말풍선 수. 전체를 다 그리면 대화가 쌓일수록 화면이 버벅인다. */
+    private static final int PAGE = 80;
 
     private static final class Entry {
         final String sender; // "Muse" | "cola" | "pickle" | "owner"
@@ -64,7 +71,8 @@ public final class MailboxActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        refreshMailbox();
+        // onCreate 직후 onResume이 바로 이어져 같은 확인을 두 번 돌리지 않게 한다.
+        if (System.currentTimeMillis() - lastRefreshAt > 15_000) refreshMailbox();
     }
 
     private void buildUi() {
@@ -193,14 +201,31 @@ public final class MailboxActivity extends Activity {
     }
 
     private void refreshMailbox() {
+        if (refreshing) return;
+        refreshing = true;
+        lastRefreshAt = System.currentTimeMillis();
         statusView.setText("우편함을 확인하고 있어요…");
-        SuggestionSync.fetchReplies(this, claudeContent ->
-                SuggestionSync.fetchMailbox(this, colaContent ->
-                        SuggestionSync.fetchPickle(this, pickleContent ->
-                                runOnUiThread(() -> render(claudeContent, colaContent, pickleContent)))));
+        // 세 파일을 병렬로 받는다. 순차로 받으면 파일이 커질수록 대기가 쌓인다.
+        String[] contents = new String[3];
+        java.util.concurrent.atomic.AtomicInteger remaining =
+                new java.util.concurrent.atomic.AtomicInteger(3);
+        SuggestionSync.TextCallback done = text -> {
+            // 마지막 콜백(배경 스레드)에서 파싱·정렬·중복 제거까지 끝낸다.
+            if (remaining.decrementAndGet() != 0) return;
+            List<Entry> entries = parseAll(contents[0], contents[1], contents[2]);
+            runOnUiThread(() -> {
+                refreshing = false;
+                allEntries = entries;
+                visibleLimit = PAGE;
+                renderEntries(true);
+            });
+        };
+        SuggestionSync.fetchReplies(this, text -> { contents[0] = text; done.onDone(text); });
+        SuggestionSync.fetchMailbox(this, text -> { contents[1] = text; done.onDone(text); });
+        SuggestionSync.fetchPickle(this, text -> { contents[2] = text; done.onDone(text); });
     }
 
-    private void render(String claudeContent, String colaContent, String pickleContent) {
+    private List<Entry> parseAll(String claudeContent, String colaContent, String pickleContent) {
         List<Entry> entries = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         addParsed(entries, seen, claudeContent, "Muse");
@@ -208,7 +233,11 @@ public final class MailboxActivity extends Activity {
         addParsed(entries, seen, pickleContent, "pickleFile");
         addLocalSent(entries, seen);
         entries.sort(Comparator.comparing(e -> e.stamp));
+        return entries;
+    }
 
+    private void renderEntries(boolean scrollDown) {
+        List<Entry> entries = allEntries;
         transcript.removeAllViews();
         if (entries.isEmpty()) {
             TextView empty = new TextView(this);
@@ -223,11 +252,30 @@ public final class MailboxActivity extends Activity {
             statusView.setText("새 대화가 오면 메인 채팅 위 배너로 알려드릴게요.");
             return;
         }
-        for (Entry entry : entries) addBubble(entry);
-        statusView.setText("총 " + entries.size() + "개의 대화 · 방금 확인했어요");
+        // 최신 PAGE개만 먼저 그린다. ScrollView+LinearLayout은 재활용이 없어
+        // 전체 말풍선을 한 번에 만들면 대화가 쌓일수록 렉이 심해진다.
+        int from = Math.max(0, entries.size() - visibleLimit);
+        if (from > 0) {
+            Button more = new Button(this);
+            more.setText("이전 대화 " + from + "개 더 보기");
+            UiTheme.secondary(more);
+            more.setOnClickListener(v -> {
+                visibleLimit += PAGE;
+                renderEntries(false);
+            });
+            LinearLayout.LayoutParams moreParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+            moreParams.bottomMargin = dp(8);
+            transcript.addView(more, moreParams);
+        }
+        for (int i = from; i < entries.size(); i++) addBubble(entries.get(i));
+        statusView.setText("총 " + entries.size() + "개 중 최근 " + (entries.size() - from)
+                + "개 표시 · 방금 확인했어요");
         prefs.edit().putInt("mailbox_unread", 0).apply();
-        // 레이아웃이 끝난 뒤 최신 대화(맨 아래)가 보이게 스크롤한다.
-        scroll.post(() -> scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN)));
+        if (scrollDown) {
+            // 레이아웃이 끝난 뒤 최신 대화(맨 아래)가 보이게 스크롤한다.
+            scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+        }
     }
 
     /**
@@ -255,6 +303,15 @@ public final class MailboxActivity extends Activity {
     private void addLocalSent(List<Entry> entries, Set<String> seen) {
         try {
             JSONArray log = new JSONArray(prefs.getString("mailbox_sent_log", "[]"));
+            // 정규화 본문 → 항목 위치를 한 번만 만들어 둔다. 예전 방식은 로컬 기록마다
+            // 전체 항목을 다시 정규화하며 훑어 대화 수의 제곱으로 느려졌다.
+            java.util.Map<String, Integer> colaByBody = new java.util.HashMap<>();
+            for (int i = 0; i < entries.size(); i++) {
+                Entry entry = entries.get(i);
+                if ("cola".equals(entry.sender)) {
+                    colaByBody.putIfAbsent(MailboxSender.normalizeBody(entry.body), i);
+                }
+            }
             for (int i = 0; i < log.length(); i++) {
                 JSONObject item = log.optJSONObject(i);
                 if (item == null) continue;
@@ -263,25 +320,14 @@ public final class MailboxActivity extends Activity {
                 String brain = item.optString("brain", "");
                 if (body.isEmpty()) continue;
                 String normalized = MailboxSender.normalizeBody(body);
-                boolean duplicate = false;
-                for (Entry entry : entries) {
-                    if ("cola".equals(entry.sender)
-                            && MailboxSender.normalizeBody(entry.body).equals(normalized)) {
-                        duplicate = true;
-                        break;
-                    }
-                }
-                if (!duplicate && seen.add("cola:local:" + normalized)) {
+                Integer at = colaByBody.get(normalized);
+                if (at == null && seen.add("cola:local:" + normalized)) {
+                    colaByBody.put(normalized, entries.size());
                     entries.add(new Entry("cola", stamp, body, brain));
-                } else if (!brain.isEmpty()) {
+                } else if (at != null && !brain.isEmpty() && entries.get(at).brain.isEmpty()) {
                     // 원격 항목에 두뇌 표시를 붙인다.
-                    for (int j = 0; j < entries.size(); j++) {
-                        Entry entry = entries.get(j);
-                        if ("cola".equals(entry.sender) && MailboxSender.normalizeBody(entry.body).equals(normalized) && entry.brain.isEmpty()) {
-                            entries.set(j, new Entry("cola", entry.stamp, entry.body, brain));
-                            break;
-                        }
-                    }
+                    Entry entry = entries.get(at);
+                    entries.set(at, new Entry("cola", entry.stamp, entry.body, brain));
                 }
             }
         } catch (Exception ignored) {}
