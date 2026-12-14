@@ -1,8 +1,8 @@
 {
-  "versionCode": 82,
-  "versionName": "0.10.7",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=82",
-  "sha256": "74cee6c61d3c77f8e9b3a82edd264c3aba6b8ee08955615cbc7561df15a54b3e",
+  "versionCode": 83,
+  "versionName": "0.10.8",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=83",
+  "sha256": "8d53bf01c9f9366008ea3422d17c4cfdee71398267e2990b40bc0f3f78733239",
   "mandatory": false,
-  "notes": "사진 수정 품질을 고쳤어요. 원본 비율을 유지해 넣고 복원하며, 기본 바꾸는 정도를 35%로 낮췄어요. 얼굴·배경 보존 합성을 넣어 지시한 부분만 바뀌게 하고, 옷 변경에는 과도한 노출·왜곡을 막는 네거티브 프롬프트를 넣었어요. 빠른 1스텝 모델은 품질 한계가 커서, 이미지 AI 화면에서 고품질 모델(DreamShaper 7 LCM, 약 1.75GB)을 골라 받을 수 있어요."
+  "notes": "사진 수정을 마스크 인페인팅으로 바꿨어요. 전체를 다시 그리지 않고 빨간 영역만 생성해 얼굴·배경·손은 원본 그대로 남아요. 옷 변경 자동 영역, 칠하기·지우기, 속도 선택(빠른/균형/고품질)을 넣었어요. 대형 모델 SDXL-Turbo(약 2.7GB)도 골라 받을 수 있고, 동의한 비민감 사진만 EXIF를 지우고 Gemini 서버 편집을 쓸 수 있어요(유료 프로젝트 키가 필요할 수 있어요)."
 }
