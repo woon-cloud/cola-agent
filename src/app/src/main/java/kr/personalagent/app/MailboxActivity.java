@@ -398,12 +398,64 @@ public final class MailboxActivity extends Activity {
             bubble.setTextColor(UiTheme.TEXT);
         }
         bubble.setBackground(bg);
+        if ("cola".equals(entry.sender) || "owner".equals(entry.sender)) {
+            // 콜라 글과 승운님 글은 길게 눌러 지울 수 있다. Muse·피클 글은 남긴다.
+            bubble.setOnLongClickListener(v -> {
+                confirmDeleteColaEntry(entry);
+                return true;
+            });
+        }
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.setMargins(mine ? dp(48) : 0, 0, mine ? 0 : dp(48), dp(4));
         bubble.setLayoutParams(params);
         wrap.addView(bubble);
         transcript.addView(wrap);
+    }
+
+    private void confirmDeleteColaEntry(Entry entry) {
+        String preview = entry.body.length() > 80
+                ? entry.body.substring(0, 80) + "…" : entry.body;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("글 삭제")
+                .setMessage(preview + "\n\n우편함에서 이 글을 지울까요? 공개 저장소라 지워도 기록(history)에는 남아요.")
+                .setPositiveButton("삭제", (dialog, which) -> deleteColaEntry(entry))
+                .setNegativeButton("취소", null)
+                .show();
+    }
+
+    private void deleteColaEntry(Entry entry) {
+        statusView.setText("글을 지우고 있어요…");
+        SuggestionSync.deleteMailboxEntry(this, entry.stamp, entry.body,
+                (ok, reason) -> runOnUiThread(() -> {
+                    if (ok) {
+                        removeLocalSent(entry.body);
+                        statusView.setText(reason == null || reason.isEmpty()
+                                ? "지웠어요." : reason);
+                        refreshMailbox();
+                    } else {
+                        statusView.setText(reason == null || reason.isEmpty()
+                                ? "못 지웠어요. 다시 눌러주세요." : reason);
+                    }
+                }));
+    }
+
+    /** 로컬 전송 기록에서도 지워 화면에 다시 나타나지 않게 한다. */
+    private void removeLocalSent(String body) {
+        try {
+            String target = MailboxSender.normalizeBody(body);
+            JSONArray log = new JSONArray(prefs.getString("mailbox_sent_log", "[]"));
+            JSONArray kept = new JSONArray();
+            for (int i = 0; i < log.length(); i++) {
+                JSONObject item = log.optJSONObject(i);
+                if (item == null) continue;
+                if (MailboxSender.normalizeBody(item.optString("body", "")).equals(target)) {
+                    continue;
+                }
+                kept.put(item);
+            }
+            prefs.edit().putString("mailbox_sent_log", kept.toString()).apply();
+        } catch (Exception ignored) {}
     }
 
     private int dp(int value) {
