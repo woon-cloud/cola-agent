@@ -915,6 +915,43 @@ public final class ImageEngine {
      * 얼굴 그대로인데도 얼굴이 생성 영역에 들어갔다는 뜻이다.
      */
     private static volatile String lastGenDelta = "";
+    private static volatile float lastBandRevPct = 0f;
+
+    private static boolean isClothingPrompt(String prompt) {
+        if (prompt == null) return false;
+        String l = prompt.toLowerCase(java.util.Locale.ROOT);
+        return l.contains("dress") || l.contains("outfit") || l.contains("clothes")
+                || l.contains("lingerie") || l.contains("cleavage") || l.contains("neckline")
+                || l.contains("bodice") || l.contains("top") || prompt.contains("옷")
+                || prompt.contains("의상") || prompt.contains("드레스");
+    }
+
+    /** 109 지표: 최종 결과에서 머리카락 영역이 원본과 얼마나 달라졌는지. */
+    private static String genDeltaHair(Bitmap source, Bitmap result) {
+        try {
+            if (!lastAutoSegUsed || lastSegmentation == null
+                    || lastSegmentation.hairMask == null) return "";
+            Bitmap hm = lastSegmentation.hairMask;
+            int w = Math.min(256, source.getWidth());
+            int h = Math.max(1, Math.round(source.getHeight() * (float) w / source.getWidth()));
+            Bitmap ss = Bitmap.createScaledBitmap(source, w, h, true);
+            Bitmap rr = Bitmap.createScaledBitmap(result, w, h, true);
+            Bitmap mm = Bitmap.createScaledBitmap(hm, w, h, true);
+            int[] sp = new int[w*h], rp = new int[w*h], mp = new int[w*h];
+            ss.getPixels(sp,0,w,0,0,w,h); rr.getPixels(rp,0,w,0,0,w,h); mm.getPixels(mp,0,w,0,0,w,h);
+            double sum=0; long n=0;
+            for (int i=0;i<sp.length;i++) {
+                int v=mp[i];
+                if (Math.max((v>>16)&0xFF,Math.max((v>>8)&0xFF,v&0xFF))<=32) continue;
+                sum += (Math.abs(((rp[i]>>16)&0xFF)-((sp[i]>>16)&0xFF))
+                      + Math.abs(((rp[i]>>8)&0xFF)-((sp[i]>>8)&0xFF))
+                      + Math.abs((rp[i]&0xFF)-(sp[i]&0xFF)))/3.0;
+                n++;
+            }
+            return String.format(java.util.Locale.US, " · bandRev%%=%.1f · genΔ머리=%.1f",
+                    lastBandRevPct, n==0?0:sum/n);
+        } catch (Throwable e) { return ""; }
+    }
 
     /** 105 진단: 마스크 안 |생성-원본| 평균을 세로 중앙 기준 위/아래로. */
     private static String genDelta(Bitmap source, Bitmap generated, Bitmap mask) {
@@ -1013,7 +1050,10 @@ public final class ImageEngine {
                         face == null ? "(추정)" : "");
         String seg = lastSegmentation == null ? " · faceSrc=피부블롭"
                 : " · " + lastSegmentation.diagnostic;
-        return seg + " · mask " + pct + "% · cropBox " + box
+        String faceWarn = (segResult != null && segResult.faceBoxFor(sw0, sh0) != null
+                && segResult.faceBoxFor(sw0, sh0)[2] > 0.45f)
+                ? " · ⚠faceW%>45" : "";
+        return seg + faceWarn + " · mask " + pct + "% · cropBox " + box
                 + " · faceBox " + faceBox
                 + String.format(java.util.Locale.US,
                         " · maskTop %.3f · jawY %.3f · faceInMask=%d%%",
@@ -1125,7 +1165,11 @@ public final class ImageEngine {
                     lastDiagnostic = runDiagnostic();
                     if (stepProgress != null) stepProgress.on(steps, steps);
                     // 마스크 밖은 compositeMasked가 원본 픽셀 100%로 되돌린다.
-                    return trimBlackBorders(compositeMasked(src, cropped, useMask, prompt, keepFace));
+                    Bitmap composited = trimBlackBorders(
+                            compositeMasked(src, cropped, useMask, prompt, keepFace));
+                    diagnosticContext = diagnosticContext + genDeltaHair(src, composited);
+                    lastDiagnostic = runDiagnostic();
+                    return composited;
                 }
                 // 크롭이 실패했는데 전체 프레임으로 다시 돌리면 같은 시간을 또 써서
                 // 10분 타임아웃에 걸렸다. 재시도 없이 이유를 바로 보여준다.
@@ -1188,7 +1232,11 @@ public final class ImageEngine {
             lastGenDelta = genDelta(src, restored, useMask);
             diagnosticContext = diagnosticContext + lastGenDelta;
             lastDiagnostic = runDiagnostic();
-            return trimBlackBorders(compositeMasked(src, restored, useMask, prompt, keepFace));
+            Bitmap composited2 = trimBlackBorders(
+                    compositeMasked(src, restored, useMask, prompt, keepFace));
+            diagnosticContext = diagnosticContext + genDeltaHair(src, composited2);
+            lastDiagnostic = runDiagnostic();
+            return composited2;
         } finally {
             if (token != 0L) endGeneration(context, token);
             releaseEngine();
@@ -1210,8 +1258,18 @@ public final class ImageEngine {
         side = Math.max(cropSize, side);
         side = Math.min(side, Math.min(cw, ch));
         int cx = bounds[0] + bounds[2] / 2;
+        // 109(피클): 크롭 중심을 마스크 bbox 중앙이 아니라 쐐기(몸) 중심으로.
+        // bbox가 머리·팔 보호로 비대칭이라 몸 중심선이 512 안에서 밀렸다.
+        if (lastAutoSegUsed && lastSegmentation != null && lastSegmentation.wedge != null) {
+            cx = Math.round(lastSegmentation.wedge[0] * cw);
+        }
         int cy = bounds[1] + bounds[3] / 2;
-        int left = Math.max(0, Math.min(cx - side / 2, cw - side));
+        int left = cx - side / 2;
+        // bbox가 크롭 밖으로 나가지 않게 clamp
+        int lo = Math.max(0, bounds[0] + bounds[2] - side);
+        int hi = Math.min(bounds[0], cw - side);
+        if (lo <= hi) left = Math.max(lo, Math.min(left, hi));
+        left = Math.max(0, Math.min(left, cw - side));
         int top = Math.max(0, Math.min(cy - side / 2, ch - side));
         return new int[]{left, top, side, side};
     }
@@ -1761,7 +1819,8 @@ public final class ImageEngine {
 
     /** 최종 합성에서 얼굴·머리카락을 원본 픽셀 100%로 되돌린다. */
     private static void restoreFaceAndHair(Bitmap original, int[] origPx, int[] resPx,
-                                           int w, int h) {
+                                           int w, int h, boolean clothingChange) {
+        long bandTotal = 0, bandReverted = 0;
         float[] face = detectFace(original);
         float fcx = face != null ? face[0] : 0.5f;
         float fcy = face != null ? face[1] : 0.24f;
@@ -1806,16 +1865,25 @@ public final class ImageEngine {
                         inWedge = Math.abs(nx - wg[0]) <= half;
                     }
                 }
+                // 109(피클): 옷 변경이면 턱 아래 휘도 복원을 끈다. 이 밴드가
+                // 목선 양옆에 원본 검은 천을 도로 붙여 소매·옷깃이 그대로
+                // 남고 경계가 비대칭해졌다. 턱 위는 위에서 전부 원본 복원이다.
                 if (!inWedge && adx > fr * 0.70f && adx < fr * 1.30f
                         && ny > fcy - fy * 0.40f && ny < fcy + fy * 1.60f) {
-                    int p = origPx[i];
-                    int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
-                    int lum = (r * 77 + g * 151 + b * 28) >> 8;
-                    if (lum < 80) resPx[i] = origPx[i];
+                    bandTotal++;
+                    if (!clothingChange) {
+                        int p = origPx[i];
+                        int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
+                        int lum = (r * 77 + g * 151 + b * 28) >> 8;
+                        if (lum < 80) { resPx[i] = origPx[i]; bandReverted++; }
+                    }
                 }
             }
         }
+        lastBandRevPct = bandTotal == 0 ? 0f : bandReverted * 100f / bandTotal;
     }
+
+    // (bandRev 계산은 restoreFaceAndHair 끝에서 lastBandRevPct에 남긴다)
 
     private static boolean ellipse(float dx, float dy, float rx, float ry) {
         if (rx <= 0f || ry <= 0f) return false;
@@ -1932,7 +2000,7 @@ public final class ImageEngine {
         boolean faceEdit = lower.contains("smiling") || lower.contains("expression")
                 || lower.contains("표정");
         if (keepFace && !faceEdit) {
-            restoreFaceAndHair(original, origPx, resPx, w, h);
+            restoreFaceAndHair(original, origPx, resPx, w, h, isClothingPrompt(prompt));
         }
         return Bitmap.createBitmap(resPx, w, h, Bitmap.Config.ARGB_8888);
     }
