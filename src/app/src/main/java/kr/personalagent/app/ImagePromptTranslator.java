@@ -13,11 +13,17 @@ import java.util.Locale;
 public final class ImagePromptTranslator {
     public static final class Result {
         public final String englishPrompt;
+        public final String negativePrompt;
         /** "폰 두뇌", "영어 원문", "기본 변환" 중 하나. */
         public final String sourceLabel;
 
         Result(String englishPrompt, String sourceLabel) {
+            this(englishPrompt, "", sourceLabel);
+        }
+
+        Result(String englishPrompt, String negativePrompt, String sourceLabel) {
             this.englishPrompt = englishPrompt;
+            this.negativePrompt = negativePrompt == null ? "" : negativePrompt;
             this.sourceLabel = sourceLabel;
         }
     }
@@ -54,7 +60,7 @@ public final class ImagePromptTranslator {
                 source = "기본 변환";
             }
         }
-        return new Result(withQuality(english, text, hasPhoto), source);
+        return new Result(withQuality(english, text, hasPhoto), negativePrompt(text, hasPhoto), source);
     }
 
     private static String translateWithPhoneBrain(Context context, String text, boolean hasPhoto) {
@@ -167,8 +173,10 @@ public final class ImagePromptTranslator {
                 {"가슴", "bust"},
                 {"몸매가 드러나게", "figure-hugging outfit showing body curves"},
                 {"몸매", "body curves"},
-                {"섹시하게", "sexy, alluring"},
-                {"섹시", "sexy"},
+                {"상의 섹시한걸로", "wearing a stylish fitted top with a modest neckline"},
+                {"섹시한 옷", "wearing a stylish fitted outfit"},
+                {"섹시하게", "stylish, elegant"},
+                {"섹시", "stylish fitted outfit"},
                 {"노출", "more revealing outfit"},
                 {"비키니", "wearing a bikini"},
                 {"수영복", "wearing swimwear"},
@@ -207,8 +215,38 @@ public final class ImagePromptTranslator {
         return minor && isAdultSexual(text);
     }
 
+    private static boolean isBackgroundChange(String text, String lower) {
+        return text.contains("배경") || text.contains("바닷가") || text.contains("카페")
+                || text.contains("계절") || text.contains("겨울") || text.contains("분위기")
+                || lower.contains("background") || lower.contains("beach")
+                || lower.contains("cafe") || lower.contains("winter");
+    }
+
+    private static boolean isExplicitAdult(String text) {
+        return containsAny(text, new String[]{"성인", "노출", "벗", "알몸", "나체", "속옷",
+                "비키니", "수영복", "nude", "naked", "topless", "lingerie", "bikini"});
+    }
+
+    private static boolean isClothingChange(String text) {
+        return containsAny(text, new String[]{"옷", "상의", "하의", "드레스", "원피스",
+                "셔츠", "자켓", "재킷", "코트", "outfit", "clothes", "top", "dress"});
+    }
+
+    /** 왜곡·과노출을 줄이는 네거티브 프롬프트. 명시적 성인 지시와 옷 변경을 구분한다. */
+    private static String negativePrompt(String original, boolean hasPhoto) {
+        String base = "deformed, distorted face, distorted body, bad anatomy, extra fingers, "
+                + "missing fingers, fused fingers, blurry, low quality, duplicate person, "
+                + "changed identity, different person";
+        if (!hasPhoto) return base;
+        if (isClothingChange(original) && !isExplicitAdult(original)) {
+            return base + ", nude, naked, topless, exposed breasts, lingerie, underwear, "
+                    + "see-through clothes, wardrobe malfunction";
+        }
+        return base;
+    }
+
     private static String withQuality(String english, String original, boolean hasPhoto) {
-        String s = english.trim();
+        String s = english.trim().replaceAll("[,\s]+$", "");
         String lower = s.toLowerCase(Locale.ROOT);
         boolean stylized = lower.contains("anime") || lower.contains("illustration")
                 || lower.contains("watercolor") || lower.contains("cartoon")
@@ -217,13 +255,21 @@ public final class ImagePromptTranslator {
                 || original.contains("수채화") || original.contains("그림처럼");
         StringBuilder out = new StringBuilder(s);
         if (hasPhoto) {
-            if (!lower.contains("same person")) out.append(", same person, same pose and composition");
-            if (!stylized && !lower.contains("photorealistic")) {
-                out.append(", photorealistic, natural skin texture");
+            if (!lower.contains("same person")) out.append(", same person");
+            if (!lower.contains("same face")) out.append(", same face");
+            if (!lower.contains("same pose")) out.append(", same pose and composition");
+            if (!isBackgroundChange(original, lower)
+                    && !lower.contains("background unchanged")) {
+                out.append(", background unchanged");
             }
+            if (!stylized && !lower.contains("photorealistic")) {
+                out.append(", photorealistic, natural lighting");
+            }
+            // 품질 태그를 겹겹이 붙이면 1스텝 모델에서 왜곡이 커진다. 사진 수정엔 붙이지 않는다.
+            return out.toString();
         }
         if (!lower.contains("high quality")) out.append(", high quality, detailed");
-        if (!hasPhoto && !lower.contains("soft light")) out.append(", soft light");
+        if (!lower.contains("soft light")) out.append(", soft light");
         return out.toString();
     }
 }
