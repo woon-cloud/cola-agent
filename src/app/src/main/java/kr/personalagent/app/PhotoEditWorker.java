@@ -70,7 +70,15 @@ public final class PhotoEditWorker {
         return result != null && result.contains("저장했어요");
     }
 
+    /** 마지막 성공 결과의 앱 내부 사본. 채팅 카드 썸네일·열어보기용. */
+    public static volatile File lastSavedFile = null;
+
     public static String edit(Context context, String instruction) {
+        return edit(context, instruction, null);
+    }
+
+    public static String edit(Context context, String instruction,
+                              ImageEngine.StepProgress stepProgress) {
         Context app = context.getApplicationContext();
         try {
             Bitmap bitmap = BitmapFactory.decodeFile(pendingPhotoFile(app).getAbsolutePath());
@@ -107,7 +115,8 @@ public final class PhotoEditWorker {
                     strength = 0.95f;
                 }
                 Bitmap converted = ImageEngine.img2img(
-                        app, bitmap, translated.englishPrompt, translated.negativePrompt, strength, null);
+                        app, bitmap, translated.englishPrompt, translated.negativePrompt, strength,
+                        stepProgress);
                 if (!saveToGallery(app, converted)) return "사진 저장에 실패했어요.";
                 expirePendingPhoto(app);
                 return "지시대로 수정해서 갤러리 Pictures/콜라에 저장했어요.\n그림 설명 ("
@@ -154,18 +163,24 @@ public final class PhotoEditWorker {
             return "사진 수정해서 갤러리 Pictures/콜라에 저장했어요.";
         } catch (Throwable e) {
             String message = e.getMessage() == null ? "" : e.getMessage();
-            // v0.10.27: 채팅 경로도 실패하면 진단 1줄을 같이 돌려준다.
-            String diag = ImageEngine.lastDiagnostic.isEmpty() ? "" : "\n" + ImageEngine.lastDiagnostic;
-            if (message.contains("시간 초과")) return "사진 수정을 " + message + " 답은 나가지 않았어요." + diag;
-            if (message.contains("멈춰") || message.contains("멈춰서") || message.contains("진행되지 않아")) {
-                return "사진 수정을 " + message + " 답은 나가지 않았어요." + diag;
+            String diag = ImageEngine.lastDiagnostic;
+            String diagText = diag.isEmpty() || message.contains("진단:")
+                    ? "" : "\n" + diag;
+            if (message.contains("시간 초과") || message.contains("멈춘 것 같아")) {
+                return "사진 수정을 " + message + diagText + " 답은 나가지 않았어요.";
             }
-            if (message.contains("취소")) return "사진 수정을 취소했어요. 답은 나가지 않았어요." + diag;
-            return "사진을 수정하지 못했어요. " + message + " 답은 나가지 않았어요. 사진은 그대로 뒀으니 지시를 조금 바꿔 다시 말해주세요." + diag;
+            if (message.contains("취소")) {
+                return "사진 수정을 취소했어요." + diagText + " 답은 나가지 않았어요.";
+            }
+            return "사진을 수정하지 못했어요. " + message + diagText
+                    + " 답은 나가지 않았어요. 사진은 그대로 뒀으니 지시를 조금 바꿔 다시 말해주세요.";
         }
     }
 
     private static boolean saveToGallery(Context context, Bitmap bitmap) {
+        // 채팅 카드용 내부 사본을 먼저 남긴다. 갤러리 저장이 실패해도 카드는 사진을 보여준다.
+        lastSavedFile = ImageResultCards.saveResultBitmap(context,
+                "chat-photo-" + System.currentTimeMillis(), bitmap);
         String name = "cola-photo-" + System.currentTimeMillis() + ".jpg";
         ContentValues values = new ContentValues();
         values.put(MediaStore.Images.Media.DISPLAY_NAME, name);
