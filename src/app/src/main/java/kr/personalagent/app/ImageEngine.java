@@ -92,10 +92,11 @@ public final class ImageEngine {
     public static long estimatedSeconds(Context context) {
         String speed = selectedSpeed(context);
         if (inpaintSelected(context)) {
-            // 512 크롭·실제 12~14스텝 기준(모델 로드 포함). 실측값이 나오면 이 값으로 바꾼다.
-            if (SPEED_FAST.equals(speed)) return 150;
-            if (SPEED_QUALITY.equals(speed)) return 260;
-            return 220;
+            // 실측: 448px·8스텝이 240초를 넘겼다. 384px·6스텝은 픽셀·스텝
+            // 환산으로 약 55% 수준이라 160초로 잡는다(모델 로드 포함).
+            if (SPEED_FAST.equals(speed)) return 160;
+            if (SPEED_QUALITY.equals(speed)) return 230;
+            return 200;
         }
         if (xlSelected(context)) return 60;
         if (qualitySelected(context)) {
@@ -175,7 +176,7 @@ public final class ImageEngine {
             // 인페인팅 전용 모델 기준. 엔진이 slice_sigmas_by_strength로
             // floor(steps * strength) + 1 스텝만 남기므로 요청을 넉넉히 준다.
             // 강도 0.85에서 14요청 = 실제 12, 16요청 = 실제 14.
-            return SPEED_FAST.equals(speed) ? 8 : 10;
+            return SPEED_FAST.equals(speed) ? 6 : 8;
         }
         if (xlSelected(context)) {
             if (SPEED_FAST.equals(speed)) return 2;
@@ -206,10 +207,14 @@ public final class ImageEngine {
     /** 네이티브 생성이 이 시간(초)을 넘기면 취소 요청을 보낸다. */
     public static final long GENERATION_TIMEOUT_SECONDS = 240L;
     /** 크롭 인페인팅 캔버스 한 변(px). 마스크 주변만 이 크기로 생성한다. */
-    private static final int INPAINT_CROP_SIZE = 448;
+    private static final int INPAINT_CROP_SIZE = 384;
     /** 전용 이미지 JNI 컨텍스트 핸들. 0이면 없음. */
     private static long nativeCtx = 0L;
     private static String nativeModelPath = null;
+    /** 진단용: 마지막 모델 로드 시간(ms)과 재사용 여부. -1이면 아직 로드 전. */
+    private static volatile long lastModelLoadMs = -1L;
+    private static volatile boolean lastModelReused = false;
+    private static final int NATIVE_THREADS = 6;
     private static android.os.PowerManager.WakeLock generationWakeLock;
     /** 이미지 엔진 동시 사용은 1개만. 대기에도 제한을 둬 다음 요청이 무한 대기하지 않는다. */
     private static final java.util.concurrent.Semaphore ENGINE_GATE =
@@ -251,7 +256,7 @@ public final class ImageEngine {
         int level = safeLevel(context);
         if (level == 1) return 384;
         if (level == 2) return 320;
-        if (photoEdit && inpaintSelected(context)) return 448;
+        if (photoEdit && inpaintSelected(context)) return 384;
         String speed = selectedSpeed(context);
         if (SPEED_FAST.equals(speed)) return 384;
         if (SPEED_QUALITY.equals(speed)) return 512;
@@ -485,12 +490,19 @@ public final class ImageEngine {
             closeNativeInternal();
             handle = 0L;
         }
+        if (handle != 0L) {
+            // 같은 모델이면 컨텍스트를 그대로 재사용한다. 1.75GB 재로드를 피한다.
+            lastModelReused = true;
+        }
         if (handle == 0L) {
             // 두뇌 모델과 동시에 메모리에 올리지 않는다.
             LocalBrain.unloadModel();
+            long loadStart = System.currentTimeMillis();
             // v0.10.10 Vulkan 빌드 뒤 앱이 안 열리는 보고가 있어 CPU 전용으로 되돌렸다.
             handle = NativeSd.nativeCreate(file.getAbsolutePath(),
-                    6, false);
+                    NATIVE_THREADS, false);
+            lastModelLoadMs = System.currentTimeMillis() - loadStart;
+            lastModelReused = false;
             if (handle == 0L) {
                 throw new IllegalStateException("이미지 엔진을 불러오지 못했어요. "
                         + NativeSd.nativeLastError());
@@ -548,7 +560,12 @@ public final class ImageEngine {
     private static String modelDiag(Context context) {
         File f = modelFile(context);
         return selectedModelName(context) + " · " + f.getName()
-                + " (" + (f.exists() ? (f.length() / 1048576L) + "MB" : "파일 없음") + ")";
+                + " (" + (f.exists() ? (f.length() / 1048576L) + "MB" : "파일 없음") + ")"
+                + " · 스레드 " + NATIVE_THREADS
+                + (lastModelReused ? " · 모델 재사용"
+                        : lastModelLoadMs >= 0
+                                ? " · 모델 로드 " + Math.round(lastModelLoadMs / 1000.0) + "초"
+                                : "");
     }
 
     public static Bitmap img2img(Context context, Bitmap source, String prompt,
