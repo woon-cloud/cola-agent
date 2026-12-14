@@ -52,10 +52,26 @@ public final class MaskEditorView extends View {
             maskCanvas = new Canvas(mask);
             maskCanvas.drawColor(Color.BLACK);
         }
+        requestLayout();
         invalidate();
     }
 
     public Bitmap photo() { return photo; }
+
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        int width = MeasureSpec.getSize(widthMeasureSpec);
+        if (photo == null || width <= 0) {
+            int fallback = (int) (260 * getResources().getDisplayMetrics().density);
+            setMeasuredDimension(width, fallback);
+            return;
+        }
+        // 사진 비율대로 높이를 잡아 위아래 빈 띠 없이 보여준다.
+        int height = width * photo.getHeight() / Math.max(1, photo.getWidth());
+        int maxHeight = (int) (560 * getResources().getDisplayMetrics().density);
+        int minHeight = (int) (200 * getResources().getDisplayMetrics().density);
+        setMeasuredDimension(width, Math.max(minHeight, Math.min(maxHeight, height)));
+    }
 
     public void setMask(Bitmap newMask) {
         if (photo == null || newMask == null) return;
