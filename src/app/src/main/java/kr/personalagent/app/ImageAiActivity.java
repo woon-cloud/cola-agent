@@ -199,7 +199,7 @@ public final class ImageAiActivity extends Activity {
         strengthSection.addView(strengthLabel);
         strengthBar = new SeekBar(this);
         strengthBar.setMax(100);
-        strengthBar.setProgress(75); // 인페인팅 전용 모델 기준 기본 강도 75%
+        strengthBar.setProgress(95); // 기본 강도 95%: 75%에서는 원본 옷으로 복원됐다
         strengthBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
                 refreshStrengthLabel();
@@ -403,7 +403,9 @@ public final class ImageAiActivity extends Activity {
                     resultView.setVisibility(android.view.View.VISIBLE);
                     saveButton.setVisibility(android.view.View.VISIBLE);
                     shareButton.setVisibility(android.view.View.VISIBLE);
-                    finishGeneration(id, "완성했어요. " + seconds + "초 걸렸어요. 아래에서 저장하거나 공유할 수 있어요.");
+                    finishGeneration(id, "완성했어요. " + seconds + "초 걸렸어요. 아래에서 저장하거나 공유할 수 있어요."
+                            + (source != null && !ImageEngine.lastDiagnostic.isEmpty()
+                                    ? "\n" + ImageEngine.lastDiagnostic : ""));
                 });
             } catch (Throwable e) {
                 String reason = e.getMessage() == null ? "" : e.getMessage();
