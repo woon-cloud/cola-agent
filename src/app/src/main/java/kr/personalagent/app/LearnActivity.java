@@ -170,6 +170,8 @@ public final class LearnActivity extends Activity {
                 String text = readDocument(uri);
                 if (text.trim().isEmpty()) throw new IllegalStateException("문서 내용이 비어 있어요.");
                 java.util.List<String[]> sections = splitDocument(fileName, text);
+                // 같은 파일 재학습은 옛 항목을 파일 단위로 교체한다.
+                db.deleteKnowledgeBySourcePrefix("document:" + fileName + ":");
                 for (int i = 0; i < sections.size(); i++) {
                     String[] section = sections.get(i);
                     db.upsertKnowledge(section[0],
