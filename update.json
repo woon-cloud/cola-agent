@@ -1,1 +1,8 @@
-{"versionCode": 81, "versionName": "0.10.6", "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=81", "sha256": "5075f8146c63d3ecf76203d363eb9060321098ff2d9a8b4353951959be4bd14e", "mandatory": false, "notes": "전용 img2img 엔진(stable-diffusion.cpp 직접 빌드)을 넣어 실제 사진 지시 수정을 다시 열었어요. 성인·민감 사진은 폰 안에서만 처리하고, 서버 사진 편집은 설정에서 동의한 비민감 사진만 EXIF를 지우고 가능해요. 콜라 로그 확인 도구와 로그 화면을 넣었고, 로그에 개인정보·토큰이 남지 않게 가려요."}
+{
+  "versionCode": 82,
+  "versionName": "0.10.7",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=82",
+  "sha256": "74cee6c61d3c77f8e9b3a82edd264c3aba6b8ee08955615cbc7561df15a54b3e",
+  "mandatory": false,
+  "notes": "사진 수정 품질을 고쳤어요. 원본 비율을 유지해 넣고 복원하며, 기본 바꾸는 정도를 35%로 낮췄어요. 얼굴·배경 보존 합성을 넣어 지시한 부분만 바뀌게 하고, 옷 변경에는 과도한 노출·왜곡을 막는 네거티브 프롬프트를 넣었어요. 빠른 1스텝 모델은 품질 한계가 커서, 이미지 AI 화면에서 고품질 모델(DreamShaper 7 LCM, 약 1.75GB)을 골라 받을 수 있어요."
+}
