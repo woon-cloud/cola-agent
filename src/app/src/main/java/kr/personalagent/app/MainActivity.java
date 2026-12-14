@@ -61,8 +61,15 @@ public final class MainActivity extends Activity {
     private SharedPreferences prefs;
     private int lastTranscriptHash = 0;
     private boolean inForeground = false;
+    // 한 작업이 막혀도 다음 질문이 뒤에 줄 서지 않게 캐시 풀로 돌린다.
     private final java.util.concurrent.ExecutorService agentExecutor =
-            java.util.concurrent.Executors.newSingleThreadExecutor();
+            java.util.concurrent.Executors.newCachedThreadPool();
+    private final java.util.Map<Long, java.util.concurrent.Future<?>> workFutures =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Set<Long> cancelledWorkIds =
+            java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+    private final java.util.Set<Long> finishedWorkIds =
+            java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
     private final java.util.concurrent.atomic.AtomicInteger activeWorkCount =
             new java.util.concurrent.atomic.AtomicInteger(0);
     private final java.util.Map<Long, TextView> workCardViews = new java.util.HashMap<>();
@@ -252,6 +259,26 @@ public final class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         inForeground = false;
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_LOW && activeWorkCount.get() == 0) {
+            LocalBrain.unloadModel();
+            ImageEngine.release();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (textToSpeech != null) {
+            textToSpeech.stop();
+            textToSpeech.shutdown();
+            textToSpeech = null;
+        }
+        if (workCardTicker != null) workCardHandler.removeCallbacks(workCardTicker);
+        super.onDestroy();
     }
 
     private void buildUi() {
@@ -477,6 +504,39 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void confirmExitApp() {
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("콜라를 종료할까요?")
+                .setMessage("진행 중 작업은 취소되고 앱이 종료돼요. 예약·우편함 확인 알람은 남아 있어 시간이 되면 다시 살아나 실행돼요.")
+                .setPositiveButton("종료", (d, w) -> exitApp())
+                .setNegativeButton("취소", null)
+                .show();
+    }
+
+    private void exitApp() {
+        // 진행 중 작업 취소 + 포그라운드 서비스 정리 + 모델 메모리 해제
+        java.util.List<Long> ids = new java.util.ArrayList<>(workFutures.keySet());
+        for (long id : ids) cancelWork(id, false, true);
+        ImageEngine.cancelGeneration();
+        activeWorkCount.set(0);
+        hideWorkProgress();
+        stopService(new Intent(this, AgentForegroundService.class));
+        LocalBrain.unloadModel();
+        ImageEngine.release();
+        Runnable finish = () -> {
+            finishAffinity();
+            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+        };
+        if (UserRules.bool(this, "rule_intro_animation", true) && rootFrame != null) {
+            stageView = new ColaStageView(this, ColaStageView.MODE_EXIT);
+            rootFrame.addView(stageView, new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            stageView.start(finish);
+        } else {
+            finish.run();
+        }
+    }
+
     private void showMainMenu() {
         // 서랍은 대화 목록 중심으로 단순하게: 새 대화·기본 채팅·비서끼리의 대화·설정만.
         // 나머지 기능은 하단 탭(미니앱·학습·설정)과 채팅 명령으로 닿는다.
@@ -518,7 +578,8 @@ public final class MainActivity extends Activity {
                 {"✚", "새 대화"},
                 {"💬", "기본 채팅"},
                 {"💌", "비서끼리의 대화"},
-                {"⚙", "설정"}
+                {"⚙", "설정"},
+                {"⏻", "콜라 종료"}
         };
         for (int i = 0; i < items.length; i++) {
             final int which = i;
@@ -552,11 +613,18 @@ public final class MainActivity extends Activity {
                     case 1: refresh(); break;
                     case 2: startActivity(new Intent(this, MailboxActivity.class)); break;
                     case 3: startActivity(new Intent(this, AdminActivity.class)); break;
+                    case 4: confirmExitApp(); break;
                 }
             });
             sheet.addView(row, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
+        TextView exitNote = new TextView(this);
+        exitNote.setText("종료하면 진행 중 작업은 취소돼요. 예약·우편함 확인 알람은 남아 있어, 시간이 되면 다시 살아나 실행돼요. 완전히 멈추려면 Android 설정에서 강제 종료해 주세요.");
+        exitNote.setTextColor(UiTheme.MUTED);
+        exitNote.setTextSize(12);
+        exitNote.setPadding(dp(12), dp(4), dp(12), 0);
+        sheet.addView(exitNote);
         View divider = new View(this);
         divider.setBackgroundColor(Color.rgb(55, 58, 66));
         LinearLayout.LayoutParams divParams = new LinearLayout.LayoutParams(
@@ -807,7 +875,12 @@ public final class MainActivity extends Activity {
             if (memory.length() >= 2) db.addMemory(memory, "owner_chat");
         }
 
-        if (pendingPhotoFile().exists() && isPhotoEditInstruction(text)) {
+        if (isCancelCommand(text)) {
+            cancelAllWork();
+            refresh();
+            return;
+        }
+        if (hasFreshPendingPhoto() && isPhotoEditInstruction(text)) {
             refresh();
             runAsyncTool("사진 수정 중", () -> editPendingPhoto(text));
             return;
@@ -890,7 +963,7 @@ public final class MainActivity extends Activity {
         showWorkProgress(longTask ? workTitle(text) : "답변 만드는 중");
         final long cardId = workId;
         activeWorkCount.incrementAndGet();
-        agentExecutor.execute(() -> runModelTask(text, cardId));
+        submitWork(cardId, () -> runModelTask(text, cardId));
     }
 
 
@@ -1929,6 +2002,11 @@ public final class MainActivity extends Activity {
     }
 
     private void finishModelTask(long workId, String reply, boolean success) {
+        if (workId > 0) {
+            if (cancelledWorkIds.contains(workId)) return;
+            if (!finishedWorkIds.add(workId)) return;
+            workFutures.remove(workId);
+        }
         String cleanedRaw = cleanReply(reply == null || reply.trim().isEmpty() ? "끝났어요." : reply);
         final String cleaned = success && cleanedRaw.equals(db.lastAgentMessage())
                 ? "방금 답과 같은 내용이에요. 다른 방향으로 해볼까요?" : cleanedRaw;
@@ -1946,7 +2024,7 @@ public final class MainActivity extends Activity {
                     : (!success ? "자세한 내용은 아래 답변을 봐주세요." : "");
             WorkCards.update(db, workId, status, detail, summary, file);
         }
-        activeWorkCount.decrementAndGet();
+        activeWorkCount.updateAndGet(v -> Math.max(0, v - 1));
         runOnUiThread(() -> {
             hideWorkProgress();
             clearStreamingBubble();
@@ -2043,8 +2121,13 @@ public final class MainActivity extends Activity {
                 "필요하시면 언제든 알려 주세요.", "필요하시면 언제든 알려주세요.",
                 "필요하실 때 언제든 말씀 주세요.", "필요하실 때 언제든 말씀해주세요.",
                 "혹시 도와드릴 일 있나요?", "혹시 바로 도와드릴 일 있나요?",
-                "현재 궁금한 점이나 요청이 있나요?", "궁금한 점이나 요청이 있나요?",
-                "언제든 알려 주세요.", "언제든 알려주세요."};
+                "현재 궁금한 점이나 요청이 있나요?", "궁금한 점이나 요청이 있나요?", "언제든 필요하시면 바로 도와드릴게요",
+                "언제든 필요하시면 도와드릴게요", "필요하시면 바로 도와드릴게요",
+                "맥락을 보고 제가 판단해서 진행할게요",
+                "언제든 알려 주세요.", "언제든 알려주세요.",
+                "언제든 필요하시면 바로 도와드릴게요.", "언제든 필요하시면 도와드릴게요.",
+                "필요하시면 바로 도와드릴게요.", "언제든 말씀해 주세요.", "언제든 말씀해주세요.",
+                "맥락을 보고 제가 판단해서 진행할게요.", "알겠어요, 승운님. 맥락을 보고 제가 판단해서 진행할게요."};
         for (String closing : genericClosings) {
             if (t.length() > closing.length() + 8) t = t.replace(closing, "").trim();
         }
@@ -2066,7 +2149,7 @@ public final class MainActivity extends Activity {
     private static final java.util.Set<String> KNOWN_TOOLS = new java.util.HashSet<>(
             java.util.Arrays.asList("열기", "화면읽기", "클릭", "아이디클릭", "좌표클릭", "롱프레스",
                     "스와이프", "스크롤", "뒤로", "홈", "입력", "입력칸채우기", "웹검색", "웹읽기",
-                    "웹열기", "기억", "건의", "알림읽기", "미니앱", "예약", "예약목록", "예약취소",
+                    "웹열기", "기억", "기억찾기", "기억수정", "기억삭제", "건의", "알림읽기", "미니앱", "예약", "예약목록", "예약취소",
                     "전화", "일정", "일정조회", "연락처", "파일", "파일만들기", "파일읽기",
                     "다운로드", "메일"));
 
@@ -2312,6 +2395,19 @@ public final class MainActivity extends Activity {
                 case "웹검색": return Tools.webSearch(arg);
                 case "웹읽기": return Tools.webRead(arg);
                 case "기억": db.addMemory(arg, "tool"); return "네, 기억해둘게요.";
+                case "기억찾기": {
+                    java.util.List<String> found = db.searchMemories(arg, 10);
+                    return found.isEmpty() ? "관련 기억을 못 찾았어요." : String.join("\n", found);
+                }
+                case "기억수정": {
+                    String[] parts = arg.split("\\|", 2);
+                    return parts.length == 2 && db.updateMemoryBySearch(parts[0], parts[1])
+                            ? "기억을 고쳤어요. 최신 내용이 이전 기억을 대체해요." : "고칠 기억을 못 찾았어요.";
+                }
+                case "기억삭제": {
+                    int deleted = db.deleteMemoryBySearch(arg);
+                    return deleted > 0 ? "기억 " + deleted + "건을 지웠어요." : "지울 기억을 못 찾았어요.";
+                }
                 case "건의": {
                     String old = prefs.getString("suggestions", "");
                     prefs.edit().putString("suggestions", old.isEmpty() ? "- " + arg : old + "\n- " + arg).apply();
@@ -2624,6 +2720,75 @@ public final class MainActivity extends Activity {
         recognizer.startListening(intent);
     }
 
+    private boolean isCancelCommand(String text) {
+        if (text == null) return false;
+        String c = compactText(text);
+        if (c.contains("취소하지마") || c.contains("멈추지마") || c.contains("그만하지마")) return false;
+        if (c.contains("예약") && c.contains("취소")) return false;
+        return c.equals("취소") || c.contains("취소해") || c.contains("취소하라고")
+                || c.contains("사진수정취소") || c.contains("작업취소")
+                || c.equals("그만") || c.contains("그만해") || c.equals("멈춰")
+                || c.contains("멈춰줘") || c.contains("중단해");
+    }
+
+    private void cancelAllWork() {
+        java.util.List<Long> ids = new java.util.ArrayList<>(workFutures.keySet());
+        for (String[] item : db.recentChatItems(60)) {
+            if (!"work".equals(item[1])) continue;
+            try {
+                org.json.JSONObject card = new org.json.JSONObject(item[2]);
+                String status = card.optString("status", "");
+                if ("진행 중".equals(status) || "대기 중".equals(status)) {
+                    long id = Long.parseLong(item[0]);
+                    if (!ids.contains(id)) ids.add(id);
+                }
+            } catch (Exception ignored) {}
+        }
+        for (long id : ids) cancelWork(id, false, true);
+        ImageEngine.cancelGeneration();
+        activeWorkCount.set(0);
+        hideWorkProgress();
+        clearStreamingBubble();
+        db.addMessage("agent", "취소했어요.");
+    }
+
+    private void submitWork(long workId, Runnable task) {
+        java.util.concurrent.Future<?> future = agentExecutor.submit(task);
+        if (workId <= 0) return;
+        workFutures.put(workId, future);
+        // 무한 진행 감시: 8분 넘게 끝나지 않으면 스스로 멈추고 이유를 알린다.
+        workCardHandler.postDelayed(() -> {
+            if (!future.isDone() && !cancelledWorkIds.contains(workId)
+                    && !finishedWorkIds.contains(workId)) {
+                cancelWork(workId, true);
+            }
+        }, 8L * 60L * 1000L);
+    }
+
+    private void cancelWork(long workId, boolean timeout) {
+        cancelWork(workId, timeout, false);
+    }
+
+    private void cancelWork(long workId, boolean timeout, boolean silent) {
+        if (workId <= 0 || finishedWorkIds.contains(workId)) return;
+        if (!cancelledWorkIds.add(workId)) return;
+        java.util.concurrent.Future<?> future = workFutures.remove(workId);
+        if (future != null) future.cancel(true);
+        ImageEngine.cancelGeneration();
+        WorkCards.update(db, workId, "취소됨",
+                timeout ? "응답이 없어 스스로 멈췄어요." : "승운님이 취소했어요.", "", null);
+        activeWorkCount.updateAndGet(v -> Math.max(0, v - 1));
+        if (silent) return;
+        runOnUiThread(() -> {
+            hideWorkProgress();
+            clearStreamingBubble();
+            db.addMessage("agent", timeout
+                    ? "작업이 오래 응답이 없어 스스로 멈췄어요. 다시 말해 주시면 새로 시작할게요."
+                    : "취소했어요.");
+            refresh();
+        });
+    }
+
     private void runAsyncTool(String label, java.util.function.Supplier<String> job) {
         long workId = WorkCards.create(db, label, activeWorkCount.get() > 0
                 ? "앞 작업이 끝나면 바로 시작할게요." : "작업을 시작했어요.");
@@ -2634,7 +2799,7 @@ public final class MainActivity extends Activity {
         statusView.setText("💻 노트북으로 작업 중…");
         showWorkProgress(label);
         activeWorkCount.incrementAndGet();
-        agentExecutor.execute(() -> {
+        submitWork(workId, () -> {
             WorkCards.markToolExecuted(db, workId, label);
             WorkCards.update(db, workId, "진행 중", label, null, null);
             runOnUiThread(this::refresh);
@@ -2674,6 +2839,22 @@ public final class MainActivity extends Activity {
     }
 
     private String toolAction(String text) {
+        if (text.contains("기억") && (text.contains("찾아") || text.contains("뭐 있어")
+                || text.contains("보여줘") || text.contains("알려줘"))) {
+            String query = text.replace("기억", "").replace("찾아줘", "").replace("찾아", "")
+                    .replace("뭐 있어", "").replace("보여줘", "").replace("알려줘", "").trim();
+            return executeTool("기억찾기", query);
+        }
+        if (text.startsWith("기억 삭제") || text.startsWith("기억 지워")) {
+            String query = text.replaceFirst("^기억\s*(삭제|지워)(줘|주세요)?\s*", "").trim();
+            if (!query.isEmpty()) return executeTool("기억삭제", query);
+        }
+        if (text.startsWith("기억 수정")) {
+            String rest = text.replaceFirst("^기억\s*수정(해줘|해|해주세요)?\s*", "").trim();
+            String[] parts = rest.split("\s*->\s*|\s*→\s*", 2);
+            if (parts.length == 2) return executeTool("기억수정", parts[0] + "|" + parts[1]);
+            return "기억 수정은 '기억 수정 옛내용 -> 새내용'처럼 말해 주세요.";
+        }
         if (needsBrainContext(text)) return null;
         // 화면 이동형 직접 명령
         if (text.contains("연락처") && (text.contains("열어") || text.contains("보여") || text.contains("목록"))) {
@@ -2900,21 +3081,28 @@ public final class MainActivity extends Activity {
             prefs.edit().putString("brain_mode", "big").apply();
             return "좋아요, 큰 두뇌(9B)만 쓸게요.";
         }
-        if (text.length() <= 30 && (compact.contains("어떤두뇌") || compact.contains("모델뭐")
+        if (text.length() <= 60 && (compact.contains("어떤두뇌") || compact.contains("모델뭐")
                 || compact.contains("무슨모델") || compact.contains("두뇌뭐")
-                || compact.contains("두뇌바꿨") || compact.contains("지금두뇌"))) {
+                || compact.contains("두뇌바꿨") || compact.contains("지금두뇌")
+                || compact.contains("뇌버전") || compact.contains("두뇌버전")
+                || compact.contains("너의뇌") || compact.contains("네뇌")
+                || compact.contains("버전알려") || compact.contains("버전이뭐")
+                || compact.contains("앱버전") || compact.contains("콜라버전"))) {
             String mode = prefs.getString("brain_mode", "auto");
             String modeLabel = "phone".equals(mode) ? "폰 두뇌만"
                     : "server".equals(mode) ? "서버 두뇌만"
                     : "fast".equals(mode) ? "빠른 두뇌만"
                     : "big".equals(mode) ? "큰 두뇌만" : "자동(Groq → Gemini → 폰 두뇌)";
-            String phone = LocalBrain.ready9(this) && LocalBrain.ready4(this) ? "폰 두뇌는 Qwen3.5-4B와 9B 둘 다 준비됐어요."
-                    : LocalBrain.ready9(this) ? "폰 두뇌는 Qwen3.5-9B가 준비됐어요."
-                    : LocalBrain.ready4(this) ? "폰 두뇌는 Qwen3.5-4B가 준비됐어요."
-                    : "폰 두뇌는 아직 준비 안 됐어요.";
-            String server = ServerBrain.anyConnected(this)
-                    ? "서버 두뇌도 연결돼 있어요." : "서버 두뇌는 아직 연결 안 됐어요.";
-            return "지금 두뇌 모드는 " + modeLabel + "예요. " + phone + " " + server;
+            String appVersion = new UpdateManager(this).currentVersionName();
+            if (appVersion.isEmpty()) appVersion = "확인 안 됨";
+            String phone = "빠른 두뇌 Qwen3.5-4B는 " + (LocalBrain.ready4(this) ? "준비됐고" : "아직 준비 안 됐고")
+                    + ", 큰 두뇌 Qwen3.5-9B는 " + (LocalBrain.ready9(this) ? "준비됐어요." : "아직 준비 안 됐어요.");
+            String server = "서버 두뇌는 Groq(" + ServerBrain.groqModel(this) + ") "
+                    + (ServerBrain.groqConnected(this) ? "연결됨" : "연결 안 됨")
+                    + ", Gemini(" + ServerBrain.geminiModel(this) + ") "
+                    + (ServerBrain.geminiConnected(this) ? "연결됨" : "연결 안 됨") + "이에요.";
+            return "콜라 앱 버전은 " + appVersion + "이에요. 지금 두뇌 모드는 " + modeLabel + "예요. "
+                    + phone + " " + server;
         }
         // 명시적인 건의만 기록·전달한다. "고쳐줘/바꿔줘" 같은 작업 지시는 두뇌가 처리한다.
         if ((text.startsWith("건의") && compact.length() > 2) || compact.contains("건의해줘")
@@ -2978,7 +3166,7 @@ public final class MainActivity extends Activity {
     private String buildPrompt(String userText) {
         String owner = prefs.getString("owner_name", "박승운").trim(); if(owner.isEmpty() || owner.equals("주인") || owner.equals("주인님")) owner="박승운";
         String preference = prefs.getString("owner_preference", "");
-        List<String> memories = relevant(db.recentMemories(40), userText, 3, true);
+        List<String> memories = relevant(db.searchMemories("", 500), userText, 3, true);
         List<String> messages = db.recentMessages(8);
         boolean capabilityQ = userText.contains("할 수 있") || userText.contains("가능해") || userText.contains("뭐 할 수") || userText.contains("기능");
         boolean blogQ = userText.contains("블로그") || userText.contains("티스토리");
@@ -3425,6 +3613,15 @@ public final class MainActivity extends Activity {
         android.content.SharedPreferences prefs = getSharedPreferences("owner", MODE_PRIVATE);
         if (!prefs.getBoolean("tts_enabled", false) || text == null || text.trim().isEmpty()) return;
         String spoken = text.length() > 500 ? text.substring(0, 500) : text;
+        android.media.AudioManager audio = getSystemService(android.media.AudioManager.class);
+        if (audio != null) {
+            android.media.AudioAttributes attrs = new android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build();
+            audio.requestAudioFocus(new android.media.AudioFocusRequest.Builder(
+                    android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(attrs).build());
+        }
         if (textToSpeech == null) {
             textToSpeech = new android.speech.tts.TextToSpeech(this, result -> {
                 if (result == android.speech.tts.TextToSpeech.SUCCESS) {
@@ -3462,6 +3659,20 @@ public final class MainActivity extends Activity {
         return new File(getFilesDir(), "pending_photo.jpg");
     }
 
+    /** 사진이 실제로 첨부된 직후에만 수정 대상으로 본다. 오래 남은 파일은 일반 질문을 가로채지 않는다. */
+    private boolean hasFreshPendingPhoto() {
+        File photo = pendingPhotoFile();
+        if (!photo.exists() || photo.length() == 0) return false;
+        long attachedAt = prefs.getLong("pending_photo_at", 0L);
+        long age = System.currentTimeMillis() - attachedAt;
+        if (attachedAt <= 0 || age < 0 || age > 6L * 60L * 60L * 1000L) {
+            photo.delete();
+            prefs.edit().remove("pending_photo_at").apply();
+            return false;
+        }
+        return true;
+    }
+
     private void pickChatPhoto() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
@@ -3475,6 +3686,10 @@ public final class MainActivity extends Activity {
         // 질문·불평·다른 작업 지시는 사진 수정 명령이 아니다.
         if (c.contains("왜") || c.contains("어떻게") || c.contains("뭐야")
                 || c.contains("할수있") || c.contains("가능해") || c.contains("멍청")
+                || c.contains("뇌") || c.contains("두뇌") || c.contains("버전")
+                || c.contains("이야기") || c.contains("알려") || c.contains("설명")
+                || c.contains("똑똑") || c.contains("모델") || c.contains("취소")
+                || c.contains("그만") || c.contains("멈춰") || c.contains("중단")
                 || c.toLowerCase().contains("muse")) return false;
         String[] otherTasks = {"열어줘", "검색해", "알림", "미니앱", "설정", "업데이트",
                 "전화", "예약", "건의", "학습", "백업", "보조앱", "보조 앱"};
@@ -3492,8 +3707,10 @@ public final class MainActivity extends Activity {
                 "애니", "일러스트", "수채화", "실사", "그림처럼", "웃", "색", "장소",
                 "분위기", "스타일", "풍으로", "지워", "없애", "추가"};
         for (String w : editWords) if (text.contains(w)) return true;
-        // "바꿔줘"처럼 짧은 명령은 직전 사진에 대한 지시로 본다.
-        return c.length() <= 14;
+        // 사진 자체를 가리키는 짧은 명령만 직전 사진 지시로 본다.
+        // "이야기해줘" 같은 일반 명령형 질문을 사진 수정으로 오인하지 않는다.
+        return c.matches("(사진|이사진|이거|이걸)?(수정|보정|변환)(해줘|해|해주세요)?")
+                || c.matches("(사진|이사진)?바꿔(줘|주세요)?");
     }
 
     private String editPendingPhoto(String instruction) {
@@ -3621,6 +3838,7 @@ public final class MainActivity extends Activity {
                 byte[] buffer = new byte[8192];
                 int read;
                 while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+                prefs.edit().putLong("pending_photo_at", System.currentTimeMillis()).apply();
                 db.addMessage("owner", "[사진을 보냈어요]");
                 db.addMessage("agent", "사진 받았어요. 어떻게 바꿀까요? 예: 배경을 바닷가로 바꿔줘, 웃는 표정으로 바꿔줘, 옆 사람 지워줘");
                 refresh();
@@ -3834,6 +4052,16 @@ public final class MainActivity extends Activity {
             body.setText(workCardText(id, WorkCards.read(db, id)));
         });
         workCardViews.put(id, body);
+        String cardStatus = card.optString("status", "");
+        if ("진행 중".equals(cardStatus) || "대기 중".equals(cardStatus)) {
+            Button cancel = button("취소");
+            cancel.setTextColor(Color.WHITE);
+            cancel.setOnClickListener(v -> cancelWork(id, false));
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cp.setMargins(0, dp(6), 0, 0);
+            box.addView(cancel, cp);
+        }
         String filePath = card.optString("filePath", "");
         if (!filePath.isEmpty()) {
             LinearLayout row = new LinearLayout(this);
