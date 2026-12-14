@@ -1,7 +1,7 @@
 {
-  "versionCode": 98,
-  "versionName": "0.10.23",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=98",
-  "sha256": "da5ee2509c6024ff549581174cb55879cf3a2f7f7bdddf40a9f55f71d21027c5",
-  "notes": "피클 조언을 반영했어요. 사진 수정 워치독을 샘플링 480초로 올리고 준비(모델 로드)와 샘플링 시계를 나눴으며, 실패해도 이미지 모델을 닫지 않고 재사용해요. batched_cfg·conv_direct·vae_tiling 옵션을 켜고, 사진 화면에 들어가면 모델을 미리 열며, 몇 스텝 중 몇 번째인지 보여줘요."
+  "versionCode": 99,
+  "versionName": "0.10.24",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=99",
+  "sha256": "80ce33019081fa8e71945bf39bb93ede3fb8207bc54027ee75d573711cdea6d6",
+  "notes": "옷이 더 확실히 바뀌게 했어요. 크롭 448px·12스텝으로 올리고, 깊게 파인 넥라인 지시와 마스크 V 영역을 넓혔어요. 얼굴은 그대로예요."
 }
