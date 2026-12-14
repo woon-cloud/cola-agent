@@ -39,7 +39,12 @@ public final class ImageAiActivity extends Activity {
     private Button shareButton;
     private Bitmap lastBitmap;
     private Bitmap inputBitmap;
-    private ImageView inputView;
+    private MaskEditorView inputView;
+    private LinearLayout maskToolRow;
+    private LinearLayout editModeRow;
+    private boolean serverMode = false;
+    private Button phoneModeButton;
+    private Button serverModeButton;
     private TextView strengthLabel;
     private SeekBar strengthBar;
     private TextView instructionLabel;
@@ -119,6 +124,25 @@ public final class ImageAiActivity extends Activity {
             refreshStatus();
         }));
         root.addView(modelRow);
+        LinearLayout xlRow = new LinearLayout(this);
+        xlRow.setOrientation(LinearLayout.HORIZONTAL);
+        xlRow.addView(rowButton("대형 모델 SDXL-Turbo (약 2.7GB, 느림)", v -> {
+            ImageEngine.selectModel(this, ImageEngine.MODEL_XL);
+            refreshStatus();
+        }));
+        root.addView(xlRow);
+        LinearLayout speedRow = new LinearLayout(this);
+        speedRow.setOrientation(LinearLayout.HORIZONTAL);
+        speedRow.addView(rowButton("속도: 빠른", v -> {
+            ImageEngine.selectSpeed(this, ImageEngine.SPEED_FAST); refreshStatus();
+        }));
+        speedRow.addView(rowButton("속도: 균형", v -> {
+            ImageEngine.selectSpeed(this, ImageEngine.SPEED_BALANCED); refreshStatus();
+        }));
+        speedRow.addView(rowButton("속도: 고품질", v -> {
+            ImageEngine.selectSpeed(this, ImageEngine.SPEED_QUALITY); refreshStatus();
+        }));
+        root.addView(speedRow);
         downloadButton = addButton(root, "이미지 모델 받기", v -> downloadModel());
 
         instructionLabel = new TextView(this);
@@ -150,12 +174,11 @@ public final class ImageAiActivity extends Activity {
         root.addView(exampleChips);
 
         TextView photoLabel = new TextView(this);
-        photoLabel.setText("\n실제 사진을 넣고 말로 지시하면 그 사진을 수정해요. 사진 없이 말한 내용을 그림으로 그려줄 수도 있어요.");
+        photoLabel.setText("\n실제 사진을 넣고 말로 지시하면 빨간 영역(마스크)만 수정해요. 얼굴·배경·손은 원본 그대로 남아요. 사진 없이 말한 내용을 그림으로 그려줄 수도 있어요.");
         photoLabel.setTextColor(UiTheme.MUTED);
         root.addView(photoLabel);
 
-        inputView = new ImageView(this);
-        inputView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        inputView = new MaskEditorView(this);
         inputView.setBackground(UiTheme.card(this)); UiTheme.roundedClip(inputView, 20);
         inputView.setVisibility(android.view.View.GONE);
         LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(
@@ -172,6 +195,30 @@ public final class ImageAiActivity extends Activity {
         removePhotoButton.setVisibility(android.view.View.GONE);
         pickRow.addView(removePhotoButton);
         root.addView(pickRow);
+
+        maskToolRow = new LinearLayout(this);
+        maskToolRow.setOrientation(LinearLayout.HORIZONTAL);
+        maskToolRow.addView(rowButton("자동 영역", v -> applyAutoMask()));
+        maskToolRow.addView(rowButton("칠하기", v -> {
+            inputView.setEraseMode(false);
+            setStatus("바꿀 영역을 손가락으로 칠해주세요. 빨간 영역만 바뀌고 나머지는 원본 그대로예요.");
+        }));
+        maskToolRow.addView(rowButton("지우기", v -> {
+            inputView.setEraseMode(true);
+            setStatus("지우개예요. 안 바꿀 영역을 문질러 지워주세요.");
+        }));
+        maskToolRow.addView(rowButton("초기화", v -> inputView.clearMask()));
+        maskToolRow.setVisibility(android.view.View.GONE);
+        root.addView(maskToolRow);
+
+        editModeRow = new LinearLayout(this);
+        editModeRow.setOrientation(LinearLayout.HORIZONTAL);
+        phoneModeButton = rowButton("폰 마스크 수정", v -> setServerMode(false));
+        serverModeButton = rowButton("서버 편집 (동의 필요)", v -> setServerMode(true));
+        editModeRow.addView(phoneModeButton);
+        editModeRow.addView(serverModeButton);
+        editModeRow.setVisibility(android.view.View.GONE);
+        root.addView(editModeRow);
 
         strengthSection = new LinearLayout(this);
         strengthSection.setOrientation(LinearLayout.VERTICAL);
@@ -231,8 +278,9 @@ public final class ImageAiActivity extends Activity {
                 startActivity(new Intent(this, HelperAppsActivity.class)));
 
         TextView note = new TextView(this);
-        note.setText("\n엔진은 콜라 안에 들어 있어요(stable-diffusion.cpp). 모델은 APK에 넣지 않고 여기서 한 번만 받아요. "
-                + "사진과 그림은 휴대폰 안에서만 처리하고 서버로 보내지 않아요. "
+        note.setText("\n폰 마스크 수정은 휴대폰 안에서만 처리해요(민감 사진용, 품질 중간). "
+                + "서버 편집은 동의한 비민감 사진만 EXIF를 지우고 Gemini로 보내요. 얼굴·배경을 그대로 두는 품질은 서버가 훨씬 좋지만, "
+                + "Gemini 이미지 모델은 무료 등급이 없어 본인 계정의 유료 프로젝트 키가 필요할 수 있어요. "
                 + "한국어 지시는 폰 두뇌가 그림 설명(영어)으로 바꿔서 사용해요.");
         note.setTextColor(UiTheme.MUTED);
         root.addView(note);
@@ -247,8 +295,10 @@ public final class ImageAiActivity extends Activity {
         long have = ImageEngine.downloadedBytes(this);
         StatFs stat = new StatFs(getFilesDir().getAbsolutePath());
         long freeGb = stat.getAvailableBytes() / (1024L * 1024L * 1024L);
-        String text = "모델: " + ImageEngine.selectedModelName(this) + "\n"
-                + (ImageEngine.qualitySelected(this)
+        String text = "모델: " + ImageEngine.selectedModelName(this) + " · 속도 " + ImageEngine.speedLabel(this) + "\n"
+                + (ImageEngine.xlSelected(this)
+                        ? "대형 SDXL-Turbo예요. 약 2.7GB, 512px에 수십 초 걸리고 개인용 라이선스예요.\n"
+                        : ImageEngine.qualitySelected(this)
                         ? "고품질 모델이에요. 더 오래 걸리지만 얼굴·구도가 덜 깨져요.\n"
                         : "빠른 1스텝 모델이에요. 빠르지만 얼굴·손·구도 품질 한계가 커요. "
                                 + "사진 수정은 고품질 모델을 권해요.\n")
@@ -327,6 +377,10 @@ public final class ImageAiActivity extends Activity {
             promptView.requestFocus();
             return;
         }
+        if (hasPhoto && serverMode) {
+            confirmServerEdit(instruction);
+            return;
+        }
         if (!ImageEngine.ready(this)) {
             showProgress("먼저 이미지 모델을 받아주세요. 위쪽 받기 버튼을 눌러주세요.");
             Toast.makeText(this, "먼저 이미지 모델을 받아주세요.", Toast.LENGTH_LONG).show();
@@ -359,8 +413,9 @@ public final class ImageAiActivity extends Activity {
                     englishPromptView.setVisibility(android.view.View.VISIBLE);
                 });
                 stepText = "";
+                Bitmap mask = source != null ? currentMask(source, translated.englishPrompt) : null;
                 Bitmap bitmap = source != null
-                        ? ImageEngine.img2img(this, source, translated.englishPrompt, translated.negativePrompt, strength,
+                        ? ImageEngine.inpaint(this, source, mask, translated.englishPrompt, translated.negativePrompt, strength,
                                 (step, total) -> stepText = step + "/" + total)
                         : ImageEngine.generate(this, translated.englishPrompt,
                                 (step, total) -> stepText = step + "/" + total);
@@ -392,6 +447,99 @@ public final class ImageAiActivity extends Activity {
                 stopImageKeepAlive();
             }
         }, "cola-image-generate").start();
+    }
+
+    private void applyAutoMask() {
+        if (inputBitmap == null) return;
+        String instruction = promptView.getText().toString().trim();
+        inputView.setMask(ImageEngine.autoMask(inputBitmap, instruction));
+        inputView.setEraseMode(false);
+        setStatus("자동으로 바꿀 영역을 빨갛게 표시했어요. 칠하기·지우기로 다듬을 수 있어요. "
+                + "빨간 영역만 바뀌고 얼굴·배경·손은 원본 그대로예요.");
+    }
+
+    private void setServerMode(boolean server) {
+        serverMode = server;
+        setStatus(server
+                ? "서버 편집이에요. 동의한 비민감 사진만 EXIF를 지우고 Gemini로 보내요. "
+                        + "품질은 피클 수준에 가깝지만 유료 프로젝트 키가 필요할 수 있어요."
+                : "폰 마스크 수정이에요. 사진이 휴대폰 밖으로 나가지 않아요. 민감 사진은 이쪽으로 해주세요.");
+    }
+
+    /** 사용자가 칠한 마스크가 있으면 쓰고, 비어 있으면 자동 마스크를 쓴다. */
+    private Bitmap currentMask(Bitmap source, String englishPrompt) {
+        Bitmap mask = inputView.maskBitmap();
+        if (mask == null || maskIsEmpty(mask)) {
+            return ImageEngine.autoMask(source, englishPrompt);
+        }
+        return mask;
+    }
+
+    private boolean maskIsEmpty(Bitmap mask) {
+        int w = mask.getWidth(), h = mask.getHeight();
+        for (int y = 0; y < h; y += Math.max(1, h / 40)) {
+            for (int x = 0; x < w; x += Math.max(1, w / 40)) {
+                if (((mask.getPixel(x, y) >> 16) & 0xFF) > 32) return false;
+            }
+        }
+        return true;
+    }
+
+    /** 서버 편집 동의 카드. 동의해야만 EXIF 제거 후 전송한다. */
+    private void confirmServerEdit(String instruction) {
+        if (PhotoPrivacy.isSensitive(instruction)) {
+            showProgress("민감한 사진으로 보여 서버로 보내지 않았어요. 폰 마스크 수정으로 해주세요.");
+            return;
+        }
+        if (!ServerImageEdit.keyReady(this)) {
+            showProgress("서버 편집에는 Gemini 키가 필요해요. 설정에서 본인 계정 키를 넣어주세요. "
+                    + "Gemini 이미지 모델은 무료 등급이 없어 유료 프로젝트 키가 필요할 수 있어요.");
+            return;
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("서버로 보내서 편집할까요?")
+                .setMessage("이 사진을 EXIF(위치·기기 정보)를 지운 뒤 Gemini 서버로 보내 편집해요.\n"
+                        + "민감한 사진은 보내지 마세요. 얼굴·배경을 그대로 두는 품질은 서버가 훨씬 좋아요.")
+                .setPositiveButton("동의하고 보내기", (dialog, which) -> runServerEdit(instruction))
+                .setNegativeButton("취소", null)
+                .show();
+    }
+
+    private void runServerEdit(String instruction) {
+        if (busy || inputBitmap == null) return;
+        final Bitmap source = inputBitmap;
+        final int id = ++generationId;
+        busy = true;
+        generationStartMs = System.currentTimeMillis();
+        generateButton.setEnabled(false);
+        cancelButton.setVisibility(android.view.View.VISIBLE);
+        busyBar.setVisibility(android.view.View.VISIBLE);
+        showProgress("서버 편집을 시작했어요…");
+        startTicker(id);
+        new Thread(() -> {
+            try {
+                Bitmap bitmap = ServerImageEdit.edit(this, source, instruction);
+                long seconds = Math.max(1L, (System.currentTimeMillis() - generationStartMs) / 1000L);
+                if (cancelledId == id) {
+                    runOnUiThread(() -> finishGeneration(id, "취소해서 결과를 버렸어요."));
+                    return;
+                }
+                lastBitmap = bitmap;
+                lastFile = saveTemp(bitmap);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    resultView.setImageBitmap(bitmap);
+                    resultView.setVisibility(android.view.View.VISIBLE);
+                    saveButton.setVisibility(android.view.View.VISIBLE);
+                    shareButton.setVisibility(android.view.View.VISIBLE);
+                    finishGeneration(id, "서버 편집 완성했어요. " + seconds
+                            + "초 걸렸어요. 아래에서 저장하거나 공유할 수 있어요.");
+                });
+            } catch (Throwable e) {
+                String reason = e.getMessage() == null ? "" : e.getMessage();
+                runOnUiThread(() -> finishGeneration(id, reason));
+            }
+        }, "cola-server-image-edit").start();
     }
 
     private void showProgress(String text) {
@@ -546,6 +694,8 @@ public final class ImageAiActivity extends Activity {
                 : "예: 창가에 앉은 귀여운 고양이 / 노을 지는 바닷가 마을");
         generateButton.setText(hasPhoto ? "지시대로 사진 수정하기" : "말한 대로 그려주기");
         strengthSection.setVisibility(hasPhoto ? android.view.View.VISIBLE : android.view.View.GONE);
+        maskToolRow.setVisibility(hasPhoto ? android.view.View.VISIBLE : android.view.View.GONE);
+        editModeRow.setVisibility(hasPhoto ? android.view.View.VISIBLE : android.view.View.GONE);
         removePhotoButton.setVisibility(hasPhoto ? android.view.View.VISIBLE : android.view.View.GONE);
         exampleChips.removeAllViews();
         String[] examples = hasPhoto
@@ -573,13 +723,13 @@ public final class ImageAiActivity extends Activity {
 
     private void refreshStrengthLabel() {
         int keep = strengthBar.getProgress() + 5;
-        strengthLabel.setText("원본 유지 " + keep + "% · 지시대로 바꾸는 정도 " + (100 - keep)
-                + "%\n유지를 낮추면 더 많이 바뀌고, 높이면 원본 얼굴·구도가 더 남아요.");
+        strengthLabel.setText("마스크 영역 바꾸는 정도 " + (100 - keep) + "%"
+                + "\n빨간 영역만 바뀌고 나머지는 원본 픽셀 그대로예요. 정도를 높이면 영역 안이 더 크게 바뀌어요.");
     }
 
     private void removePhoto() {
         inputBitmap = null;
-        inputView.setImageBitmap(null);
+        inputView.setPhoto(null);
         inputView.setVisibility(android.view.View.GONE);
         refreshModeUi();
         setStatus("사진을 뺐어요. 말한 내용을 그림으로 그려줄게요.");
@@ -621,7 +771,8 @@ public final class ImageAiActivity extends Activity {
                         Math.round(bitmap.getHeight() * ratio), true);
             }
             inputBitmap = bitmap;
-            inputView.setImageBitmap(bitmap);
+            inputView.setPhoto(bitmap);
+            applyAutoMask();
             inputView.setVisibility(android.view.View.VISIBLE);
             refreshModeUi();
             setStatus("사진을 넣었어요. 어떻게 바꿀지 말로 적어주세요.");
