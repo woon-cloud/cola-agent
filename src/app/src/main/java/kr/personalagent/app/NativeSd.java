@@ -40,6 +40,11 @@ final class NativeSd {
 
     static native void nativeCancel(long ctx);
 
+    /** 진행률 콜백이 기록한 현재 샘플링 스텝/전체 스텝. 아직 없으면 0. */
+    static native int nativeProgressStep();
+
+    static native int nativeProgressTotal();
+
     static native void nativeDestroy(long ctx);
 
     static native String nativeLastError();
