@@ -191,6 +191,75 @@ public final class SuggestionSync {
         }).start();
     }
 
+    /**
+     * 콜라가 mailbox.md에 올린 글 한 줄을 지운다(승운님 요청).
+     * 최신 내용을 다시 읽어 시각+본문이 맞는 줄 하나만 빼고 sha와 함께 PUT하며,
+     * 동시 쓰기 충돌(409/422)이면 다시 읽어 최대 3번 재시도한다.
+     * 공개 저장소라 지워도 git 히스토리에는 남는다.
+     */
+    public static void deleteMailboxEntry(Context context, String stamp, String body,
+                                          OwnerCallback callback) {
+        String token = token(context);
+        if (token.isEmpty()) {
+            if (callback != null) callback.onDone(false, "건의 연결이 안 돼 있어 지울 수 없어요.");
+            return;
+        }
+        String target = MailboxSender.normalizeBody(body);
+        new Thread(() -> {
+            boolean ok = false;
+            String reason = "원격 우편함에서 그 글을 찾지 못했어요.";
+            for (int attempt = 0; attempt < 3 && !ok; attempt++) {
+                try {
+                    if (attempt > 0) Thread.sleep(1200L * attempt);
+                    HttpURLConnection get = open(token, "GET", API_BASE + "mailbox.md");
+                    if (get.getResponseCode() != 200) continue;
+                    JSONObject json = new JSONObject(read(get.getInputStream()));
+                    String sha = json.optString("sha", null);
+                    String existing = new String(Base64.decode(
+                            json.optString("content", "").replace("\n", ""), Base64.DEFAULT),
+                            StandardCharsets.UTF_8);
+                    String[] lines = existing.split("\n", -1);
+                    int removeAt = -1;
+                    for (int i = lines.length - 1; i >= 0; i--) {
+                        String line = lines[i].trim();
+                        if (!line.startsWith("- [" + stamp + "]")) continue;
+                        String lineBody = line.substring(("- [" + stamp + "]").length());
+                        if (MailboxSender.normalizeBody(lineBody).equals(target)) {
+                            removeAt = i;
+                            break;
+                        }
+                    }
+                    if (removeAt < 0) {
+                        // 이미 지워진 글이면 조용히 성공으로 본다(두 번 눌러도 안전).
+                        ok = true;
+                        reason = "이미 지워졌어요.";
+                        break;
+                    }
+                    // 완전 삭제 대신 흔적을 남겨 대화 흐름이 끊기지 않게 한다(피클 제안).
+                    lines[removeAt] = "- [" + stamp + "] [삭제됨]";
+                    String updated = String.join("\n", lines);
+                    JSONObject putBody = new JSONObject();
+                    putBody.put("message", "콜라 우편함 글 삭제");
+                    putBody.put("content", Base64.encodeToString(
+                            updated.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP));
+                    if (sha != null) putBody.put("sha", sha);
+                    HttpURLConnection put = open(token, "PUT", API_BASE + "mailbox.md");
+                    put.setDoOutput(true);
+                    try (OutputStream out = put.getOutputStream()) {
+                        out.write(putBody.toString().getBytes(StandardCharsets.UTF_8));
+                    }
+                    int putCode = put.getResponseCode();
+                    ok = putCode == 200 || putCode == 201;
+                    if (!ok) reason = "지우는 중 충돌이 났어요. 다시 눌러주세요.";
+                } catch (Exception ignored) {
+                    ok = false;
+                }
+            }
+            if (ok) FETCH_CACHE.remove("mailbox.md");
+            if (callback != null) callback.onDone(ok, reason);
+        }).start();
+    }
+
     private static void appendLine(Context context, String path, String header,
                                    String text, String commitMessage, Callback callback) {
         String token = token(context);
