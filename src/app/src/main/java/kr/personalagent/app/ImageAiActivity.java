@@ -113,40 +113,6 @@ public final class ImageAiActivity extends Activity {
         progressBar.setLayoutParams(progressParams);
         root.addView(progressBar);
 
-        LinearLayout modelRow = new LinearLayout(this);
-        modelRow.setOrientation(LinearLayout.HORIZONTAL);
-        modelRow.addView(rowButton("빠른 모델 (651MB)", v -> {
-            ImageEngine.selectModel(this, ImageEngine.MODEL_FAST);
-            refreshStatus();
-        }));
-        modelRow.addView(rowButton("고품질 모델 (1.75GB)", v -> {
-            ImageEngine.selectModel(this, ImageEngine.MODEL_QUALITY);
-            refreshStatus();
-        }));
-        root.addView(modelRow);
-        LinearLayout xlRow = new LinearLayout(this);
-        xlRow.setOrientation(LinearLayout.HORIZONTAL);
-        xlRow.addView(rowButton("대형 모델 SDXL-Turbo (약 2.7GB, 느림)", v -> {
-            ImageEngine.selectModel(this, ImageEngine.MODEL_XL);
-            refreshStatus();
-        }));
-        xlRow.addView(rowButton("인페인팅 전용 (약 1.75GB, 실험·느림)", v -> {
-            ImageEngine.selectModel(this, ImageEngine.MODEL_INPAINT);
-            refreshStatus();
-        }));
-        root.addView(xlRow);
-        LinearLayout speedRow = new LinearLayout(this);
-        speedRow.setOrientation(LinearLayout.HORIZONTAL);
-        speedRow.addView(rowButton("속도: 빠른", v -> {
-            ImageEngine.selectSpeed(this, ImageEngine.SPEED_FAST); refreshStatus();
-        }));
-        speedRow.addView(rowButton("속도: 균형", v -> {
-            ImageEngine.selectSpeed(this, ImageEngine.SPEED_BALANCED); refreshStatus();
-        }));
-        speedRow.addView(rowButton("속도: 고품질", v -> {
-            ImageEngine.selectSpeed(this, ImageEngine.SPEED_QUALITY); refreshStatus();
-        }));
-        root.addView(speedRow);
         downloadButton = addButton(root, "이미지 모델 받기", v -> downloadModel());
 
         instructionLabel = new TextView(this);
@@ -186,7 +152,7 @@ public final class ImageAiActivity extends Activity {
         inputView.setBackground(UiTheme.card(this)); UiTheme.roundedClip(inputView, 20);
         inputView.setVisibility(android.view.View.GONE);
         LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(340));
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         inputParams.setMargins(0, dp(10), 0, 0);
         inputView.setLayoutParams(inputParams);
         root.addView(inputView);
@@ -283,8 +249,7 @@ public final class ImageAiActivity extends Activity {
                 startActivity(new Intent(this, HelperAppsActivity.class)));
 
         TextView note = new TextView(this);
-        note.setText("\n폰 마스크 수정은 무료로 휴대폰 안에서만 처리해요. 유료 서버 편집은 기본 화면에서 숨겼어요. "
-                + "인페인팅 전용 모델은 마스크 경계용으로 학습됐지만 실험 선택지라 현재 엔진 호환과 속도는 실기기 확인이 필요해요. "
+        note.setText("\n사진 수정은 무료로 휴대폰 안에서만 처리해요. "
                 + "한국어 지시는 폰 두뇌가 그림 설명(영어)으로 바꿔서 사용해요.");
         note.setTextColor(UiTheme.MUTED);
         root.addView(note);
@@ -297,25 +262,22 @@ public final class ImageAiActivity extends Activity {
     private void refreshStatus() {
         boolean ready = ImageEngine.ready(this);
         long have = ImageEngine.downloadedBytes(this);
-        StatFs stat = new StatFs(getFilesDir().getAbsolutePath());
-        long freeGb = stat.getAvailableBytes() / (1024L * 1024L * 1024L);
-        String text = "모델: " + ImageEngine.selectedModelName(this) + " · 속도 " + ImageEngine.speedLabel(this) + "\n"
-                + (ImageEngine.inpaintSelected(this)
-                        ? "SD1.5 인페인팅 전용 모델이에요(약 1.75GB, CreativeML OpenRAIL-M). 마스크 경계는 일반 모델보다 나을 수 있지만 LCM이 아니라 느리고, 현재 엔진 호환은 실험 단계예요.\n"
-                        : ImageEngine.xlSelected(this)
-                        ? "대형 SDXL-Turbo예요. 약 2.7GB, 512px에 수십 초 걸리고 개인용 라이선스예요.\n"
-                        : ImageEngine.qualitySelected(this)
-                        ? "고품질 모델이에요. 더 오래 걸리지만 얼굴·구도가 덜 깨져요.\n"
-                        : "빠른 1스텝 모델이에요. 빠르지만 얼굴·손·구도 품질 한계가 커요. "
-                                + "사진 수정은 고품질 모델을 권해요.\n")
-                + "상태: " + (ready ? "준비됨. 바로 그림을 만들 수 있어요."
-                        : have > 0 ? "받는 중이거나 끊겼어요. " + mb(have) + " / " + mb(ImageEngine.selectedModelBytes(this))
-                        : "아직 안 받았어요. 약 " + mb(ImageEngine.selectedModelBytes(this)) + "예요.") + "\n"
-                + "연결: " + NetworkStatus.label(this) + "\n"
-                + "남은 저장공간: 약 " + freeGb + "GB\n"
-                + "휴대폰 칩: " + Build.SOC_MODEL;
-        statusView.setText(text);
-        downloadButton.setText(ready ? "모델 다시 받기" : have > 0 ? "모델 이어받기" : "이미지 모델 받기 (약 " + mb(ImageEngine.selectedModelBytes(this)) + ")");
+        if (ready) {
+            statusView.setText("준비됐어요. 사진을 넣고 말로 지시하거나, 그림을 그려달라고 해주세요.");
+            downloadButton.setVisibility(android.view.View.GONE);
+        } else {
+            StatFs stat = new StatFs(getFilesDir().getAbsolutePath());
+            long freeGb = stat.getAvailableBytes() / (1024L * 1024L * 1024L);
+            statusView.setText("사진 수정 모델이 아직 없어요. 약 "
+                    + mb(ImageEngine.selectedModelBytes(this)) + "를 한 번만 받으면 돼요.\n"
+                    + (have > 0 ? "받는 중이거나 끊겼어요. " + mb(have) + " / "
+                            + mb(ImageEngine.selectedModelBytes(this)) + "\n" : "")
+                    + "연결: " + NetworkStatus.label(this) + "\n"
+                    + "남은 저장공간: 약 " + freeGb + "GB");
+            downloadButton.setVisibility(android.view.View.VISIBLE);
+            downloadButton.setText(have > 0 ? "모델 이어받기"
+                    : "이미지 모델 받기 (약 " + mb(ImageEngine.selectedModelBytes(this)) + ")");
+        }
         generateButton.setEnabled(ready && !busy);
     }
 
@@ -435,7 +397,7 @@ public final class ImageAiActivity extends Activity {
                 lastFile = saveTemp(bitmap);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    resultView.setImageBitmap(bitmap);
+                    showResult(bitmap);
                     resultView.setVisibility(android.view.View.VISIBLE);
                     saveButton.setVisibility(android.view.View.VISIBLE);
                     shareButton.setVisibility(android.view.View.VISIBLE);
@@ -453,6 +415,19 @@ public final class ImageAiActivity extends Activity {
                 stopImageKeepAlive();
             }
         }, "cola-image-generate").start();
+    }
+
+
+    /** 결과 비율대로 높이를 맞춰 위아래 검은 띠가 생기지 않게 보여준다. */
+    private void showResult(Bitmap bitmap) {
+        resultView.setImageBitmap(bitmap);
+        int width = getResources().getDisplayMetrics().widthPixels - dp(36);
+        int height = Math.max(dp(200), Math.min(dp(560),
+                width * bitmap.getHeight() / Math.max(1, bitmap.getWidth())));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, height);
+        params.setMargins(0, dp(14), 0, 0);
+        resultView.setLayoutParams(params);
     }
 
     private void applyAutoMask() {
@@ -537,7 +512,7 @@ public final class ImageAiActivity extends Activity {
                 lastFile = saveTemp(bitmap);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    resultView.setImageBitmap(bitmap);
+                    showResult(bitmap);
                     resultView.setVisibility(android.view.View.VISIBLE);
                     saveButton.setVisibility(android.view.View.VISIBLE);
                     shareButton.setVisibility(android.view.View.VISIBLE);
