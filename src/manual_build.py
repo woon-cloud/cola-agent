@@ -198,7 +198,7 @@ def main():
     run([d8, '--lib', ANDROID_JAR, '--min-api', '26', '--output', BUILD / 'dex'] + dex_inputs)
 
     # Add dex/assets/jni to APK
-    with zipfile.ZipFile(unsigned, 'a', compression=zipfile.ZIP_DEFLATED) as apk:
+    with zipfile.ZipFile(unsigned, 'a', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as apk:
         for dex in sorted((BUILD / 'dex').glob('*.dex')):
             apk.write(dex, dex.name)
         for assets_dir in assets:
@@ -213,7 +213,18 @@ def main():
                 # 휴대폰(arm64) 전용으로 배포해 APK 용량을 줄인다.
                 if 'x86_64' in str(file.relative_to(jni_dir)):
                     continue
-                apk.write(file, 'lib/' + str(file.relative_to(jni_dir)))
+                # llama CPU 변형은 기본(armv8.0)과 최신(armv9.2)만 남겨 용량을 줄인다.
+                if file.name.startswith('libggml-cpu-android_') and not (
+                        'armv8.0_1' in file.name or 'armv9.2_2' in file.name):
+                    continue
+                # 디버그 심볼을 제거한 복사본을 넣는다.
+                stripped = BUILD / ('stripped-' + file.name)
+                try:
+                    run([Path.home() / 'workspace/tools/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip',
+                         '-o', stripped, file])
+                    apk.write(stripped, 'lib/' + str(file.relative_to(jni_dir)))
+                except Exception:
+                    apk.write(file, 'lib/' + str(file.relative_to(jni_dir)))
 
     aligned = BUILD / 'aligned.apk'
     run([BUILD_TOOLS / 'zipalign', '-f', '-p', '4', unsigned, aligned])
