@@ -63,7 +63,7 @@ public class LocalBrain {
     public static boolean isLoaded() { return model != null; }
     public static synchronized void warmUp(Context c) {
         // 이미지 엔진이 도는 동안 두뇌까지 올리면 메모리가 겹친다. 다음 기회에 올린다.
-        if (ImageEngine.isGenerating()) return;
+        if (ImageEngine.isGenerating() || HeavyWorkGate.imageWorkActive() || ImageJobs.isRunning()) return;
         try {
             File preferred = ready4(c) ? fallbackFile(c) : (ready9(c) ? modelFile(c) : null);
             if (preferred != null && (model == null || !preferred.getAbsolutePath().equals(loadedPath))) loadModel(preferred);
@@ -119,24 +119,22 @@ public class LocalBrain {
         return generateInternal(c, prompt, "이미지 프롬프트 변환", false, null, 140, system);
     }
     private static synchronized String generateInternal(Context c, String prompt, String userText, boolean toolStep, Stream stream, int maxTokens, String systemOverride) throws Exception {
-        // 이미지 생성 중에는 폰 두뇌를 같이 올리지 않는다(메모리 겹침·속도 저하 방지).
-        // 이미지 작업이 끝날 때까지 기다렸다가 시작한다.
-        long waitStart = System.currentTimeMillis();
-        while (ImageEngine.isGenerating()
-                && System.currentTimeMillis() - waitStart < 600000L) {
-            try { Thread.sleep(1000L); } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException("대기가 중단됐어요.");
-            }
-        }
-        if (ImageEngine.isGenerating()) {
-            throw new IllegalStateException("이미지 작업이 오래 걸려 두뇌를 시작하지 못했어요. 잠시 뒤 다시 말해주세요.");
+        // v0.10.28(103): 이미지 작업 중에는 폰 두뇌를 아예 올리지 않는다.
+        // 예전에는 600초를 기다렸다가 실패했고, 그동안 화면은 "진행 중"만 답했다.
+        // 이제는 바로 알리고(ImageBusyException), 화면이 실제 작업 상태로 즉답한다.
+        if (!ImageJobs.isJobThread()
+                && (ImageEngine.isGenerating() || HeavyWorkGate.imageWorkActive() || ImageJobs.isRunning())) {
+            throw new HeavyWorkGate.ImageBusyException();
         }
         // 무거운 작업 동시 실행을 최대 2개로 제한한다. 무한 대기는 하지 않는다.
         if (!HeavyWorkGate.tryAcquire(180L)) {
             throw new IllegalStateException("다른 무거운 작업이 오래 걸려 두뇌를 시작하지 못했어요. 잠시 뒤 다시 말해주세요.");
         }
         try {
+            if (!ImageJobs.isJobThread()
+                    && (ImageEngine.isGenerating() || HeavyWorkGate.imageWorkActive())) {
+                throw new HeavyWorkGate.ImageBusyException();
+            }
             return generateInternalLocked(c, prompt, userText, toolStep, stream, maxTokens, systemOverride);
         } finally {
             HeavyWorkGate.release();
