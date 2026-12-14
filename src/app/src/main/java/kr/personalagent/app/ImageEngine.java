@@ -8,22 +8,11 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
-
-import io.aatricks.llmedge.image.diffusion.EasyCacheParams;
-import io.aatricks.llmedge.image.diffusion.GenerateParams;
-import io.aatricks.llmedge.image.diffusion.StableDiffusion;
-import io.aatricks.llmedge.image.diffusion.StableDiffusion.Companion;
-import kotlin.Result;
-import kotlin.coroutines.Continuation;
-import kotlin.coroutines.CoroutineContext;
-import kotlin.coroutines.EmptyCoroutineContext;
 
 /**
  * 콜라 내장 이미지 생성 엔진.
- * 엔진: llmedge(Apache-2.0)에 포함된 stable-diffusion.cpp(MIT) 네이티브 라이브러리.
+ * 엔진: stable-diffusion.cpp(MIT)를 직접 빌드한 전용 JNI(libcola_sd.so).
  * 모델: SDXS-512 tinySDdistilled Q8_0 GGUF (CreativeML Open RAIL++-M), 약 651MB.
  * 모델은 APK에 넣지 않고 설정/이미지 AI 화면에서 내려받는다.
  * SDXS는 1스텝 전용 증류 모델이라 512x512, steps=1, cfg=1 로 생성한다.
@@ -45,9 +34,9 @@ public final class ImageEngine {
             new java.util.concurrent.atomic.AtomicLong(0L);
     /** 네이티브 생성이 이 시간(초)을 넘기면 취소 요청을 보낸다. */
     public static final long GENERATION_TIMEOUT_SECONDS = 300L;
-    private static StableDiffusion loaded;
+    /** 전용 이미지 JNI 컨텍스트 핸들. 0이면 없음. */
+    private static long nativeCtx = 0L;
     private static android.os.PowerManager.WakeLock generationWakeLock;
-    private static String loadedPath;
     /** 이미지 엔진 동시 사용은 1개만. 대기에도 제한을 둬 다음 요청이 무한 대기하지 않는다. */
     private static final java.util.concurrent.Semaphore ENGINE_GATE =
             new java.util.concurrent.Semaphore(1, true);
@@ -108,10 +97,11 @@ public final class ImageEngine {
      */
     public static void forceStopGeneration() {
         generationToken.incrementAndGet();
-        StableDiffusion current;
-        synchronized (STATE_LOCK) { current = loaded; }
-        if (current != null) {
-            try { current.cancelGeneration(); } catch (Throwable ignored) {}
+        long nativeHandle;
+        synchronized (STATE_LOCK) { nativeHandle = nativeCtx; }
+        // 전용 엔진에 취소 요청만 보낸다. 해제는 생성 스레드 finally에서만.
+        if (nativeHandle != 0L) {
+            try { NativeSd.nativeCancel(nativeHandle); } catch (Throwable ignored) {}
         }
     }
 
@@ -196,20 +186,20 @@ public final class ImageEngine {
         releaseWakeLock();
         try { markerFile(context).delete(); } catch (Throwable ignored) {}
         // 취소됐던 엔진은 생성 스레드가 끝난 지금(finally)에서만 닫는다.
-        if (cancelled) closeLoadedInternal();
+        if (cancelled) closeNativeInternal();
     }
 
-    private static void closeLoadedInternal() {
-        StableDiffusion current;
+    private static void closeNativeInternal() {
+        long handle;
         synchronized (STATE_LOCK) {
-            current = loaded;
-            loaded = null;
-            loadedPath = null;
+            handle = nativeCtx;
+            nativeCtx = 0L;
         }
-        if (current != null) {
-            try { current.close(); } catch (Throwable ignored) {}
+        if (handle != 0L) {
+            try { NativeSd.nativeDestroy(handle); } catch (Throwable ignored) {}
         }
     }
+
 
     private ImageEngine() {}
 
@@ -282,76 +272,23 @@ public final class ImageEngine {
         }
     }
 
-    /** Kotlin suspend 함수를 동기 호출로 감싼다. 오래 걸리면 취소 요청 후 포기한다. */
-    private static <T> T await(Object result, CountDownLatch latch,
-                               AtomicReference<Object> holder) throws Exception {
-        return await(result, latch, holder, GENERATION_TIMEOUT_SECONDS);
-    }
-
-    private static <T> T await(Object result, CountDownLatch latch,
-                               AtomicReference<Object> holder, long timeoutSeconds) throws Exception {
-        if (result != kotlin.coroutines.intrinsics.IntrinsicsKt.getCOROUTINE_SUSPENDED()) {
-            holder.set(result);
-        } else {
-            if (!latch.await(timeoutSeconds, TimeUnit.SECONDS)) {
-                forceStopGeneration();
-                throw new IllegalStateException("이미지 생성이 너무 오래 걸려서 중단했어요.");
-            }
-        }
-        Object value = holder.get();
-        if (value instanceof Result.Failure) {
-            throw new Exception(((Result.Failure) value).exception);
-        }
-        @SuppressWarnings("unchecked") T out = (T) value;
-        return out;
-    }
-
-    private static Continuation<Object> continuation(CountDownLatch latch,
-                                                     AtomicReference<Object> holder) {
-        return new Continuation<Object>() {
-            @Override public CoroutineContext getContext() { return EmptyCoroutineContext.INSTANCE; }
-            @Override public void resumeWith(Object result) {
-                holder.set(result);
-                latch.countDown();
-            }
-        };
-    }
-
-    private static void ensureLoaded(Context context, long token) throws Exception {
+    private static long ensureNative(Context context) throws Exception {
+        if (!NativeSd.available()) throw new IllegalStateException(IMG2IMG_UNSUPPORTED_MESSAGE);
         if (!ready(context)) throw new IllegalStateException("이미지 모델이 아직 없어요.");
-        File model = modelFile(context);
-        if (loaded == null || !model.getAbsolutePath().equals(loadedPath)) {
-            closeLoaded();
+        long handle;
+        synchronized (STATE_LOCK) { handle = nativeCtx; }
+        if (handle == 0L) {
             // 두뇌 모델과 동시에 메모리에 올리지 않는다.
             LocalBrain.unloadModel();
-            CountDownLatch latch = new CountDownLatch(1);
-            AtomicReference<Object> holder = new AtomicReference<>();
-            // load$default: context(0)와 modelPath(3)만 지정하고 나머지는 라이브러리 기본값 사용.
-            int mask = ((1 << 22) - 1) ^ (1 | (1 << 3) | (1 << 7));
-            java.lang.reflect.Method loadDefault = null;
-            for (java.lang.reflect.Method m : Companion.class.getDeclaredMethods()) {
-                if (m.getName().equals("load$default")) loadDefault = m;
+            handle = NativeSd.nativeCreate(modelFile(context).getAbsolutePath(),
+                    safeLevel(context) > 0 ? 2 : 4);
+            if (handle == 0L) {
+                throw new IllegalStateException("이미지 엔진을 불러오지 못했어요. "
+                        + NativeSd.nativeLastError());
             }
-            if (loadDefault == null) throw new IllegalStateException("이미지 엔진을 불러오지 못했어요.");
-            loadDefault.setAccessible(true);
-            Object result = loadDefault.invoke(null,
-                    StableDiffusion.Companion,
-                    context.getApplicationContext(),
-                    null, null, model.getAbsolutePath(), null, null, null,
-                    safeLevel(context) > 0 ? 2 : 4, false, false, false, false, false, null,
-                    false, false, false, null, false, 0f, null, null,
-                    continuation(latch, holder), mask, null);
-            StableDiffusion fresh = await(result, latch, holder, 180L);
-            if (fresh == null) throw new IllegalStateException("이미지 엔진을 불러오지 못했어요.");
-            synchronized (STATE_LOCK) {
-                if (generationToken.get() != token) {
-                    try { fresh.close(); } catch (Throwable ignored) {}
-                    throw new IllegalStateException("이미지 작업을 취소했어요.");
-                }
-                loaded = fresh;
-                loadedPath = model.getAbsolutePath();
-            }
+            synchronized (STATE_LOCK) { nativeCtx = handle; }
         }
+        return handle;
     }
 
     public static Bitmap generate(Context context, String prompt,
@@ -360,25 +297,19 @@ public final class ImageEngine {
         long token = 0L;
         try {
             token = beginGeneration(context, "txt2img");
-            ensureLoaded(context, token);
+            long handle = ensureNative(context);
             checkToken(token);
-            StableDiffusion engine = loaded;
-            if (engine == null) throw new IllegalStateException("이미지 엔진을 불러오지 못했어요.");
-            if (stepProgress != null) {
-                engine.setProgressCallback((step, total, frame, frames, seconds) ->
-                        stepProgress.on(step, total));
-            }
             int size = generationSize(context, false);
-            GenerateParams params = new GenerateParams(
-                    prompt, "", size, size, 1, 1.0f,
-                    System.currentTimeMillis() % 100000000L, false, new EasyCacheParams());
-            CountDownLatch latch = new CountDownLatch(1);
-            AtomicReference<Object> holder = new AtomicReference<>();
-            Object result = engine.txt2img(params, continuation(latch, holder));
-            Bitmap bitmap = await(result, latch, holder);
+            if (stepProgress != null) stepProgress.on(0, 1);
+            byte[] out = NativeSd.nativeTxt2Img(handle, prompt, size, size, 1, 1.0f,
+                    System.currentTimeMillis() % 100000000L);
             checkToken(token);
-            if (bitmap == null) throw new IllegalStateException("이미지를 만들지 못했어요.");
-            return bitmap;
+            if (out == null || out.length != size * size * 3) {
+                throw new IllegalStateException("이미지를 만들지 못했어요. "
+                        + NativeSd.nativeLastError());
+            }
+            if (stepProgress != null) stepProgress.on(1, 1);
+            return rgbToBitmap(out, size, size);
         } finally {
             if (token != 0L) endGeneration(context, token);
             releaseEngine();
@@ -387,22 +318,71 @@ public final class ImageEngine {
 
 
     /**
-     * 실제 사진 지시 수정(img2img)은 현재 llmedge 0.3.9에 올바른 API가 없다.
-     * AAR의 StableDiffusion에는 txt2img와 비디오용 txt2vid(init image 포함)만 있고
-     * img2img 메서드가 없다. 원시 txt2vid를 이미지 모델·1프레임으로 호출하면
-     * 실기기에서 네이티브 크래시가 반복돼, 이 경로는 기본으로 쓰지 않는다.
-     * 전용 JNI(img2img)로 교체하기 전까지 안전하게 중단하고 대안을 안내한다.
+     * 실제 사진 지시 수정(img2img)은 전용 JNI(libcola_sd.so)로 한다.
+     * llmedge 0.3.9에는 img2img API가 없고 txt2vid 원시 호출은 크래시라 쓰지 않는다.
+     * 엔진은 stable-diffusion.cpp(MIT)를 직접 빌드한 것이고, 기존 SDXS-512
+     * GGUF 모델 파일을 그대로 쓴다. 사진 처리는 폰 안에서만 한다.
      */
     public static final String IMG2IMG_UNSUPPORTED_MESSAGE =
-            "지금 이미지 엔진에는 사진 수정(img2img) 기능이 없어서, 앱이 튕기지 않게 사진 AI 수정을 멈춰뒀어요. "
-                    + "밝게·흑백·회전·자르기 같은 간단 보정은 되고, 사진 없이 지시만으로 그림을 새로 그릴 수도 있어요. "
-                    + "전용 엔진이 붙으면 다시 열게요.";
+            "사진 수정 엔진을 불러오지 못했어요. 밝게·흑백·회전·자르기 같은 간단 보정은 되고, "
+                    + "사진 없이 지시만으로 그림을 새로 그릴 수도 있어요.";
 
-    public static boolean img2imgSupported() { return false; }
+    public static boolean img2imgSupported() { return NativeSd.available(); }
 
     public static Bitmap img2img(Context context, Bitmap source, String prompt,
                                               float strength, StepProgress stepProgress) throws Exception {
-        throw new IllegalStateException(IMG2IMG_UNSUPPORTED_MESSAGE);
+        if (!NativeSd.available()) throw new IllegalStateException(IMG2IMG_UNSUPPORTED_MESSAGE);
+        if (!ready(context)) throw new IllegalStateException("이미지 모델이 아직 없어요.");
+        acquireEngine();
+        long token = 0L;
+        try {
+            token = beginGeneration(context, "img2img");
+            long handle = ensureNative(context);
+            checkToken(token);
+            int size = generationSize(context, true);
+            Bitmap cropped = centerCrop(source, size);
+            byte[] rgb = bitmapToRgb(cropped);
+            if (stepProgress != null) stepProgress.on(0, 1);
+            // SDXS는 1스텝 증류 모델이라 steps=1, cfg=1 로 수정한다.
+            byte[] out = NativeSd.nativeImg2Img(handle, prompt, "", rgb, size, size,
+                    Math.max(0.05f, Math.min(0.95f, strength)), 1, 1.0f,
+                    System.currentTimeMillis() % 100000000L);
+            checkToken(token);
+            if (out == null || out.length != size * size * 3) {
+                throw new IllegalStateException("사진을 수정하지 못했어요. "
+                        + NativeSd.nativeLastError());
+            }
+            if (stepProgress != null) stepProgress.on(1, 1);
+            return rgbToBitmap(out, size, size);
+        } finally {
+            if (token != 0L) endGeneration(context, token);
+            releaseEngine();
+        }
+    }
+
+    private static byte[] bitmapToRgb(Bitmap bitmap) {
+        int width = bitmap.getWidth();
+        int height = bitmap.getHeight();
+        int[] pixels = new int[width * height];
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height);
+        byte[] rgb = new byte[width * height * 3];
+        for (int i = 0; i < pixels.length; i++) {
+            rgb[i * 3] = (byte) ((pixels[i] >> 16) & 0xFF);
+            rgb[i * 3 + 1] = (byte) ((pixels[i] >> 8) & 0xFF);
+            rgb[i * 3 + 2] = (byte) (pixels[i] & 0xFF);
+        }
+        return rgb;
+    }
+
+    private static Bitmap rgbToBitmap(byte[] rgb, int width, int height) {
+        int[] pixels = new int[width * height];
+        for (int i = 0; i < pixels.length; i++) {
+            pixels[i] = 0xFF000000
+                    | ((rgb[i * 3] & 0xFF) << 16)
+                    | ((rgb[i * 3 + 1] & 0xFF) << 8)
+                    | (rgb[i * 3 + 2] & 0xFF);
+        }
+        return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888);
     }
 
     /** 네이티브 프레임이 RGBA/회색조로 오면 RGB24로 맞춘다. */
@@ -448,11 +428,11 @@ public final class ImageEngine {
     /** 엔진을 닫는다. 생성 중이면 취소만 보내고 close는 생성 스레드 finally에서 한다. */
     public static void release() {
         if (generating) forceStopGeneration();
-        else closeLoadedInternal();
+        else closeNativeInternal();
     }
 
     public static void closeLoaded() {
         if (generating) { forceStopGeneration(); return; }
-        closeLoadedInternal();
+        closeNativeInternal();
     }
 }
