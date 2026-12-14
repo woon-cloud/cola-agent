@@ -21,6 +21,7 @@ public final class MaskEditorView extends View {
     private Bitmap mask; // 사진과 같은 해상도, 흰색=바꿀 영역
     private Canvas maskCanvas;
     private boolean eraseMode = false;
+    private boolean userEdited = false;
     private float brushDp = 36f;
     private float lastX = -1f, lastY = -1f;
     private final Paint photoPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
@@ -41,6 +42,7 @@ public final class MaskEditorView extends View {
 
     public void setPhoto(Bitmap bitmap) {
         photo = bitmap;
+        userEdited = false;
         if (bitmap == null) {
             mask = null;
             maskCanvas = null;
@@ -60,13 +62,18 @@ public final class MaskEditorView extends View {
         mask = Bitmap.createScaledBitmap(newMask, photo.getWidth(), photo.getHeight(), true)
                 .copy(Bitmap.Config.ARGB_8888, true);
         maskCanvas = new Canvas(mask);
+        userEdited = false;
         invalidate();
     }
 
     public Bitmap maskBitmap() { return mask; }
 
+    /** 직접 칠하거나 지운 마스크인지. 자동 마스크는 지시 입력 후 다시 계산한다. */
+    public boolean userEditedMask() { return userEdited; }
+
     public void clearMask() {
         if (maskCanvas != null) maskCanvas.drawColor(Color.BLACK);
+        userEdited = false;
         invalidate();
     }
 
@@ -140,6 +147,7 @@ public final class MaskEditorView extends View {
     }
 
     private void paintAt(RectF rect, float fromX, float fromY, float toX, float toY) {
+        userEdited = true;
         float scaleX = photo.getWidth() / rect.width();
         float scaleY = photo.getHeight() / rect.height();
         float fx = (fromX - rect.left) * scaleX;
