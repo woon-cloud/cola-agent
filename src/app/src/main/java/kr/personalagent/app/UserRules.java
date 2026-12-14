@@ -118,6 +118,18 @@ public final class UserRules {
         setBool(context, "rule_adult_photo_allowed", allowed);
     }
 
+    /**
+     * 서버 사진 편집 동의. 기본값은 꺼짐.
+     * 켜도 성인·민감 사진은 서버로 보내지 않고, 비민감 사진만 EXIF 제거 후 보낼 수 있다.
+     */
+    public static boolean serverPhotoEditConsent(Context context) {
+        return bool(context, "rule_server_photo_edit_consent", false);
+    }
+
+    public static void setServerPhotoEditConsent(Context context, boolean consent) {
+        setBool(context, "rule_server_photo_edit_consent", consent);
+    }
+
     public static String agentMode(Context context) {
         return prefs(context).getString("agent_mode", "일반");
     }
