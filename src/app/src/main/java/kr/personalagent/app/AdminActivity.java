@@ -156,6 +156,14 @@ public final class AdminActivity extends Activity {
         addToggleButton(root, "후속 제안·빠른 답장 칩", "rule_followup_suggest", true);
         addToggleButton(root, "자체 점검 건의를 카드로 보여주기", "rule_self_check_card", true);
         addButton(root, "모드 전환: " + UserRules.agentMode(this), v -> showModeSwitcher());
+        addButton(root, "성인 사진 수정: " + (UserRules.adultPhotoAllowed(this) ? "허용 (내 규칙)" : "차단 (내 규칙)"), v -> {
+            boolean next = !UserRules.adultPhotoAllowed(this);
+            UserRules.setAdultPhotoAllowed(this, next);
+            ((Button) v).setText("성인 사진 수정: " + (next ? "허용 (내 규칙)" : "차단 (내 규칙)"));
+            Toast.makeText(this, next
+                    ? "성인 사진 수정을 허용했어요. 사진과 지시는 휴대폰 안에서만 처리해요."
+                    : "성인 사진 수정을 차단했어요.", Toast.LENGTH_LONG).show();
+        });
         addButton(root, "사용자 모드 지시 적기", v -> showCustomModeDialog());
         addGroup(root, "데이터");
         addButton(root, "업데이트 확인", v -> {
