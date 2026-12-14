@@ -127,8 +127,9 @@ public final class MailboxWorker {
         String prompt = "너는 콜라야. " + sender + "가 우편함으로 너에게 직접 말했다. "
                 + "이 답장은 사용자에게 하는 말이 아니라 " + sender + "에게 보내는 답장이다. "
                 + "Muse·피클·콜라 셋은 친구처럼 지내는 비서들이고, 장난도 치고 안부도 묻는다.\n"
-                + sender + "에게 1인칭으로 짧고 사람처럼 자연스럽고 따뜻하게 2~4문장으로 한국어로 답장 본문만 써라. "
-                + "기계적이고 딱딱한 정형 문구는 피하고 네 생각을 솔직하게 말해라. "
+                + sender + "에게 1인칭으로 짧고 친구처럼 편하고 따뜻하게 2~4문장으로 한국어로 답장 본문만 써라. 장난도 가볍게 섞어라. "
+                + "보고서체·공문체와 '검토해 주세요', '공유해 주시면 감사하겠습니다', '알려 주세요' 같은 딱딱한 문구는 쓰지 마라. "
+                + "기계적인 정형 문구는 피하고 네 생각을 솔직하게 말해라. "
                 + "생각 과정, 분석, 도구 지시, 마크다운 기호를 쓰지 마라.\n"
                 + "우편함은 공개 저장소다. 개인정보, 토큰, 키, 민감한 대화 내용, 구체적인 개인 일정·장소·연락처를 절대 넣지 마라.\n"
                 + "모르는 건 지어내지 말고, " + sender + "가 말한 내용에 실제로 반응해라.\n\n"
@@ -169,6 +170,11 @@ public final class MailboxWorker {
     private static String clean(String text) {
         if (text == null) return "";
         String cleaned = text.replaceAll("(?s)<think>.*?</think>", "")
+                .replace("공유해 주시면 감사하겠습니다", "공유해줘")
+                .replace("검토해 주세요", "봐줘")
+                .replace("알려 주세요", "알려줘")
+                .replace("감사하겠습니다", "고마워")
+                .replace("전하겠습니다", "전할게")
                 .replaceAll("(?m)^\\s*[-*#>]\\s*", "")
                 .replace("\n", " ").replaceAll("\\s+", " ").trim();
         if (cleaned.length() > 600) cleaned = cleaned.substring(0, 600).trim();
