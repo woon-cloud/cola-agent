@@ -52,6 +52,10 @@ public final class ImageAiActivity extends Activity {
     private LinearLayout exampleChips;
     private Button removePhotoButton;
     private LinearLayout strengthSection;
+    private int styleIndex = 0;
+    private boolean keepFace = true;
+    private final java.util.List<Button> styleButtons = new java.util.ArrayList<>();
+    private final java.util.List<Button> faceButtons = new java.util.ArrayList<>();
     private static final int REQUEST_PICK_PHOTO = 91;
     private static final int REQUEST_CAMERA = 92;
     private File lastFile;
@@ -210,6 +214,60 @@ public final class ImageAiActivity extends Activity {
         strengthSection.addView(strengthBar);
         root.addView(strengthSection);
         refreshStrengthLabel();
+
+
+        // 옷 스타일·얼굴 선택 (기본: 깊은 V넥 레이스 / 얼굴 그대로)
+        styleIndex = getSharedPreferences("photo_edit", MODE_PRIVATE).getInt("styleIndex", 0);
+        keepFace = getSharedPreferences("photo_edit", MODE_PRIVATE).getBoolean("keepFace", true);
+        TextView styleLabel = new TextView(this);
+        styleLabel.setText("옷 스타일");
+        styleLabel.setTextColor(UiTheme.MUTED);
+        styleLabel.setPadding(0, dp(14), 0, dp(4));
+        root.addView(styleLabel);
+        LinearLayout styleRow1 = new LinearLayout(this);
+        styleRow1.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout styleRow2 = new LinearLayout(this);
+        styleRow2.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < ImagePromptTranslator.STYLE_LABELS.length; i++) {
+            final int idx = i;
+            Button b = new Button(this);
+            b.setText(ImagePromptTranslator.STYLE_LABELS[i]);
+            b.setAllCaps(false);
+            b.setOnClickListener(v -> {
+                styleIndex = idx;
+                getSharedPreferences("photo_edit", MODE_PRIVATE).edit()
+                        .putInt("styleIndex", idx).apply();
+                refreshStyleButtons();
+            });
+            styleButtons.add(b);
+            (i < 2 ? styleRow1 : styleRow2).addView(b);
+        }
+        root.addView(styleRow1);
+        root.addView(styleRow2);
+        TextView faceLabel = new TextView(this);
+        faceLabel.setText("얼굴");
+        faceLabel.setTextColor(UiTheme.MUTED);
+        faceLabel.setPadding(0, dp(10), 0, dp(4));
+        root.addView(faceLabel);
+        LinearLayout faceRow = new LinearLayout(this);
+        faceRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] faceLabels = {"얼굴 그대로", "얼굴도 바꾸기"};
+        for (int i = 0; i < faceLabels.length; i++) {
+            final boolean keep = i == 0;
+            Button b = new Button(this);
+            b.setText(faceLabels[i]);
+            b.setAllCaps(false);
+            b.setOnClickListener(v -> {
+                keepFace = keep;
+                getSharedPreferences("photo_edit", MODE_PRIVATE).edit()
+                        .putBoolean("keepFace", keep).apply();
+                refreshStyleButtons();
+            });
+            faceButtons.add(b);
+            faceRow.addView(b);
+        }
+        root.addView(faceRow);
+        refreshStyleButtons();
 
         generateButton = addButton(root, "말한 대로 그려주기", v -> generate());
 
@@ -376,7 +434,8 @@ public final class ImageAiActivity extends Activity {
                 // 한국어 지시를 폰 두뇌로 영어 프롬프트로 바꾼다. 사진은 보내지 않는다.
                 stepText = "지시 이해 중";
                 ImagePromptTranslator.Result translated =
-                        ImagePromptTranslator.translate(this, instruction, hasPhoto);
+                        ImagePromptTranslator.translate(this, instruction, hasPhoto,
+                                ImagePromptTranslator.STYLE_PROMPTS[styleIndex]);
                 runOnUiThread(() -> {
                     englishPromptView.setText("그림 설명 (" + translated.sourceLabel + "): "
                             + translated.englishPrompt);
@@ -386,7 +445,7 @@ public final class ImageAiActivity extends Activity {
                 Bitmap mask = source != null ? currentMask(source, translated.englishPrompt) : null;
                 Bitmap bitmap = source != null
                         ? ImageEngine.inpaint(this, source, mask, translated.englishPrompt, translated.negativePrompt, strength,
-                                (step, total) -> stepText = "생성 " + total + "스텝 중")
+                                (step, total) -> stepText = "생성 " + total + "스텝 중", keepFace)
                         : ImageEngine.generate(this, translated.englishPrompt,
                                 (step, total) -> stepText = "생성 " + total + "스텝 중");
                 long seconds = Math.max(1L, (System.currentTimeMillis() - generationStartMs) / 1000L);
@@ -809,5 +868,19 @@ public final class ImageAiActivity extends Activity {
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private void refreshStyleButtons() {
+        for (int i = 0; i < styleButtons.size(); i++) {
+            if (i == styleIndex) UiTheme.selected(styleButtons.get(i));
+            else UiTheme.chip(styleButtons.get(i));
+            styleButtons.get(i).setTextSize(13);
+        }
+        for (int i = 0; i < faceButtons.size(); i++) {
+            boolean sel = (i == 0) == keepFace;
+            if (sel) UiTheme.selected(faceButtons.get(i));
+            else UiTheme.chip(faceButtons.get(i));
+            faceButtons.get(i).setTextSize(13);
+        }
     }
 }
