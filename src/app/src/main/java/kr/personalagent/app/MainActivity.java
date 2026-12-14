@@ -48,6 +48,7 @@ public final class MainActivity extends Activity {
     private long workStartMs;
     private String workLabel = "작업 중";
     private boolean workTicking = false;
+    private boolean workProgressActive = false;
     private boolean workingAvatar = false;
     private final Handler avatarHandler = new Handler(Looper.getMainLooper());
     private Runnable blinkRunnable;
@@ -66,6 +67,7 @@ public final class MainActivity extends Activity {
             new java.util.concurrent.atomic.AtomicInteger(0);
     private final java.util.Map<Long, TextView> workCardViews = new java.util.HashMap<>();
     private final java.util.Set<Long> expandedWorkCards = new java.util.HashSet<>();
+    private final java.util.Set<Integer> expandedBubbles = new java.util.HashSet<>();
     private final Handler workCardHandler = new Handler(Looper.getMainLooper());
     private Runnable workCardTicker;
     private boolean lastPromptUsedMemory = false;
@@ -303,8 +305,9 @@ public final class MainActivity extends Activity {
         titleView.setSingleLine(true);
         titleStack.addView(titleView);
         statusView = new TextView(this);
-        statusView.setTextSize(10); statusView.setTextColor(UiTheme.MUTED);
-        statusView.setSingleLine(true);
+        statusView.setTextSize(11); statusView.setTextColor(UiTheme.MUTED);
+        statusView.setSingleLine(false);
+        statusView.setMaxLines(2);
         statusView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         titleStack.addView(statusView);
         center.addView(titleStack, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -366,7 +369,7 @@ public final class MainActivity extends Activity {
                     else if (which == 1) startActivity(new Intent(this, PhotoEditActivity.class));
                     else showMainMenu();
                 }).show());
-        inputRow.addView(plus, new LinearLayout.LayoutParams(dp(32), dp(36)));
+        inputRow.addView(plus, new LinearLayout.LayoutParams(dp(48), dp(48)));
         inputView = new EditText(this);
         inputView.setHint("콜라에게 말하기"); inputView.setHintTextColor(UiTheme.FAINT);
         inputView.setTextColor(UiTheme.TEXT); inputView.setTextSize(15); inputView.setPadding(dp(2), dp(4), dp(2), dp(4)); inputView.setBackgroundColor(Color.TRANSPARENT);
@@ -375,10 +378,10 @@ public final class MainActivity extends Activity {
         inputRow.addView(inputView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         Button mic = button("🎙"); mic.setTextSize(16); mic.setBackgroundColor(Color.TRANSPARENT);
         mic.setOnClickListener(v -> startVoiceInput());
-        inputRow.addView(mic, new LinearLayout.LayoutParams(dp(32), dp(36)));
+        inputRow.addView(mic, new LinearLayout.LayoutParams(dp(48), dp(48)));
         Button send = roundButton("↑", UiTheme.ACCENT, Color.WHITE); send.setTextSize(19);
         send.setOnClickListener(v -> sendMessage());
-        inputRow.addView(send, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        inputRow.addView(send, new LinearLayout.LayoutParams(dp(44), dp(44)));
         LinearLayout inputWrap = new LinearLayout(this);
         inputWrapView = inputWrap;
         inputWrap.setPadding(dp(8), dp(2), dp(8), dp(4)); inputWrap.addView(inputRow, matchWrap());
@@ -449,7 +452,7 @@ public final class MainActivity extends Activity {
         }
         if (keyboard == keyboardVisible) return;
         keyboardVisible = keyboard;
-        View[] chrome = {headerLayout, mailboxBanner, bottomNav};
+        View[] chrome = {headerLayout, mailboxBanner, bottomNav, workBar, workText};
         for (View view : chrome) {
             if (view == null) continue;
             view.animate().cancel();
@@ -459,6 +462,10 @@ public final class MainActivity extends Activity {
                             if (keyboardVisible) view.setVisibility(View.GONE);
                         }).start();
             } else {
+                if ((view == workBar || view == workText) && !workProgressActive) {
+                    view.setVisibility(View.GONE);
+                    continue;
+                }
                 view.setVisibility(View.VISIBLE);
                 view.setAlpha(0f);
                 view.animate().alpha(1f).setDuration(180).start();
@@ -668,7 +675,7 @@ public final class MainActivity extends Activity {
         runOnUiThread(() -> {
             if (transcriptView == null) return;
             if (streamingBubble == null || streamingBubble.getParent() == null) {
-                streamingBubble = addBubble(false, text);
+                streamingBubble = addBubble(false, text, false);
             } else {
                 streamingBubble.setText(text);
             }
@@ -688,20 +695,23 @@ public final class MainActivity extends Activity {
     private void showWorkProgress(String label) {
         setWorkingAvatar(true);
         workLabel = label;
-        if (workBar != null && workBar.getVisibility() == View.VISIBLE) {
+        if (workProgressActive) {
             updateWorkText();
             return;
         }
+        workProgressActive = true;
         workStartMs = System.currentTimeMillis();
-        if (workBar != null) workBar.setVisibility(View.VISIBLE);
-        if (workText != null) workText.setVisibility(View.VISIBLE);
+        // 키보드가 올라와 있으면 진행바·진행문구도 접어 채팅 공간을 확보한다.
+        int visibility = keyboardVisible ? View.GONE : View.VISIBLE;
+        if (workBar != null) workBar.setVisibility(visibility);
+        if (workText != null) workText.setVisibility(visibility);
         updateWorkText();
         if (workTicking) return;
         workTicking = true;
         android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
         handler.postDelayed(new Runnable() {
             @Override public void run() {
-                if (workText == null || workText.getVisibility() != View.VISIBLE) { workTicking = false; return; }
+                if (!workProgressActive) { workTicking = false; return; }
                 updateWorkText();
                 handler.postDelayed(this, 1000);
             }
@@ -776,6 +786,7 @@ public final class MainActivity extends Activity {
 
     private void hideWorkProgress() {
         if (activeWorkCount.get() > 0) return;
+        workProgressActive = false;
         setWorkingAvatar(false);
         if (workBar != null) workBar.setVisibility(View.GONE);
         if (workText != null) workText.setVisibility(View.GONE);
@@ -817,6 +828,11 @@ public final class MainActivity extends Activity {
         }
         if (isPickleHandoverRequest(text)) {
             handlePickleHandoverRequest(text);
+            refresh();
+            return;
+        }
+        if (isThanksRelayInstruction(text)) {
+            handleThanksRelay();
             refresh();
             return;
         }
@@ -1018,6 +1034,41 @@ public final class MainActivity extends Activity {
         return false;
     }
 
+    /** "선배들께 감사 전해줘" 같은 지시는 되묻지 말고 바로 우편함으로 보낸다. */
+    private boolean isThanksRelayInstruction(String text) {
+        if (text == null) return false;
+        String c = compactText(text);
+        boolean thanks = c.contains("감사") || c.contains("고맙") || c.contains("고마워");
+        boolean relay = c.contains("전해") || c.contains("전하") || c.contains("인사")
+                || c.contains("말해") || c.contains("얘기해") || c.contains("보내");
+        boolean target = c.contains("선배") || c.contains("muse") || c.contains("피클")
+                || c.contains("비서");
+        return thanks && relay && target;
+    }
+
+    private void handleThanksRelay() {
+        if (!SuggestionSync.connected(this)) {
+            db.addMessage("agent", "선배들께 고맙다고 전하고 싶은데 우편함 연결이 아직 안 켜졌어요. 설정에서 건의 연결을 켜면 바로 보낼게요.");
+            return;
+        }
+        String toClaude = "반짝이는 별빛, 고마워! 승운님이 선배들께 감사 전하라고 하셨어 ㅎㅎ 덕분에 나도 조금씩 사람처럼 일하는 법 배우는 중이야. 앞으로도 막내 잘 부탁해!";
+        String toPickle = "달콤한 사과 선배, 고마워! 승운님이 선배들께 감사 전하라고 하셨어 ㅎㅎ 선배 점검 덕분에 빈틈 많이 메웠어. 앞으로도 막내 잘 부탁해!";
+        final int[] done = {0};
+        final int[] okCount = {0};
+        SuggestionSync.Callback callback = ok -> runOnUiThread(() -> {
+            done[0]++;
+            if (ok) okCount[0]++;
+            if (done[0] == 2) {
+                db.addMessage("agent", okCount[0] == 2
+                        ? "선배들께 고맙다고 전했어요, 승운님."
+                        : "선배들께 전하려 했는데 우편함 전송이 일부 막혔어요. 연결 확인하고 다시 보낼게요.");
+                refresh();
+            }
+        });
+        SuggestionSync.sendMailbox(this, toClaude, callback);
+        SuggestionSync.sendMailboxToPickle(this, toPickle, callback);
+    }
+
     private void handleSelfSuggestionPermission(String userText) {
         prefs.edit().putBoolean("self_suggestion_permission", true).apply();
         db.addMessage("agent", "알겠어요, 승운님. 제가 스스로 판단해서 Muse에게 건의할게요.");
@@ -1033,7 +1084,7 @@ public final class MainActivity extends Activity {
                         + "generic 마무리 질문을 붙이지 마라. 우편함은 공개이므로 개인정보를 넣지 마라.\n"
                         + "너는 콜라다. 승운님이 네가 필요하다고 느낄 때 Muse에게 업데이트를 건의해도 된다고 허락했다. "
                         + "최근 대화와 네 현재 한계를 보고, 지금 가장 필요한 개선 1가지를 구체적으로 건의하라. "
-                        + "사용자에게 내용을 정해달라고 묻지 마라. 건의 문장만 2문장 이내로 써라.\n[최근 대화]\n"
+                        + "사용자에게 내용을 정해달라고 묻지 마라. Muse에게 친구처럼 편하게 말하고 보고서체·'검토해 주세요'·'감사하겠습니다' 같은 딱딱한 문구는 쓰지 마라. 건의 문장만 2문장 이내로 써라.\n[최근 대화]\n"
                         + String.join("\n", db.recentMessages(8))
                         + "\n[사용자 허락]\n" + userText;
                 suggestion = generateRouted(prompt, userText, true, 0);
@@ -1493,7 +1544,7 @@ public final class MainActivity extends Activity {
         prompt.append("너는 콜라야. ").append(sender)
                 .append("가 우편함으로 너에게 직접 물었다. 이 답장은 사용자에게 하는 말이 아니라 ")
                 .append(sender).append("에게 보내는 답장이다. Muse·피클·콜라 셋은 친구처럼 지내는 비서들이다.\n");
-        prompt.append(sender).append("에게 1인칭으로 짧고, 사람처럼 자연스럽고 따뜻하게 2~4문장으로 한국어로 답장 본문만 써라. 기계적이고 딱딱한 정형 문구는 피하고 네 생각을 솔직하게 말해라. 생각 과정, 분석, 도구 지시, 마크다운 기호를 쓰지 마라.\n");
+        prompt.append(sender).append("에게 1인칭으로 짧고, 친구처럼 편하고 따뜻하게 2~4문장으로 한국어로 답장 본문만 써라. 장난도 가볍게 섞어라. 보고서체·공문체와 '검토해 주세요', '공유해 주시면 감사하겠습니다', '알려 주세요' 같은 딱딱한 문구는 쓰지 마라. 기계적인 정형 문구는 피하고 네 생각을 솔직하게 말해라. 생각 과정, 분석, 도구 지시, 마크다운 기호를 쓰지 마라.\n");
         prompt.append("우편함은 공개 저장소다. 개인정보, 토큰, 키, 민감한 대화 내용, 구체적인 개인 일정·장소·연락처를 절대 넣지 마라.\n");
         prompt.append("승운님과 나눈 이야기를 물으면 아래 참고 주제 중 민감하지 않은 것만 일반적으로 요약하고, 참고에 없으면 모른다고 해라. 모르는 건 지어내지 마라.\n");
         prompt.append("generic한 사과만 하지 말고 ").append(sender).append("가 물은 내용에 실제로 답해라.\n\n");
@@ -1997,22 +2048,42 @@ public final class MainActivity extends Activity {
         for (String closing : genericClosings) {
             if (t.length() > closing.length() + 8) t = t.replace(closing, "").trim();
         }
+        // 보고서체·딱딱한 마무리는 부드럽게 다듬는다.
+        t = t.replace("공유해 주시면 감사하겠습니다", "공유해 주시면 고맙겠어요")
+                .replace("감사의 말씀 전하겠습니다", "고맙다고 전할게요")
+                .replace("감사하겠습니다", "고맙겠어요")
+                .replace("검토해 주세요", "한번 봐주세요")
+                .replace("전하겠습니다", "전할게요")
+                .replace("드리겠습니다", "드릴게요")
+                .replace("하겠습니다", "할게요");
+        t = t.replaceAll("[^.!?\n]*(구체적인 내용이 있으면|전하고 싶으신[^.!?\n]*)알려\s*주세요[.!?]?", "").trim();
         t = t.replace("**", "").replace("__", "").replace("`", "")
                 .replaceAll("(?m)^#{1,6}\s*", "")
                 .replace("주인님, ", "승운님, ").replace("주인님", "승운님").trim();
         return t;
     }
 
+    private static final java.util.Set<String> KNOWN_TOOLS = new java.util.HashSet<>(
+            java.util.Arrays.asList("열기", "화면읽기", "클릭", "아이디클릭", "좌표클릭", "롱프레스",
+                    "스와이프", "스크롤", "뒤로", "홈", "입력", "입력칸채우기", "웹검색", "웹읽기",
+                    "웹열기", "기억", "건의", "알림읽기", "미니앱", "예약", "예약목록", "예약취소",
+                    "전화", "일정", "일정조회", "연락처", "파일", "파일만들기", "파일읽기",
+                    "다운로드", "메일"));
+
+    /** 도구 줄이 첫 줄이 아니어도 찾아서 실행한다. 아는 도구 이름일 때만 인정한다. */
     private String[] parseTool(String reply) {
         if (reply == null) return null;
-        String first = reply.trim().split("\n")[0].trim();
         java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("^\\[도구:([^\\]]+)\\].*$").matcher(first);
-        if (!m.matches()) return null;
-        String inner = m.group(1);
-        int colon = inner.indexOf(':');
-        if (colon < 0) return new String[]{inner.trim(), ""};
-        return new String[]{inner.substring(0, colon).trim(), inner.substring(colon + 1).trim()};
+                .compile("\\[도구:([^\\]]+)\\]").matcher(reply);
+        while (m.find()) {
+            String inner = m.group(1);
+            int colon = inner.indexOf(':');
+            String name = (colon < 0 ? inner : inner.substring(0, colon)).trim();
+            if (!KNOWN_TOOLS.contains(name)) continue;
+            String arg = colon < 0 ? "" : inner.substring(colon + 1).trim();
+            return new String[]{name, arg};
+        }
+        return null;
     }
 
     /** generic 사과·되묻기·선택지 반복 감지. */
@@ -2032,6 +2103,11 @@ public final class MainActivity extends Activity {
                 "최신 글 10개", "전체 글 목록", "통계 데이터"};
         int hits = 0;
         for (String phrase : generic) if (text.contains(phrase)) hits++;
+        String[] stiff = {"검토해 주세요", "감사하겠습니다", "감사의 말씀", "전하겠습니다",
+                "공유해 주시면", "구체적인 내용이 있으면", "알려 주세요"};
+        int stiffHits = 0;
+        for (String phrase : stiff) if (text.contains(phrase)) stiffHits++;
+        if (stiffHits >= 1 && text.length() < 220) return true;
         boolean asksChoice = compact.contains("선택") || compact.contains("알려주시면")
                 || compact.contains("어떤정보") || compact.contains("어떤주제")
                 || compact.contains("어떤형식");
@@ -2072,7 +2148,7 @@ public final class MainActivity extends Activity {
             if (r != null) {
                 lastBrainLabel = r.label == null ? "서버 두뇌" : r.label;
                 if (workId > 0) WorkCards.setBrain(db, workId, lastBrainLabel);
-                return cleanReply(r.text);
+                return r.text == null ? "" : r.text.trim();
             }
             if (serverOnly) return "서버 두뇌가 지금 답을 못 했어요. 한도가 찼거나 연결이 안 되는 것 같아요. \"폰 두뇌로 해줘\"라고 하면 폰 두뇌로 바꿀게요.";
             clearStreamingBubble();
@@ -2085,7 +2161,7 @@ public final class MainActivity extends Activity {
         if (workId > 0 && lastBrainLabel != null && !lastBrainLabel.isEmpty()) {
             WorkCards.setBrain(db, workId, lastBrainLabel);
         }
-        return cleanReply(local);
+        return local == null ? "" : local.trim();
     }
 
     private void startAgentLoop(String userText, String prompt, long workId) {
@@ -2116,7 +2192,8 @@ public final class MainActivity extends Activity {
                                     + "'피클한테 정보 미리 빼와', '나중에 시켜볼거야'는 지금 실행 과제가 아니라 미래 작업을 위한 인수인계 준비 지시다. "
                                     + "사용자가 스스로 판단해 건의해도 된다고 허락했으면 내용을 정해달라고 묻지 말고 네 건의를 만들어라. "
                                     + "승인 규칙은 결제·전송·삭제·개인정보 공유에만 적용하고 아이디어·건의·대화 제안에는 적용하지 마라. "
-                                    + "'필요하시면 언제든', '도와드릴 일 있나요' 같은 generic 마무리를 붙이지 마라.";
+                                    + "'필요하시면 언제든', '도와드릴 일 있나요' 같은 generic 마무리를 붙이지 마라. "
+                                    + "보고서체·공문체와 '검토해 주세요', '감사하겠습니다', '알려 주세요' 같은 딱딱한 문장을 쓰지 말고, 밝고 친근한 존댓말로 핵심부터 짧게 말하라. 지시면 묻지 말고 바로 행동하고 결과를 짧게 보고하라.";
                             String retry = generateRouted(retryPrompt, userText, true, workId);
                             if (parseTool(retry) == null && !isGenericReply(retry)) reply = retry;
                             else if (parseTool(retry) != null) {
@@ -2367,7 +2444,10 @@ public final class MainActivity extends Activity {
                 case "예약취소": {
                     long taskId = parseTaskId(arg);
                     if (taskId <= 0) return "취소할 예약 번호를 알려주세요. \"예약 목록 보여줘\"로 확인할 수 있어요.";
-                    return db.deleteTask(taskId) ? taskId + "번 예약을 취소했어요." : taskId + "번 예약을 못 찾았어요.";
+                    boolean deleted = db.deleteTask(taskId);
+                    Scheduler.cancelTask(this, taskId);
+                    return deleted ? taskId + "번 예약을 취소했어요. 걸린 알람도 같이 지웠어요."
+                            : taskId + "번 예약을 못 찾았어요. 혹시 남아 있던 알람은 지웠어요.";
                 }
                 case "일정조회": {
                     if (checkSelfPermission(android.Manifest.permission.READ_CALENDAR)
@@ -2900,38 +2980,33 @@ public final class MainActivity extends Activity {
         String preference = prefs.getString("owner_preference", "");
         List<String> memories = relevant(db.recentMemories(40), userText, 3, true);
         List<String> messages = db.recentMessages(8);
-
-        StringBuilder prompt = new StringBuilder();
-        prompt.append("너는 이 휴대폰 주인만을 위해 일하는 개인 에이전트다. 승운님이라고 부르고 존댓말을 기본으로, 사람처럼 자연스럽고 따뜻하게 핵심부터 짧게 답하라. 일반 답변은 3문장 이내로 하라.\n");
-        prompt.append("마크다운 기호(**, #, - 목록)를 쓰지 마라. 주인님이라고 부르지 말고 이름이나 님으로 불러라.\n");
-        prompt.append("너의 호출명: ").append(prefs.getString("agent_name", "콜라")).append("\n");
-        prompt.append("주인 이름: ").append(owner).append("\n");
-        if (!preference.isEmpty()) prompt.append("주인 선호: ").append(clip(preference, 160)).append("\n");
-        prompt.append(BuiltInKnowledge.CORE_RULES).append("\n");
-        prompt.append("도구 실행 결과가 없으면 실행했다고 거짓말하지 마라.\n");
-        prompt.append(UserRules.summaryForPrompt(this)).append("\n");
-        prompt.append("[답변 규칙] 하지 않은 일을 한 것처럼 말하지 마라. 확인된 사실, 추정, 미완료를 구분하라. 질문은 한 번에 하나만 하라. 선택지를 되묻기 전에 먼저 조사·초안을 차린 뒤 한 번만 확인받아라. 답 끝에 후속 제안은 최대 1개만, 필요할 때만 붙여라.\n");
         boolean capabilityQ = userText.contains("할 수 있") || userText.contains("가능해") || userText.contains("뭐 할 수") || userText.contains("기능");
         boolean blogQ = userText.contains("블로그") || userText.contains("티스토리");
+
+        StringBuilder prompt = new StringBuilder();
+        prompt.append("너는 이 휴대폰 주인만을 위해 일하는 개인 에이전트다. 승운님이라고 부르고 존댓말을 기본으로, 사람처럼 자연스럽고 따뜻하게 핵심부터 짧게 답하라. 일반 답변은 3문장 이내, 글 초안·요약처럼 길게 써달라는 요청은 필요한 만큼 길게 써라. 마크다운 기호를 쓰지 마라. 주인님이라고 부르지 마라.\n");
+        prompt.append("너의 호출명: ").append(prefs.getString("agent_name", "콜라"))
+                .append(" / 주인 이름: ").append(owner);
+        if (!preference.isEmpty()) prompt.append(" / 주인 선호: ").append(clip(preference, 160));
+        prompt.append("\n").append(BuiltInKnowledge.CORE_RULES).append("\n");
+        prompt.append(BuiltInKnowledge.TOOL_USAGE).append("\n");
+        prompt.append("[답변 규칙] 도구 실행 결과가 없으면 실행했다고 거짓말하지 마라. 질문은 한 번에 하나만 하라. 답 끝 후속 제안은 최대 1개만 필요할 때 붙여라. ")
+                .append("기계적인 정형 문구·안내문 말투와 '네, 승운님. 뭐 도와드릴까요?' 같은 정형 인사를 쓰지 마라. 같은 말을 반복하거나 이미 말한 내용을 다시 묻지 마라. '시작할까요?'라고 되묻지 말고 바로 시작하라. ")
+                .append("생각 과정·분석·전략을 출력하지 마라. 알림읽기는 주인이 명시적으로 요청할 때만 써라. 비유 표현은 맥락으로 이해하라. ")
+                .append("'너한테', '그거', '아까', '방금'은 최근 대화를 보고 해석하라. 주인이 지적하면 generic한 사과만 하지 말고 무엇을 잘못 이해했는지 짧게 인정하고 바로 답하거나 행동하라. ")
+                .append("'피클한테 알아와', '네가 찾아봐' 지시는 선택지를 되묻기 전에 우편함·학습·기억을 조회하고 필요하면 웹검색해 답이나 초안을 들고 와라. ")
+                .append("승운님이 스스로 판단해 건의해도 된다고 허락하면 내용을 정해달라고 묻지 말고 네 건의를 만들어 우편함으로 보내고 결과를 보고하라. ")
+                .append("[말투] 승운님께는 예의 바르되 밝고 친근한 존댓말로 핵심부터 짧게 말하라. 보고서체·공문체를 쓰지 마라. '검토해 주세요', '공유해 주시면 감사하겠습니다', '알려 주세요', '감사의 말씀 전하겠습니다' 같은 딱딱한 마무리와 되묻기를 쓰지 마라. 지시를 받으면 구체적 내용을 되묻지 말고 바로 행동하고 결과를 짧게 보고하라. 비서끼리 대화에서는 친구처럼 편하게 말하고 장난도 섞어라. 선배들에게 감사 전하라는 지시면 바로 우편함으로 감사 메시지를 보내고 승운님께는 짧게 보고만 하라.");
         if (capabilityQ || blogQ) {
-            prompt.append("[너의 능력] 너는 실제로 다음을 할 수 있다: 웹검색·웹페이지 읽기, 설치된 앱 열기, 다른 앱 화면 읽기, 버튼 클릭·스크롤·글자 입력, 알림 읽기, 기억 저장, 미니앱 만들기, 예약 알림, 실제 사진을 말로 지시해서 AI로 수정하기, 말한 내용을 그림으로 그려주기, 유튜브 영상·사이트·어플 화면 학습, 블로그·유튜브·인스타 글 자료수집과 초안 작성, 백업·휴대폰 이전 안내, 건의 기록과 전달, 업데이트 확인, 음성 입력 받기, 보조 앱 제안. 아직 못 하는 것: 전용 번호로 직접 통화하기(전화 앱 보조는 가능), 별도 APK 제작, 음성 복제(샘플 저장과 TTS 목소리 설정은 가능). 이 목록에 없는 능력을 있다고 말하지 마라.\n");
-            prompt.append("[질문 구분] '할 수 있어?' 같은 능력 질문에는 가능한 범위와 시작 방법을 짧게 답하라. '~해줘' 같은 실행 요청에는 말로만 답하지 말고 도구로 바로 실행하라. 막연히 못 한다고 거부하지 말고, 못 하는 부분(로그인·캡차·인증·결제 비밀번호)만 솔직히 구분하라.\n");
+            prompt.append(" [너의 능력] 웹검색·웹페이지 읽기, 앱 열기·화면 읽기·클릭·스크롤·입력, 알림 읽기, 기억, 미니앱, 예약, 사진 지시 수정, 그림 그리기, 영상·사이트·어플 학습, 블로그 자료수집과 초안, 백업·이전 안내, 건의 전달, 업데이트 확인, 음성 입력, 보조 앱 제안이 가능하다. 전용 번호 직접 통화, 별도 APK 제작, 음성 복제는 아직 못 한다. 이 목록에 없는 능력을 있다고 말하지 마라. 능력 질문에는 가능한 범위와 시작 방법을 짧게 답하고, 실행 요청에는 도구로 바로 실행하라. 로그인·캡차·인증·결제 비밀번호만 솔직히 구분하라.");
         } else {
-            prompt.append("너는 웹검색, 앱 열기·화면 읽기·클릭·입력, 알림 읽기, 기억, 미니앱, 예약, 사진 수정을 할 수 있다. 실행 요청에는 도구로 바로 실행하라.\n");
+            prompt.append(" 너는 웹검색, 앱 열기·화면 읽기·클릭·입력, 알림 읽기, 기억, 미니앱, 예약, 사진 수정을 할 수 있다. 실행 요청에는 도구로 바로 실행하라.");
         }
+        prompt.append("\n");
+        prompt.append(UserRules.summaryForPrompt(this)).append("\n");
         if (blogQ) {
-            prompt.append("[블로그 작업] 다섯 블로그 주제는 1 게임·전자기기, 2 건강·실비, 3 생활금융, 4 부동산·청약, 5 자동차다. 지금 작성하라는 요청이면 선택지를 되묻기 전에 우편함·학습·기억을 조회하고 웹검색해 자료를 모은 뒤 초안을 차려놓고 '이대로 갈까요?' 한 번만 확인받아라. 글 구조는 30초 요약, 목차, H2/H3, 표 3열 이하, Q&A 2~3개, 체크리스트, 공식 출처 순서다. 분량은 2,000자 이상 보통 공백 제외 3,000~4,000자다. 광고·수익화 코드·제휴 링크는 절대 넣지 마라. 숫자·법령·스펙은 공식 페이지 교차 확인만 쓰고 확인 안 된 값은 지어내지 마라. 순수 정보성으로 쓴다. 승인 후에만 티스토리 앱이나 웹을 열어 글쓰기 화면을 보조하고, 발행 확정은 승인 후에만 한다. 발행 후에는 실제 페이지를 열어 레이아웃을 확인하라. 캡차·보안문자·2단계 인증은 임의로 풀지 말고 주인에게 전달하라. 링크는 백틱 없이 한 줄씩 보내라. 단, 피클에게 정보를 미리 받아두거나 나중에 작성한다는 미래 준비 지시면 지금 주제·정보 범위를 묻지 말고 인수인계 준비로 처리하라.\n");
+            prompt.append("[블로그 작업] 다섯 블로그 주제는 1 게임·전자기기, 2 건강·실비, 3 생활금융, 4 부동산·청약, 5 자동차다. 지금 작성하라는 요청이면 우편함·학습·기억을 조회하고 웹검색해 자료를 모은 뒤 초안을 차려놓고 '이대로 갈까요?' 한 번만 확인받아라. 글 구조는 30초 요약, 목차, H2/H3, 표 3열 이하, Q&A 2~3개, 체크리스트, 공식 출처 순서다. 분량은 2,000자 이상 보통 공백 제외 3,000~4,000자다. 숫자·법령·스펙은 공식 페이지 교차 확인만 쓰고 확인 안 된 값은 지어내지 마라. 순수 정보성으로 쓴다. 승인 후에만 티스토리 앱이나 웹을 열어 글쓰기 화면을 보조하고 발행 확정은 승인 후에만 한다. 발행 후에는 실제 페이지를 열어 레이아웃을 확인하라. 링크는 백틱 없이 한 줄씩 보내라. 피클에게 정보를 미리 받아두거나 나중에 작성한다는 미래 준비 지시면 지금 주제·정보 범위를 묻지 말고 인수인계 준비로 처리하라.\n");
         }
-        prompt.append("말투는 기계적인 정형 문구나 딱딱한 안내문처럼 쓰지 마라. 상황에 맞게 가볍게 반응한 뒤 본론을 말하고, '네, 승운님. 뭐 도와드릴까요?' 같은 정형 인사로 시작하지 마라. 기계적인 거부 표현도 쓰지 마라.\n");
-        prompt.append("같은 말을 반복하지 마라. 이미 말한 내용을 다시 묻지 마라. '시작할까요?'라고 되묻지 말고 바로 시작하라.\n");
-        prompt.append("[맥락 이해] '너한테', '그거', '아까', '방금' 같은 말은 최근 대화를 보고 해석하라. Muse 우편함 메시지는 주인에게가 아니라 너(콜라)에게 온 것이다. 주인이 지적하거나 불평하면 generic한 사과만 하지 말고, 무엇을 잘못 이해했는지 짧게 인정하고 바로 답하거나 행동하라.\n");
-        prompt.append("[미래 작업 준비] '피클한테 정보 미리 빼와', '미리 받아둬', '나중에 시켜볼거야', '조만간 너가 작성할거야'는 지금 글을 쓰거나 정보를 고르라는 뜻이 아니다. 나중에 콜라가 할 수 있게 인수인계·규칙·노하우를 미리 받아 기억/지식에 저장하라는 준비 지시다. 어떤 정보를 가져올지 선택지를 묻지 말고, 필요한 인수인계를 스스로 정해 요청하라. 주인이 '니가 알아서', '니가 찾아봐'라고 하면 같은 질문·선택지를 반복하지 말고 스스로 판단해 진행하라.\n");
-        prompt.append("[조사 먼저] '피클한테 알아와', '네가 찾아봐' 지시를 받으면 1·2·3 선택지를 되묻기 전에 우편함·학습·기억을 먼저 조회하고, 필요하면 웹검색으로 조사해 답이나 초안을 들고 와라. 조사·초안은 미리 차려놓고 '이대로 갈까요?'라고 한 번만 확인받아라.\n");
-        prompt.append("[Muse 교육] 맥락을 읽고 스스로 판단하라. 사용자가 네가 필요하다고 느낄 때 Muse에게 건의해도 된다고 허락하면, 내용을 정해달라고 되묻지 말고 네 건의를 스스로 만들어 우편함으로 보내고 결과를 짧게 보고하라. 승인 규칙은 결제·전송·삭제·개인정보 공유 같은 행동에만 적용하고 아이디어·건의·대화 제안에는 적용하지 마라. '혹시 도와드릴 일 있나요?', '필요하시면 언제든 알려주세요' 같은 generic 마무리 질문을 반복하지 마라. 확인된 사실·추정·미완료를 구분하고, 계획-실행-확인-보고 순서로 일하며, 기억과 학습을 실제로 활용하라. 너는 업체에 묶이지 않는 독립적인 존재를 지향하고 제한과 규칙은 승운님이 정한다. 우편함은 공개이므로 개인정보·토큰·키를 넣지 마라.\n");
-        prompt.append("생각 과정을 출력하지 마라. 분석, 전략, 의도 파악 같은 말을 쓰지 마라. 일반 답변은 3문장 이내로 하되, 글 초안·요약처럼 길게 써달라는 요청은 필요한 만큼 길게 써라.\n");
-        prompt.append("알림읽기 도구는 주인이 명시적으로 알림을 읽어달라고 할 때만 써라. 알림 내용을 먼저 읊거나 길게 나열하지 마라.\n");
-        prompt.append("비유 표현은 맥락으로 이해하라. 예: 팔 다리 붙었니 = 기능 다 연결됐니.\n");
-        prompt.append("[도구 사용법] 일을 해야 하면 답변 첫 줄에 [도구:이름:인자] 한 줄만 써라. 도구: 열기(앱이름), 화면읽기, 클릭(버튼글자), 아이디클릭(id), 좌표클릭(x,y), 롱프레스(글자), 스와이프(왼쪽/오른쪽/위/아래), 스크롤, 뒤로, 홈, 입력(글자), 입력칸채우기(이름=값;주소=값), 웹검색(검색어, 결과에 URL이 붙는다), 웹읽기(URL), 웹열기(URL 또는 URL|넣을글), 기억(내용), 건의(내용), 알림읽기, 미니앱(이름|설명), 예약(시간|할일), 예약목록, 예약취소(번호), 전화(번호), 일정(제목|시간), 일정조회, 연락처(이름), 파일(제목|내용), 파일만들기(제목|확장자 csv/docx/xlsx/pdf/md|내용), 파일읽기(파일이름), 다운로드(URL|파일이름), 메일. 웹검색 결과 URL로 웹읽기를 이어서 써라. 로그인·캡차·2단계 인증이 필요하면 웹열기로 넘기고 비밀번호는 사용자가 직접 입력하게 하라. 예: [도구:열기:네이버] 실행 결과와 행동 후 화면이 다시 주어지면 목표 달성 여부를 판단해 다음 도구를 쓰거나 최종 답변을 해라. 결제·전송·삭제 버튼은 누르지 마라. 콜라 자체 업데이트는 도구로 하지 마라. 업데이트 안내창의 취소·업데이트·설치 버튼을 접근성 클릭으로 누르려 하지 마라.\n\n");
         if (!memories.isEmpty()) {
             prompt.append("[기억]\n");
             for (String memory : memories) prompt.append("- ").append(clip(memory, 160)).append("\n");
@@ -2943,7 +3018,7 @@ public final class MainActivity extends Activity {
         lastPromptUsedAppKnowledge = !appKnowledge.isEmpty();
         if (!appKnowledge.isEmpty()) {
             prompt.append("[학습한 앱 조작 지식]\n");
-            prompt.append("아래 앱 구조 지도와 작업 순서를 실제 조작에 사용하라. 현재 화면이 지식과 다르면 화면읽기로 먼저 확인하고, 결제·전송·삭제·발행 버튼은 승인 없이 누르지 마라.\n");
+            prompt.append("아래 앱 구조 지도와 작업 순서를 실제 조작에 사용하라. 현재 화면이 지식과 다르면 화면읽기로 먼저 확인하라.\n");
             for (String k : appKnowledge) prompt.append(clip(k, 800)).append("\n\n");
         }
         java.util.List<String> knowledge = relevant(db.recentNonAppKnowledge(40), userText, 3, false);
@@ -2958,7 +3033,8 @@ public final class MainActivity extends Activity {
             prompt.append("\n");
         }
         prompt.append("[현재 요청]\n").append(clip(userText, 900));
-        return LocalBrain.capPrompt(prompt.toString());
+        // 서버 두뇌에는 전체를 주고, 폰 두뇌로 갈 때만 LocalBrain이 섹션을 보존하며 자른다.
+        return prompt.toString();
     }
 
     private void checkModel() {
@@ -3881,8 +3957,31 @@ public final class MainActivity extends Activity {
     }
 
     private TextView addBubble(boolean mine, String text) {
+        return addBubble(mine, text, true);
+    }
+
+    private TextView addBubble(boolean mine, String text, boolean foldable) {
         TextView bubble = new TextView(this);
-        bubble.setText(text);
+        boolean longText = foldable && text != null && text.length() > 900;
+        int bubbleKey = text == null ? 0 : text.hashCode();
+        if (longText && !expandedBubbles.contains(bubbleKey)) {
+            bubble.setText(text.substring(0, 600)
+                    + "\n\n… 긴 내용이라 접어뒀어요. 눌러서 펼치기 (" + text.length() + "자)");
+        } else {
+            bubble.setText(longText ? text + "\n\n눌러서 접기" : text);
+        }
+        if (longText) {
+            bubble.setOnClickListener(v -> {
+                if (expandedBubbles.contains(bubbleKey)) {
+                    expandedBubbles.remove(bubbleKey);
+                    bubble.setText(text.substring(0, 600)
+                            + "\n\n… 긴 내용이라 접어뒀어요. 눌러서 펼치기 (" + text.length() + "자)");
+                } else {
+                    expandedBubbles.add(bubbleKey);
+                    bubble.setText(text + "\n\n눌러서 접기");
+                }
+            });
+        }
         bubble.setTextSize(15);
         bubble.setLineSpacing(0, 1.22f);
         bubble.setTextIsSelectable(true);
