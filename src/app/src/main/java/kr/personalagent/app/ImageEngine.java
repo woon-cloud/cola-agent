@@ -41,8 +41,8 @@ public final class ImageEngine {
      *  현재 엔진 호환은 실기기 확인이 필요하다. 일반 모델보다 마스크 경계가 낫도록
      *  9채널 인페인팅으로 학습된 모델이다. */
     public static final String MODEL_INPAINT = "inpaint";
-    public static final String INPAINT_MODEL_NAME = "SD1.5 인페인팅 전용 (Q4_0, 약 1.75GB, 실험)";
-    public static final long INPAINT_MODEL_BYTES = 1750000000L;
+    public static final String INPAINT_MODEL_NAME = "SD1.5 인페인팅 전용 (Q4_0, 약 1.75GB)";
+    public static final long INPAINT_MODEL_BYTES = 1747219584L;
     private static final String INPAINT_MODEL_URL =
             "https://huggingface.co/gpustack/stable-diffusion-v1-5-inpainting-GGUF/resolve/main/"
                     + "stable-diffusion-v1-5-inpainting-Q4_0.gguf";
@@ -55,17 +55,15 @@ public final class ImageEngine {
     public static String selectedModel(Context context) {
         android.content.SharedPreferences prefs =
                 context.getSharedPreferences("owner", Context.MODE_PRIVATE);
-        if (!prefs.getBoolean("image_defaults_v1013_migrated", false)) {
-            // v0.10.13: 모델·속도 선택 버튼을 없앴다. 콜라가 알아서
-            // 고품질 모델(DreamShaper LCM) + 빠른 속도를 기본으로 쓴다.
-            // 이전에 실험/대형 모델이나 균형 속도로 잡혀 있던 것도 되돌린다.
-            prefs.edit().putString("image_model", MODEL_QUALITY)
+        if (!prefs.getBoolean("image_defaults_v1014_migrated", false)) {
+            // v0.10.14: LCM 모델 + 마스크 인페인팅 조합이 파란 블러로 뭉개졌다.
+            // 사진 수정은 9채널 인페인팅 전용 모델 하나만 기본으로 쓴다.
+            // 옵션 버튼은 없다. 모델이 없으면 다운로드 안내만 보여준다.
+            prefs.edit().putString("image_model", MODEL_INPAINT)
                     .putString("image_speed", SPEED_FAST)
-                    .putBoolean("image_defaults_v1013_migrated", true).apply();
-            return MODEL_QUALITY;
+                    .putBoolean("image_defaults_v1014_migrated", true).apply();
         }
-        String model = prefs.getString("image_model", null);
-        return model == null ? MODEL_QUALITY : model;
+        return MODEL_INPAINT;
     }
 
     private static File modelFileFor(Context context, String model) {
@@ -80,7 +78,7 @@ public final class ImageEngine {
     /** 모델·속도 기준 예상 소요 시간(초). 진행 표시에 쓴다. */
     public static long estimatedSeconds(Context context) {
         String speed = selectedSpeed(context);
-        if (inpaintSelected(context)) return SPEED_FAST.equals(speed) ? 150 : 240;
+        if (inpaintSelected(context)) return 240;
         if (xlSelected(context)) return 60;
         if (qualitySelected(context)) {
             // 실기기: 고품질 모델 384px·4스텝이 모델 로드 포함 129초 걸렸다.
@@ -156,9 +154,7 @@ public final class ImageEngine {
     private static int modelSteps(Context context) {
         String speed = selectedSpeed(context);
         if (inpaintSelected(context)) {
-            // LCM이 아닌 일반 SD1.5 인페인팅이라 스텝이 더 필요하다. 느릴 수 있다.
-            if (SPEED_FAST.equals(speed)) return 8;
-            if (SPEED_QUALITY.equals(speed)) return 20;
+            // 인페인팅 전용 모델 기준: 12스텝, CFG 7.
             return 12;
         }
         if (xlSelected(context)) {
@@ -186,9 +182,10 @@ public final class ImageEngine {
     private static final java.util.concurrent.atomic.AtomicLong generationToken =
             new java.util.concurrent.atomic.AtomicLong(0L);
     /** 네이티브 생성이 이 시간(초)을 넘기면 취소 요청을 보낸다. */
-    public static final long GENERATION_TIMEOUT_SECONDS = 300L;
+    public static final long GENERATION_TIMEOUT_SECONDS = 600L;
     /** 전용 이미지 JNI 컨텍스트 핸들. 0이면 없음. */
     private static long nativeCtx = 0L;
+    private static String nativeModelPath = null;
     private static android.os.PowerManager.WakeLock generationWakeLock;
     /** 이미지 엔진 동시 사용은 1개만. 대기에도 제한을 둬 다음 요청이 무한 대기하지 않는다. */
     private static final java.util.concurrent.Semaphore ENGINE_GATE =
@@ -230,6 +227,7 @@ public final class ImageEngine {
         int level = safeLevel(context);
         if (level == 1) return 384;
         if (level == 2) return 320;
+        if (photoEdit && inpaintSelected(context)) return 448;
         String speed = selectedSpeed(context);
         if (SPEED_FAST.equals(speed)) return 384;
         if (SPEED_QUALITY.equals(speed)) return 512;
@@ -314,7 +312,7 @@ public final class ImageEngine {
             generationWakeLock = pm.newWakeLock(
                     android.os.PowerManager.PARTIAL_WAKE_LOCK, "PersonalAgent:ImageGeneration");
             generationWakeLock.setReferenceCounted(false);
-            generationWakeLock.acquire(6 * 60 * 1000L);
+            generationWakeLock.acquire(11 * 60 * 1000L);
         }
         // 네이티브 크래시 감지용 표시를 먼저 남긴다. 정상 종료하면 지운다.
         try {
@@ -351,6 +349,7 @@ public final class ImageEngine {
         synchronized (STATE_LOCK) {
             handle = nativeCtx;
             nativeCtx = 0L;
+            nativeModelPath = null;
         }
         if (handle != 0L) {
             try { NativeSd.nativeDestroy(handle); } catch (Throwable ignored) {}
@@ -433,19 +432,31 @@ public final class ImageEngine {
     private static long ensureNative(Context context) throws Exception {
         if (!NativeSd.available()) throw new IllegalStateException(IMG2IMG_UNSUPPORTED_MESSAGE);
         if (!ready(context)) throw new IllegalStateException("이미지 모델이 아직 없어요.");
+        return ensureNativeModel(context, selectedModel(context));
+    }
+
+    private static long ensureNativeModel(Context context, String model) throws Exception {
+        File file = modelFileFor(context, model);
         long handle;
         synchronized (STATE_LOCK) { handle = nativeCtx; }
+        if (handle != 0L && !file.getAbsolutePath().equals(nativeModelPath)) {
+            closeNativeInternal();
+            handle = 0L;
+        }
         if (handle == 0L) {
             // 두뇌 모델과 동시에 메모리에 올리지 않는다.
             LocalBrain.unloadModel();
             // v0.10.10 Vulkan 빌드 뒤 앱이 안 열리는 보고가 있어 CPU 전용으로 되돌렸다.
-            handle = NativeSd.nativeCreate(modelFile(context).getAbsolutePath(),
+            handle = NativeSd.nativeCreate(file.getAbsolutePath(),
                     safeLevel(context) > 0 ? 2 : 6, false);
             if (handle == 0L) {
                 throw new IllegalStateException("이미지 엔진을 불러오지 못했어요. "
                         + NativeSd.nativeLastError());
             }
-            synchronized (STATE_LOCK) { nativeCtx = handle; }
+            synchronized (STATE_LOCK) {
+                nativeCtx = handle;
+                nativeModelPath = file.getAbsolutePath();
+            }
         }
         return handle;
     }
@@ -514,40 +525,159 @@ public final class ImageEngine {
                                               float strength,
                                               StepProgress stepProgress) throws Exception {
         if (!NativeSd.available()) throw new IllegalStateException(IMG2IMG_UNSUPPORTED_MESSAGE);
-        if (!ready(context)) throw new IllegalStateException("이미지 모델이 아직 없어요.");
+        if (!ready(context)) throw new IllegalStateException(
+                "사진 수정 전용 모델이 아직 없어요. 이미지 AI 화면에서 약 1.75GB 모델을 한 번 받아주세요.");
+        // 원본 사진에 검은 띠가 박혀 있으면 잘라낸다. 합성이 원본 픽셀을
+        // 보존하므로 띠를 안 자르면 결과에도 검은 띠가 그대로 남는다.
+        int[] crop = blackBorderCrop(source);
+        Bitmap src = cropBitmap(source, crop);
+        Bitmap alignedMask = null;
+        if (mask != null) {
+            if (mask.getWidth() == src.getWidth() && mask.getHeight() == src.getHeight()) {
+                alignedMask = mask;
+            } else if (mask.getWidth() == source.getWidth()
+                    && mask.getHeight() == source.getHeight()) {
+                alignedMask = cropBitmap(mask, crop);
+            } else {
+                alignedMask = Bitmap.createScaledBitmap(
+                        mask, src.getWidth(), src.getHeight(), true);
+            }
+        }
         Bitmap useMask = protectClothingMask(
-                mask != null ? mask : autoMask(source, prompt), prompt);
+                alignedMask != null ? alignedMask : autoMask(src, prompt), prompt);
         acquireEngine();
         long token = 0L;
         try {
             token = beginGeneration(context, "inpaint");
-            long handle = ensureNative(context);
-            checkToken(token);
             int size = generationSize(context, true);
-            Letterbox box = letterbox(source, size);
+            Letterbox box = letterbox(src, size);
             Letterbox maskBox = letterboxMask(useMask, size, box);
             byte[] rgb = bitmapToRgb(box.canvas);
             byte[] maskGray = bitmapToGray(maskBox.canvas);
             if (stepProgress != null) stepProgress.on(0, modelSteps(context));
-            // 화면 슬라이더 표시와 실제 네이티브 강도를 일치시킨다.
-            float useStrength = Math.max(0.20f, Math.min(0.90f, strength));
-            byte[] out = NativeSd.nativeInpaint(handle, prompt,
-                    negativePrompt == null ? "" : negativePrompt, rgb, maskGray,
-                    size, size, useStrength, modelSteps(context), modelCfg(context),
-                    System.currentTimeMillis() % 100000000L);
+            // 인페인팅 전용 모델 기준 강도 0.75 안팎. 슬라이더 표시와 일치시킨다.
+            float useStrength = Math.max(0.50f, Math.min(0.90f, strength));
+            byte[] out = null;
+            String inpaintError = "";
+            try {
+                long handle = ensureNative(context);
+                checkToken(token);
+                out = NativeSd.nativeInpaint(handle, prompt,
+                        negativePrompt == null ? "" : negativePrompt, rgb, maskGray,
+                        size, size, useStrength, modelSteps(context), modelCfg(context),
+                        System.currentTimeMillis() % 100000000L);
+            } catch (IllegalStateException e) {
+                if (generationToken.get() != token) throw e;
+                inpaintError = e.getMessage() == null ? "" : e.getMessage();
+            }
             checkToken(token);
             if (out == null || out.length != size * size * 3) {
+                // 인페인팅 모델이 안 열리거나 실패하면 파란 블러 같은 결과를
+                // 내지 않는다. 기존 고품질 모델이 있으면 마스크 없이
+                // img2img + 얼굴·배경 원본 합성으로 돌아간다.
+                Bitmap fallback = fallbackImg2Img(context, src, prompt,
+                        negativePrompt, useStrength, stepProgress, token);
+                if (fallback != null) return trimBlackBorders(fallback);
                 throw new IllegalStateException("사진을 수정하지 못했어요. "
-                        + NativeSd.nativeLastError());
+                        + (inpaintError.isEmpty() ? NativeSd.nativeLastError() : inpaintError));
             }
             if (stepProgress != null) stepProgress.on(modelSteps(context), modelSteps(context));
             Bitmap generated = rgbToBitmap(out, size, size);
-            Bitmap restored = unletterbox(generated, box, source);
-            return compositeMasked(source, restored, useMask);
+            Bitmap restored = unletterbox(generated, box, src);
+            return trimBlackBorders(compositeMasked(src, restored, useMask));
         } finally {
             if (token != 0L) endGeneration(context, token);
             releaseEngine();
         }
+    }
+
+    /**
+     * 인페인팅 전용 모델이 실패했을 때의 폴백.
+     * 이미 받아둔 고품질(LCM) 모델이 있으면 마스크 없이 img2img로 돌리고
+     * 얼굴·배경은 원본 합성으로 보존한다. 모델이 없으면 null.
+     */
+    private static Bitmap fallbackImg2Img(Context context, Bitmap src, String prompt,
+                                          String negativePrompt, float strength,
+                                          StepProgress stepProgress, long token) {
+        try {
+            File quality = modelFileFor(context, MODEL_QUALITY);
+            if (!quality.exists() || quality.length() < QUALITY_MODEL_BYTES * 9 / 10) {
+                return null;
+            }
+            closeNativeInternal();
+            long handle = ensureNativeModel(context, MODEL_QUALITY);
+            checkToken(token);
+            int size = 384;
+            Letterbox box = letterbox(src, size);
+            byte[] rgb = bitmapToRgb(box.canvas);
+            if (stepProgress != null) stepProgress.on(0, 4);
+            byte[] out = NativeSd.nativeImg2Img(handle, prompt,
+                    negativePrompt == null ? "" : negativePrompt, rgb,
+                    size, size, Math.min(0.65f, strength), 4, 1.5f,
+                    System.currentTimeMillis() % 100000000L);
+            checkToken(token);
+            if (out == null || out.length != size * size * 3) return null;
+            if (stepProgress != null) stepProgress.on(4, 4);
+            Bitmap restored = unletterbox(rgbToBitmap(out, size, size), box, src);
+            return preserveOriginal(src, restored, prompt);
+        } catch (Throwable e) {
+            if (generationToken.get() != token) {
+                throw new IllegalStateException("이미지 작업을 취소했어요.");
+            }
+            return null;
+        }
+    }
+
+    /** 사진 가장자리의 검은 띠(레터박스)를 잘라낼 영역 {x, y, width, height}. */
+    private static int[] blackBorderCrop(Bitmap bitmap) {
+        int w = bitmap.getWidth(), h = bitmap.getHeight();
+        int[] full = {0, 0, w, h};
+        if (w < 32 || h < 32) return full;
+        int stepX = Math.max(1, w / 64), stepY = Math.max(1, h / 64);
+        java.util.function.IntPredicate rowBlack = y -> {
+            for (int x = 0; x < w; x += stepX) {
+                int px = bitmap.getPixel(x, y);
+                if (((px >> 16) & 0xFF) > 24 || ((px >> 8) & 0xFF) > 24
+                        || (px & 0xFF) > 24) return false;
+            }
+            return true;
+        };
+        java.util.function.IntPredicate colBlack = x -> {
+            for (int y = 0; y < h; y += stepY) {
+                int px = bitmap.getPixel(x, y);
+                if (((px >> 16) & 0xFF) > 24 || ((px >> 8) & 0xFF) > 24
+                        || (px & 0xFF) > 24) return false;
+            }
+            return true;
+        };
+        int top = 0, bottom = h - 1, left = 0, right = w - 1;
+        while (top < h / 3 && rowBlack.test(top)) top++;
+        while (bottom > h * 2 / 3 && rowBlack.test(bottom)) bottom--;
+        while (left < w / 3 && colBlack.test(left)) left++;
+        while (right > w * 2 / 3 && colBlack.test(right)) right--;
+        int cw = right - left + 1, ch = bottom - top + 1;
+        if (cw < w / 2 || ch < h / 2) return full;
+        if (top == 0 && left == 0 && cw == w && ch == h) return full;
+        return new int[]{left, top, cw, ch};
+    }
+
+    private static Bitmap cropBitmap(Bitmap bitmap, int[] crop) {
+        if (bitmap == null || crop == null) return bitmap;
+        if (crop[0] == 0 && crop[1] == 0
+                && crop[2] >= bitmap.getWidth() && crop[3] >= bitmap.getHeight()) {
+            return bitmap;
+        }
+        int x = Math.min(crop[0], bitmap.getWidth() - 1);
+        int y = Math.min(crop[1], bitmap.getHeight() - 1);
+        int w = Math.min(crop[2], bitmap.getWidth() - x);
+        int h = Math.min(crop[3], bitmap.getHeight() - y);
+        if (w < 8 || h < 8) return bitmap;
+        return Bitmap.createBitmap(bitmap, x, y, w, h);
+    }
+
+    /** 결과 비트맵 자체에 검은 띠가 있으면 잘라낸다. */
+    public static Bitmap trimBlackBorders(Bitmap bitmap) {
+        return bitmap == null ? null : cropBitmap(bitmap, blackBorderCrop(bitmap));
     }
 
     /**
