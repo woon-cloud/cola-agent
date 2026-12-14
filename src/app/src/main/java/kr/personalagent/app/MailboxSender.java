@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
  */
 final class MailboxSender {
     static final class Result {
-        final String sender; // "Muse" | "cola" | "pickle"
+        final String sender; // "Muse" | "cola" | "pickle" | "owner"
         final String body;
 
         Result(String sender, String body) {
@@ -38,11 +38,11 @@ final class MailboxSender {
      */
     static String normalizeBody(String raw) {
         String body = raw == null ? "" : raw.trim();
-        body = body.replaceFirst("^\\[(피클|Muse|콜라)에게\\]\\s*", "");
-        body = body.replaceFirst("^\\((피클|Muse|콜라)에게\\)\\s*", "");
-        body = body.replaceFirst("^\\[(피클|Muse|콜라)\\]\\s*", "");
-        body = body.replaceFirst("^(피클|Muse|콜라)[:：]\\s*", "");
-        body = body.replaceAll("\\s*\\((피클|Muse|콜라)에게\\)\\s*$", "");
+        body = body.replaceFirst("^\\[(피클|Muse|콜라|승운님|사용자)에게\\]\\s*", "");
+        body = body.replaceFirst("^\\((피클|Muse|콜라|승운님|사용자)에게\\)\\s*", "");
+        body = body.replaceFirst("^\\[(피클|Muse|콜라|승운님|사용자)\\]\\s*", "");
+        body = body.replaceFirst("^(피클|Muse|콜라|승운님|사용자)[:：]\\s*", "");
+        body = body.replaceAll("\\s*\\((피클|Muse|콜라|승운님|사용자)에게\\)\\s*$", "");
         body = body.replaceAll("\\s*\\[[^\\]]*두뇌[^\\]]*\\]\\s*$", "");
         body = body.replaceAll("\\s*\\([^)]*두뇌[^)]*\\)\\s*$", "");
         body = body.replaceAll("\\s*·\\s*[^·]*두뇌\\s*$", "");
@@ -55,10 +55,10 @@ final class MailboxSender {
 
         // 1) 명시 표기
         String[][] tags = {
-                {"[피클]", "pickle"}, {"[Muse]", "Muse"}, {"[콜라]", "cola"},
+                {"[피클]", "pickle"}, {"[Muse]", "Muse"}, {"[콜라]", "cola"}, {"[승운님]", "owner"}, {"[사용자]", "owner"},
                 {"피클:", "pickle"}, {"피클：", "pickle"},
                 {"Muse:", "Muse"}, {"Muse：", "Muse"},
-                {"콜라:", "cola"}, {"콜라：", "cola"},
+                {"콜라:", "cola"}, {"콜라：", "cola"}, {"승운님:", "owner"}, {"승운님：", "owner"}, {"사용자:", "owner"}, {"사용자：", "owner"},
         };
         for (String[] tag : tags) {
             if (body.regionMatches(true, 0, tag[0], 0, tag[0].length())) {
