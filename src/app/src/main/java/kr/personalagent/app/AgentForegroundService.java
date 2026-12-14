@@ -13,7 +13,37 @@ public final class AgentForegroundService extends Service {
     public static final String ACTION_DOWNLOAD_BRAIN = "kr.personalagent.app.DOWNLOAD_BRAIN";
     public static final String ACTION_MAILBOX_CHECK = "kr.personalagent.app.MAILBOX_CHECK";
     public static final String ACTION_BYEORI_GREETINGS = "kr.personalagent.app.BYEORI_GREETINGS";
+    public static final String ACTION_PHOTO_EDIT = "kr.personalagent.app.PHOTO_EDIT";
+    public static final String ACTION_CANCEL_PHOTO_EDIT = "kr.personalagent.app.CANCEL_PHOTO_EDIT";
+    public static final String ACTION_IMAGE_KEEP_ALIVE = "kr.personalagent.app.IMAGE_KEEP_ALIVE";
+    public static final String ACTION_STOP_IMAGE_KEEP_ALIVE = "kr.personalagent.app.STOP_IMAGE_KEEP_ALIVE";
+    public static final String ACTION_PHOTO_EDIT_DONE = "kr.personalagent.app.PHOTO_EDIT_DONE";
     public static final String EXTRA_TASK_ID = "task_id";
+    public static final String EXTRA_WORK_ID = "work_id";
+    public static final String EXTRA_INSTRUCTION = "instruction";
+
+    private static volatile java.util.concurrent.Future<?> photoFuture;
+    private static volatile long photoWorkId = -1L;
+    private static final java.util.concurrent.ExecutorService PHOTO_EXECUTOR =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "cola-photo-service");
+                t.setDaemon(true);
+                return t;
+            });
+
+    /** 채팅 사진 수정 취소. 카드 번호가 맞을 때만 멈춘다. */
+    public static boolean cancelPhotoEdit(long workId) {
+        if (workId > 0 && photoWorkId != workId) return false;
+        java.util.concurrent.Future<?> future = photoFuture;
+        if (future != null) future.cancel(true);
+        ImageEngine.forceStopGeneration();
+        return future != null;
+    }
+
+    public static boolean isPhotoEditRunning(long workId) {
+        java.util.concurrent.Future<?> future = photoFuture;
+        return future != null && !future.isDone() && (workId <= 0 || photoWorkId == workId);
+    }
 
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
@@ -34,6 +64,8 @@ public final class AgentForegroundService extends Service {
                     NotificationHelper.serviceNotification(this, text));
         }
 
+        // 프로세스가 새로 뜬 경우에만 옛 진행 중 카드를 중단됨으로 마감한다.
+        try { WorkCards.recoverInterrupted(new AgentDb(this)); } catch (Throwable ignored) {}
         boolean handled = false;
         if (intent != null && ACTION_DOWNLOAD_BRAIN.equals(intent.getAction())) {
             handled = true; downloadBrain(startId);
@@ -49,6 +81,28 @@ public final class AgentForegroundService extends Service {
         if (intent != null && ACTION_BYEORI_GREETINGS.equals(intent.getAction())) {
             handled = true; runByeoriGreetings(startId);
         }
+        if (intent != null && ACTION_PHOTO_EDIT.equals(intent.getAction())) {
+            handled = true;
+            runPhotoEdit(intent.getStringExtra(EXTRA_INSTRUCTION),
+                    intent.getLongExtra(EXTRA_WORK_ID, -1L), startId);
+        }
+        if (intent != null && ACTION_CANCEL_PHOTO_EDIT.equals(intent.getAction())) {
+            handled = true;
+            cancelPhotoEdit(intent.getLongExtra(EXTRA_WORK_ID, -1L));
+            stopSelf(startId);
+        }
+        if (intent != null && ACTION_IMAGE_KEEP_ALIVE.equals(intent.getAction())) {
+            handled = true;
+            activeJobs.incrementAndGet();
+            acquireLocks(10 * 60 * 1000L, false);
+            NotificationHelper.showWork(this, "💻 사진 수정 중",
+                    "앱을 닫아도 사진 수정을 이어서 해요", System.currentTimeMillis());
+        }
+        if (intent != null && ACTION_STOP_IMAGE_KEEP_ALIVE.equals(intent.getAction())) {
+            handled = true;
+            NotificationHelper.clearWork(this);
+            finishJob(startId);
+        }
         if (!handled) stopSelf(startId);
         // 작업이 끝나면 스스로 종료한다. 죽은 뒤 빈 서비스로 되살아나지 않는다.
         return START_NOT_STICKY;
@@ -58,7 +112,7 @@ public final class AgentForegroundService extends Service {
         releaseLocks();
         if (activeJobs.updateAndGet(v -> Math.max(0, v - 1)) == 0) {
             stopForeground(STOP_FOREGROUND_REMOVE);
-            stopSelf(startId);
+            stopSelf();
         }
     }
 
@@ -90,6 +144,65 @@ public final class AgentForegroundService extends Service {
                 finishJob(startId);
             }
         }).start();
+    }
+
+    /**
+     * 채팅 사진 수정을 포그라운드 서비스에서 실행한다.
+     * 앱 화면을 닫아도 이어지고, 결과는 작업 카드와 채팅 메시지로 남는다.
+     */
+    private void runPhotoEdit(String instruction, long workId, int startId) {
+        activeJobs.incrementAndGet();
+        acquireLocks(10 * 60 * 1000L, false);
+        photoWorkId = workId;
+        NotificationHelper.showWork(this, "💻 사진 수정 중",
+                "앱을 닫아도 사진 수정을 이어서 해요", System.currentTimeMillis());
+        photoFuture = PHOTO_EXECUTOR.submit(() -> {
+            AgentDb db = new AgentDb(this);
+            String result;
+            boolean success;
+            try {
+                if (workId > 0) {
+                    WorkCards.markToolExecuted(db, workId, "사진 수정 중");
+                    WorkCards.update(db, workId, "진행 중", "사진 수정 중", null, null);
+                }
+                result = PhotoEditWorker.edit(this,
+                        instruction == null ? "" : instruction);
+                success = PhotoEditWorker.isSuccessResult(result);
+            } catch (Throwable e) {
+                success = false;
+                result = "사진을 수정하지 못했어요. 답은 나가지 않았어요.";
+            }
+            try {
+                String status = workId > 0
+                        ? WorkCards.read(db, workId).optString("status", "") : "";
+                boolean cancelled = "취소됨".equals(status) || "중단됨".equals(status)
+                        || Thread.currentThread().isInterrupted();
+                if (!cancelled) {
+                    if (workId > 0) {
+                        WorkCards.update(db, workId, success ? "완료" : "실패",
+                                success ? "사진 수정이 끝났어요." : "사진 수정을 마치지 못했어요.",
+                                success ? "결과를 아래 답변에 남겼어요." : "답이 나가지 않았어요.", null);
+                    }
+                    db.addMessage("agent", result);
+                    NotificationHelper.showResult(this,
+                            success ? "콜라 사진 수정 완료" : "콜라 사진 수정 실패",
+                            result.length() > 160 ? result.substring(0, 160) : result);
+                }
+                Intent done = new Intent(ACTION_PHOTO_EDIT_DONE)
+                        .setPackage(getPackageName())
+                        .putExtra(EXTRA_WORK_ID, workId);
+                sendBroadcast(done);
+            } catch (Throwable ignored) {
+            } finally {
+                NotificationHelper.clearWork(this);
+                if (photoWorkId == workId) {
+                    photoFuture = null;
+                    photoWorkId = -1L;
+                }
+                db.close();
+                finishJob(startId);
+            }
+        });
     }
 
     private void downloadBrain(int startId) {
