@@ -106,15 +106,16 @@ public final class MainActivity extends Activity {
         db = new AgentDb(this);
         // 앱이 꺼지거나 LMK에 잘린 뒤 남은 진행 중 카드를 중단됨으로 마감한다.
         WorkCards.recoverInterrupted(db);
-        String imageCrashNotice = ImageEngine.checkPreviousCrash(this);
+        String imageCrashNotice = null;
+        try { imageCrashNotice = ImageEngine.checkPreviousCrash(this); } catch (Throwable ignored) {}
         if (imageCrashNotice != null) {
             android.widget.Toast.makeText(this, imageCrashNotice, android.widget.Toast.LENGTH_LONG).show();
         }
-        BuiltInKnowledge.ensureSeeded(db);
-        ByeoriPrincess.ensureSeeded(db);
-        Scheduler.scheduleMailboxCheck(this);
-        Scheduler.scheduleByeoriGreetings(this);
-        nanoAgent = new NanoAgent(this);
+        try { BuiltInKnowledge.ensureSeeded(db); } catch (Throwable ignored) {}
+        try { ByeoriPrincess.ensureSeeded(db); } catch (Throwable ignored) {}
+        try { Scheduler.scheduleMailboxCheck(this); } catch (Throwable ignored) {}
+        try { Scheduler.scheduleByeoriGreetings(this); } catch (Throwable ignored) {}
+        try { nanoAgent = new NanoAgent(this); } catch (Throwable ignored) { nanoAgent = null; }
         updateManager = new UpdateManager(this);
         prefs = getSharedPreferences("owner", MODE_PRIVATE);
         String savedOwner = prefs.getString("owner_name", "").trim();
@@ -142,16 +143,17 @@ public final class MainActivity extends Activity {
         if (prefs.getString("owner_name", "").trim().isEmpty()) {
             showOnboarding();
         }
-        nanoAgent.checkAndDownload(new NanoAgent.Callback() {
+        if (nanoAgent != null) try { nanoAgent.checkAndDownload(new NanoAgent.Callback() {
             @Override public void onResult(String text) { refresh(); }
             @Override public void onError(String message) { refresh(); }
-        });
+        }); } catch (Throwable ignored) {}
         new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
             @Override public void run() {
-                nanoAgent.checkAndDownload(new NanoAgent.Callback() {
+                if (nanoAgent == null) return;
+                try { nanoAgent.checkAndDownload(new NanoAgent.Callback() {
                     @Override public void onResult(String text) { refresh(); }
                     @Override public void onError(String message) { refresh(); }
-                });
+                }); } catch (Throwable ignored) {}
                 refresh();
                 if (!"사용 가능".equals(NanoAgent.downloadState)) {
                     new Handler(Looper.getMainLooper()).postDelayed(this, 5000);
@@ -159,9 +161,10 @@ public final class MainActivity extends Activity {
             }
         }, 5000);
         autoCheckUpdates();
-        new Handler(Looper.getMainLooper()).postDelayed(
-            () -> new Thread(() -> LocalBrain.warmUp(this)).start(), 2000);
-        java.util.List<String> selfProposals = SelfImprovement.runDailyCheck(this);
+        // 두뇌 warm-up은 앱 시작에서 하지 않는다. 네이티브 두뇌 로드가
+        // 시작 직후 크래시로 이어질 수 있어, 대화할 때만 로드한다.
+        java.util.List<String> selfProposals = null;
+        try { selfProposals = SelfImprovement.runDailyCheck(this); } catch (Throwable ignored) {}
         if (UserRules.selfCheckCard(this) && selfProposals != null && !selfProposals.isEmpty()) {
             long cardId = WorkCards.create(db, "자체 점검 건의", selfProposals.get(0));
             for (String proposal : selfProposals) WorkCards.addEvent(db, cardId, proposal);
@@ -169,7 +172,7 @@ public final class MainActivity extends Activity {
                     String.join("\n", selfProposals), null);
         }
         refresh();
-        showIntroStage();
+        try { showIntroStage(); } catch (Throwable ignored) {}
         handleMiniAppPrompt(getIntent());
     }
 
@@ -2033,6 +2036,10 @@ public final class MainActivity extends Activity {
     }
 
     private void runNanoTask(String text, String prompt, long workId) {
+        if (nanoAgent == null) {
+            finishModelTask(workId, "아직 두뇌 준비 중이에요. 잠시 뒤 다시 말해주세요.", false);
+            return;
+        }
         nanoAgent.generate(prompt, new NanoAgent.Callback() {
             @Override
             public void onResult(String result) {
@@ -3432,6 +3439,7 @@ public final class MainActivity extends Activity {
 
     private void checkModel() {
         statusView.setText("Gemini Nano 상태 확인 중…");
+        if (nanoAgent == null) { statusView.setText("Gemini Nano를 사용할 수 없어요."); return; }
         nanoAgent.checkAndDownload(new NanoAgent.Callback() {
             @Override public void onResult(String text) {
                 Toast.makeText(MainActivity.this, text, Toast.LENGTH_LONG).show();
