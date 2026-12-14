@@ -78,6 +78,8 @@ initial = [
     ('com.google.guava','guava','33.4.8-android','jar'),
     ('com.google.mlkit','genai-prompt','1.0.0','aar'),
     ('net.ladenthin','llama-android','6.0.0','aar'),
+    ('org.tensorflow','tensorflow-lite','2.16.1','aar'),
+    ('org.tensorflow','tensorflow-lite-api','2.16.1','jar'),
     ('com.fasterxml.jackson.core','jackson-databind','2.18.2','jar'),
     ('com.fasterxml.jackson.core','jackson-core','2.18.2','jar'),
     ('com.fasterxml.jackson.core','jackson-annotations','2.18.2','jar'),

@@ -96,7 +96,7 @@ public final class PhotoEditActivity extends Activity {
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("빨간 영역(마스크)만 무료로 휴대폰 안에서 수정하고 얼굴·배경·손은 원본 그대로 남아요. 유료 서버 편집은 숨겼어요.");
+        subtitle.setText("바꿀 상의 영역은 콜라가 사진에서 스스로 찾아요(무료·휴대폰 안). 얼굴·머리카락·배경·손은 원본 그대로 남고, 얼굴을 못 찾으면 추정하지 않고 멈춰요.");
         subtitle.setTextSize(14);
         subtitle.setTextColor(UiTheme.MUTED);
         subtitle.setPadding(0, dp(4), 0, dp(12));
@@ -114,16 +114,7 @@ public final class PhotoEditActivity extends Activity {
         root.addView(pickRow);
 
         LinearLayout maskRow = row();
-        maskRow.addView(button("자동 영역", v -> applyAutoMask()));
-        maskRow.addView(button("칠하기", v -> {
-            preview.setEraseMode(false);
-            statusView.setText("바꿀 영역을 손가락으로 칠해주세요. 빨간 영역만 바뀌어요.");
-        }));
-        maskRow.addView(button("지우기", v -> {
-            preview.setEraseMode(true);
-            statusView.setText("지우개예요. 안 바꿀 영역을 문질러 지워주세요.");
-        }));
-        maskRow.addView(button("초기화", v -> preview.clearMask()));
+        // v0.10.29(104): 칠하기·마스크 UI는 없앤다 — 옷·얼굴 영역은 앱이 스스로 찾는다.
         root.addView(maskRow);
 
         LinearLayout modeRow = row();
@@ -500,12 +491,9 @@ public final class PhotoEditActivity extends Activity {
                     englishPromptView.setVisibility(android.view.View.VISIBLE);
                 });
                 stepText = "";
-                Bitmap mask = preview.maskBitmap();
-                if (!preview.userEditedMask() || mask == null || maskIsEmpty(mask)) {
-                    mask = ImageEngine.autoMask(source, translated.englishPrompt);
-                    Bitmap autoMask = mask;
-                    runOnUiThread(() -> preview.setMask(autoMask));
-                }
+                // v0.10.29(104): 칠하기가 없어져 마스크는 항상 null로 넘긴다.
+                // 옷 영역은 엔진 안에서 온디바이스 분할 모델이 자동으로 만든다.
+                Bitmap mask = null;
                 Bitmap result = ImageEngine.inpaint(this, source, mask, translated.englishPrompt, translated.negativePrompt, strength,
                         (step, total) -> stepText = "생성 " + step + "/" + total + "스텝", keepFace);
                 long seconds = Math.max(1L, (System.currentTimeMillis() - generationStartMs) / 1000L);

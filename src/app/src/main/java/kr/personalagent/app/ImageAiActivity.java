@@ -149,7 +149,7 @@ public final class ImageAiActivity extends Activity {
         root.addView(exampleChips);
 
         TextView photoLabel = new TextView(this);
-        photoLabel.setText("\n실제 사진을 넣고 말로 지시하면 빨간 영역(마스크)만 수정해요. 얼굴·배경·손은 원본 그대로 남아요. 사진 없이 말한 내용을 그림으로 그려줄 수도 있어요.");
+        photoLabel.setText("\n실제 사진을 넣고 말로 지시하면 바꿀 상의 영역을 콜라가 스스로 찾아 수정해요. 얼굴·배경·손은 원본 그대로 남고, 얼굴을 못 찾으면 추정하지 않고 멈춰요. 사진 없이 말한 내용을 그림으로 그려줄 수도 있어요.");
         photoLabel.setTextColor(UiTheme.MUTED);
         root.addView(photoLabel);
 
@@ -173,16 +173,7 @@ public final class ImageAiActivity extends Activity {
 
         maskToolRow = new LinearLayout(this);
         maskToolRow.setOrientation(LinearLayout.HORIZONTAL);
-        maskToolRow.addView(rowButton("자동 영역", v -> applyAutoMask()));
-        maskToolRow.addView(rowButton("칠하기", v -> {
-            inputView.setEraseMode(false);
-            setStatus("바꿀 영역을 손가락으로 칠해주세요. 빨간 영역만 바뀌고 나머지는 원본 그대로예요.");
-        }));
-        maskToolRow.addView(rowButton("지우기", v -> {
-            inputView.setEraseMode(true);
-            setStatus("지우개예요. 안 바꿀 영역을 문질러 지워주세요.");
-        }));
-        maskToolRow.addView(rowButton("초기화", v -> inputView.clearMask()));
+        // v0.10.29(104): 칠하기·마스크 UI는 없앤다 — 앱이 스스로 영역을 찾는다.
         maskToolRow.setVisibility(android.view.View.GONE);
         root.addView(maskToolRow);
 
@@ -515,16 +506,9 @@ public final class ImageAiActivity extends Activity {
                 : "폰 마스크 수정이에요. 사진이 휴대폰 밖으로 나가지 않아요. 민감 사진은 이쪽으로 해주세요.");
     }
 
-    /** 사용자가 칠한 마스크가 있으면 쓰고, 비어 있으면 자동 마스크를 쓴다. */
+    /** v0.10.29(104): 칠하기가 없어져 마스크는 항상 null(엔진이 자동으로 만든다). */
     private Bitmap currentMask(Bitmap source, String englishPrompt) {
-        Bitmap mask = inputView.maskBitmap();
-        // 직접 칠한 마스크만 유지한다. 자동 마스크는 지시를 읽은 뒤 다시 계산한다.
-        if (!inputView.userEditedMask() || mask == null || maskIsEmpty(mask)) {
-            Bitmap auto = ImageEngine.autoMask(source, englishPrompt);
-            runOnUiThread(() -> inputView.setMask(auto));
-            return auto;
-        }
-        return mask;
+        return null;
     }
 
     private boolean maskIsEmpty(Bitmap mask) {

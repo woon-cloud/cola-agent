@@ -844,7 +844,13 @@ public final class ImageEngine {
      * 얼굴 타원 안 마스크 비율을 붙인다. faceInMask가 0%가 아니면
      * 얼굴 그대로인데도 얼굴이 생성 영역에 들어갔다는 뜻이다.
      */
-    private static void recordMaskDiag(Bitmap source, Bitmap mask, int[] cropBox) {
+    private static void recordMaskDiag(Bitmap source, Bitmap mask, int[] cropBox,
+                                      ImageSegmenter.Result seg) {
+        if (seg != null && seg.ok() && source != null) {
+            // v0.10.29(104): faceBox·jawY는 얼굴 피부 bbox에서 온다(추정치 없음).
+            recordSegDiag(source, mask, cropBox, seg);
+            return;
+        }
         int pct = 0;
         float maskTop = -1f;
         int faceInMaskPct = 0;
@@ -898,6 +904,54 @@ public final class ImageEngine {
         diag("maskTop", String.format(java.util.Locale.US, "%.3f", maskTop));
         diag("jawY", String.format(java.util.Locale.US, "%.3f", jaw));
         diag("faceInMask", faceInMaskPct + "%");
+        diag("faceSrc", "레거시");
+    }
+
+    /**
+     * v0.10.29(104) 진단: 분할 결과로 mask%·maskTop·faceBox·jawY·faceInMask를
+     * 그대로 적고, 얼굴·머리카락이 마스크에 들어간 비율(0%여야 함)도 함께 남긴다.
+     */
+    private static void recordSegDiag(Bitmap source, Bitmap mask, int[] cropBox,
+                                      ImageSegmenter.Result seg) {
+        int sw = Math.max(1, source.getWidth()), sh = Math.max(1, source.getHeight());
+        int pct = seg.maskPct;
+        float maskTop = -1f;
+        int faceInMaskPct = seg.faceInMaskPct;
+        if (mask != null && mask.getWidth() > 0 && mask.getHeight() > 0) {
+            int mw = Math.min(256, mask.getWidth());
+            int mh = Math.max(1, Math.round(mask.getHeight() * (float) mw / mask.getWidth()));
+            Bitmap small = (mw == mask.getWidth() && mh == mask.getHeight())
+                    ? mask : Bitmap.createScaledBitmap(mask, mw, mh, true);
+            int[] px = new int[mw * mh];
+            small.getPixels(px, 0, mw, 0, 0, mw, mh);
+            long hit = 0;
+            for (int y = 0; y < mh; y++) {
+                for (int x = 0; x < mw; x++) {
+                    int p = px[y * mw + x];
+                    int v = Math.max((p >> 16) & 0xFF, Math.max((p >> 8) & 0xFF, p & 0xFF));
+                    if (v <= 32) continue;
+                    hit++;
+                    if (maskTop < 0f) maskTop = (y + 0.5f) / mh;
+                }
+            }
+            if (hit > 0) pct = Math.round(hit * 100f / (mw * mh));
+        }
+        int[] fb = seg.faceBox;
+        String faceBox = String.format(java.util.Locale.US, "[%.3f,%.3f,%.3f,%.3f]",
+                fb[0] / (float) sw, fb[1] / (float) sh,
+                (fb[2] - fb[0]) / (float) sw, (fb[3] - fb[1]) / (float) sh);
+        String box = cropBox == null ? "없음"
+                : "[" + cropBox[0] + "," + cropBox[1] + "," + cropBox[2] + "," + cropBox[3] + "]";
+        diag("mask", pct + "%");
+        diag("cropBox", box);
+        diag("faceBox", faceBox);
+        diag("maskTop", String.format(java.util.Locale.US, "%.3f", maskTop));
+        diag("jawY", String.format(java.util.Locale.US, "%.3f", seg.jawY / (float) sh));
+        diag("faceInMask", faceInMaskPct + "%");
+        diag("faceSrc", "분할");
+        diag("분할", seg.elapsedMs + "ms 신뢰" + Math.round(seg.meanConf * 100) + "%"
+                + "·얼굴" + Math.round(seg.faceConf * 100) + "%"
+                + " 옷" + seg.clothesCoveredPct + "% 머리" + seg.hairInMaskPct + "%");
     }
 
     public static Bitmap img2img(Context context, Bitmap source, String prompt,
@@ -910,7 +964,9 @@ public final class ImageEngine {
                                               StepProgress stepProgress) throws Exception {
         // 전체를 다시 그리지 않는다. 지시 대상 영역만 마스크 인페인팅하고
         // 나머지 픽셀은 원본 그대로 합성한다.
-        return inpaint(context, source, autoMask(source, prompt), prompt,
+        // v0.10.29(104): 채팅 경로도 마스크를 직접 만들지 않고 null로 넘긴다.
+        // 그래야 inpaint 안에서 온디바이스 분할이 옷 영역을 찾는다(추정 좌표 없음).
+        return inpaint(context, source, null, prompt,
                 negativePrompt, strength, stepProgress);
     }
 
@@ -976,12 +1032,35 @@ public final class ImageEngine {
                         mask, src.getWidth(), src.getHeight(), true);
             }
         }
-        Bitmap useMask = protectClothingMask(src,
-                alignedMask != null ? alignedMask : autoMask(src, prompt), prompt, keepFace);
-        // v0.10.19: 직접 칠한 마스크가 얼굴을 덮어도 생성 마스크에서 얼굴 타원을
-        // 잘라낸다. 최종 합성에서도 얼굴·머리카락은 원본 픽셀로 되돌린다.
-        useMask = keepFace ? clipFaceFromMask(src, useMask, prompt)
-                : addFaceToMask(src, useMask);
+        Bitmap useMask;
+        ImageSegmenter.Result seg = null;
+        if (clothingPrompt(prompt) && alignedMask == null) {
+            // v0.10.29(104): 옷 영역은 온디바이스 분할 모델이 스스로 찾는다.
+            // 모델은 첫 사용 때 내려받고(SHA-256 검증), 얼굴·옷을 못 찾으면
+            // 추정 좌표로 밀지 않고 이유 한 줄을 남기고 여기서 멈춘다.
+            String segError = ImageSegmenter.ensureModel(context, null);
+            if (segError != null) throw new IllegalStateException(segError);
+            seg = segmentRaw(context, src);
+            if (seg == null) {
+                throw new IllegalStateException("자동 인식 모델을 쓰지 못했어요.");
+            }
+            if (!seg.ok()) {
+                diag("자동인식", "실패 " + seg.failReason);
+                throw new IllegalStateException(seg.failReason);
+            }
+            useMask = seg.clothesMask;
+        } else {
+            useMask = protectClothingMask(src,
+                    alignedMask != null ? alignedMask : autoMask(src, prompt), prompt, keepFace);
+            // v0.10.19: 직접 칠한 마스크가 얼굴을 덮어도 생성 마스크에서 얼굴 타원을
+            // 잘라낸다. 최종 합성에서도 얼굴·머리카락은 원본 픽셀로 되돌린다.
+            useMask = keepFace ? clipFaceFromMask(src, useMask, prompt)
+                    : addFaceToMask(src, useMask);
+        }
+        if (seg != null) {
+            diag("자동인식", seg.maskPct + "% " + seg.elapsedMs + "ms 분할"
+                    + " 옷포함" + seg.clothesCoveredPct + "%");
+        }
         acquireEngine();
         long token = 0L;
         try {
@@ -1003,10 +1082,10 @@ public final class ImageEngine {
                     diag("캔버스", INPAINT_CROP_SIZE + "px");
                     diag("강도", Math.round(Math.max(0.50f, Math.min(1.0f, strength)) * 100) + "%");
                     diag("모델", modelDiag(context));
-                    recordMaskDiag(src, useMask, cropBox);
+                    recordMaskDiag(src, useMask, cropBox, seg);
                     if (stepProgress != null) stepProgress.on(steps, steps);
                     // 마스크 밖은 compositeMasked가 원본 픽셀 100%로 되돌린다.
-                    return trimBlackBorders(compositeMasked(src, cropped, useMask, prompt, keepFace));
+                    return trimBlackBorders(compositeMasked(src, cropped, useMask, prompt, keepFace, seg));
                 }
                 // 크롭이 실패했는데 전체 프레임으로 다시 돌리면 같은 시간을 또 써서
                 // 10분 타임아웃에 걸렸다. 재시도 없이 이유를 바로 보여준다.
@@ -1014,7 +1093,7 @@ public final class ImageEngine {
                 diag("캔버스", INPAINT_CROP_SIZE + "px");
                 diag("강도", Math.round(Math.max(0.50f, Math.min(1.0f, strength)) * 100) + "%");
                 diag("모델", modelDiag(context));
-                recordMaskDiag(src, useMask, cropBox);
+                recordMaskDiag(src, useMask, cropBox, seg);
                 throw new IllegalStateException("크롭 인페인팅에 실패했어요. "
                         + NativeSd.nativeLastError());
             }
@@ -1052,7 +1131,7 @@ public final class ImageEngine {
                     diag("캔버스", "384px");
                     diag("강도", Math.round(useStrength * 100) + "%");
                     diag("모델", modelDiag(context));
-                    recordMaskDiag(src, useMask, null);
+                    recordMaskDiag(src, useMask, null, seg);
                     diag("오류", inpaintError);
                     return trimBlackBorders(fallback);
                 }
@@ -1063,11 +1142,11 @@ public final class ImageEngine {
             diag("캔버스", size + "px");
             diag("강도", Math.round(useStrength * 100) + "%");
             diag("모델", modelDiag(context));
-            recordMaskDiag(src, useMask, null);
+            recordMaskDiag(src, useMask, null, seg);
             if (stepProgress != null) stepProgress.on(modelSteps(context), modelSteps(context));
             Bitmap generated = rgbToBitmap(out, size, size);
             Bitmap restored = unletterbox(generated, box, src);
-            return trimBlackBorders(compositeMasked(src, restored, useMask, prompt, keepFace));
+            return trimBlackBorders(compositeMasked(src, restored, useMask, prompt, keepFace, seg));
         } finally {
             if (token != 0L) endGeneration(context, token);
             releaseEngine();
@@ -1236,6 +1315,47 @@ public final class ImageEngine {
             }
             return null;
         }
+    }
+
+    /** v0.10.29(104): 온디바이스 분할 모듈이 쓰는 콘텐츠 영역(검은 띠 제거) 조회. */
+    public static int[] contentRect(Bitmap bitmap) {
+        return blackBorderCrop(bitmap);
+    }
+
+    /** v0.10.29(104): 분할 모델 파일 위치를 찾을 앱 컨텍스트. */
+    private static Context appCtx;
+
+    static void attach(Context context) {
+        if (context != null) appCtx = context.getApplicationContext();
+    }
+
+    /**
+     * v0.10.29(104): 온디바이스 분할 결과(실패 사유 포함). 사진 한 장에 한 번만 돌도록
+     * ImageSegmenter가 비트맵 단위로 캐시한다.
+     */
+    public static ImageSegmenter.Result segmentRaw(Context context, Bitmap source) {
+        if (source == null) return null;
+        Context ctx = context != null ? context : appCtx;
+        if (ctx == null) return null;
+        return ImageSegmenter.analyse(ctx, source);
+    }
+
+    /** 분할에 성공했을 때만 결과를 준다(실패하면 null). */
+    public static ImageSegmenter.Result segment(Context context, Bitmap source) {
+        ImageSegmenter.Result r = segmentRaw(context, source);
+        return r != null && r.ok() ? r : null;
+    }
+
+    /** 옷(상의) 변경 지시인지. 자동 마스크·보호 마스크가 같은 목록을 쓴다. */
+    static boolean clothingPrompt(String prompt) {
+        String lower = prompt == null ? "" : prompt.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("outfit") || lower.contains("clothes") || lower.contains("top")
+                || lower.contains("dress") || lower.contains("shirt") || lower.contains("jacket")
+                || lower.contains("coat") || lower.contains("bikini") || lower.contains("lingerie")
+                || lower.contains("swimwear") || lower.contains("sexy") || lower.contains("camisole")
+                || lower.contains("cleavage") || lower.contains("neckline")
+                || lower.contains("lace") || lower.contains("옷") || lower.contains("상의")
+                || lower.contains("의상") || lower.contains("섹시");
     }
 
     /** 사진 가장자리의 검은 띠(레터박스)를 잘라낼 영역 {x, y, width, height}. */
@@ -1600,6 +1720,27 @@ public final class ImageEngine {
     }
 
     /** 최종 합성에서 얼굴·머리카락을 원본 픽셀 100%로 되돌린다. */
+    /** 분할 보호 마스크(얼굴 피부·머리카락)와 턱선 위를 원본 100%로 되돌린다. */
+    private static void restoreProtected(Bitmap original, int[] origPx, int[] resPx,
+                                         int w, int h, ImageSegmenter.Result seg) {
+        Bitmap protect = seg.protectMask;
+        int ow = protect.getWidth(), oh = protect.getHeight();
+        Bitmap sized = (ow == w && oh == h) ? protect : Bitmap.createScaledBitmap(protect, w, h, true);
+        int[] pp = new int[w * h];
+        sized.getPixels(pp, 0, w, 0, 0, w, h);
+        if (sized != protect) sized.recycle();
+        int jawRow = Math.round(seg.jawY * (float) h / Math.max(1, original.getHeight()));
+        for (int y = 0; y < h; y++) {
+            boolean aboveJaw = y < jawRow;
+            for (int x = 0; x < w; x++) {
+                int i = y * w + x;
+                int p = pp[i];
+                int v = Math.max((p >> 16) & 0xFF, Math.max((p >> 8) & 0xFF, p & 0xFF));
+                if (aboveJaw || v > 32) resPx[i] = origPx[i];
+            }
+        }
+    }
+
     private static void restoreFaceAndHair(Bitmap original, int[] origPx, int[] resPx,
                                            int w, int h) {
         float[] face = detectFace(original);
@@ -1719,6 +1860,11 @@ public final class ImageEngine {
      * 경계는 마스크를 흐리게 해 자연스럽게 잇는다.
      */
     private static Bitmap compositeMasked(Bitmap source, Bitmap generated, Bitmap mask, String prompt, boolean keepFace) {
+        return compositeMasked(source, generated, mask, prompt, keepFace, null);
+    }
+
+    private static Bitmap compositeMasked(Bitmap source, Bitmap generated, Bitmap mask, String prompt,
+                                          boolean keepFace, ImageSegmenter.Result seg) {
         int w = source.getWidth(), h = source.getHeight();
         int longest = Math.max(w, h);
         if (longest > 2048) {
@@ -1758,7 +1904,13 @@ public final class ImageEngine {
         boolean faceEdit = lower.contains("smiling") || lower.contains("expression")
                 || lower.contains("표정");
         if (keepFace && !faceEdit) {
-            restoreFaceAndHair(original, origPx, resPx, w, h);
+            if (seg != null && seg.ok() && seg.protectMask != null) {
+                // v0.10.29(104): 얼굴 피부·머리카락 클래스 픽셀은 원본 100%로 되돌린다.
+                // 추정 타원이 아니라 분할 마스크라서 포함률이 정확히 0%다.
+                restoreProtected(original, origPx, resPx, w, h, seg);
+            } else {
+                restoreFaceAndHair(original, origPx, resPx, w, h);
+            }
         }
         return Bitmap.createBitmap(resPx, w, h, Bitmap.Config.ARGB_8888);
     }
