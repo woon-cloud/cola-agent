@@ -21,6 +21,8 @@ public final class MaskEditorView extends View {
     private Bitmap mask; // 사진과 같은 해상도, 흰색=바꿀 영역
     private Canvas maskCanvas;
     private boolean eraseMode = false;
+    /** 기본은 자동 인식만. 직접 칠하기는 고급 옵션에서만 켠다. */
+    private boolean editingEnabled = false;
     private boolean userEdited = false;
     private float brushDp = 36f;
     private float lastX = -1f, lastY = -1f;
@@ -103,6 +105,8 @@ public final class MaskEditorView extends View {
     }
 
     public void setEraseMode(boolean erase) { eraseMode = erase; }
+    public void setEditingEnabled(boolean enabled) { editingEnabled = enabled; invalidate(); }
+    public boolean editingEnabled() { return editingEnabled; }
     public boolean eraseMode() { return eraseMode; }
     public void setBrushDp(float dp) { brushDp = dp; }
 
@@ -124,7 +128,7 @@ public final class MaskEditorView extends View {
         if (photo == null) return;
         RectF rect = photoRect();
         canvas.drawBitmap(photo, null, rect, photoPaint);
-        if (mask != null) {
+        if (mask != null && editingEnabled) {
             // 마스크 흰색 영역만 반투명 빨강으로 겹쳐 보여준다. saveLayer가 필요 없어
             // 편집 중에도 매 프레임 빠르게 그려진다.
             canvas.drawBitmap(mask, null, rect, maskTintPaint);
@@ -141,7 +145,7 @@ public final class MaskEditorView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        if (photo == null || maskCanvas == null) return false;
+        if (!editingEnabled || photo == null || maskCanvas == null) return false;
         RectF rect = photoRect();
         float x = event.getX(), y = event.getY();
         switch (event.getActionMasked()) {
