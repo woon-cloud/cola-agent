@@ -61,6 +61,13 @@ public final class ImageEngine {
     public static String selectedModel(Context context) {
         android.content.SharedPreferences prefs =
                 context.getSharedPreferences("owner", Context.MODE_PRIVATE);
+        if (!prefs.getBoolean("image_defaults_v1018_migrated", false)) {
+            // v0.10.18: 안전 단계가 올라가 있으면 크롭 인페인팅을 건너뛰고
+            // 전체 프레임 320px로 가서 옷 영역이 너무 작게 그려졌다(395초·변화 없음).
+            // 한 번 초기화해 옷 변경이 크롭 경로를 타게 한다.
+            prefs.edit().putInt("image_safe_level", 0)
+                    .putBoolean("image_defaults_v1018_migrated", true).apply();
+        }
         if (!prefs.getBoolean("image_defaults_v1014_migrated", false)) {
             // v0.10.14: LCM 모델 + 마스크 인페인팅 조합이 파란 블러로 뭉개졌다.
             // 사진 수정은 9채널 인페인팅 전용 모델 하나만 기본으로 쓴다.
@@ -86,9 +93,9 @@ public final class ImageEngine {
         String speed = selectedSpeed(context);
         if (inpaintSelected(context)) {
             // 512 크롭·실제 12~14스텝 기준(모델 로드 포함). 실측값이 나오면 이 값으로 바꾼다.
-            if (SPEED_FAST.equals(speed)) return 240;
-            if (SPEED_QUALITY.equals(speed)) return 360;
-            return 300;
+            if (SPEED_FAST.equals(speed)) return 180;
+            if (SPEED_QUALITY.equals(speed)) return 260;
+            return 220;
         }
         if (xlSelected(context)) return 60;
         if (qualitySelected(context)) {
@@ -168,7 +175,7 @@ public final class ImageEngine {
             // 인페인팅 전용 모델 기준. 엔진이 slice_sigmas_by_strength로
             // floor(steps * strength) + 1 스텝만 남기므로 요청을 넉넉히 준다.
             // 강도 0.85에서 14요청 = 실제 12, 16요청 = 실제 14.
-            return SPEED_FAST.equals(speed) ? 14 : 16;
+            return SPEED_FAST.equals(speed) ? 10 : 12;
         }
         if (xlSelected(context)) {
             if (SPEED_FAST.equals(speed)) return 2;
@@ -463,7 +470,7 @@ public final class ImageEngine {
             LocalBrain.unloadModel();
             // v0.10.10 Vulkan 빌드 뒤 앱이 안 열리는 보고가 있어 CPU 전용으로 되돌렸다.
             handle = NativeSd.nativeCreate(file.getAbsolutePath(),
-                    safeLevel(context) > 0 ? 2 : 6, false);
+                    4, false);
             if (handle == 0L) {
                 throw new IllegalStateException("이미지 엔진을 불러오지 못했어요. "
                         + NativeSd.nativeLastError());
@@ -578,7 +585,9 @@ public final class ImageEngine {
             // 마스크 주변만 잘라 512 정사각으로 인페인팅한다. 사진 전체를 448에
             // 욱여넣으면 바꿀 옷 영역이 실제 생성 픽셀로는 수십 픽셀밖에 안 된다.
             // 메모리 안전 단계에서는 크롭을 건너뛰고 예전처럼 전체 프레임으로 간다.
-            int[] cropBox = safeLevel(context) > 0 ? null : inpaintCropBox(useMask, src);
+            // 옷 변경은 안전 단계와 무관하게 크롭 인페인팅을 강제한다.
+            // 전체 프레임으로 가면 옷 영역 픽셀이 너무 적어 넥라인이 안 바뀐다.
+            int[] cropBox = inpaintCropBox(useMask, src);
             if (cropBox != null) {
                 Bitmap cropped = inpaintCropped(context, src, useMask, cropBox,
                         prompt, negativePrompt, strength, token);
@@ -901,6 +910,7 @@ public final class ImageEngine {
                 || lower.contains("jacket") || lower.contains("coat") || lower.contains("bikini")
                 || lower.contains("lingerie") || lower.contains("swimwear")
                 || lower.contains("sexy") || lower.contains("camisole")
+                || lower.contains("cleavage") || lower.contains("neckline") || lower.contains("off-shoulder")
                 || lower.contains("옷") || lower.contains("상의") || lower.contains("의상")
                 || lower.contains("섹시");
         if (background) {
@@ -916,9 +926,9 @@ public final class ImageEngine {
             // 상의만: 목선 아래부터 허리 위까지. 어깨선(양옆 둥근 타원)까지 넓게 잡아
             // 목선·쇄골·어깨 라인이 함께 바뀌고, 양옆은 바깥 끝만 살짝 남겨
             // 어깨로 흘러내린 머리카락을 지킨다.
-            float top = Math.min(0.52f, fcy + fr * 1.12f);
-            float bottom = Math.min(0.66f, top + Math.max(0.18f, fr * 1.55f));
-            bottom = Math.min(0.66f, Math.max(bottom, top + 0.16f));
+            float top = Math.min(0.46f, fcy + fr * 0.82f);
+            float bottom = Math.min(0.68f, top + Math.max(0.24f, fr * 1.75f));
+            bottom = Math.min(0.68f, Math.max(bottom, top + 0.22f));
             float halfW = Math.max(0.20f, Math.min(0.32f, fr * 1.6f));
             float left = Math.max(0.10f, fcx - halfW);
             float right = Math.min(0.90f, fcx + halfW);
@@ -943,9 +953,11 @@ public final class ImageEngine {
         }
         if (!faceEdit) {
             // 얼굴은 어떤 경우에도 원본 픽셀을 유지한다.
+            // 얼굴만 지운다. 아래쪽까지 지우면 목선·가슴 위쪽 마스크가 사라져
+            // 넥라인을 새로 그릴 수 없다.
             canvas.drawOval(new android.graphics.RectF(
-                    w * (fcx - fr * 1.15f), h * (fcy - fr * 1.45f),
-                    w * (fcx + fr * 1.15f), h * (fcy + fr * 1.45f)), black);
+                    w * (fcx - fr * 1.05f), h * (fcy - fr * 1.35f),
+                    w * (fcx + fr * 1.05f), h * (fcy + fr * 0.92f)), black);
         }
         return mask;
     }
