@@ -1,7 +1,7 @@
 {
-  "versionCode": 93,
-  "versionName": "0.10.18",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=93",
-  "sha256": "88958d0b1838106fd30951767aeab5e0d32854d52931fe67a98fd137852c3d98",
-  "notes": "옷 변경이 전체 프레임으로 빠져 395초 걸리고도 안 바뀌던 문제를 고쳤어요. 이제 512px 크롭 인페인팅을 강제하고, 목선·가슴 위쪽까지 마스크에 넣어 오프숄더·깊은 V넥라인으로 새로 그려요. 스텝을 줄여 시간도 줄였어요."
+  "versionCode": 94,
+  "versionName": "0.10.19",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=94",
+  "sha256": "ef797031583eea0219eefca751eb427fb94f389126850f6b96c32606faed891e",
+  "notes": "얼굴이 다른 사람처럼 바뀌던 문제를 고쳤어요. 얼굴·머리카락은 원본 그대로 되돌리고, 옷 스타일(깊은 V넥 레이스 기본/오프숄더 니트/홀터넥/클럽룩)과 얼굴 그대로/얼굴도 바꾸기를 화면에서 고를 수 있어요."
 }
