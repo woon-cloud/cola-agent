@@ -93,7 +93,7 @@ public final class ImageEngine {
         String speed = selectedSpeed(context);
         if (inpaintSelected(context)) {
             // 512 크롭·실제 12~14스텝 기준(모델 로드 포함). 실측값이 나오면 이 값으로 바꾼다.
-            if (SPEED_FAST.equals(speed)) return 180;
+            if (SPEED_FAST.equals(speed)) return 150;
             if (SPEED_QUALITY.equals(speed)) return 260;
             return 220;
         }
@@ -175,7 +175,7 @@ public final class ImageEngine {
             // 인페인팅 전용 모델 기준. 엔진이 slice_sigmas_by_strength로
             // floor(steps * strength) + 1 스텝만 남기므로 요청을 넉넉히 준다.
             // 강도 0.85에서 14요청 = 실제 12, 16요청 = 실제 14.
-            return SPEED_FAST.equals(speed) ? 10 : 12;
+            return SPEED_FAST.equals(speed) ? 8 : 10;
         }
         if (xlSelected(context)) {
             if (SPEED_FAST.equals(speed)) return 2;
@@ -199,12 +199,14 @@ public final class ImageEngine {
 
     private static volatile boolean downloading = false;
     private static volatile boolean generating = false;
+    /** 마지막 취소 사유: ""=없음, "user"=사용자 취소, "timeout"=시간 초과. */
+    private static volatile String cancelReason = "";
     private static final java.util.concurrent.atomic.AtomicLong generationToken =
             new java.util.concurrent.atomic.AtomicLong(0L);
     /** 네이티브 생성이 이 시간(초)을 넘기면 취소 요청을 보낸다. */
-    public static final long GENERATION_TIMEOUT_SECONDS = 600L;
+    public static final long GENERATION_TIMEOUT_SECONDS = 240L;
     /** 크롭 인페인팅 캔버스 한 변(px). 마스크 주변만 이 크기로 생성한다. */
-    private static final int INPAINT_CROP_SIZE = 512;
+    private static final int INPAINT_CROP_SIZE = 448;
     /** 전용 이미지 JNI 컨텍스트 핸들. 0이면 없음. */
     private static long nativeCtx = 0L;
     private static String nativeModelPath = null;
@@ -264,8 +266,15 @@ public final class ImageEngine {
      * 엔진을 닫아 다음 요청이 새로 로드하게 한다.
      */
     public static void cancelGeneration() {
+        cancelGeneration("user");
+    }
+
+    public static void cancelGeneration(String reason) {
+        cancelReason = reason == null ? "user" : reason;
         forceStopGeneration();
     }
+
+    public static String cancelReason() { return cancelReason; }
 
     /**
      * 취소 요청만 보낸다. 생성 스레드가 네이티브 호출 안에 있을 때 close()를
@@ -292,8 +301,18 @@ public final class ImageEngine {
 
     private static void checkToken(long token) {
         if (generationToken.get() != token) {
-            throw new IllegalStateException("이미지 작업을 취소했어요.");
+            throw new IllegalStateException("timeout".equals(cancelReason)
+                    ? "시간 초과로 중단했어요. " + GENERATION_TIMEOUT_SECONDS
+                            + "초 안에 끝나지 않아 멈췄어요."
+                    : "사용자가 취소했어요.");
         }
+    }
+
+    private static String cancelMessage() {
+        return "timeout".equals(cancelReason)
+                ? "시간 초과로 중단했어요. " + GENERATION_TIMEOUT_SECONDS
+                        + "초 안에 끝나지 않아 멈췄어요."
+                : "사용자가 취소했어요.";
     }
 
     private static void acquireEngine() throws Exception {
@@ -334,7 +353,7 @@ public final class ImageEngine {
             generationWakeLock = pm.newWakeLock(
                     android.os.PowerManager.PARTIAL_WAKE_LOCK, "PersonalAgent:ImageGeneration");
             generationWakeLock.setReferenceCounted(false);
-            generationWakeLock.acquire(11 * 60 * 1000L);
+            generationWakeLock.acquire(5 * 60 * 1000L);
         }
         // 네이티브 크래시 감지용 표시를 먼저 남긴다. 정상 종료하면 지운다.
         try {
@@ -342,6 +361,7 @@ public final class ImageEngine {
             markerOut.write((mode + " " + System.currentTimeMillis()).getBytes("UTF-8"));
             markerOut.close();
         } catch (Throwable ignored) {}
+        cancelReason = "";
         long token = generationToken.incrementAndGet();
         generating = true;
         Thread watchdog = new Thread(() -> {
@@ -350,7 +370,7 @@ public final class ImageEngine {
             } catch (InterruptedException ignored) {
                 return;
             }
-            if (generating && generationToken.get() == token) forceStopGeneration();
+            if (generating && generationToken.get() == token) cancelGeneration("timeout");
         }, "cola-image-watchdog");
         watchdog.setDaemon(true);
         watchdog.start();
@@ -470,7 +490,7 @@ public final class ImageEngine {
             LocalBrain.unloadModel();
             // v0.10.10 Vulkan 빌드 뒤 앱이 안 열리는 보고가 있어 CPU 전용으로 되돌렸다.
             handle = NativeSd.nativeCreate(file.getAbsolutePath(),
-                    4, false);
+                    6, false);
             if (handle == 0L) {
                 throw new IllegalStateException("이미지 엔진을 불러오지 못했어요. "
                         + NativeSd.nativeLastError());
@@ -584,7 +604,7 @@ public final class ImageEngine {
                         mask, src.getWidth(), src.getHeight(), true);
             }
         }
-        Bitmap useMask = protectClothingMask(
+        Bitmap useMask = protectClothingMask(src,
                 alignedMask != null ? alignedMask : autoMask(src, prompt), prompt);
         // v0.10.19: 직접 칠한 마스크가 얼굴을 덮어도 생성 마스크에서 얼굴 타원을
         // 잘라낸다. 최종 합성에서도 얼굴·머리카락은 원본 픽셀로 되돌린다.
@@ -606,13 +626,19 @@ public final class ImageEngine {
                 Bitmap cropped = inpaintCropped(context, src, useMask, cropBox,
                         prompt, negativePrompt, strength, token);
                 if (cropped != null) {
-                    lastDiagnostic = "진단: 크롭 인페인팅 512px · 강도 "
+                    lastDiagnostic = "진단: 크롭 인페인팅 " + INPAINT_CROP_SIZE + "px · 강도 "
                             + Math.round(Math.max(0.50f, Math.min(1.0f, strength)) * 100)
                             + "% · " + steps + "스텝 · " + modelDiag(context);
                     if (stepProgress != null) stepProgress.on(steps, steps);
                     // 마스크 밖은 compositeMasked가 원본 픽셀 100%로 되돌린다.
                     return trimBlackBorders(compositeMasked(src, cropped, useMask, prompt, keepFace));
                 }
+                // 크롭이 실패했는데 전체 프레임으로 다시 돌리면 같은 시간을 또 써서
+                // 10분 타임아웃에 걸렸다. 재시도 없이 이유를 바로 보여준다.
+                throw new IllegalStateException("크롭 인페인팅에 실패했어요. "
+                        + NativeSd.nativeLastError()
+                        + " 진단: 크롭 인페인팅 " + INPAINT_CROP_SIZE + "px · "
+                        + steps + "스텝 · " + modelDiag(context));
             }
             int size = generationSize(context, true);
             Letterbox box = letterbox(src, size);
@@ -731,7 +757,7 @@ public final class ImageEngine {
             return null;
         } catch (Throwable e) {
             if (generationToken.get() != token) {
-                throw new IllegalStateException("이미지 작업을 취소했어요.");
+                throw new IllegalStateException(cancelMessage());
             }
             return null;
         }
@@ -819,7 +845,7 @@ public final class ImageEngine {
             return preserveOriginal(src, restored, prompt);
         } catch (Throwable e) {
             if (generationToken.get() != token) {
-                throw new IllegalStateException("이미지 작업을 취소했어요.");
+                throw new IllegalStateException(cancelMessage());
             }
             return null;
         }
@@ -941,15 +967,15 @@ public final class ImageEngine {
             // 목선·쇄골·어깨 라인이 함께 바뀌고, 양옆은 바깥 끝만 살짝 남겨
             // 어깨로 흘러내린 머리카락을 지킨다.
             float top = Math.min(0.44f, fcy + fr * 0.45f);
-            float bottom = Math.min(0.68f, top + Math.max(0.24f, fr * 1.75f));
-            bottom = Math.min(0.68f, Math.max(bottom, top + 0.22f));
-            float halfW = Math.max(0.20f, Math.min(0.32f, fr * 1.6f));
-            float left = Math.max(0.10f, fcx - halfW);
-            float right = Math.min(0.90f, fcx + halfW);
+            float bottom = Math.min(0.64f, top + Math.max(0.22f, fr * 1.55f));
+            bottom = Math.min(0.64f, Math.max(bottom, top + 0.20f));
+            float halfW = Math.max(0.17f, Math.min(0.24f, fr * 1.25f));
+            float left = Math.max(0.16f, fcx - halfW);
+            float right = Math.min(0.84f, fcx + halfW);
             // 어깨: 몸통보다 살짝 넓은 타원으로 어깨선이 자연스럽게 들어간다.
             canvas.drawOval(new android.graphics.RectF(
-                    w * Math.max(0f, fcx - halfW * 1.04f), h * (top - fr * 0.10f),
-                    w * Math.min(1f, fcx + halfW * 1.04f), h * bottom), white);
+                    w * Math.max(0f, fcx - halfW), h * (top - fr * 0.06f),
+                    w * Math.min(1f, fcx + halfW), h * bottom), white);
             canvas.drawRoundRect(new android.graphics.RectF(
                     w * left, h * top, w * right, h * bottom),
                     w * 0.08f, w * 0.08f, white);
@@ -989,7 +1015,7 @@ public final class ImageEngine {
      * 자동 마스크든 직접 칠한 마스크든 허리 아래(하단 32%)와 양쪽 팔
      * 바깥쪽은 원본 유지로 되돌려 손이 왜곡되지 않게 한다.
      */
-    private static Bitmap protectClothingMask(Bitmap mask, String prompt) {
+    private static Bitmap protectClothingMask(Bitmap source, Bitmap mask, String prompt) {
         String lower = prompt == null ? "" : prompt.toLowerCase(java.util.Locale.ROOT);
         boolean clothing = lower.contains("outfit") || lower.contains("clothes")
                 || lower.contains("top") || lower.contains("dress") || lower.contains("shirt")
@@ -1005,11 +1031,42 @@ public final class ImageEngine {
         android.graphics.Canvas canvas = new android.graphics.Canvas(copy);
         android.graphics.Paint black = new android.graphics.Paint();
         black.setColor(android.graphics.Color.BLACK);
-        // 손이 있는 아래쪽 영역은 원본 유지.
-        canvas.drawRect(new android.graphics.RectF(0f, h * 0.68f, w, h), black);
-        // 팔 바깥쪽 열도 원본 유지.
-        canvas.drawRect(new android.graphics.RectF(0f, h * 0.40f, w * 0.10f, h), black);
-        canvas.drawRect(new android.graphics.RectF(w * 0.90f, h * 0.40f, w, h), black);
+        // v0.10.20: 마스크가 팔·컵·머리카락까지 크게 잡혔다. 상의 몸통만 남긴다.
+        float[] face = source == null ? null : detectFace(source);
+        float fcx = face != null ? face[0] : 0.5f;
+        float fcy = face != null ? face[1] : 0.24f;
+        float fr = face != null ? face[2] : 0.20f;
+        float torsoHalf = Math.max(0.17f, Math.min(0.24f, fr * 1.25f));
+        float torsoTop = Math.min(0.44f, fcy + fr * 0.45f);
+        float torsoBottom = Math.min(0.64f, torsoTop + Math.max(0.22f, fr * 1.55f));
+        // 몸통 밖(양팔·손·컵이 있는 영역)은 전부 원본 유지.
+        canvas.drawRect(new android.graphics.RectF(0f, 0f, w * (fcx - torsoHalf), h), black);
+        canvas.drawRect(new android.graphics.RectF(w * (fcx + torsoHalf), 0f, w, h), black);
+        // 허리 아래(손·컵·팔 아래쪽)와 목선 위(머리카락·얼굴)도 원본 유지.
+        canvas.drawRect(new android.graphics.RectF(0f, h * torsoBottom, w, h), black);
+        canvas.drawRect(new android.graphics.RectF(0f, 0f, w, h * Math.max(0f, torsoTop - fr * 0.12f)), black);
+        // 몸통 안으로 흘러내린 머리카락(어두운 원본 픽셀)은 마스크에서 지운다.
+        // 가운데 V 쐐기(|dx|<0.08)는 가슴골이 그려질 자리라 건드리지 않는다.
+        if (source != null && source.getWidth() == w && source.getHeight() == h) {
+            int[] srcPx = new int[w * h];
+            int[] maskPx = new int[w * h];
+            source.getPixels(srcPx, 0, w, 0, 0, w, h);
+            copy.getPixels(maskPx, 0, w, 0, 0, w, h);
+            for (int y = 0; y < h; y++) {
+                float ny = (float) y / h;
+                if (ny < torsoTop - fr * 0.12f || ny > torsoBottom) continue;
+                for (int x = 0; x < w; x++) {
+                    float adx = Math.abs((float) x / w - fcx);
+                    if (adx < 0.08f || adx > torsoHalf) continue;
+                    int i = y * w + x;
+                    int p = srcPx[i];
+                    int lum = (((p >> 16) & 0xFF) * 77 + ((p >> 8) & 0xFF) * 151
+                            + (p & 0xFF) * 28) >> 8;
+                    if (lum < 70) maskPx[i] = 0xFF000000;
+                }
+            }
+            copy.setPixels(maskPx, 0, w, 0, 0, w, h);
+        }
         return copy;
     }
 
