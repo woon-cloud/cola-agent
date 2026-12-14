@@ -37,10 +37,10 @@ public final class ImagePromptTranslator {
     /** 옷 스타일 선택지(사진 수정 화면). 기본값은 깊은 V넥 레이스. */
     public static final String[] STYLE_LABELS = {"깊은 V넥 레이스", "오프숄더 니트", "홀터넥", "클럽룩"};
     public static final String[] STYLE_PROMPTS = {
-            "black lace top, plunging deep V-neckline, visible cleavage, tight form-fitting",
-            "black off-shoulder knit top, deep V-neckline, visible cleavage, tight form-fitting",
-            "black halter-neck top, plunging deep V-neckline, visible cleavage, tight form-fitting, bare shoulders",
-            "black club mini dress, plunging deep V-neckline, visible cleavage, tight form-fitting"};
+            "black lace top, plunging deep V-neckline, visible cleavage, tight form-fitting, curvy hourglass figure, accentuated bustline",
+            "black off-shoulder knit top, deep V-neckline, visible cleavage, tight form-fitting, curvy hourglass figure, accentuated bustline",
+            "black halter-neck top, plunging deep V-neckline, visible cleavage, tight form-fitting, bare shoulders, curvy hourglass figure, accentuated bustline",
+            "black club mini dress, plunging deep V-neckline, visible cleavage, tight form-fitting, curvy hourglass figure, accentuated bustline"};
 
     public static Result translate(Context context, String instruction, boolean hasPhoto) {
         return translate(context, instruction, hasPhoto, null);
@@ -194,14 +194,14 @@ public final class ImagePromptTranslator {
                 {"가슴", "bust"},
                 {"몸매가 드러나게", "figure-hugging outfit showing body curves"},
                 {"몸매", "body curves"},
-                {"상의 섹시한걸로", "black lace top, plunging deep V-neckline, visible cleavage, tight form-fitting"},
+                {"상의 섹시한걸로", "black lace top, plunging deep V-neckline, visible cleavage, tight form-fitting, curvy hourglass figure, accentuated bustline"},
                 {"오프숄더", "tight form-fitting white lace top, plunging deep V-neckline, visible cleavage, off-shoulder"},
                 {"니트", "wearing a plain knit sweater top, smooth knit fabric"},
                 {"검은 옷", "wearing plain solid black clothes, simple fabric"},
                 {"흰 옷", "wearing plain solid white clothes, simple fabric"},
-                {"섹시한 옷", "black lace top, plunging deep V-neckline, visible cleavage, tight form-fitting"},
-                {"섹시하게", "black lace top, plunging deep V-neckline, visible cleavage, tight form-fitting"},
-                {"섹시", "black lace top, plunging deep V-neckline, visible cleavage, tight form-fitting"},
+                {"섹시한 옷", "black lace top, plunging deep V-neckline, visible cleavage, tight form-fitting, curvy hourglass figure, accentuated bustline"},
+                {"섹시하게", "black lace top, plunging deep V-neckline, visible cleavage, tight form-fitting, curvy hourglass figure, accentuated bustline"},
+                {"섹시", "black lace top, plunging deep V-neckline, visible cleavage, tight form-fitting, curvy hourglass figure, accentuated bustline"},
                 {"의상", "different outfit"},
                 {"노출", "more revealing outfit"},
                 {"비키니", "wearing a bikini"},
@@ -286,11 +286,11 @@ public final class ImagePromptTranslator {
         if (containsAny(original, new String[]{"오프숄더", "오프 숄더", "off-shoulder", "off shoulder"})) {
             return (color == null ? "black" : color)
                     + " tight form-fitting lace top, plunging deep V-neckline,"
-                    + " visible cleavage, off-shoulder, different outfit, opaque fabric";
+                    + " visible cleavage, off-shoulder, curvy hourglass figure, accentuated bustline, different outfit, opaque fabric";
         }
         return (color == null ? "black" : color)
                 + " tight form-fitting lace top, plunging deep V-neckline,"
-                + " visible cleavage, off-shoulder, different outfit, opaque fabric";
+                + " visible cleavage, off-shoulder, curvy hourglass figure, accentuated bustline, different outfit, opaque fabric";
     }
 
     private static boolean isExplicitAdult(String text) {
