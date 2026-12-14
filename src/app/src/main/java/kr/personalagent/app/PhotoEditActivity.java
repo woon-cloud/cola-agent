@@ -158,7 +158,7 @@ public final class PhotoEditActivity extends Activity {
         root.addView(strengthLabel);
         strengthBar = new SeekBar(this);
         strengthBar.setMax(90);
-        strengthBar.setProgress(40); // 원본 유지 45% = 지시대로 바꾸는 정도 55%
+        strengthBar.setProgress(60); // 원본 유지 65% = 지시대로 바꾸는 정도 35% (기본)
         strengthBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
                 refreshStrengthLabel();
@@ -343,7 +343,7 @@ public final class PhotoEditActivity extends Activity {
                     englishPromptView.setVisibility(android.view.View.VISIBLE);
                 });
                 stepText = "";
-                Bitmap result = ImageEngine.img2img(this, source, translated.englishPrompt, strength,
+                Bitmap result = ImageEngine.img2img(this, source, translated.englishPrompt, translated.negativePrompt, strength,
                         (step, total) -> stepText = step + "/" + total);
                 long seconds = Math.max(1L, (System.currentTimeMillis() - generationStartMs) / 1000L);
                 runOnUiThread(() -> {
