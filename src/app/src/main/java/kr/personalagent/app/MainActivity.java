@@ -913,6 +913,20 @@ public final class MainActivity extends Activity {
             refresh();
             return;
         }
+        if (isBugReport(text)) {
+            db.addMessage("agent", "맞아요, 승운님. 그건 버그예요. 화면을 열지 않고 건의로 남길게요. "
+                    + "\"업데이트 확인해줘\"라고 하시면 새 버전이 있는지 바로 확인할게요.");
+            try {
+                String bug = SuggestionSync.scrubPublic("버그 보고: " + text);
+                String old = prefs.getString("suggestions", "");
+                prefs.edit().putString("suggestions",
+                        old.isEmpty() ? "- " + bug : old + "\n- " + bug).apply();
+                db.audit("bug_report", bug);
+                if (SuggestionSync.connected(this)) SuggestionSync.sendMailbox(this, bug, ok -> {});
+            } catch (Throwable ignored) {}
+            refresh();
+            return;
+        }
         if (hasFreshPendingPhoto() && isPhotoEditInstruction(text)) {
             refresh();
             startPhotoEditService(text);
@@ -3848,6 +3862,14 @@ public final class MainActivity extends Activity {
                 .addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("image/*");
         startActivityForResult(intent, REQUEST_PICK_CHAT_PHOTO);
+    }
+
+    /** 불만·버그 보고는 새 작업으로 라우팅하지 않는다. */
+    private boolean isBugReport(String text) {
+        String t = text == null ? "" : text.trim();
+        return t.contains("튕기") || t.contains("튕겨") || t.contains("안 되네")
+                || t.contains("안되네") || t.contains("버그") || t.contains("먹통")
+                || t.contains("계속 안") || t.contains("또 안");
     }
 
     private boolean isPhotoEditInstruction(String text) {
