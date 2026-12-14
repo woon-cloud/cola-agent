@@ -17,6 +17,8 @@ public final class AgentForegroundService extends Service {
 
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
+    private final java.util.concurrent.atomic.AtomicInteger activeJobs =
+            new java.util.concurrent.atomic.AtomicInteger(0);
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -32,54 +34,67 @@ public final class AgentForegroundService extends Service {
                     NotificationHelper.serviceNotification(this, text));
         }
 
+        boolean handled = false;
         if (intent != null && ACTION_DOWNLOAD_BRAIN.equals(intent.getAction())) {
-            downloadBrain();
+            handled = true; downloadBrain(startId);
         }
         if (intent != null && ACTION_RUN_TASK.equals(intent.getAction())) {
+            handled = true;
             long taskId = intent.getLongExtra(EXTRA_TASK_ID, -1);
-            runTask(taskId);
+            runTask(taskId, startId);
         }
         if (intent != null && ACTION_MAILBOX_CHECK.equals(intent.getAction())) {
-            runMailboxCheck(startId);
+            handled = true; runMailboxCheck(startId);
         }
         if (intent != null && ACTION_BYEORI_GREETINGS.equals(intent.getAction())) {
-            runByeoriGreetings(startId);
+            handled = true; runByeoriGreetings(startId);
         }
-        return START_STICKY;
+        if (!handled) stopSelf(startId);
+        // 작업이 끝나면 스스로 종료한다. 죽은 뒤 빈 서비스로 되살아나지 않는다.
+        return START_NOT_STICKY;
+    }
+
+    private void finishJob(int startId) {
+        releaseLocks();
+        if (activeJobs.updateAndGet(v -> Math.max(0, v - 1)) == 0) {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelf(startId);
+        }
     }
 
     /** 비서끼리 수시 대화: 조용히 우편함을 확인하고 자동 답장한 뒤 다음 확인을 예약한다. */
     private void runMailboxCheck(int startId) {
-        acquireLocks();
+        activeJobs.incrementAndGet();
+        acquireLocks(2 * 60 * 1000L, false);
         new Thread(() -> {
             try {
                 MailboxWorker.checkAndReply(this);
             } catch (Throwable ignored) {
             } finally {
                 Scheduler.scheduleMailboxCheck(this);
-                releaseLocks();
-                stopSelf(startId);
+                finishJob(startId);
             }
         }).start();
     }
 
     /** 매일 04:30 벼리 공주 인사 갱신. 알림 없이 조용히 채우고 다음 날을 예약한다. */
     private void runByeoriGreetings(int startId) {
-        acquireLocks();
+        activeJobs.incrementAndGet();
+        acquireLocks(5 * 60 * 1000L, false);
         new Thread(() -> {
             try {
                 ByeoriPrincess.refreshDailyGreetings(this);
             } catch (Throwable ignored) {
             } finally {
                 Scheduler.scheduleByeoriGreetings(this);
-                releaseLocks();
-                stopSelf(startId);
+                finishJob(startId);
             }
         }).start();
     }
 
-    private void downloadBrain() {
-        acquireLocks();
+    private void downloadBrain(int startId) {
+        activeJobs.incrementAndGet();
+        acquireLocks(30 * 60 * 1000L, true);
         new Thread(() -> {
             try {
                 final int[] lastPct = {-1};
@@ -104,20 +119,22 @@ public final class AgentForegroundService extends Service {
             } catch (Exception e) {
                 NotificationHelper.clearProgressSilent(this);
                 NotificationHelper.showResult(this, "두뇌 다운로드 실패", "연결을 확인하고 다시 받아 주세요.");
-            } finally { releaseLocks(); }
+            } finally { finishJob(startId); }
         }).start();
     }
 
-    private void runTask(long taskId) {
-        acquireLocks();
+    private void runTask(long taskId, int startId) {
+        activeJobs.incrementAndGet();
+        acquireLocks(10 * 60 * 1000L, false);
         new Thread(() -> {
             AgentDb db = new AgentDb(this);
+            db.pruneOldRecords();
             BuiltInKnowledge.ensureSeeded(db);
             String[] details = taskId > 0 ? db.taskDetails(taskId) : null;
             if (details == null || "completed".equals(details[2]) || "cancelled".equals(details[2])) {
                 // 취소됐거나 없는 예약의 알람이 늦게 와도 헛소리 알림 없이 조용히 끝낸다.
                 db.close();
-                releaseLocks();
+                finishJob(startId);
                 return;
             }
             String title = details[0];
@@ -155,7 +172,7 @@ public final class AgentForegroundService extends Service {
             db.close();
             NotificationHelper.showResult(this, "콜라 작업 완료",
                     result.length() > 160 ? result.substring(0, 160) : result);
-            releaseLocks();
+            finishJob(startId);
         }).start();
     }
 
@@ -256,7 +273,7 @@ public final class AgentForegroundService extends Service {
     private static final java.util.Set<String> KNOWN_TOOLS = new java.util.HashSet<>(
             java.util.Arrays.asList("열기", "화면읽기", "클릭", "아이디클릭", "좌표클릭", "롱프레스",
                     "스와이프", "스크롤", "뒤로", "홈", "입력", "입력칸채우기", "웹검색", "웹읽기",
-                    "웹열기", "기억", "건의", "알림읽기", "미니앱", "예약목록", "일정조회",
+                    "웹열기", "기억", "기억찾기", "기억수정", "기억삭제", "건의", "알림읽기", "미니앱", "예약목록", "일정조회",
                     "파일", "파일만들기", "파일읽기", "다운로드", "메일"));
 
     /** 도구 줄이 첫 줄이 아니어도 찾아서 실행한다. */
@@ -309,6 +326,19 @@ public final class AgentForegroundService extends Service {
                 case "웹검색": return Tools.webSearch(arg);
                 case "웹읽기": return Tools.webRead(arg);
                 case "기억": db.addMemory(arg, "scheduled"); return "기억해둘게요.";
+                case "기억찾기": {
+                    java.util.List<String> found = db.searchMemories(arg, 10);
+                    return found.isEmpty() ? "관련 기억을 못 찾았어요." : String.join("\n", found);
+                }
+                case "기억수정": {
+                    String[] parts = arg.split("\\|", 2);
+                    return parts.length == 2 && db.updateMemoryBySearch(parts[0], parts[1])
+                            ? "기억을 고쳤어요." : "고칠 기억을 못 찾았어요.";
+                }
+                case "기억삭제": {
+                    int deleted = db.deleteMemoryBySearch(arg);
+                    return deleted > 0 ? "기억 " + deleted + "건을 지웠어요." : "지울 기억을 못 찾았어요.";
+                }
                 case "파일": {
                     String[] parts = arg.split("\\|", 2);
                     java.io.File file = WorkCards.saveResultFile(this, parts[0].trim(),
@@ -524,21 +554,20 @@ public final class AgentForegroundService extends Service {
         return false;
     }
 
-    private void acquireLocks() {
+    private void acquireLocks(long wakeTimeoutMs, boolean wifi) {
         PowerManager powerManager = getSystemService(PowerManager.class);
         if (powerManager != null && (wakeLock == null || !wakeLock.isHeld())) {
             wakeLock = powerManager.newWakeLock(
                     PowerManager.PARTIAL_WAKE_LOCK, "PersonalAgent:TaskWakeLock");
             wakeLock.setReferenceCounted(false);
-            wakeLock.acquire(10 * 60 * 1000L);
+            wakeLock.acquire(Math.max(60 * 1000L, wakeTimeoutMs));
         }
-
+        // WiFi 고전력 락은 큰 다운로드 때만 쓴다. 우편함·예약 확인에는 쓰지 않는다.
+        if (!wifi) return;
         WifiManager wifiManager = getSystemService(WifiManager.class);
         if (wifiManager != null && (wifiLock == null || !wifiLock.isHeld())) {
-            int mode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-                    ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                    : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
-            wifiLock = wifiManager.createWifiLock(mode, "PersonalAgent:TaskWifiLock");
+            wifiLock = wifiManager.createWifiLock(
+                    WifiManager.WIFI_MODE_FULL, "PersonalAgent:TaskWifiLock");
             wifiLock.setReferenceCounted(false);
             wifiLock.acquire();
         }
@@ -547,6 +576,15 @@ public final class AgentForegroundService extends Service {
     private void releaseLocks() {
         if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_LOW && activeJobs.get() == 0) {
+            LocalBrain.unloadModel();
+            ImageEngine.release();
+        }
     }
 
     @Override
