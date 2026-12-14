@@ -1,7 +1,7 @@
 {
-  "versionCode": 90,
-  "versionName": "0.10.15",
-  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk?v=90",
-  "sha256": "9211a806ccf7345e44aca090a178cd52e40a8dacccb5e05b9d855fa11347cb48",
-  "notes": "사진 수정이 마스크 주변만 잘라 512 크기로 다시 그려요. 옷을 바꿀 때 그 영역이 훨씬 큰 픽셀로 생성돼 색과 무늬가 덜 뭉개져요. 인페인팅 스텝을 12~14로 올리고 CFG를 7로 맞췄고, 프롬프트도 짧게 다듬어 지시한 옷이 실제로 결과에 반영돼요. 어두운 사진 하단이 검은 띠로 잘못 잘리던 문제도 고쳤어요."
+  "versionCode": 91,
+  "versionName": "0.10.16",
+  "apkUrl": "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/agent.apk",
+  "sha256": "0cd57aba556681fb7219418ac529fb25ce0579c8d04936e8ebbfd5f623dfbfd8",
+  "notes": "자동 빌드 v0.10.16"
 }
