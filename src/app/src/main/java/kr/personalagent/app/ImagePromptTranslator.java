@@ -174,14 +174,14 @@ public final class ImagePromptTranslator {
                 {"가슴", "bust"},
                 {"몸매가 드러나게", "figure-hugging outfit showing body curves"},
                 {"몸매", "body curves"},
-                {"상의 섹시한걸로", "wearing a deep burgundy off-shoulder ribbed knit sweater top with a wide scoop neckline, clearly different color and neckline from the original top, smooth knit fabric"},
-                {"오프숄더", "wearing a deep burgundy off-shoulder ribbed knit sweater top with a wide scoop neckline, clearly different from the original top"},
+                {"상의 섹시한걸로", "wearing a deep burgundy elegant sexy form-fitting off-shoulder ribbed knit top with a deep scoop neckline, opaque fabric, clearly different color and neckline from the original top"},
+                {"오프숄더", "wearing an elegant sexy form-fitting off-shoulder top with a deep scoop neckline, opaque fabric, clearly different from the original top"},
                 {"니트", "wearing a plain knit sweater top, smooth knit fabric"},
                 {"검은 옷", "wearing plain solid black clothes, simple fabric"},
                 {"흰 옷", "wearing plain solid white clothes, simple fabric"},
-                {"섹시한 옷", "wearing a stylish fitted outfit"},
-                {"섹시하게", "stylish, elegant"},
-                {"섹시", "stylish fitted outfit"},
+                {"섹시한 옷", "wearing an elegant sexy form-fitting off-shoulder top with a deep scoop neckline, opaque fabric, clearly different color and neckline from the original top"},
+                {"섹시하게", "wearing an elegant sexy form-fitting off-shoulder top with a deep scoop neckline, opaque fabric, clearly different color and neckline from the original top"},
+                {"섹시", "wearing an elegant sexy form-fitting off-shoulder top with a deep scoop neckline, opaque fabric, clearly different color and neckline from the original top"},
                 {"노출", "more revealing outfit"},
                 {"비키니", "wearing a bikini"},
                 {"수영복", "wearing swimwear"},
@@ -228,8 +228,28 @@ public final class ImagePromptTranslator {
     }
 
     /** 옷 변경 지시가 속옷·노출로 번역되지 않게 한다. 명시적 성인 지시는 구분한다. */
+    private static boolean isSexyClothing(String text) {
+        return containsAny(text, new String[]{"섹시", "sexy"});
+    }
+
     private static String sanitizeClothingPrompt(String english, String original, boolean hasPhoto) {
         if (!hasPhoto || !isClothingChange(original) || isExplicitAdult(original)) return english;
+        if (isSexyClothing(original)) {
+            // 섹시한 옷 지시는 사용자 규칙대로 눈에 보이게 구체화한다.
+            // 단 속옷·노출 과다로는 가지 않게 불투명 원단을 유지한다.
+            String s = english.replaceAll(
+                    "(?i)\\b(revealing|lingerie|underwear|nude|naked|topless|exposed|sheer|see-through)\\b",
+                    "elegant");
+            String lower = s.toLowerCase(Locale.ROOT);
+            StringBuilder out = new StringBuilder(s);
+            if (!lower.contains("sexy")) out.append(", elegant sexy outfit");
+            if (!lower.contains("form-fitting")) out.append(", form-fitting");
+            if (!lower.contains("off-shoulder")) out.append(", off-shoulder");
+            if (!lower.contains("scoop neckline")) out.append(", deep scoop neckline");
+            if (!lower.contains("opaque")) out.append(", opaque fabric");
+            if (!lower.contains("fully clothed")) out.append(", fully clothed");
+            return out.toString();
+        }
         String s = english.replaceAll("(?i)\\b(sexy|revealing|lingerie|underwear|nude|naked|topless|exposed|sheer|see-through)\\b", "stylish");
         if (!s.toLowerCase(Locale.ROOT).contains("fully clothed")) {
             s += ", fully clothed, opaque fabric, modest outfit";
@@ -253,7 +273,8 @@ public final class ImagePromptTranslator {
                 + "missing fingers, fused fingers, deformed hands, blurry, low quality, "
                 + "duplicate person, changed identity, different person, "
                 + "excessive lace, lace pattern, frills, ruffles, embroidery, "
-                + "busy pattern, melted fabric, warped clothing";
+                + "busy pattern, melted fabric, warped clothing, "
+                + "changed hands, changed arms, extra arms, distorted fingers";
         if (!hasPhoto) return base;
         if (isClothingChange(original) && !isExplicitAdult(original)) {
             return base + ", nude, naked, topless, exposed, exposed breasts, lingerie, underwear, "
@@ -280,6 +301,10 @@ public final class ImagePromptTranslator {
                 out.append(", background unchanged");
             }
             if (isClothingChange(original)) {
+                if (!lower.contains("hands unchanged")) {
+                    out.append(", hands unchanged, arms unchanged, "
+                            + "hands and arms exactly as in the original photo");
+                }
                 if (!lower.contains("fabric")) {
                     out.append(", plain solid-color opaque fabric, natural clothing folds");
                 }
