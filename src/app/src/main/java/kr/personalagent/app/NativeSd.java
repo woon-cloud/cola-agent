@@ -47,5 +47,8 @@ final class NativeSd {
 
     static native void nativeDestroy(long ctx);
 
+    /** 실제 옵션 적용 결과: batched=ok|fail conv=ok|fail vae_tile=on|off */
+    static native String nativeOptionStatus();
+
     static native String nativeLastError();
 }
