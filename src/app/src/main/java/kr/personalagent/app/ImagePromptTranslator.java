@@ -41,10 +41,10 @@ public final class ImagePromptTranslator {
     // 107(피클): sexy를 맨 앞에 두면 모델이 속옷 쪽으로 끌려간다. 의상 명사를
     // 앞에 두고, 볼륨은 fitted bodice·full bust·hourglass waist로 표현한다.
     public static final String[] STYLE_PROMPTS = {
-            "white lace dress, deep plunging V-neckline, visible cleavage, fitted bodice, full bust, hourglass waist, opaque fabric",
-            "white off-shoulder knit dress, deep plunging V-neckline, visible cleavage, fitted bodice, full bust, hourglass waist, opaque fabric",
-            "pink halter-neck dress, deep plunging V-neckline, visible cleavage, fitted bodice, full bust, hourglass waist, opaque fabric",
-            "red club dress, deep plunging V-neckline, visible cleavage, fitted bodice, full bust, hourglass waist, opaque fabric"};
+            "white lace long-sleeve dress, deep plunging V-neckline, visible cleavage, fitted bodice, symmetrical full natural bust, hourglass waist, opaque fabric",
+            "white off-shoulder knit dress, deep plunging V-neckline, visible cleavage, fitted bodice, symmetrical full natural bust, hourglass waist, opaque fabric",
+            "pink halter-neck dress, deep plunging V-neckline, visible cleavage, fitted bodice, symmetrical full natural bust, hourglass waist, opaque fabric",
+            "red club dress, deep plunging V-neckline, visible cleavage, fitted bodice, symmetrical full natural bust, hourglass waist, opaque fabric"};
 
     public static Result translate(Context context, String instruction, boolean hasPhoto) {
         return translate(context, instruction, hasPhoto, null);
@@ -200,14 +200,14 @@ public final class ImagePromptTranslator {
                 {"가슴", "bust"},
                 {"몸매가 드러나게", "figure-hugging outfit showing body curves"},
                 {"몸매", "body curves"},
-                {"상의 섹시한걸로", "white lace dress, deep plunging V-neckline, visible cleavage, fitted bodice, full bust, hourglass waist, opaque fabric"},
-                {"오프숄더", "white off-shoulder lace dress, deep plunging V-neckline, visible cleavage, fitted bodice, full bust, hourglass waist, opaque fabric"},
+                {"상의 섹시한걸로", "white lace long-sleeve dress, deep plunging V-neckline, visible cleavage, fitted bodice, symmetrical full natural bust, hourglass waist, opaque fabric"},
+                {"오프숄더", "white off-shoulder lace dress, deep plunging V-neckline, visible cleavage, fitted bodice, symmetrical full natural bust, hourglass waist, opaque fabric"},
                 {"니트", "wearing a plain knit sweater top, smooth knit fabric"},
                 {"검은 옷", "wearing plain solid black clothes, simple fabric"},
                 {"흰 옷", "wearing plain solid white clothes, simple fabric"},
-                {"섹시한 옷", "white lace dress, deep plunging V-neckline, visible cleavage, fitted bodice, full bust, hourglass waist, opaque fabric"},
-                {"섹시하게", "white lace dress, deep plunging V-neckline, visible cleavage, fitted bodice, full bust, hourglass waist, opaque fabric"},
-                {"섹시", "white lace dress, deep plunging V-neckline, visible cleavage, fitted bodice, full bust, hourglass waist, opaque fabric"},
+                {"섹시한 옷", "white lace long-sleeve dress, deep plunging V-neckline, visible cleavage, fitted bodice, symmetrical full natural bust, hourglass waist, opaque fabric"},
+                {"섹시하게", "white lace long-sleeve dress, deep plunging V-neckline, visible cleavage, fitted bodice, symmetrical full natural bust, hourglass waist, opaque fabric"},
+                {"섹시", "white lace long-sleeve dress, deep plunging V-neckline, visible cleavage, fitted bodice, symmetrical full natural bust, hourglass waist, opaque fabric"},
                 {"의상", "different outfit"},
                 {"노출", "more revealing outfit"},
                 {"비키니", "wearing a bikini"},
@@ -302,14 +302,14 @@ public final class ImagePromptTranslator {
         if (containsAny(original, new String[]{"오프숄더", "오프 숄더", "off-shoulder", "off shoulder"})) {
             return (color == null ? "white" : color)
                     + " off-shoulder lace dress, deep plunging V-neckline,"
-                    + " visible cleavage, fitted bodice, full bust, hourglass waist, opaque fabric";
+                    + " visible cleavage, fitted bodice, symmetrical full natural bust, hourglass waist, opaque fabric";
         }
         // 107: 속옷을 연상시키는 단어들은 모델을 속옷으로 끌고 가고 가슴이
         // 작고 부자연스럽게 나왔다(106 실기기). 의상 명사(dress)를 앞에 두고
         // 볼륨은 사이즈 표기 없이 자연스러운 비율로 표현한다.
         return (color == null ? "white" : color)
-                + " lace dress, deep plunging V-neckline, visible cleavage,"
-                + " fitted bodice, full bust, hourglass waist, opaque fabric";
+                + " lace long-sleeve dress, deep plunging V-neckline, visible cleavage,"
+                + " fitted bodice, symmetrical full natural bust, hourglass waist, opaque fabric";
     }
 
     private static boolean isLingerieTerm(String word) {
@@ -374,7 +374,7 @@ public final class ImagePromptTranslator {
         if (!hasPhoto) return base;
         if (isExplicitLingerie(original)) {
             // 속옷 명시 지시면 속옷 방지 네거티브를 빼고 형태 왜곡만 막는다.
-            return base + ", flat chest, small bust, deformed bust";
+            return base + ", flat chest, small bust, deformed bust, asymmetrical breasts, uneven breasts, deformed chest";
         }
         if (isSexyClothing(original) && isClothingChange(original)
                 && !isExplicitAdult(original)) {
@@ -384,7 +384,7 @@ public final class ImagePromptTranslator {
             return base + ", collar, zipper, high neckline, turtleneck, jacket"
                     + ", sheer, see-through, transparent fabric"
                     + ", bra, lingerie, underwear, bikini top, thin straps"
-                    + ", flat chest, small bust, deformed bust";
+                    + ", flat chest, small bust, deformed bust, asymmetrical breasts, uneven breasts, deformed chest";
         }
         if (isClothingChange(original) && !isExplicitAdult(original)) {
             return base + ", nude, naked, underwear, bra, exposed nipples, topless";
