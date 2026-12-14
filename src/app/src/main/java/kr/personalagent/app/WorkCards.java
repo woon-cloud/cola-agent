@@ -16,6 +16,45 @@ import java.util.Locale;
 public final class WorkCards {
     private WorkCards() {}
 
+    private static boolean recoveryDone = false;
+
+    /**
+     * 앱이 꺼지거나 LMK에 잘린 뒤 다시 시작하면, 남아 있던 진행 중·대기 중 카드를
+     * 경과 시간만 늘어나게 두지 않고 중단됨으로 마감한다.
+     * 같은 프로세스 안에서는 한 번만 실행해 실제로 도는 작업을 건드리지 않는다.
+     */
+    public static synchronized int recoverInterrupted(AgentDb db) {
+        if (recoveryDone || db == null) return 0;
+        recoveryDone = true;
+        int recovered = 0;
+        for (String[] item : db.workMessages()) {
+            try {
+                JSONObject card = new JSONObject(item[1]);
+                String status = card.optString("status", "");
+                if (!"진행 중".equals(status) && !"대기 중".equals(status)) continue;
+                long id = Long.parseLong(item[0]);
+                card.put("status", "중단됨");
+                card.put("detail", "앱이 꺼져 중단됐어요.");
+                card.put("summary", "답이 나가지 않았어요. 다시 말해 주시면 새로 시작할게요.");
+                card.put("endedAt", System.currentTimeMillis());
+                db.updateMessage(id, card.toString());
+                recovered++;
+            } catch (Exception ignored) {}
+        }
+        return recovered;
+    }
+
+    public static boolean isTerminal(String status) {
+        return "완료".equals(status) || "실패".equals(status) || "답변 완료".equals(status)
+                || "취소".equals(status) || "취소됨".equals(status) || "중단됨".equals(status)
+                || "건의".equals(status);
+    }
+
+    public static boolean isActive(String status) {
+        return "진행 중".equals(status) || "대기 중".equals(status);
+    }
+
+
     public static long create(AgentDb db, String title, String detail) {
         JSONObject card = new JSONObject();
         try {
@@ -37,7 +76,7 @@ public final class WorkCards {
     }
 
     public static JSONObject read(AgentDb db, long id) {
-        for (String[] item : db.recentChatItems(120)) {
+        for (String[] item : db.recentChatItems(500)) {
             if (Long.parseLong(item[0]) == id && "work".equals(item[1])) {
                 try { return new JSONObject(item[2]); } catch (Exception ignored) {}
             }
@@ -56,7 +95,7 @@ public final class WorkCards {
                 card.put("fileName", file.getName());
                 card.put("filePath", file.getAbsolutePath());
             }
-            if ("완료".equals(status) || "실패".equals(status) || "답변 완료".equals(status) || "취소".equals(status) || "취소됨".equals(status)) {
+            if (isTerminal(status)) {
                 card.put("endedAt", System.currentTimeMillis());
             }
         } catch (Exception ignored) {}
