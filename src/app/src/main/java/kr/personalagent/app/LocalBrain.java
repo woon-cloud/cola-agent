@@ -6,13 +6,15 @@ import net.ladenthin.llama.LlamaModel;
 import net.ladenthin.llama.parameters.*;
 public class LocalBrain {
     public static final String MODEL_URL = "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf";
+    public static final String GEMMA_URL = "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/main/gemma-4-E4B-it-Q4_K_M.gguf";
+    public static final long GEMMA_BYTES = 4977171584L;
     private static LlamaModel model;
     public static volatile boolean downloading = false;
     public static File modelFile(Context c) { return new File(c.getFilesDir(), "brain9.gguf"); }
     public static File fallbackFile(Context c) { return new File(c.getFilesDir(), "brain.gguf"); }
     /** 134 시험: 빠른 두뇌 Gemma 4 E4B. 파일이 있을 때만 쓰고, 없으면 Qwen 빠른 두뇌 그대로. */
     public static File gemmaFile(Context c) { return new File(c.getFilesDir(), "brain_gemma.gguf"); }
-    public static boolean readyGemma(Context c) { File f = gemmaFile(c); return f.exists() && f.length() > 4000000000L; }
+    public static boolean readyGemma(Context c) { File f = gemmaFile(c); return f.exists() && f.length() > 4900000000L; }
     private static boolean isGemma(File f) { return f != null && f.getName().contains("gemma"); }
     public static boolean ready9(Context c) { File f = modelFile(c); return f.exists() && f.length() > 5000000000L; }
     public static boolean ready4(Context c) { File f = fallbackFile(c); return f.exists() && f.length() > 1000000000L; }
@@ -21,22 +23,43 @@ public class LocalBrain {
     public interface Stream { void onPartial(String partial); }
     public static void download(Context c, Progress p) throws Exception {
         if (ready9(c)) return;
+        downloadFile(c, MODEL_URL, modelFile(c), "brain9.gguf.part", 5000000000L, p);
+    }
+    /** 135: 빠른 두뇌 Gemma 4 E4B 받기. 다 받으면 빠른 두뇌가 자동으로 Gemma로 바뀐다. */
+    public static void downloadGemma(Context c, Progress p) throws Exception {
+        if (readyGemma(c)) return;
+        downloadFile(c, GEMMA_URL, gemmaFile(c), "brain_gemma.gguf.part", GEMMA_BYTES - 1000000L, p);
+        unloadModel();
+    }
+    private static void downloadFile(Context c, String url, File out, String tmpName,
+                                     long minBytes, Progress p) throws Exception {
         if (downloading) return;
         downloading = true;
-        try { downloadInner(c, p); } finally { downloading = false; }
-    }
-    private static void downloadInner(Context c, Progress p) throws Exception {
-        File out = modelFile(c); File tmp = new File(c.getFilesDir(), "brain9.gguf.part");
-        HttpURLConnection conn = (HttpURLConnection) new URL(MODEL_URL).openConnection();
-        conn.setInstanceFollowRedirects(true);
-        if (tmp.exists()) conn.setRequestProperty("Range", "bytes=" + tmp.length() + "-");
-        conn.connect();
-        long total = conn.getContentLengthLong() + (tmp.exists() ? tmp.length() : 0);
-        try (InputStream in = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(tmp, true)) {
-            byte[] buf = new byte[65536]; int n; long done = tmp.length();
-            while ((n = in.read(buf)) > 0) { fos.write(buf, 0, n); done += n; if (p != null) p.on(done, total); }
-        }
-        if (!tmp.renameTo(out)) throw new IOException("rename failed");
+        try {
+            File tmp = new File(c.getFilesDir(), tmpName);
+            for (int attempt = 0; attempt < 2; attempt++) {
+                HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+                conn.setInstanceFollowRedirects(true);
+                long have = tmp.exists() ? tmp.length() : 0;
+                if (have > 0) conn.setRequestProperty("Range", "bytes=" + have + "-");
+                conn.connect();
+                int code = conn.getResponseCode();
+                if (code == 416 && have > 0) { tmp.delete(); continue; }
+                if (code >= 400) throw new IOException("HTTP " + code);
+                boolean append = have > 0 && code == 206;
+                if (!append) have = 0;
+                long total = conn.getContentLengthLong() + have;
+                try (InputStream in = conn.getInputStream();
+                     FileOutputStream fos = new FileOutputStream(tmp, append)) {
+                    byte[] buf = new byte[65536]; int n; long done = have;
+                    while ((n = in.read(buf)) > 0) { fos.write(buf, 0, n); done += n; if (p != null) p.on(done, total); }
+                }
+                break;
+            }
+            if (tmp.length() < minBytes) throw new IOException("incomplete " + tmp.length());
+            if (out.exists()) out.delete();
+            if (!tmp.renameTo(out)) throw new IOException("rename failed");
+        } finally { downloading = false; }
     }
     private static String loadedPath = null;
     public static volatile String phase = "";
