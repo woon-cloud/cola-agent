@@ -144,7 +144,7 @@ public final class MailboxActivity extends Activity {
         getWindow().setStatusBarColor(UiTheme.CHAT_BG);
         getWindow().setNavigationBarColor(UiTheme.CHAT_BG);
         getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+                0);
         root.setPadding(dp(14), dp(12), dp(14), dp(12));
 
         // 제목: 💌 이모지 대신 콜라 원형 아이콘 + "비서끼리의 대화".
