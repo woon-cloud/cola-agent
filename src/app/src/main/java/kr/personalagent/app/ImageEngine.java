@@ -1298,8 +1298,8 @@ public final class ImageEngine {
                                               StepProgress stepProgress,
                                               boolean keepFace,
                                               String detailPass) throws Exception {
-        if (!NativeSd.available()) throw new IllegalStateException(IMG2IMG_UNSUPPORTED_MESSAGE);
-        if (!ready(context)) throw new IllegalStateException(
+        if (!NativeSd.available() && !KleinEngine.ready(context)) throw new IllegalStateException(IMG2IMG_UNSUPPORTED_MESSAGE);
+        if (!ready(context) && !KleinEngine.ready(context)) throw new IllegalStateException(
                 "사진 수정 전용 모델이 아직 없어요. 이미지 AI 화면에서 약 1.75GB 모델을 한 번 받아주세요.");
         // 원본 사진에 검은 띠가 박혀 있으면 잘라낸다. 합성이 원본 픽셀을
         // 보존하므로 띠를 안 자르면 결과에도 검은 띠가 그대로 남는다.
@@ -1338,6 +1338,17 @@ public final class ImageEngine {
         // 잘라낸다. 최종 합성에서도 얼굴·머리카락은 원본 픽셀로 되돌린다.
         useMask = keepFace ? clipFaceFromMask(src, useMask, prompt)
                 : addFaceToMask(src, useMask);
+        // 142: Klein이 준비됐으면 참조 편집으로 실제 사진 수정을 돌리고,
+        // 마스크 밖은 원본 합성으로 얼굴·배경을 보존한다. 실패하면 기존 SD로 폴백.
+        if (KleinEngine.ready(context)) {
+            try {
+                return kleinEdit(context, src, useMask, prompt, keepFace, stepProgress);
+            } catch (IllegalStateException e) {
+                if ("user".equals(cancelReason)) throw e;
+                diagnosticContext = "Klein 실패로 기존 SD 폴백: " + e.getMessage();
+                if (!ready(context)) throw e;
+            }
+        }
         acquireEngine();
         long token = 0L;
         try {
@@ -2792,6 +2803,75 @@ public final class ImageEngine {
             }
         }
         return null;
+    }
+
+
+    /** 142: FLUX.2 Klein 참조 편집. 512px·4스텝·CFG1, 마스크 밖 원본 합성. */
+    private static Bitmap kleinEdit(Context context, Bitmap src, Bitmap useMask,
+                                    String prompt, boolean keepFace,
+                                    StepProgress stepProgress) throws Exception {
+        acquireEngine();
+        long token = 0L;
+        long kleinCtx = 0L;
+        try {
+            token = beginGeneration(context, "klein");
+            startProgressPoller(stepProgress, token);
+            long avail = availMemBytes(context);
+            if (avail > 0 && avail < 3000L * 1024 * 1024) {
+                throw new IllegalStateException("Klein 메모리 부족(가용 " + gbText(avail) + ")");
+            }
+            if (!KleinEngine.loadLibrary(context)) {
+                throw new IllegalStateException("Klein manifest 검증/로드 실패");
+            }
+            closeNativeInternal(); // SD 컨텍스트와 동시에 올리지 않는다
+            LocalBrain.unloadModel();
+            long loadStart = System.currentTimeMillis();
+            kleinCtx = NativeSd.nativeCreateKlein(
+                    KleinEngine.diffusionFile(context).getAbsolutePath(),
+                    KleinEngine.llmFile(context).getAbsolutePath(),
+                    KleinEngine.vaeFile(context).getAbsolutePath(), NATIVE_THREADS);
+            long loadMs = System.currentTimeMillis() - loadStart;
+            if (kleinCtx == 0L) throw new IllegalStateException("Klein 컨텍스트 생성 실패 " + NativeSd.nativeLastError());
+            synchronized (STATE_LOCK) { nativeCtx = kleinCtx; nativeModelPath = "klein"; }
+            int size = 512, steps = 4;
+            lastRunSize = size; lastRunSteps = steps;
+            if (stepProgress != null) stepProgress.on(0, steps);
+            Letterbox box = letterbox(src, size);
+            byte[] rgb = bitmapToRgb(box.canvas);
+            String editPrompt = "Edit this photo: " + (prompt == null ? "" : prompt)
+                    + ". Keep the same person, face, hair, pose, hands, props and background unchanged. "
+                    + "Only change the clothing area as described. Photorealistic, natural skin, no text.";
+            diagnosticContext = "Klein 4B Q4 · 512px·4스텝·CFG1 · 로드 " + Math.round(loadMs/1000.0)
+                    + "초 · 시작가용 " + gbText(startAvailMemBytes) + maskDiag(src, useMask, null);
+            checkToken(token);
+            markSamplingStart(token);
+            long sampleStart = System.currentTimeMillis();
+            byte[] out = NativeSd.nativeRefEdit(kleinCtx, editPrompt, rgb, size, size, steps,
+                    System.currentTimeMillis() % 100000000L);
+            long sampleMs = System.currentTimeMillis() - sampleStart;
+            checkToken(token);
+            if (out == null || out.length != size * size * 3) {
+                throw new IllegalStateException("Klein 생성 실패 " + NativeSd.nativeLastError());
+            }
+            lastProgressStep = steps; lastProgressTotal = steps;
+            if (stepProgress != null) stepProgress.on(steps, steps);
+            Bitmap generated = rgbToBitmap(out, size, size);
+            Bitmap restored = unletterbox(generated, box, src);
+            lastGenDelta = genDelta(src, restored, useMask);
+            Bitmap composited = trimBlackBorders(compositeMasked(src, restored, useMask, prompt, keepFace));
+            diagnosticContext = diagnosticContext + " · 샘플링 " + Math.round(sampleMs/1000.0)
+                    + "초 · 스텝평균 " + String.format(java.util.Locale.US, "%.1f초", sampleMs/4000.0)
+                    + lastGenDelta + genDeltaHair(src, composited);
+            lastDiagnostic = runDiagnostic();
+            return composited;
+        } finally {
+            if (kleinCtx != 0L) {
+                synchronized (STATE_LOCK) { if (nativeCtx == kleinCtx) { nativeCtx = 0L; nativeModelPath = null; } }
+                try { NativeSd.nativeDestroy(kleinCtx); } catch (Throwable ignored) {}
+            }
+            if (token != 0L) endGeneration(context, token);
+            releaseEngine();
+        }
     }
 
     /** 엔진을 닫는다. 생성 중이면 취소만 보내고 close는 생성 스레드 finally에서 한다. */
