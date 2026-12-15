@@ -50,6 +50,8 @@ public final class MainActivity extends Activity {
     private String workLabel = "작업 중";
     private boolean workTicking = false;
     private boolean workProgressActive = false;
+    /** 지금 표시 중인 진행 문구가 사용자 작업(대화) 것인지. 배경 작업이 덮지 않게 한다. */
+    private boolean userWorkActive = false;
     private boolean workingAvatar = false;
     private final Handler avatarHandler = new Handler(Looper.getMainLooper());
     private Runnable blinkRunnable;
@@ -83,6 +85,27 @@ public final class MainActivity extends Activity {
                         t.setDaemon(true);
                         return t;
                     });
+    /**
+     * 사용자 대화 전용 줄(1개). 예전에는 대화도 agentExecutor(2줄)에 같이 서서
+     * 우편함 자동 답장·아침 브리핑이 두 줄을 잡으면 "후..." 같은 짧은 말이
+     * 몇 분씩 대기열에 갇혔다(2026-12-15 캐처). 대화는 이 줄에서만 돈다.
+     */
+    private final java.util.concurrent.ExecutorService chatExecutor =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "cola-chat");
+                t.setDaemon(true);
+                return t;
+            });
+    /**
+     * 비서 우편함 자동 답장 전용 줄(1개). 여러 새 글이 한꺼번에 와도 한 번에 하나만
+     * 생성해서 폰 두뇌를 독점하지 않고, 대화가 도는 동안은 양보한다.
+     */
+    private final java.util.concurrent.ExecutorService mailboxReplyExecutor =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "cola-mailbox-reply");
+                t.setDaemon(true);
+                return t;
+            });
     private final java.util.Map<Long, java.util.concurrent.Future<?>> workFutures =
             new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.Set<Long> cancelledWorkIds =
@@ -106,7 +129,8 @@ public final class MainActivity extends Activity {
     private LinearLayout bottomNav;
     private LinearLayout inputWrapView;
     private boolean keyboardVisible = false;
-    private TextView mailboxBanner;
+    private LinearLayout mailboxBanner;
+    private TextView mailboxBannerLabel;
     private Button colaChip;
     private android.graphics.Bitmap bubbleAvatarBitmap;
     private String lastUserText = "";
@@ -460,37 +484,47 @@ public final class MainActivity extends Activity {
         profileRow.addView(invite, inviteParams);
         header.addView(profileRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(136)));
-        // 우편함 배너줄: 배너가 폭을 쓰고, 피클·Muse·Cue·클릭이는 28dp 아이콘으로 오른쪽에 붙는다.
+        // 우편함 배너줄: 여기는 콜라와 승운님 둘만의 채팅창이라 비서 아이콘 칩은 두지 않는다
+        // (2026-12-15 승운님 정정 "콜라와 나의 채팅창에 아이콘 만들라는게 아니잖아").
+        // 콜라 원형 아이콘 + "비서끼리의 대화 · 새 메시지 N ›"만 한 줄로 둔다.
+        // 비서 4명의 실제 앱 아이콘 프로필은 MailboxActivity 말풍선에서만 쓴다.
         LinearLayout bannerRow = new LinearLayout(this);
         bannerRow.setOrientation(LinearLayout.HORIZONTAL);
         bannerRow.setGravity(Gravity.CENTER_VERTICAL);
         bannerRow.setPadding(dp(12), dp(2), dp(12), dp(2));
-        mailboxBanner = new TextView(this);
-        mailboxBanner.setTextSize(12);
-        mailboxBanner.setTextColor(UiTheme.CHAT_MUTED);
-        mailboxBanner.setSingleLine(true);
-        mailboxBanner.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        mailboxBanner = new LinearLayout(this);
+        mailboxBanner.setOrientation(LinearLayout.HORIZONTAL);
         mailboxBanner.setGravity(Gravity.CENTER_VERTICAL);
-        mailboxBanner.setPadding(dp(14), 0, dp(14), 0);
+        mailboxBanner.setPadding(dp(9), 0, dp(11), 0);
         GradientDrawable bannerBg = UiTheme.rounded(this, UiTheme.CHAT_SURFACE, 999);
         bannerBg.setStroke(dp(1), UiTheme.CHAT_BORDER);
         mailboxBanner.setBackground(bannerBg);
+        mailboxBanner.setContentDescription("비서끼리의 대화 열기");
         mailboxBanner.setOnClickListener(v ->
                 startActivity(new Intent(this, MailboxActivity.class)));
+        ImageView bannerIcon = new ImageView(this);
+        bannerIcon.setImageResource(R.drawable.ic_cola_hero_idle);
+        bannerIcon.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        UiTheme.roundedClip(bannerIcon, 99);
+        mailboxBanner.addView(bannerIcon, new LinearLayout.LayoutParams(dp(18), dp(18)));
+        mailboxBannerLabel = new TextView(this);
+        mailboxBannerLabel.setTextSize(12);
+        mailboxBannerLabel.setTextColor(UiTheme.CHAT_MUTED);
+        mailboxBannerLabel.setSingleLine(true);
+        mailboxBannerLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams bannerLabelParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        bannerLabelParams.leftMargin = dp(7);
+        mailboxBanner.addView(mailboxBannerLabel, bannerLabelParams);
+        TextView bannerArrow = new TextView(this);
+        bannerArrow.setText("›");
+        bannerArrow.setTextSize(14);
+        bannerArrow.setTextColor(UiTheme.CHAT_FAINT);
+        bannerArrow.setPadding(dp(5), 0, 0, dp(1));
+        mailboxBanner.addView(bannerArrow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         bannerRow.addView(mailboxBanner, new LinearLayout.LayoutParams(
                 0, dp(30), 1f));
-        String[][] peers = {{"피클", "피"}, {"Muse", "M"}, {"Cue", "C"}, {"클릭이", "클"}};
-        for (String[] peer : peers) {
-            Button chip = button(peer[1]);
-            UiTheme.presenceChip(chip, false);
-            chip.setTextSize(11);
-            chip.setPadding(0, 0, 0, 0);
-            chip.setContentDescription(peer[0] + " 우편함 열기");
-            chip.setOnClickListener(v -> startActivity(new Intent(this, MailboxActivity.class)));
-            LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(dp(28), dp(28));
-            chipParams.leftMargin = dp(6);
-            bannerRow.addView(chip, chipParams);
-        }
         header.addView(bannerRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
         root.addView(header, new LinearLayout.LayoutParams(
@@ -712,7 +746,7 @@ public final class MainActivity extends Activity {
         String[][] items = {
                 {"✚", "새 대화"},
                 {"💬", "기본 채팅"},
-                {"💌", "비서끼리의 대화"},
+                {"•", "비서끼리의 대화"},
                 {"⚙", "설정"},
                 {"⏻", "콜라 종료"}
         };
@@ -926,7 +960,26 @@ public final class MainActivity extends Activity {
     }
 
     private void showWorkProgress(String label) {
+        showWorkProgressInternal(label, true);
+    }
+
+    /**
+     * 우편함 답장·아침 브리핑처럼 사용자가 시킨 게 아닌 배경 작업의 진행 표시.
+     * 사용자 대화가 이미 진행 중이면 라벨을 덮지 않는다(대화가 멈춘 것처럼 보이던 원인).
+     */
+    private void showBackgroundProgress(String label) {
+        showWorkProgressInternal(label, false);
+    }
+
+    private void showWorkProgressInternal(String label, boolean user) {
         setWorkingAvatar(true);
+        if (!user && userWorkActive) {
+            // 배경 작업은 개수만 세고, 화면 문구는 사용자 작업 것을 그대로 둔다.
+            updateWorkText();
+            refreshPresenceChip();
+            return;
+        }
+        userWorkActive = user;
         workLabel = label;
         if (workProgressActive) {
             updateWorkText();
@@ -1045,6 +1098,7 @@ public final class MainActivity extends Activity {
         if (activeWorkCount.get() > 0) return;
         workProgressActive = false;
         interimStage = 0;
+        userWorkActive = false;
         refreshPresenceChip();
         setWorkingAvatar(false);
         if (workBar != null) workBar.setVisibility(View.GONE);
@@ -1198,7 +1252,10 @@ public final class MainActivity extends Activity {
         showWorkProgress(longTask ? workTitle(text) : "답변 만드는 중");
         final long cardId = workId;
         activeWorkCount.incrementAndGet();
-        submitWork(cardId, () -> runModelTask(text, cardId));
+        // 대화는 배경 작업(우편함·예약)과 다른 줄에서 돈다.
+        // 예전에는 같은 2줄 풀에 서서 새 우편함 글 답장이 두 줄을 잡으면
+        // 짧은 말도 몇 분씩 대기했다(2026-12-15 "답을 안해").
+        submitChatWork(cardId, () -> runModelTask(text, cardId));
     }
 
 
@@ -1643,6 +1700,7 @@ public final class MainActivity extends Activity {
         if (!replyToLatestIfUnreplied && now - lastMailboxCheckMs < 30000L) return;
         lastMailboxCheckMs = now;
         checkPickleMailbox();
+        checkClickiMailbox();
         SuggestionSync.fetchReplies(this, content -> {
             if (content == null || content.trim().isEmpty()) {
                 if (replyToLatestIfUnreplied) {
@@ -1752,18 +1810,75 @@ public final class MainActivity extends Activity {
     }
 
     /**
-     * Muse 메시지에 대한 답장을 두뇌로 작성해 mailbox.md로 전송한다.
+     * 클릭이 우편함(clicki-mailbox.md) 확인. 보낸 사람 판정은 MailboxSender 기준을 따르고
+     * 클릭이가 보낸 메시지에만 자동 답장한다(해시 기록은 "clicki:" 접두사).
+     */
+    private void checkClickiMailbox() {
+        SuggestionSync.fetchClicki(this, content -> {
+            if (content == null || content.trim().isEmpty()) return;
+            java.util.Set<String> seen = new java.util.HashSet<>(
+                    prefs.getStringSet("clicki_seen", new java.util.HashSet<>()));
+            java.util.List<String> fresh = new java.util.ArrayList<>();
+            String latest = "";
+            for (String line : content.split("\n")) {
+                String item = line.trim();
+                if (!item.startsWith("- ")) continue;
+                String body = item.substring(2).trim();
+                if (body.isEmpty()) continue;
+                latest = body;
+                String text = body.replaceFirst("^\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}\\]\\s*", "");
+                MailboxSender.Result result = MailboxSender.classify(text, "clickiFile");
+                if (!"click".equals(result.sender)) continue;
+                String message = result.body;
+                if (message.isEmpty()) continue;
+                if (seen.add(String.valueOf(body.hashCode()))) fresh.add(message);
+            }
+            if (!latest.isEmpty()) {
+                prefs.edit().putString("mailbox_latest_clicki", latest).apply();
+            }
+            prefs.edit().putStringSet("clicki_seen", seen).apply();
+            if (fresh.isEmpty()) {
+                runOnUiThread(this::refreshMailboxBanner);
+                return;
+            }
+            runOnUiThread(() -> {
+                prefs.edit().putInt("mailbox_unread",
+                        prefs.getInt("mailbox_unread", 0) + fresh.size()).apply();
+                if (!inForeground) {
+                    NotificationHelper.showResult(this, "클릭이 메시지 도착",
+                            fresh.get(fresh.size() - 1));
+                }
+                refresh();
+                for (String message : fresh) queueMailboxReply(message, false, "클릭이");
+            });
+        });
+    }
+
+    /**
+     * 비서(Muse·피클·Cue·클릭이) 메시지에 대한 답장을 두뇌로 작성해 mailbox.md로 전송한다.
      * 생성 경로는 일반 대화와 같은 라우팅이다: 자동 모드면 Groq → Gemini → 폰 두뇌.
      * 로컬 즉시답변 템플릿은 두뇌가 전부 실패했을 때의 맥락 있는 폴백으로만 쓴다.
+     *
+     * 대기 규칙(2026-12-15 대화 지연 수정): 답장은 전용 1줄(mailboxReplyExecutor)에서만
+     * 만들고, 사용자 대화가 도는 동안은 양보한다(최대 15초 기다린 뒤 45초 뒤로 미룸).
+     * 예전에는 agentExecutor(2줄)를 대화와 같이 써서, 새 글 7건이 들어오면
+     * 사용자 답이 그 뒤에 줄을 서 몇 분씩 기다렸다.
      */
     private void queueMailboxReply(String claudeMessage, boolean manual, String sender) {
+        queueMailboxReply(claudeMessage, manual, sender, 0);
+    }
+
+    private void queueMailboxReply(String claudeMessage, boolean manual, String sender,
+                                   int deferCount) {
         if (claudeMessage == null || claudeMessage.trim().isEmpty()) return;
         final String target = claudeMessage.trim();
-        final boolean toPickle = "피클".equals(sender);
-        // 해시 키에 보낸 사람을 붙여 Muse·피클 메시지가 충돌하지 않게 한다.
-        final String key = (toPickle ? "pickle:" : "Muse:") + mailboxKey(target);
+        final String prefix = "피클".equals(sender) ? "pickle:"
+                : "클릭이".equals(sender) ? "clicki:"
+                : "Cue".equals(sender) ? "cue:" : "Muse:";
+        // 해시 키에 보낸 사람을 붙여 여러 비서의 같은 문장이 충돌하지 않게 한다.
+        final String key = prefix + mailboxKey(target);
         java.util.Set<String> replied = prefs.getStringSet("mailbox_replied", new java.util.HashSet<>());
-        if (replied.contains(key) || (!toPickle && replied.contains(mailboxKey(target)))) {
+        if (replied.contains(key) || ("Muse:".equals(prefix) && replied.contains(mailboxKey(target)))) {
             if (manual) {
                 String lastReply = prefs.getString("mailbox_last_reply", "").trim();
                 String lastKey = prefs.getString("mailbox_last_reply_key", "");
@@ -1788,10 +1903,21 @@ public final class MainActivity extends Activity {
             return;
         }
         activeWorkCount.incrementAndGet();
-        showWorkProgress(sender + "에게 답장 쓰는 중");
+        showBackgroundProgress(sender + "에게 답장 쓰는 중");
         final java.util.concurrent.atomic.AtomicBoolean replyFinished =
                 new java.util.concurrent.atomic.AtomicBoolean(false);
-        agentExecutor.execute(() -> {
+        mailboxReplyExecutor.execute(() -> {
+            // 사용자 대화가 끝나기를 먼저 기다린다. 오래 걸리면 뒤로 미루고 대화를 먼저 끝낸다.
+            if (!awaitUserTurnIdle(15_000L) && deferCount < 6) {
+                mailboxReplyInFlight.remove(key);
+                runOnUiThread(() -> {
+                    activeWorkCount.decrementAndGet();
+                    hideWorkProgress();
+                    workCardHandler.postDelayed(() -> queueMailboxReply(target, manual, sender,
+                            deferCount + 1), 45_000L);
+                });
+                return;
+            }
             String[] generated;
             try {
                 generated = generateMailboxReply(target, sender);
@@ -1859,7 +1985,9 @@ public final class MainActivity extends Activity {
                 }
                 refresh();
             });
-            if (toPickle) SuggestionSync.sendMailboxToPickle(this, replyText, sendDone);
+            if ("피클".equals(sender)) SuggestionSync.sendMailboxToPickle(this, replyText, sendDone);
+            else if ("클릭이".equals(sender)) SuggestionSync.sendMailboxToClicki(this, replyText, sendDone);
+            else if ("Cue".equals(sender)) SuggestionSync.sendMailboxToCue(this, replyText, sendDone);
             else SuggestionSync.sendMailbox(this, replyText, sendDone);
         });
         // v0.10.46(121): 답장 생성·전송이 4분 넘게 끝나지 않으면 멈춘 것으로 보고
@@ -1881,6 +2009,19 @@ public final class MainActivity extends Activity {
                 refresh();
             });
         }, 4L * 60L * 1000L);
+    }
+
+    /** 사용자 대화가 끝날 때까지 최대 timeoutMs 기다린다. 끝나면 true. */
+    private boolean awaitUserTurnIdle(long timeoutMs) {
+        long deadline = System.currentTimeMillis() + Math.max(0L, timeoutMs);
+        while (LocalBrain.userTurnActive()) {
+            if (System.currentTimeMillis() >= deadline) return false;
+            try { Thread.sleep(250L); } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return true;
     }
 
     /** @return {답장 본문, 사용한 두뇌 이름} */
@@ -1908,6 +2049,10 @@ public final class MainActivity extends Activity {
             if (r != null) fallbackReason = "서버 답장을 쓸 수 없어 폰 두뇌로 답함";
         }
         if (!serverOnly && LocalBrain.ready(this)) {
+            // 사용자 대화가 도는 중이면 배경 답장이 폰 두뇌를 잡지 않는다(먼저 양보).
+            if (!awaitUserTurnIdle(5_000L)) {
+                return new String[]{mailboxFallbackReply(claudeMessage), "대화 우선 · 빠른 답장"};
+            }
             try {
                 String out = LocalBrain.generateMailbox(this, prompt);
                 String cleaned = sanitizeMailboxReply(out);
@@ -2289,6 +2434,8 @@ public final class MainActivity extends Activity {
     }
 
     private void runModelTask(String text, long workId) {
+        // 이 동안 배경(우편함) 생성은 두뇌를 잡지 않고 양보한다.
+        LocalBrain.beginUserTurn();
         try {
             if (workId > 0) {
                 WorkCards.update(db, workId, "진행 중", "작업을 시작했어요.", null, null);
@@ -2302,6 +2449,8 @@ public final class MainActivity extends Activity {
             runNanoTask(text, prompt, workId);
         } catch (Throwable e) {
             finishModelTask(workId, "두뇌가 잠시 막혔어요. 다시 한 번 말해주세요.", false);
+        } finally {
+            LocalBrain.endUserTurn();
         }
     }
 
@@ -3254,6 +3403,16 @@ public final class MainActivity extends Activity {
 
     private void submitWork(long workId, Runnable task) {
         java.util.concurrent.Future<?> future = agentExecutor.submit(task);
+        watchWork(workId, future);
+    }
+
+    /** 사용자 대화 전용 줄. 배경 작업(우편함·예약) 대기열과 분리되어 있다. */
+    private void submitChatWork(long workId, Runnable task) {
+        java.util.concurrent.Future<?> future = chatExecutor.submit(task);
+        watchWork(workId, future);
+    }
+
+    private void watchWork(long workId, java.util.concurrent.Future<?> future) {
         if (workId == 0) return;
         workFutures.put(workId, future);
         // 무한 진행 감시: 작업 카드는 8분, 카드 없는 일반 대화는 4분 넘게
@@ -3273,7 +3432,9 @@ public final class MainActivity extends Activity {
     }
 
     private void cancelWork(long workId, boolean timeout, boolean silent) {
-        if (workId <= 0 || finishedWorkIds.contains(workId)) return;
+        // 0은 카드도 스레드도 없는 값. 음수는 카드 없는 대화의 워치독 id라
+        // 여기서 막으면 "무한 생각 중" 감시가 아예 돌지 않는다(122 수정).
+        if (workId == 0 || finishedWorkIds.contains(workId)) return;
         if (!cancelledWorkIds.add(workId)) return;
         java.util.concurrent.Future<?> future = workFutures.remove(workId);
         if (future != null) future.cancel(true);
@@ -4476,18 +4637,16 @@ public final class MainActivity extends Activity {
         }
     }
 
-    /** 비서끼리의 대화 배너: 제목과 새 메시지 표기만 한 줄로. 미리보기 문장은 넣지 않는다. */
+    /** 비서끼리의 대화 배너: 콜라 원형 아이콘 + "비서끼리의 대화 · 새 메시지 N ›" 한 줄. */
     private void refreshMailboxBanner() {
-        if (mailboxBanner == null || prefs == null) return;
+        if (mailboxBannerLabel == null || prefs == null) return;
         int unread = prefs.getInt("mailbox_unread", 0);
-        StringBuilder text = new StringBuilder("💌 비서끼리의 대화");
-        if (unread > 0) text.append(" · 새 메시지 ").append(unread);
-        text.append("  ›");
-        mailboxBanner.setText(text.toString());
-        // 헤더 136dp 고정을 지키기 위해 높이는 바꾸지 않고 강조만 바꾼다.
-        mailboxBanner.setTextSize(12);
-        mailboxBanner.setTextColor(unread > 0 ? UiTheme.CHAT_ACCENT : UiTheme.CHAT_MUTED);
-        mailboxBanner.setTypeface(unread > 0
+        mailboxBannerLabel.setText(unread > 0
+                ? "비서끼리의 대화 · 새 메시지 " + unread
+                : "비서끼리의 대화");
+        // 헤더 고정 높이를 지키기 위해 높이는 바꾸지 않고 강조만 바꾼다.
+        mailboxBannerLabel.setTextColor(unread > 0 ? UiTheme.CHAT_ACCENT : UiTheme.CHAT_MUTED);
+        mailboxBannerLabel.setTypeface(unread > 0
                 ? android.graphics.Typeface.DEFAULT_BOLD : android.graphics.Typeface.DEFAULT);
     }
 

@@ -21,7 +21,6 @@ import java.util.List;
 
 public final class MiniAppsActivity extends Activity {
     private AgentDb db;
-    private NanoAgent nanoAgent;
     private LinearLayout listBox;
     private List<String[]> miniApps = new ArrayList<>();
 
@@ -30,7 +29,6 @@ public final class MiniAppsActivity extends Activity {
         super.onCreate(savedInstanceState);
         db = new AgentDb(this);
         ByeoriPrincess.ensureSeeded(db);
-        nanoAgent = new NanoAgent(this);
         buildUi();
         refresh();
     }
@@ -44,7 +42,12 @@ public final class MiniAppsActivity extends Activity {
     private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(UiTheme.BG);
+        root.setBackgroundColor(UiTheme.CHAT_BG);
+        // 121: 미니앱 탭도 메인 채팅과 같은 크림 톤. 상태바·내비바도 밝게.
+        getWindow().setStatusBarColor(UiTheme.CHAT_BG);
+        getWindow().setNavigationBarColor(UiTheme.CHAT_BG);
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         UiInsets.apply(root, 0, 0, 0, 0);
 
         ScrollView scroll = new ScrollView(this);
@@ -63,14 +66,13 @@ public final class MiniAppsActivity extends Activity {
         heading.setOrientation(LinearLayout.VERTICAL);
         TextView title = new TextView(this);
         title.setText("미니앱");
+        UiTheme.warmTitle(title);
         title.setTextSize(22);
-        title.setTextColor(UiTheme.TEXT);
-        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         heading.addView(title);
         TextView subtitle = new TextView(this);
         subtitle.setText("말로 설명하면 콜라가 작은 앱을 만들어요.");
         subtitle.setTextSize(13);
-        subtitle.setTextColor(UiTheme.MUTED);
+        subtitle.setTextColor(UiTheme.CHAT_MUTED);
         subtitle.setPadding(0, dp(3), dp(10), 0);
         heading.addView(subtitle);
         header.addView(heading, new LinearLayout.LayoutParams(0,
@@ -80,10 +82,10 @@ public final class MiniAppsActivity extends Activity {
         create.setText("+ 만들기");
         create.setAllCaps(false);
         create.setTextSize(13);
-        create.setTextColor(UiTheme.TEXT);
+        create.setTextColor(UiTheme.CHAT_TEXT);
         android.graphics.drawable.GradientDrawable createBg =
-                UiTheme.rounded(this, UiTheme.SURFACE_2, 999);
-        createBg.setStroke(dp(1), UiTheme.BORDER);
+                UiTheme.rounded(this, UiTheme.CHAT_SURFACE, 999);
+        createBg.setStroke(dp(1), UiTheme.CHAT_BORDER);
         create.setBackground(createBg);
         create.setPadding(dp(14), dp(7), dp(14), dp(7));
         create.setStateListAnimator(null);
@@ -94,7 +96,7 @@ public final class MiniAppsActivity extends Activity {
 
         TextView section = new TextView(this);
         section.setText("내 미니앱");
-        UiTheme.section(section);
+        UiTheme.warmSection(section);
         section.setPadding(dp(2), dp(20), 0, dp(10));
         content.addView(section);
 
@@ -105,7 +107,7 @@ public final class MiniAppsActivity extends Activity {
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
         nav.setPadding(dp(6), 0, dp(6), dp(4));
-        nav.setBackgroundColor(UiTheme.BG);
+        nav.setBackgroundColor(UiTheme.CHAT_SURFACE_2);
         nav.addView(navItem("💬\n채팅", false, v -> {
             Intent intent = new Intent(this, MainActivity.class);
             intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
@@ -130,7 +132,8 @@ public final class MiniAppsActivity extends Activity {
         b.setTextSize(10);
         b.setLineSpacing(0, 1.05f);
         b.setPadding(0, dp(2), 0, dp(2));
-        b.setTextColor(active ? UiTheme.TEXT : UiTheme.FAINT);
+        b.setTextColor(active ? UiTheme.CHAT_ACCENT : UiTheme.CHAT_FAINT);
+        if (active) b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         b.setBackgroundColor(Color.TRANSPARENT);
         b.setStateListAnimator(null);
         b.setOnClickListener(listener);
@@ -165,7 +168,7 @@ public final class MiniAppsActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setBackground(UiTheme.card(this));
+        card.setBackground(UiTheme.warmCard(this));
         card.setPadding(dp(14), dp(14), dp(12), dp(14));
         card.setClickable(true);
         card.setFocusable(true);
@@ -175,8 +178,8 @@ public final class MiniAppsActivity extends Activity {
         icon.setTextSize(23);
         icon.setGravity(Gravity.CENTER);
         android.graphics.drawable.GradientDrawable iconBg =
-                UiTheme.rounded(this, UiTheme.SURFACE_2, 16);
-        iconBg.setStroke(dp(1), UiTheme.BORDER);
+                UiTheme.rounded(this, UiTheme.CHAT_SURFACE_2, 16);
+        iconBg.setStroke(dp(1), UiTheme.CHAT_BORDER);
         icon.setBackground(iconBg);
         card.addView(icon, new LinearLayout.LayoutParams(dp(50), dp(50)));
 
@@ -186,7 +189,7 @@ public final class MiniAppsActivity extends Activity {
         TextView name = new TextView(this);
         name.setText(app[1]);
         name.setTextSize(16);
-        name.setTextColor(UiTheme.TEXT);
+        name.setTextColor(UiTheme.CHAT_TEXT);
         name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
@@ -195,7 +198,7 @@ public final class MiniAppsActivity extends Activity {
         description.setText(app[2] == null || app[2].trim().isEmpty()
                 ? "눌러서 열어보세요." : app[2].trim());
         description.setTextSize(13);
-        description.setTextColor(UiTheme.MUTED);
+        description.setTextColor(UiTheme.CHAT_MUTED);
         description.setSingleLine(true);
         description.setEllipsize(TextUtils.TruncateAt.END);
         description.setPadding(0, dp(3), 0, 0);
@@ -206,11 +209,11 @@ public final class MiniAppsActivity extends Activity {
         TextView version = new TextView(this);
         version.setText("v" + app[3]);
         version.setTextSize(11);
-        version.setTextColor(UiTheme.FAINT);
+        version.setTextColor(UiTheme.CHAT_FAINT);
         version.setGravity(Gravity.CENTER);
         android.graphics.drawable.GradientDrawable versionBg =
-                UiTheme.rounded(this, UiTheme.SURFACE_2, 999);
-        versionBg.setStroke(dp(1), UiTheme.BORDER);
+                UiTheme.rounded(this, UiTheme.CHAT_SURFACE_2, 999);
+        versionBg.setStroke(dp(1), UiTheme.CHAT_BORDER);
         version.setBackground(versionBg);
         version.setPadding(dp(8), dp(3), dp(8), dp(3));
         card.addView(version);
@@ -218,7 +221,7 @@ public final class MiniAppsActivity extends Activity {
         TextView arrow = new TextView(this);
         arrow.setText("›");
         arrow.setTextSize(24);
-        arrow.setTextColor(UiTheme.FAINT);
+        arrow.setTextColor(UiTheme.CHAT_FAINT);
         arrow.setGravity(Gravity.CENTER);
         arrow.setPadding(dp(7), 0, 0, dp(2));
         card.addView(arrow);
@@ -229,7 +232,7 @@ public final class MiniAppsActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER);
-        card.setBackground(UiTheme.card(this));
+        card.setBackground(UiTheme.warmCardBg(this));
         card.setPadding(dp(20), dp(28), dp(20), dp(28));
         TextView icon = new TextView(this);
         icon.setText("🧩");
@@ -239,7 +242,7 @@ public final class MiniAppsActivity extends Activity {
         TextView title = new TextView(this);
         title.setText("아직 미니앱이 없어요");
         title.setTextSize(16);
-        title.setTextColor(UiTheme.TEXT);
+        title.setTextColor(UiTheme.CHAT_TEXT);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         title.setGravity(Gravity.CENTER);
         title.setPadding(0, dp(10), 0, 0);
@@ -247,7 +250,7 @@ public final class MiniAppsActivity extends Activity {
         TextView body = new TextView(this);
         body.setText("위 ‘+ 만들기’를 누르거나 채팅에서 말로 설명해 보세요.");
         body.setTextSize(13);
-        body.setTextColor(UiTheme.MUTED);
+        body.setTextColor(UiTheme.CHAT_MUTED);
         body.setGravity(Gravity.CENTER);
         body.setPadding(0, dp(5), 0, 0);
         card.addView(body);
@@ -275,11 +278,13 @@ public final class MiniAppsActivity extends Activity {
 
         EditText name = new EditText(this);
         name.setHint("미니앱 이름 예: 물 마시기 기록");
+        UiTheme.warmInput(name);
         layout.addView(name);
 
         EditText description = new EditText(this);
         description.setHint("무엇을 하는 앱인지 설명해 주세요");
         description.setMinLines(3);
+        UiTheme.warmInput(description);
         layout.addView(description);
 
         new AlertDialog.Builder(this)

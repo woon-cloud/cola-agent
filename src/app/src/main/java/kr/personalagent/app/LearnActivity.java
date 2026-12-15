@@ -10,12 +10,11 @@ import android.os.Looper;
 import android.text.Html;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.ListView;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -35,10 +34,10 @@ import java.util.regex.Pattern;
 public final class LearnActivity extends Activity {
     private static final int REQUEST_PICK_DOCUMENT = 71;
     private AgentDb db;
-    private NanoAgent nanoAgent;
     private EditText input;
     private TextView status;
-    private ListView listView;
+    private LinearLayout listBox;
+    private TextView learnCount;
     private Button appLearnButton;
     private LinearLayout workBox;
     private TextView workText;
@@ -54,7 +53,6 @@ public final class LearnActivity extends Activity {
         super.onCreate(savedInstanceState);
         db = new AgentDb(this);
         BuiltInKnowledge.ensureSeeded(db);
-        nanoAgent = new NanoAgent(this);
         buildUi();
         handleSharedIntent(getIntent());
         refresh();
@@ -75,71 +73,136 @@ public final class LearnActivity extends Activity {
     private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        UiInsets.apply(root, 18, 28, 18, 32);
-        root.setBackgroundColor(UiTheme.BG);
+        UiInsets.apply(root, 18, 24, 18, 16);
+        root.setBackgroundColor(UiTheme.CHAT_BG);
+        getWindow().setStatusBarColor(UiTheme.CHAT_BG);
+        getWindow().setNavigationBarColor(UiTheme.CHAT_BG);
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
 
         TextView title = new TextView(this);
-        title.setText("둘러보기");
-        title.setTextSize(28);
-        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setText("학습");
+        UiTheme.warmTitle(title);
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("영상, 사이트, 어플을 보여주면 배워요.");
-        subtitle.setTextSize(14);
-        subtitle.setTextColor(UiTheme.MUTED);
+        subtitle.setText("링크·문서·앱 화면을 보여주면 배워서 기억해요.");
+        UiTheme.warmSubtitle(subtitle);
         subtitle.setPadding(0, dp(4), 0, dp(12));
         root.addView(subtitle);
 
+        // 링크 학습 카드: 입력 + [학습] + [주소 열기]
+        LinearLayout linkCard = new LinearLayout(this);
+        linkCard.setOrientation(LinearLayout.VERTICAL);
+        linkCard.setBackground(UiTheme.warmCardBg(this));
+        linkCard.setPadding(dp(14), dp(12), dp(14), dp(12));
+        root.addView(linkCard);
+
         input = new EditText(this);
-        input.setHint("유튜브·사이트 주소 붙여넣기");
-        input.setMinLines(2);
-        root.addView(input);
+        input.setHint("유튜브·사이트 주소를 붙여넣으세요");
+        input.setTextSize(14);
+        input.setMinLines(1);
+        input.setMaxLines(3);
+        input.setFilters(new android.text.InputFilter[]{
+                new android.text.InputFilter.LengthFilter(500)});
+        UiTheme.warmInput(input);
+        linkCard.addView(input, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        LinearLayout row1 = row();
-        row1.addView(button("영상 학습", v -> learnFromInput()));
-        row1.addView(button("사이트 학습", v -> learnFromInput()));
-        root.addView(row1);
+        LinearLayout linkRow = new LinearLayout(this);
+        linkRow.setOrientation(LinearLayout.HORIZONTAL);
+        linkRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        linkRow.setPadding(0, dp(8), 0, 0);
+        Button learnLink = new Button(this);
+        learnLink.setText("링크로 배우기");
+        UiTheme.warmSecondary(learnLink);
+        learnLink.setTextSize(14);
+        learnLink.setOnClickListener(v -> learnFromInput());
+        linkRow.addView(learnLink, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button openLink = new Button(this);
+        openLink.setText("주소 열기");
+        openLink.setAllCaps(false);
+        openLink.setTextSize(13);
+        openLink.setTextColor(UiTheme.CHAT_MUTED);
+        openLink.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+        openLink.setPadding(dp(10), 0, 0, 0);
+        openLink.setStateListAnimator(null);
+        openLink.setOnClickListener(v -> openInput());
+        linkRow.addView(openLink, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)));
+        linkCard.addView(linkRow);
 
-        LinearLayout row2 = row();
-        appLearnButton = button("어플 학습", v -> learnCurrentScreen());
-        row2.addView(appLearnButton);
-        row2.addView(button("열어보기", v -> openInput()));
-        root.addView(row2);
-
-        LinearLayout row3 = row();
-        row3.addView(button("문서 학습", v -> pickDocument()));
-        root.addView(row3);
+        // 앱·문서 학습 두 버튼
+        LinearLayout actionRow = new LinearLayout(this);
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
+        actionRow.setPadding(0, dp(10), 0, 0);
+        appLearnButton = new Button(this);
+        appLearnButton.setText("어플 학습");
+        UiTheme.warmSecondary(appLearnButton);
+        appLearnButton.setTextSize(14);
+        appLearnButton.setOnClickListener(v -> learnCurrentScreen());
+        actionRow.addView(appLearnButton, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button docButton = new Button(this);
+        docButton.setText("문서 학습");
+        UiTheme.warmSecondary(docButton);
+        docButton.setTextSize(14);
+        docButton.setOnClickListener(v -> pickDocument());
+        LinearLayout.LayoutParams docParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        docParams.leftMargin = dp(8);
+        actionRow.addView(docButton, docParams);
+        root.addView(actionRow);
 
         workBox = new LinearLayout(this);
         workBox.setOrientation(LinearLayout.VERTICAL);
         workBox.setPadding(dp(12), dp(10), dp(12), dp(10));
-        android.graphics.drawable.GradientDrawable workBg = new android.graphics.drawable.GradientDrawable();
-        workBg.setColor(UiTheme.SURFACE);
-        workBg.setCornerRadius(dp(14));
-        workBox.setBackground(workBg);
+        workBox.setBackground(UiTheme.rounded(this, UiTheme.CHAT_SURFACE, 14));
         workBox.setVisibility(View.GONE);
         workText = new TextView(this);
-        workText.setTextColor(Color.WHITE);
-        workText.setTextSize(14);
+        workText.setTextColor(UiTheme.CHAT_TEXT);
+        workText.setTextSize(13);
         workBox.addView(workText);
         ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(true);
+        progress.setIndeterminateTintList(
+                android.content.res.ColorStateList.valueOf(UiTheme.CHAT_ACCENT));
         workBox.addView(progress);
         LinearLayout.LayoutParams workParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        workParams.setMargins(0, dp(12), 0, 0);
+        workParams.setMargins(0, dp(10), 0, 0);
         root.addView(workBox, workParams);
 
         status = new TextView(this);
-        status.setPadding(0, dp(12), 0, dp(8));
-        status.setTextColor(Color.rgb(232, 197, 150));
-        status.setTextSize(15);
+        status.setPadding(0, dp(10), 0, dp(4));
+        status.setTextColor(UiTheme.CHAT_MUTED);
+        status.setTextSize(13);
+        status.setLineSpacing(0, 1.3f);
         root.addView(status);
 
-        listView = new ListView(this);
-        root.addView(listView, new LinearLayout.LayoutParams(
+        LinearLayout sectionRow = new LinearLayout(this);
+        sectionRow.setOrientation(LinearLayout.HORIZONTAL);
+        sectionRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        sectionRow.setPadding(dp(2), dp(10), dp(2), dp(8));
+        TextView section = new TextView(this);
+        section.setText("배운 것");
+        UiTheme.warmSection(section);
+        sectionRow.addView(section, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        learnCount = new TextView(this);
+        learnCount.setTextSize(12);
+        learnCount.setTextColor(UiTheme.CHAT_FAINT);
+        sectionRow.addView(learnCount);
+        root.addView(sectionRow);
+
+        ScrollView listScroll = new ScrollView(this);
+        listBox = new LinearLayout(this);
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        listScroll.addView(listBox);
+        root.addView(listScroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
         setContentView(root);
     }
 
@@ -643,11 +706,110 @@ public final class LearnActivity extends Activity {
         refresh();
     }
 
+    /**
+     * 배운 것 목록. 우편함 내부 기록(mailbox:*)·인수인계 같은 내부 출처는 여기 보이지 않는다
+     * (2026-12-15 승운님 지적: "출처: mailbox:pickle:…"가 날것으로 보이던 문제).
+     */
     private void refresh() {
-        if (db == null || listView == null) return;
-        List<String> items = db.recentKnowledge(50);
-        if (items.isEmpty()) items.add("아직 배운 게 없어요.");
-        listView.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, items));
+        if (db == null || listBox == null) return;
+        List<String[]> items = db.recentLearnedItems(30);
+        listBox.removeAllViews();
+        if (learnCount != null) {
+            learnCount.setText(items.isEmpty() ? "" : items.size() + "개");
+        }
+        if (items.isEmpty()) {
+            listBox.addView(learnEmptyCard());
+            return;
+        }
+        for (String[] item : items) {
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.bottomMargin = dp(8);
+            listBox.addView(learnCard(item), params);
+        }
+    }
+
+    /** 배운 것 한 줄 카드: 제목 + 어디서 배웠는지(사람이 읽는 말) + 요약 2줄. */
+    private View learnCard(String[] item) {
+        String title = item[0];
+        String source = item[1];
+        String summary = item[2];
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(UiTheme.warmCardBg(this));
+        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        TextView name = new TextView(this);
+        name.setText(title);
+        name.setTextSize(15);
+        name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        name.setTextColor(UiTheme.CHAT_TEXT);
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        head.addView(name, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView badge = new TextView(this);
+        badge.setText(sourceLabel(source));
+        badge.setTextSize(10);
+        badge.setTextColor(UiTheme.SAGE_INK);
+        badge.setBackground(UiTheme.rounded(this, UiTheme.SAGE_SOFT, 999));
+        badge.setPadding(dp(7), dp(2), dp(7), dp(2));
+        LinearLayout.LayoutParams badgeParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        badgeParams.leftMargin = dp(8);
+        head.addView(badge, badgeParams);
+        card.addView(head);
+
+        String shown = summary.replaceAll("(?m)^출처:.*$\n?", "").trim();
+        if (!shown.isEmpty()) {
+            TextView body = new TextView(this);
+            body.setText(shown.length() > 220 ? shown.substring(0, 220) + "…" : shown);
+            body.setTextSize(12);
+            body.setTextColor(UiTheme.CHAT_MUTED);
+            body.setLineSpacing(0, 1.3f);
+            body.setMaxLines(3);
+            body.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            body.setPadding(0, dp(5), 0, 0);
+            card.addView(body);
+        }
+        return card;
+    }
+
+    /** 출처를 사용자가 읽는 말로. 내부 키(app:·document:·URL)를 그대로 노출하지 않는다. */
+    private String sourceLabel(String source) {
+        if (source == null || source.isEmpty()) return "직접 입력";
+        if (source.startsWith("app:")) return "앱 화면";
+        if (source.startsWith("document:")) return "문서";
+        if (source.startsWith("http")) return "링크";
+        if (source.contains("피클") || source.startsWith("handover")) return "피클 인수인계";
+        return "학습";
+    }
+
+    private View learnEmptyCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(android.view.Gravity.CENTER);
+        card.setBackground(UiTheme.warmCardBg(this));
+        card.setPadding(dp(20), dp(26), dp(20), dp(26));
+        TextView title = new TextView(this);
+        title.setText("아직 배운 게 없어요");
+        title.setTextSize(15);
+        title.setTextColor(UiTheme.CHAT_TEXT);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setGravity(android.view.Gravity.CENTER);
+        card.addView(title);
+        TextView body = new TextView(this);
+        body.setText("위에서 링크·문서·앱 화면을 보여주면\n콜라가 배워서 여기에 쌓아둘게요.");
+        body.setTextSize(12);
+        body.setTextColor(UiTheme.CHAT_MUTED);
+        body.setGravity(android.view.Gravity.CENTER);
+        body.setLineSpacing(0, 1.4f);
+        body.setPadding(0, dp(6), 0, 0);
+        card.addView(body);
+        return card;
     }
 
     private String httpGet(String urlText) throws Exception {

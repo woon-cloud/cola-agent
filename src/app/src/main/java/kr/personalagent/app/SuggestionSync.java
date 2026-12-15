@@ -118,9 +118,10 @@ public final class SuggestionSync {
             }
             boolean hasMention = clean.contains("@Muse") || clean.contains("@피클")
                     || clean.contains("@콜라") || clean.contains("@Cue")
-                    || clean.contains("@클릭이");
+                    || clean.contains("@클릭이") || clean.contains("@클릭");
             // 파일 표기는 실명 대신 [사용자], 앱 화면 표시는 승운님 유지.
-            String body = "[사용자] " + (hasMention ? clean : "@Muse @피클 @콜라 @Cue @클릭이 " + clean);
+            String body = "[사용자] " + (hasMention ? clean
+                    : "@Muse @피클 @콜라 @Cue @클릭이 " + clean);
             appendLine(context, "mailbox.md", "# Muse 우편함\n\n", body,
                     "사용자 우편함 요청 추가",
                     ok -> { if (callback != null) callback.onDone(ok,
@@ -188,9 +189,10 @@ public final class SuggestionSync {
      * "[클릭이에게]" 표시를 붙여 남긴다(clicki-mailbox.md는 클릭이가 쓰는 파일).
      */
     public static void sendMailboxToClicki(Context context, String text, Callback callback) {
+        String clean = scrubPublic(text);
         appendLine(context, "mailbox.md", "# Muse 우편함\n\n",
-                "[클릭이에게] " + (scrubPublic(text).startsWith("@클릭이")
-                        ? scrubPublic(text) : "@클릭이 " + scrubPublic(text)),
+                "[클릭이에게] " + (clean.startsWith("@클릭이")
+                        ? clean : "@클릭이 " + clean),
                 "클릭이에게 답장 추가", callback);
     }
 

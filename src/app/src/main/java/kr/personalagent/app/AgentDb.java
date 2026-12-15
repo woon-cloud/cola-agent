@@ -636,6 +636,30 @@ public final class AgentDb extends SQLiteOpenHelper {
         return result;
     }
 
+    /**
+     * 학습 탭에 보여 줄 지식만 최근순으로 돌려준다({title, source, summary}).
+     * 우편함·인수인계 같은 내부 기록(mailbox:*·handover:*)은 두뇌 참고용으로만 남기고
+     * 사용자 학습 목록에는 내보내지 않는다2026-12-15 승운님 지적: "출처: mailbox:pickle:…"가
+     * 날것으로 보이던 문제). 앱 학습(app:)은 포함한다.
+     */
+    public List<String[]> recentLearnedItems(int limit) {
+        List<String[]> result = new ArrayList<>();
+        try (Cursor cursor = getReadableDatabase().query(
+                "knowledge", new String[]{"title", "source", "summary"},
+                "source IS NULL OR (source NOT LIKE 'mailbox:%' "
+                        + "AND source NOT LIKE 'handover:%' AND source NOT LIKE 'miniapp:%')",
+                null, null, null, "id DESC", String.valueOf(limit))) {
+            while (cursor.moveToNext()) {
+                String title = cursor.getString(0);
+                String source = cursor.getString(1) == null ? "" : cursor.getString(1);
+                String summary = cursor.getString(2) == null ? "" : cursor.getString(2);
+                if (title == null || title.trim().isEmpty()) continue;
+                result.add(new String[]{title.trim(), source, summary.trim()});
+            }
+        }
+        return result;
+    }
+
     /** 앱 지식이 아닌 일반 학습 지식만 최근순으로 돌려준다. */
     public List<String> recentNonAppKnowledge(int limit) {
         List<String> result = new ArrayList<>();

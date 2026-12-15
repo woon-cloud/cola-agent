@@ -87,7 +87,7 @@ public final class MailboxWorker {
                 : "cue".equals(kind) ? "mailbox_hash_cue" : "mailbox_hash_clicki";
         String contentHash = mailboxKey(content);
         if (contentHash.equals(prefs.getString(hashKey, ""))) return 0;
-        // 기존 기록 키는 그대로 유지한다(Muse=mailbox_seen, 피클=pickle_seen).
+        // 기존 기록 키는 그대로 유지한다(Muse=mailbox_seen, 피클=pickle_seen, 클릭이=clicki_seen).
         String seenKey = "Muse".equals(kind) ? "mailbox_seen"
                 : "pickle".equals(kind) ? "pickle_seen"
                 : "cue".equals(kind) ? "cue_seen" : "clicki_seen";
@@ -238,6 +238,8 @@ public final class MailboxWorker {
         Set<String> replied = new HashSet<>(prefs.getStringSet("mailbox_replied", new HashSet<>()));
         if (replied.contains(key)
                 || (!owner && "Muse".equals(kind) && replied.contains(mailboxKey(message)))) return true;
+        // 사용자 대화가 도는 동안에는 배경 답장을 미룬다. 다음 확인(5분)에서 다시 시도한다.
+        if (LocalBrain.userTurnActive()) return false;
         // 먼저 답장 기록을 선점해 화면 쪽 자동 답장과 겹치지 않게 한다. 실패하면 되돌린다.
         replied.add(key);
         prefs.edit().putStringSet("mailbox_replied", replied).apply();

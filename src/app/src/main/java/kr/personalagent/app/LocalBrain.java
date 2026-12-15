@@ -37,6 +37,16 @@ public class LocalBrain {
     private static String loadedPath = null;
     public static volatile String phase = "";
     public static volatile String activeBrainLabel = "";
+    /**
+     * 사용자 대화가 진행 중인지. 폰 두뇌는 한 번에 하나만 돌기 때문에
+     * 우편함·예약 같은 배경 생성이 먼저 잡으면 사용자 답이 그 뒤에 줄을 선다.
+     * 배경 쪽은 userTurnActive()가 참이면 두뇌를 잡지 않고 미룬다.
+     */
+    private static final java.util.concurrent.atomic.AtomicInteger USER_TURNS =
+            new java.util.concurrent.atomic.AtomicInteger(0);
+    public static void beginUserTurn() { USER_TURNS.incrementAndGet(); }
+    public static void endUserTurn() { USER_TURNS.updateAndGet(v -> Math.max(0, v - 1)); }
+    public static boolean userTurnActive() { return USER_TURNS.get() > 0; }
     public static synchronized void unloadModel() { unload(); }
     private static void unload() {
         if (model != null) { try { model.close(); } catch (Throwable ignored) {} model = null; }

@@ -50,7 +50,8 @@ public final class UiTheme {
     public static final int PICKLE_BORDER = Color.rgb(76, 122, 76);
     public static final int CUE_TINT = Color.rgb(226, 240, 240);
     public static final int CUE_BORDER = Color.rgb(62, 124, 134);
-    public static final int CLICKI_TINT = Color.rgb(238, 231, 250);   // 클릭이: 연보라(피클 초록·Cue 청록과 구분)
+    // 클릭이(2026-12-15 합류): 연보라(피클 초록·Cue 청록과 구분)
+    public static final int CLICKI_TINT = Color.rgb(238, 231, 250);
     public static final int CLICKI_BORDER = Color.rgb(122, 92, 180);
     public static final int MENTION = Color.rgb(183, 121, 31);
     public static final int COLA_CALL = Color.rgb(217, 164, 65);

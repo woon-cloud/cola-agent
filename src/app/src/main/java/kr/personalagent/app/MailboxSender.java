@@ -61,11 +61,14 @@ final class MailboxSender {
 
         // 1) 명시 표기
         String[][] tags = {
-                {"[피클]", "pickle"}, {"[Muse]", "Muse"}, {"[콜라]", "cola"}, {"[Cue]", "cue"}, {"[클릭이]", "clicki"}, {"[승운님]", "owner"}, {"[사용자]", "owner"},
+                {"[피클]", "pickle"}, {"[Muse]", "Muse"}, {"[콜라]", "cola"}, {"[Cue]", "cue"},
+                {"[클릭이]", "clicki"}, {"[클릭]", "clicki"},
+                {"[승운님]", "owner"}, {"[사용자]", "owner"},
                 {"피클:", "pickle"}, {"피클：", "pickle"},
                 {"Muse:", "Muse"}, {"Muse：", "Muse"},
                 {"Cue:", "cue"}, {"Cue：", "cue"},
                 {"클릭이:", "clicki"}, {"클릭이：", "clicki"},
+                {"클릭:", "clicki"}, {"클릭：", "clicki"},
                 {"콜라:", "cola"}, {"콜라：", "cola"}, {"승운님:", "owner"}, {"승운님：", "owner"}, {"사용자:", "owner"}, {"사용자：", "owner"},
         };
         for (String[] tag : tags) {
@@ -105,9 +108,18 @@ final class MailboxSender {
                 || body.startsWith("피클 안녕");
         boolean callsClaude = lower.startsWith("Muse,") || lower.startsWith("Muse!")
                 || body.startsWith("안녕 Muse") || lower.startsWith("Muse 안녕");
+        boolean callsClick = body.startsWith("클릭이,") || body.startsWith("클릭이，")
+                || body.startsWith("클릭이!") || body.startsWith("안녕 클릭이")
+                || body.startsWith("클릭이 안녕");
         if ("pickleFile".equals(source)) {
             if (callsPickle) return new Result("Muse", body);
             if (callsClaude) return new Result("pickle", body);
+            if (callsClick) return new Result("pickle", body);
+        }
+        if ("clickiFile".equals(source)) {
+            if (callsClick) return new Result("Muse", body);
+            if (callsClaude) return new Result("clicki", body);
+            if (callsPickle) return new Result("clicki", body);
         }
 
         // 4) 파일 기본값
