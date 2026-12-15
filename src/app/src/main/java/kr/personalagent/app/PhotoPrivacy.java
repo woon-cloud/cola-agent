@@ -34,7 +34,7 @@ final class PhotoPrivacy {
      * 동의가 없거나 민감 사진이면 무조건 폰 안에서만 처리한다.
      */
     static boolean canUseServer(Context context, String instruction) {
-        return UserRules.serverPhotoEditConsent(context) && !isSensitive(instruction);
+        return false; // 승운님 지시: 사진은 무조건 서버로 보내지 않는다.
     }
 
     /** EXIF(위치·기기 정보)를 제거한 JPEG 바이트로 다시 인코딩한다. */
