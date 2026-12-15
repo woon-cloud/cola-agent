@@ -147,6 +147,31 @@ public final class UiTheme {
         button.setStateListAnimator(null);
     }
 
+    /** 밝은 톤 보조 버튼(비서 대화 화면 등 크림 배경용). */
+    public static void warmSecondary(Button button) {
+        Context context = button.getContext();
+        button.setAllCaps(false);
+        button.setTextColor(CHAT_TEXT);
+        button.setTextSize(15);
+        GradientDrawable bg = rounded(context, CHAT_SURFACE, 18);
+        bg.setStroke(dp(context, 1), CHAT_BORDER);
+        button.setBackground(bg);
+        button.setPadding(dp(context, 14), dp(context, 12), dp(context, 14), dp(context, 12));
+        button.setElevation(0);
+        button.setStateListAnimator(null);
+    }
+
+    /** 밝은 톤 입력칸. */
+    public static void warmInput(EditText edit) {
+        Context context = edit.getContext();
+        edit.setTextColor(CHAT_TEXT);
+        edit.setHintTextColor(CHAT_FAINT);
+        GradientDrawable bg = rounded(context, CHAT_SURFACE, 18);
+        bg.setStroke(dp(context, 1), CHAT_BORDER);
+        edit.setBackground(bg);
+        edit.setPadding(dp(context, 16), dp(context, 14), dp(context, 16), dp(context, 14));
+    }
+
     public static void input(EditText edit) {
         Context context = edit.getContext();
         edit.setTextColor(TEXT);
