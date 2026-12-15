@@ -8,6 +8,8 @@ package kr.personalagent.app;
 final class NativeSd {
     private static volatile boolean libraryLoaded = false;
     private static volatile boolean libraryFailed = false;
+    private static volatile String lastLoadError = "";
+    static String lastLoadError() { return lastLoadError; }
 
     private NativeSd() {}
 
@@ -19,6 +21,7 @@ final class NativeSd {
             libraryLoaded = true;
             return true;
         } catch (Throwable e) {
+            lastLoadError = String.valueOf(e);
             libraryFailed = true;
             return false;
         }
