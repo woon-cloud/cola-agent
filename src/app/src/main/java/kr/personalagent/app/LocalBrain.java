@@ -244,6 +244,8 @@ public class LocalBrain {
         } catch (Throwable ignored) {}
     }
     private static void loadModel(File f) {
+        // 140: 두뇌를 올리기 전에 놀고 있는 이미지 엔진을 내려 동시 상주를 막는다.
+        ImageEngine.releaseNativeIfIdle();
         if (model != null && !f.getAbsolutePath().equals(loadedPath)) unload();
         phase = "loading";
         long started = System.currentTimeMillis();
