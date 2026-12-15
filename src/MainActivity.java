@@ -1729,11 +1729,11 @@ public final class MainActivity extends Activity {
     }
 
     private void checkMailboxReplies(boolean replyToLatestIfUnreplied) {
-        // 비서 대화 전체를 로컬 DB에 보관한다(두뇌가 바뀌어도 이어지게).
-        new Thread(() -> MailboxArchive.sync(this)).start();
         long now = System.currentTimeMillis();
         if (!replyToLatestIfUnreplied && now - lastMailboxCheckMs < 30000L) return;
         lastMailboxCheckMs = now;
+        // 비서 대화 전체를 로컬 DB에 보관한다(두뇌가 바뀌어도 이어지게). 스로틀 뒤에만.
+        new Thread(() -> MailboxArchive.sync(this)).start();
         checkPickleMailbox();
         checkClickiMailbox();
         SuggestionSync.fetchReplies(this, content -> {
@@ -1863,7 +1863,7 @@ public final class MainActivity extends Activity {
                 latest = body;
                 String text = body.replaceFirst("^\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}\\]\\s*", "");
                 MailboxSender.Result result = MailboxSender.classify(text, "clickiFile");
-                if (!"click".equals(result.sender)) continue;
+                if (!"clicki".equals(result.sender)) continue;
                 String message = result.body;
                 if (message.isEmpty()) continue;
                 if (seen.add(String.valueOf(body.hashCode()))) fresh.add(message);
@@ -2863,7 +2863,15 @@ public final class MainActivity extends Activity {
                 || compactUser.contains("폰두뇌써")
                 || compactUser.startsWith("작은두뇌야") || compactUser.startsWith("작은두뇌로해")
                 || compactUser.contains("작은두뇌해봐") || compactUser.contains("폰으로만")
-                || compactUser.contains("카나나로답") || compactUser.contains("폰으로답");
+                || compactUser.contains("카나나로답") || compactUser.contains("폰으로답")
+                || compactUser.contains("서버는쓰지마") || compactUser.contains("큰두뇌써")
+                || compactUser.contains("카나나로해") || compactUser.contains("폰으로해줘");
+        // 질문·부정은 지시가 아니다. 모드를 영구 고정하지 않는다.
+        if (compactUser.contains("뭐가좋") || compactUser.contains("가능한기능")
+                || compactUser.contains("방법없") || compactUser.contains("답하지마")
+                || compactUser.contains("작은두뇌쓰지마") || compactUser.contains("폰으로만가능")) {
+            explicitPhone = false;
+        }
         // 147: 맥락 의존 짧은 후속은 최근 대화가 있는 폰 경로로 보낸다.
         // 서버 본문 보호가 최근 대화를 빼므로 서버 두뇌는 "몇명이냐고"를 해석할 맥락이 없다.
         boolean contextPhone = isContextFollowUp(userText) && LocalBrain.ready(this);
@@ -4587,12 +4595,18 @@ public final class MainActivity extends Activity {
                 .remove("update_installing_at").apply();
     }
 
+    /** 백업 복원으로 Long이 Int가 돼도 죽지 않게 숫자로 읽는다. */
+    private long prefLong(String key) {
+        Object v = prefs.getAll().get(key);
+        return v instanceof Number ? ((Number) v).longValue() : 0L;
+    }
+
     /** 다운로드·검증·설치 중이거나, 최근에 설치를 시작해 아직 끝나지 않았으면 true. */
     private boolean isUpdateBusy() {
         if (updateDownloading || updateInstalling) return true;
-        long installingVersion = prefs.getLong("update_installing_version", 0);
+        long installingVersion = prefLong("update_installing_version");
         if (installingVersion <= 0) return false;
-        long startedAt = prefs.getLong("update_installing_at", 0);
+        long startedAt = prefLong("update_installing_at");
         boolean alreadyInstalled = updateManager != null
                 && installingVersion <= updateManager.currentVersionCode();
         boolean expired = System.currentTimeMillis() - startedAt > 10L * 60L * 1000L;
@@ -4656,7 +4670,7 @@ public final class MainActivity extends Activity {
                 if (updateDialogShowing && updateDialog != null && updateDialog.isShowing()) return;
                 // 같은 버전 안내창은 자동으로 한 번만. 취소해도 자동으로는 다시 안 뜨고,
                 // "업데이트해줘" 같은 직접 요청(manual)일 때만 다시 보여준다.
-                if (!manual && prefs.getLong("update_dialog_shown_version", 0) == info.versionCode) {
+                if (!manual && prefLong("update_dialog_shown_version") == info.versionCode) {
                     refresh();
                     return;
                 }
@@ -4719,6 +4733,8 @@ public final class MainActivity extends Activity {
         if (imageWorkBusy()) {
             Toast.makeText(this, "이미지 작업이 끝난 뒤에 설치할게요. 작업은 앱을 닫아도 이어져요.",
                     Toast.LENGTH_LONG).show();
+            updateDownloading = false;
+            clearUpdateInstalling();
             return;
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
