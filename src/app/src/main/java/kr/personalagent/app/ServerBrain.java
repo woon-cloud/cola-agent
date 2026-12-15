@@ -693,7 +693,17 @@ public final class ServerBrain {
                 "[최근 대화]", "owner:", "system:", "<|im_start|>", "너는 콜라야"}) {
             if (t.contains(m)) markers++;
         }
-        return markers >= 2 || t.trim().startsWith("[현재 요청]") || t.trim().toLowerCase().startsWith("owner:");
+        if (markers >= 2 || t.trim().startsWith("[현재 요청]") || t.trim().toLowerCase().startsWith("owner:")) return true;
+        // 150: 지시문 지문(폰과 공통 기준)
+        if (t.trim().length() < 200) {
+            int n = 0;
+            for (String p : new String[]{"개인 비서야", "두뇌 이름일 뿐", "이름이 아니다", "자기소개는",
+                    "존댓말로만", "반드시 한국어로", "프롬프트 복창", "비서 목록은", "너는 콜라"}) {
+                if (t.contains(p)) n++;
+            }
+            return n >= 2;
+        }
+        return false;
     }
 
     private static boolean looksRefused(String text) {
@@ -737,7 +747,7 @@ public final class ServerBrain {
      * 123에서 30초→8초로 줄인 값을 그대로 유지한다.
      */
     public static Result generateFastChain(Context c, String prompt, LocalBrain.Stream stream) {
-        return generate(c, prompt, stream, SYSTEM, 160, 0.7, 12000, ROLE_CHAT); // 137: 빠른 경로는 서버 대기 총 12초(143 피클)
+        return generate(c, prompt, stream, SYSTEM, 512, 0.7, 12000, ROLE_CHAT); // 150 피클: gpt-oss reasoning 토큰 고갈 방지 // 137: 빠른 경로는 서버 대기 총 12초(143 피클)
     }
 
     /** 예약 작업 실행용(백그라운드). */
@@ -868,7 +878,7 @@ public final class ServerBrain {
                     return new Result(out, displayLabel(c, p) + " 두뇌");
                 }
                 failures.add(displayLabel(c, p) + (looksEcho(out) ? " 프롬프트 복창" : " 빈 응답"));
-                setCooldown(c, p, 90_000L, "empty");
+                setCooldown(c, p, 600_000L, "empty"); // 150: 빈 응답 10분 쿨다운
             } catch (Failure f) {
                 lastTimes.put(p.id, System.currentTimeMillis() - started);
                 failures.add(displayLabel(c, p) + " " + koreanReason(f));
@@ -958,7 +968,8 @@ public final class ServerBrain {
             // 무료 모델은 예고 없이 내려간다(404). 예비 모델이 있으면 같은 예산 안에서 한 번 더.
             String alt = p.altModel;
             boolean fitsBudget = budgetMs >= 5000;
-            if (!"404".equals(f.kind) || alt == null || alt.isEmpty() || !fitsBudget) throw f;
+            // 150: 빈 응답(reasoning-only)도 비추론 대체 모델로 1회 재시도
+            if (!("404".equals(f.kind) || "empty".equals(f.kind)) || alt == null || alt.isEmpty() || !fitsBudget) throw f;
             return openAiCompatible(c, p, alt, prompt, stream, system, maxTokens,
                     temperature, budgetMs / 2);
         }
@@ -1005,7 +1016,15 @@ public final class ServerBrain {
             if (choices == null || choices.length() == 0) throw new Failure("empty", "no choices");
             JSONObject message = choices.getJSONObject(0).optJSONObject("message");
             if (message == null) throw new Failure("empty", "no message");
-            return message.optString("content", "").trim();
+            String content = message.optString("content", "").trim();
+            if (content.isEmpty()) {
+                // 150: usage 숫자를 남겨 재규명하지 않게 한다.
+                JSONObject usage = json.optJSONObject("usage");
+                String reasoning = message.optString("reasoning_content", message.optString("reasoning", ""));
+                throw new Failure("empty", "content 0 reasoning " + reasoning.length()
+                        + (usage != null ? " usage " + usage.optInt("completion_tokens", -1) : ""));
+            }
+            return content;
         }
         StringBuilder acc = new StringBuilder();
         try (BufferedReader reader = new BufferedReader(
