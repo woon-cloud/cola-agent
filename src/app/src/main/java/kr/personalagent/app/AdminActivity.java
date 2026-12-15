@@ -44,7 +44,7 @@ public final class AdminActivity extends Activity {
     private TextView chipBrain;
     private TextView chipCaption;
     private LinearLayout statusGrid;
-    private final TextView[] gridValues = new TextView[7];
+    private final TextView[] gridValues = new TextView[3];
     private TextView toggleGridText;
 
     // ③ 내 규칙
@@ -97,7 +97,7 @@ public final class AdminActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(
                 0);
         // 126: 고급 카드는 화면에 들어올 때마다 **항상 접힌 채로** 시작한다.
-        // 저장된 펼침 상태를 되살리면 첫 화면에 '성인 사진 수정' 같은 민감한 항목이
+        // 저장된 펼침 상태를 되살리면 첫 화면에 '자유 의상 모드' 같은 민감한 항목이
         // 그대로 드러나 승운님이 민망하다고 하셨다(125 실기기 확인).
         advancedOpen = false;
         approvalOpen = prefs.getBoolean(PREF_APPROVAL_OPEN, false);
@@ -177,7 +177,7 @@ public final class AdminActivity extends Activity {
         card.addView(chipCaption);
 
         TextView more = new TextView(this);
-        more.setText("나머지 상태 7개 보기");
+        more.setText("나머지 상태 3개 보기");
         more.setTextSize(12.5f);
         more.setTextColor(UiTheme.CHAT_MUTED);
         more.setPadding(dp(16), dp(10), dp(16), dp(12));
@@ -223,15 +223,14 @@ public final class AdminActivity extends Activity {
         if (statusGrid == null) return;
         statusGrid.setVisibility(statusOpen ? View.VISIBLE : View.GONE);
         if (toggleGridText != null) {
-            toggleGridText.setText(statusOpen ? "나머지 상태 접기" : "나머지 상태 7개 보기");
+            toggleGridText.setText(statusOpen ? "나머지 상태 접기" : "나머지 상태 3개 보기");
         }
         if (statusOpen) fillStatusGrid();
     }
 
     private void fillStatusGrid() {
-        String[] labels = new String[]{
-                "업데이트 설치", "정확한 알람", "서버 두뇌",
-                "서버 두뇌 순서", "건의 연결", "두뇌 모드", "폰 두뇌"};
+        // 138 피클 정리: 아래 조작 행과 겹치는 상태는 빼고 두뇌 상태만 남긴다.
+        String[] labels = new String[]{"서버 두뇌", "서버 두뇌 순서", "폰 두뇌"};
         String[] values = statusValues();
         if (gridValues[0] == null) {
             statusGrid.removeAllViews();
@@ -266,20 +265,9 @@ public final class AdminActivity extends Activity {
     }
 
     private String[] statusValues() {
-        PowerManager power = getSystemService(PowerManager.class);
-        AlarmManager alarm = getSystemService(AlarmManager.class);
-        boolean battery = power != null && power.isIgnoringBatteryOptimizations(getPackageName());
-        boolean exactAlarm = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-                (alarm != null && alarm.canScheduleExactAlarms());
-        boolean install = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
-                getPackageManager().canRequestPackageInstalls();
         return new String[]{
-                onOff(install),
-                onOff(exactAlarm),
                 ServerBrain.statusSummary(this),
                 ServerBrain.chainSummary(this),
-                SuggestionSync.connected(this) ? "연결됨" : "안 됨",
-                brainModeLabel(prefs.getString("brain_mode", "auto")),
                 LocalBrain.ready9(this) ? "큰 두뇌 준비됨" : LocalBrain.ready4(this) ? "빠른 두뇌 준비됨" : "준비 안 됨"};
     }
 
@@ -395,19 +383,17 @@ public final class AdminActivity extends Activity {
         conditionValue = navRowValue(card, "조건부 자동 실행", this::showAutoConditionsDialog);
         card.addView(divider());
 
-        // (c) 자동 스위치 5개
+        // (c) 자동 스위치 — 138: 실제로 동작하지 않던 껍데기 토글 2개는 뺐다.
         groupCaption(card, "자동");
-        switchRow(card, "대화에서 기억 자동 추출", null, "rule_memory_auto_extract", true, null);
         switchRow(card, "아침 브리핑 먼저 챙기기", null, "rule_morning_briefing", true, null);
         switchRow(card, "비서끼리 대화 주기 확인 (5분마다)", null, "mailbox_periodic_check", true,
                 (button, on) -> {
                     if (on) Scheduler.scheduleMailboxCheck(this);
                     else Scheduler.cancelMailboxCheck(this);
                 });
-        switchRow(card, "후속 제안 · 빠른 답장 칩", null, "rule_followup_suggest", true, null);
         switchRow(card, "자체 점검 건의를 카드로 보여주기", null, "rule_self_check_card", true, null);
 
-        // (d) 사진 — '성인 사진 수정'은 고급 카드로 옮겼다(123: 첫 화면에 민망하게 노출되던 문제).
+        // (d) 사진 — '자유 의상 모드'는 고급 카드로 옮겼다(123: 첫 화면에 민망하게 노출되던 문제).
         card.addView(divider());
         groupCaption(card, "사진");
         switchRow(card, "서버 사진 편집 동의", null,
@@ -420,15 +406,10 @@ public final class AdminActivity extends Activity {
                     refresh();
                 });
 
-        // (e) 모드
-        card.addView(divider());
-        groupCaption(card, "모드");
-        modeValue = navRowValue(card, "모드 전환", this::showModeSwitcher);
-        navRowValue(card, "사용자 모드 지시", this::showCustomModeDialog);
-
-        // (f) 노트
+        // 138: 모드 2행은 UI에서 제거한다. 함수와 저장값은 초대 기능 때 되살릴 수 있게 남긴다.
+        // (e) 노트
         TextView rulesNote = new TextView(this);
-        rulesNote.setText("승인 규칙·조건부 자동 실행·기억 보관·모드는 승운님이 정해요. "
+        rulesNote.setText("승인 규칙·조건부 자동 실행·기억 보관은 승운님이 정해요. "
                 + "비밀번호·인증번호·카드 정보는 직접 입력하시고, 캡차는 콜라가 임의로 풀지 않아요.");
         rulesNote.setTextSize(11);
         rulesNote.setTextColor(UiTheme.CHAT_FAINT);
@@ -596,26 +577,36 @@ public final class AdminActivity extends Activity {
         navRowValue(advancedBody, "콜라 로그 확인",
                 () -> startActivity(new Intent(this, LogActivity.class)));
         navRowValue(advancedBody, "시스템 알림 기록 정리", () -> {
-            AgentDb db = new AgentDb(this);
-            int removed = db.deleteSystemNotices();
-            db.close();
-            Toast.makeText(this, "시스템 알림 기록 " + removed
-                    + "개를 정리했어요. 대화와 기억은 그대로예요.", Toast.LENGTH_LONG).show();
+            AgentDb countDb = new AgentDb(this);
+            int count = countDb.countSystemNotices();
+            countDb.close();
+            new AlertDialog.Builder(this)
+                    .setTitle("시스템 알림 기록 정리")
+                    .setMessage("시스템 알림 기록 " + count + "개를 지울까요? 대화와 기억은 그대로예요.")
+                    .setPositiveButton("정리", (dialog, which) -> {
+                        AgentDb db = new AgentDb(this);
+                        int removed = db.deleteSystemNotices();
+                        db.close();
+                        Toast.makeText(this, "시스템 알림 기록 " + removed
+                                + "개를 정리했어요. 대화와 기억은 그대로예요.", Toast.LENGTH_LONG).show();
+                    })
+                    .setNegativeButton("취소", null)
+                    .show();
         });
         navRowValue(advancedBody, "백업 · 휴대폰 이전",
                 () -> startActivity(new Intent(this, BackupActivity.class)));
 
-        // 126: 성인 사진 수정은 고급 카드 **맨 끝**으로 내린다. 고급을 펼쳐도 바로
+        // 126: 자유 의상 모드는 고급 카드 **맨 끝**으로 내린다. 고급을 펼쳐도 바로
         // 눈에 띄지 않고, 첫 화면(기능 바로가기·내 규칙)에는 절대 나오지 않는다.
         advancedBody.addView(divider());
-        groupCaption(advancedBody, "성인 · 민감");
-        switchRow(advancedBody, "성인 사진 수정", "폰 안에서만 처리 · 기본 차단",
+        groupCaption(advancedBody, "의상 · 민감");
+        switchRow(advancedBody, "자유 의상 모드", "폰 안에서만 처리",
                 "adult_photo_allowed", false, (button, on) -> {
                     UserRules.setAdultPhotoAllowed(this, on);
                     ((Switch) button).setChecked(on);
                     Toast.makeText(this, on
-                                    ? "성인 사진 수정을 허용했어요. 사진과 지시는 휴대폰 안에서만 처리해요."
-                                    : "성인 사진 수정을 차단했어요.", Toast.LENGTH_LONG).show();
+                                    ? "자유 의상 모드를 켰어요. 사진과 지시는 휴대폰 안에서만 처리해요."
+                                    : "자유 의상 모드를 껐어요.", Toast.LENGTH_LONG).show();
                 });
 
         applyAdvancedOpen();
@@ -735,22 +726,43 @@ public final class AdminActivity extends Activity {
     private void showProviderDialog(ServerBrain.Provider p) {
         if (p.keyless) { showKeylessDialog(p); return; }
         if ("custom".equals(p.id)) { showCustomDialog(p); return; }
-        if ("cloudflare".equals(p.id)) { showCloudflareDialog(p); return; }
         showKeyDialog(p);
     }
 
-    /** 키를 붙여넣는 화면. 발급 주소·한도·데이터 처리 안내를 같이 보여준다. */
+    /**
+     * 138: 키 입력칸에 삼성 패스·Android 자동완성이 끼지 않게 한다.
+     * 비밀번호 variation으로 분류하면 로그인 정보 저장 창이 떠서, 가림은
+     * PasswordTransformationMethod로만 하고 입력 종류는 일반 텍스트로 둔다.
+     */
+    private void noAutofill(EditText input) {
+        input.setSingleLine(true);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        input.setTransformationMethod(
+                android.text.method.PasswordTransformationMethod.getInstance());
+        input.setSaveEnabled(false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+            input.setAutofillHints((String[]) null);
+        }
+    }
+
+    /** 키를 붙여넣는 화면. Cloudflare도 기존 방식대로 한 칸에 계정ID:토큰을 받는다. */
     private void showKeyDialog(ServerBrain.Provider p) {
         String name = ServerBrain.displayLabel(this, p);
+        boolean cloudflare = "cloudflare".equals(p.id);
         boolean linked = ServerBrain.connected(this, p);
         EditText input = new EditText(this);
-        input.setHint("cloudflare".equals(p.id)
-                ? "계정ID:토큰 형식으로 붙여넣기" : name + " API 키 붙여넣기");
-        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        input.setHint(cloudflare
+                ? (linked ? "계정ID:토큰 (비워두면 기존 연결 유지)" : "계정ID:토큰 붙여넣기")
+                : name + " API 키 붙여넣기");
+        noAutofill(input);
         UiTheme.warmInput(input);
         String preview = ServerBrain.savedPreview(this, p);
-        String message = p.note
+        String message = (cloudflare
+                ? "한 칸에 계정ID:토큰 형식으로 붙여넣어 주세요. 계정ID는 이메일이 아니라 "
+                        + "Cloudflare 화면의 Account ID(32자리)예요."
+                : p.note)
                 + (preview.isEmpty() ? "" : "\n\n" + preview)
                 + "\n\n키는 이 휴대폰 안에만 저장되고 백업에도 안 들어가요."
                 + (p.signup == null || p.signup.isEmpty() ? ""
@@ -759,108 +771,83 @@ public final class AdminActivity extends Activity {
                 .setTitle(name + (linked ? " 다시 연결" : " 연결하기"))
                 .setMessage(message)
                 .setView(input)
-                .setPositiveButton("연결", (dialog, which) -> {
-                    String value = input.getText().toString().trim();
-                    if (value.isEmpty()) {
-                        Toast.makeText(this, "붙여넣은 값이 없어요. "
-                                        + ("cloudflare".equals(p.id)
-                                                ? "계정ID:토큰 형식으로 붙여넣어 주세요."
-                                                : name + " API 키를 붙여넣어 주세요."),
-                                Toast.LENGTH_LONG).show();
-                        return;
-                    }
-                    // 136: 실제로 연결로 칠 수 있을 때만 성공으로 말한다.
-                    // 137: 형식 통과와 실제 인증을 나눠, 저장 직후 최소 호출로 확인한다.
-                    boolean ok = ServerBrain.saveKey(this, p, value);
-                    if (!ok) {
-                        Toast.makeText(this, "cloudflare".equals(p.id)
-                                        ? "계정ID와 토큰이 둘 다 필요해요. 계정ID:토큰 형식으로 붙여넣어 주세요."
-                                        : name + " 키 형식을 확인해 주세요.",
-                                Toast.LENGTH_LONG).show();
-                        refresh();
-                        return;
-                    }
-                    Toast.makeText(this, name + " 저장했어요. 인증 확인 중이에요…",
-                            Toast.LENGTH_SHORT).show();
-                    refresh();
-                    verifyProviderAsync(p, name);
-                })
-                .setNegativeButton("취소", null);
-        if (linked) {
+                .setPositiveButton("연결", null)
+                .setNegativeButton("취소", (dialog, which) -> input.setText(""));
+        if (linked || !preview.isEmpty()) {
             builder.setNeutralButton("연결 해제", (dialog, which) -> {
+                input.setText("");
                 ServerBrain.clearKey(this, p);
                 Toast.makeText(this, name + " 연결을 해제했어요.", Toast.LENGTH_SHORT).show();
                 refresh();
             });
         }
-        builder.show();
-    }
-
-    /** 137 승운님 지시: Cloudflare는 계정ID 칸과 토큰 칸을 따로 받는다. */
-    private void showCloudflareDialog(ServerBrain.Provider p) {
-        boolean linked = ServerBrain.connected(this, p);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(20), dp(4), dp(20), 0);
-        EditText account = new EditText(this);
-        account.setHint("계정ID (Cloudflare 화면의 Account ID, 32자리)");
-        account.setText(ServerBrain.cloudflareAccount(this));
-        account.setSingleLine(true);
-        EditText token = new EditText(this);
-        token.setHint(linked ? "토큰 (비워두면 기존 토큰 유지)" : "토큰 (Workers AI API 토큰)");
-        token.setSingleLine(true);
-        token.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        for (EditText e : new EditText[]{account, token}) {
-            UiTheme.warmInput(e);
-            box.addView(e);
-        }
-        String preview = ServerBrain.savedPreview(this, p);
-        String message = "계정ID 칸에는 이메일이 아니라 Cloudflare 화면의 Account ID를 넣어 주세요. "
-                + "토큰 칸에는 Workers AI API 토큰을 넣어 주세요."
-                + (preview.isEmpty() ? "" : "\n\n" + preview)
-                + "\n\n키는 이 휴대폰 안에만 저장되고 백업에도 안 들어가요."
-                + "\n\n키 발급: " + p.signup;
-        AlertDialog.Builder builder = new AlertDialog.Builder(this)
-                .setTitle("Cloudflare" + (linked ? " 다시 연결" : " 연결하기"))
-                .setMessage(message)
-                .setView(box)
-                .setPositiveButton("연결", (dialog, which) -> {
-                    String result = ServerBrain.saveCloudflare(this,
-                            account.getText().toString(), token.getText().toString());
-                    switch (result) {
-                        case "ok":
-                            Toast.makeText(this, "Cloudflare 저장했어요. 인증 확인 중이에요…",
-                                    Toast.LENGTH_SHORT).show();
-                            refresh();
-                            verifyProviderAsync(p, "Cloudflare");
-                            break;
-                        case "email":
-                            Toast.makeText(this, "계정ID 칸에 이메일이 들어갔어요. Cloudflare 화면의 Account ID(32자리)를 넣어 주세요.",
-                                    Toast.LENGTH_LONG).show();
-                            refresh();
-                            break;
-                        case "token":
-                            Toast.makeText(this, "토큰이 필요해요. 토큰 칸에 Workers AI API 토큰을 넣어 주세요.",
-                                    Toast.LENGTH_LONG).show();
-                            refresh();
-                            break;
-                        default:
-                            Toast.makeText(this, "계정ID 형식을 확인해 주세요. Cloudflare 화면의 Account ID(32자리)예요.",
-                                    Toast.LENGTH_LONG).show();
-                            refresh();
-                            break;
+        AlertDialog dialog = builder.create();
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(v -> {
+                    String value = input.getText().toString().trim();
+                    if (cloudflare) {
+                        String result = ServerBrain.saveCloudflare(this, value);
+                        switch (result) {
+                            case "ok":
+                                input.setText("");
+                                dialog.dismiss();
+                                Toast.makeText(this, "Cloudflare 저장했어요. 인증 확인 중이에요…",
+                                        Toast.LENGTH_SHORT).show();
+                                refresh();
+                                verifyProviderAsync(p, "Cloudflare");
+                                break;
+                            case "existing":
+                                input.setText("");
+                                dialog.dismiss();
+                                Toast.makeText(this, "기존 Cloudflare 연결을 그대로 두고 인증을 확인할게요.",
+                                        Toast.LENGTH_SHORT).show();
+                                refresh();
+                                verifyProviderAsync(p, "Cloudflare");
+                                break;
+                            case "email":
+                                Toast.makeText(this, "계정ID 자리에 이메일이 들어갔어요. Account ID(32자리):토큰으로 넣어 주세요. 기존 연결값은 그대로예요.",
+                                        Toast.LENGTH_LONG).show();
+                                input.requestFocus();
+                                input.selectAll();
+                                break;
+                            case "token":
+                                Toast.makeText(this, "토큰이 필요해요. 계정ID:토큰 형식으로 넣어 주세요. 기존 연결값은 그대로예요.",
+                                        Toast.LENGTH_LONG).show();
+                                input.requestFocus();
+                                input.selectAll();
+                                break;
+                            default:
+                                Toast.makeText(this, "계정ID 형식을 확인해 주세요. Cloudflare 화면의 Account ID(32자리):토큰이에요. 기존 연결값은 그대로예요.",
+                                        Toast.LENGTH_LONG).show();
+                                input.requestFocus();
+                                input.selectAll();
+                                break;
+                        }
+                        return;
                     }
-                })
-                .setNegativeButton("취소", null);
-        if (linked || !ServerBrain.savedPreview(this, p).isEmpty()) {
-            builder.setNeutralButton("연결 해제", (dialog, which) -> {
-                ServerBrain.clearKey(this, p);
-                Toast.makeText(this, "Cloudflare 연결을 해제했어요.", Toast.LENGTH_SHORT).show();
-                refresh();
-            });
-        }
-        builder.show();
+                    if (value.isEmpty()) {
+                        Toast.makeText(this, "붙여넣은 값이 없어요. " + name + " API 키를 붙여넣어 주세요.",
+                                Toast.LENGTH_LONG).show();
+                        input.requestFocus();
+                        return;
+                    }
+                    boolean ok = ServerBrain.saveKey(this, p, value);
+                    if (!ok) {
+                        Toast.makeText(this, name + " 키 형식을 확인해 주세요. 기존 연결값은 그대로예요.",
+                                Toast.LENGTH_LONG).show();
+                        input.requestFocus();
+                        input.selectAll();
+                        refresh();
+                        return;
+                    }
+                    input.setText("");
+                    dialog.dismiss();
+                    Toast.makeText(this, name + " 저장했어요. 인증 확인 중이에요…",
+                            Toast.LENGTH_SHORT).show();
+                    refresh();
+                    verifyProviderAsync(p, name);
+                }));
+        dialog.show();
     }
 
     /** 137: 저장 직후 백그라운드 최소 호출로 인증을 확인해 결과를 알린다. */
@@ -927,9 +914,17 @@ public final class AdminActivity extends Activity {
         model.setText(ServerBrain.customModel(this));
         EditText key = new EditText(this);
         key.setHint(ServerBrain.connected(this, p) ? "API 키 (비워두면 기존 키 유지)" : "API 키");
-        key.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        noAutofill(key);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            box.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        }
         for (EditText e : new EditText[]{label, base, model, key}) {
+            e.setSingleLine(true);
+            e.setSaveEnabled(false);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                e.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+                e.setAutofillHints((String[]) null);
+            }
             UiTheme.warmInput(e);
             box.addView(e);
         }
@@ -1012,8 +1007,7 @@ public final class AdminActivity extends Activity {
     private void showTokenDialog() {
         EditText input = new EditText(this);
         input.setHint("GitHub 토큰 붙여넣기");
-        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        noAutofill(input);
         UiTheme.warmInput(input);
         new AlertDialog.Builder(this)
                 .setTitle("건의 연결하기")
