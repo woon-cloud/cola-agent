@@ -1241,7 +1241,7 @@ public final class MainActivity extends Activity {
             String imagePrompt = extractImagePrompt(text);
             db.addMessage("agent", ImageEngine.ready(this)
                     ? "이미지 AI 화면을 열었어요. 말한 내용을 채워뒀으니 확인하고 그려주기 버튼을 눌러주세요."
-                    : "이미지 AI 화면을 열었어요. 먼저 사진 수정 전용 모델(약 1.75GB)을 한 번 받아주세요.");
+                    : "이미지 AI 화면을 열었어요. 먼저 사진 수정 전용 모델(약 5.36GB(Klein) 또는 1.75GB(SD))을 한 번 받아주세요.");
             Intent imageIntent = new Intent(this, ImageAiActivity.class);
             if (!imagePrompt.isEmpty()) imageIntent.putExtra("prompt", imagePrompt);
             startActivity(imageIntent);
@@ -3993,7 +3993,7 @@ public final class MainActivity extends Activity {
                     : LocalBrain.gemmaSelected(this)
                             ? "빠른 두뇌는 Gemma를 선택해 쓰고 있어요"
                                     + (LocalBrain.lastBrainUsed.startsWith("qwen") && !"qwen9".equals(LocalBrain.lastBrainUsed) ? "(방금은 Qwen이 답했어요)" : "")
-                            : "빠른 두뇌 " + (LocalBrain.readySmall(this) ? "Qwen3.5-2B는 " : "Qwen은 ") + (LocalBrain.ready4(this) ? "준비됐고" : "아직 준비 안 됐고");
+                            : "빠른 두뇌 " + LocalBrain.fastBrainName(this) + (LocalBrain.readyFast(this) ? "는 준비됐고" : "는 아직 준비 안 됐고");
             String phone = fast
                     + ", 큰 두뇌 Qwen3.5-9B는 " + (LocalBrain.ready9(this) ? "준비됐어요." : "아직 준비 안 됐어요.");
             String server = ServerBrain.describe(this);
