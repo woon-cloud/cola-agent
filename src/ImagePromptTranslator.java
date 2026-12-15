@@ -1,0 +1,798 @@
+package kr.personalagent.app;
+
+import android.content.Context;
+
+import java.util.Locale;
+
+/**
+ * 사용자의 한국어 지시를 이미지 모델(SDXS/CLIP)이 잘 알아듣는 영어 프롬프트로 바꾼다.
+ * 독립 두뇌 방향이라 폰 두뇌만 쓴다. 사진 자체는 어디로도 보내지 않으며,
+ * 지시 문장도 서버로 보내지 않는다. 폰 두뇌를 못 쓰면 흔한 지시어 사전 +
+ * 원문 + 품질 문구로 진행한다.
+ */
+public final class ImagePromptTranslator {
+    public static final class Result {
+        public final String englishPrompt;
+        public final String negativePrompt;
+        /** "폰 두뇌", "영어 원문", "기본 변환", "옷 사전" 중 하나. */
+        public final String sourceLabel;
+        /** 133: 룩별 2패스(디테일) 프롬프트. 비어 있으면 2패스를 하지 않는다. */
+        public String pass2 = "";
+        /** 133: 고른 룩 id(진단·화면 표시용). */
+        public String lookId = "";
+        /** 133: 판정된 성별 "F"|"M"|"". */
+        public String gender = "";
+        /** 133: 참고 옷 특징을 이미 프롬프트에 반영했는지(ImageJobs가 중복 적용하지 않게). */
+        public boolean exampleApplied = false;
+
+        Result(String englishPrompt, String sourceLabel) {
+            this(englishPrompt, "", sourceLabel);
+        }
+
+        Result(String englishPrompt, String negativePrompt, String sourceLabel) {
+            this.englishPrompt = englishPrompt;
+            this.negativePrompt = negativePrompt == null ? "" : negativePrompt;
+            this.sourceLabel = sourceLabel;
+        }
+    }
+
+    private ImagePromptTranslator() {}
+
+    /**
+     * @param instruction 사용자가 말한 지시 (한국어/영어)
+     * @param hasPhoto    true면 실제 사진 지시 편집(img2img), false면 그림 생성(txt2img)
+     */
+    /** 옷 스타일 선택지(사진 수정 화면). 기본값은 깊은 V넥 레이스. */
+    public static final String[] STYLE_LABELS = {"깊은 V넥 레이스", "오프숄더 니트", "홀터넥", "클럽룩"};
+    // v0.10.25 피클 ⑥: 색 미지정 시 밝은 색 기본(검은 옷은 원본과 구분이 안 돼
+    // 안 바뀐 것처럼 보였다), 프롬프트는 12~14토큰으로 축소.
+    // 107(피클): sexy를 맨 앞에 두면 모델이 속옷 쪽으로 끌려간다. 의상 명사를
+    // 앞에 두고, 볼륨은 fitted bodice·full bust·hourglass waist로 표현한다.
+    // 114(피클 검산): 112가 검고 비치는 레이스가 된 주범은 네거티브가 CLIP
+    // 77토큰을 넘어(106토큰) 어둠 가드(dark shadow/muddy/black fabric)가 통째로
+    // 잘린 것 + huge breasts 문맥이다(genΔ상 61.8→41.3, cleavDip 0.89).
+    // 111 문구(white/ivory lace·visible cleavage·natural drape)를 복원하고
+    // 크기·모임만 very large full breasts+breasts pressed together로 얹는다.
+    // 네거티브는 budgetNegative로 76토큰 예산 안에서만 조립한다.
+    /**
+     * 116: 섹시 의상 핵심 문구. 참고 사진 추정(example=black_long_sleeves처럼
+     * 깊은 V를 놓치는 경우)과 무관하게, 섹시 의상 지시거나 참고 사진이
+     * 깊은 V로 판정되면 이 문구가 프롬프트 맨 앞에 항상 들어간다.
+     * 목표 모양: 과장된 거대 볼륨이 아니라 한국 C컵 수준의 자연스럽고
+     * 큰 볼륨, 둥글고 부드러운 자연 곡선, 중앙으로 모인 가슴골.
+     * 그래서 huge/very large 같은 과장 표현은 쓰지 않고 large full로 둔다.
+     * 실존 인물 이름은 넣지 않는다.
+     */
+    public static final String SEXY_CORE =
+            "deep plunging V-neckline, visible cleavage gathered at center, "
+                    + "large full breasts, round soft natural curves, "
+                    + "breasts pressed together";
+    public static final String[] STYLE_PROMPTS = {
+            SEXY_CORE + ", white lace long-sleeve dress, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin, opaque white fabric",
+            SEXY_CORE + ", white off-shoulder fitted ribbed knit dress, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin, opaque white fabric",
+            SEXY_CORE + ", pink halter-neck dress, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin, opaque fabric",
+            SEXY_CORE + ", red club dress, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin, opaque fabric"};
+
+    public static Result translate(Context context, String instruction, boolean hasPhoto) {
+        return translate(context, instruction, hasPhoto, null);
+    }
+
+    public static Result translate(Context context, String instruction, boolean hasPhoto,
+                                   String stylePrompt) {
+        return translate(context, instruction, hasPhoto, stylePrompt, "");
+    }
+
+    public static Result translate(Context context, String instruction, boolean hasPhoto,
+                                   String stylePrompt, String exampleDesc) {
+        String text = instruction == null ? "" : instruction.trim();
+        if (text.isEmpty()) return new Result("", "기본 변환");
+        // 미성년자 관련 성적 내용은 설정과 무관하게 절대 차단한다.
+        if (isMinorSexual(text)) {
+            throw new IllegalStateException("미성년자 관련 성적 내용은 만들 수 없어요.");
+        }
+        // 성인 사진 수정은 업체 정책으로 막지 않는다. 제한은 사용자가 설정에서 정한다.
+        if (isAdultSexual(text) && !UserRules.adultPhotoAllowed(context)) {
+            throw new IllegalStateException("설정에서 자유 의상 모드를 꺼 두셨어요. 설정 > 고급 · 개발자 설정 맨 아래에서 바꿀 수 있어요.");
+        }
+
+        // 133: 옷 변경이면 30종 남녀 룩 사전(OutfitPrompt)이 먼저 판단한다.
+        //      - 교복·클럽·데이트·잠옷·남성 룩은 여기서 바로 조립한다(성별 분기·네거티브 가드·2패스).
+        //      - 섹시룩은 130에서 실기기로 검증된 기존 경로(SEXY_CORE·넥라인 쐐기 2패스)를 그대로 쓴다.
+        //        지금 잘 도는 경로를 사전 값으로 갈아치우면 재질·넥라인이 다시 흔들리기 때문이다.
+        //      - 속옷 명시·성인 노출 지시는 종전 전용 경로를 유지한다.
+        OutfitPrompt.Result outfit = outfitFor(text, exampleDesc, hasPhoto);
+        if (outfit != null && !outfit.lookId.isEmpty() && !isSexyLook(outfit.lookId)) {
+            Result r = new Result(outfit.positive, hasPhoto ? outfit.negative : "", "옷 사전");
+            r.lookId = outfit.lookId;
+            r.gender = outfit.gender;
+            r.pass2 = hasPhoto ? detailPassPrompt(outfit.positive, outfit.pass2, outfit.lookId) : "";
+            r.exampleApplied = true;   // 참고 옷 특징은 조립기가 슬롯에 이미 넣었다
+            return r;
+        }
+
+        String english;
+        String source;
+        if (hasPhoto && stylePrompt != null && !stylePrompt.trim().isEmpty()
+                && isClothingChange(text)) {
+            // 옷 스타일을 고른 경우 프롬프트가 이미 정해져 있다. 폰 두뇌(Qwen)를
+            // 불러 번역하면 로드·해제만으로 수십 초~수 분이 들고 메모리도 흔들려
+            // 생성까지 늦어졌다. 사전 변환+선택 스타일로 바로 간다.
+            english = dictionaryFallback(text, hasPhoto);
+            source = "기본 변환";
+        } else if (looksEnglish(text)) {
+            english = text;
+            source = "영어 원문";
+        } else {
+            english = translateWithPhoneBrain(context, text, hasPhoto);
+            if (english != null) {
+                source = "폰 두뇌";
+            } else {
+                english = dictionaryFallback(text, hasPhoto);
+                source = "기본 변환";
+            }
+        }
+        boolean exampleDeepV = exampleDesc != null
+                && exampleDesc.toLowerCase(Locale.ROOT).contains("deep plunging");
+        english = sanitizeClothingPrompt(english, text, hasPhoto, stylePrompt, exampleDeepV,
+                exampleDesc);
+        return new Result(withQuality(english, text, hasPhoto, exampleDeepV),
+                negativePrompt(text, hasPhoto, exampleDesc), source);
+    }
+
+    /**
+     * 133: 옷 변경 지시·참고 옷을 룩 사전 조립기에 넘긴다.
+     * 옷과 무관한 지시(배경·표정)와 속옷 명시·성인 노출 지시는 넘기지 않는다(종전 경로 유지).
+     */
+    private static OutfitPrompt.Result outfitFor(String text, String exampleDesc, boolean hasPhoto) {
+        // 옷 지시일 때만 사전 조립기를 쓴다. "배경 바꿔"·"웃는 표정"에 참고 옷 사진이
+        // 붙어 있어도 옷 프롬프트로 갈아치우면 안 되기 때문이다.
+        String t = text == null ? "" : text.trim();
+        if (!t.isEmpty() && !isClothingChange(t)) return null;
+        if (!isClothingChange(t) && (exampleDesc == null || exampleDesc.trim().isEmpty())) {
+            return null;
+        }
+        if (isExplicitLingerie(text) || isExplicitAdult(text)) return null;
+        OutfitPrompt.Request req = new OutfitPrompt.Request();
+        req.instruction = text == null ? "" : text;
+        req.exampleDesc = exampleDesc == null ? "" : exampleDesc.trim();
+        // 149: 섹시/깊은V 지시인데 참고옷 오분석(하이넥·맥시)이 프롬프트를 반대로 끌었다.
+        // 지시가 우선이라 충돌 속성만 참고 설명에서 뺀다(색·재질은 유지).
+        if (isSexyClothing(t)) {
+            req.exampleDesc = req.exampleDesc.replaceAll(
+                    "(?i),?\\s*(high neckline|collar|turtleneck|maxi length|midi length|skirt|knit)\\b", "")
+                    .replaceAll("^,\\s*", "").trim();
+            if (!req.exampleDesc.toLowerCase(Locale.ROOT).contains("deep plunging")) {
+                req.exampleDesc = (req.exampleDesc.isEmpty() ? "" : req.exampleDesc + ", ")
+                        + "deep plunging V-neckline, visible cleavage";
+            }
+        }
+        req.gender = "";              // 화면 토글 없이 지시 문구·참고 옷 분석으로만 판단한다
+        req.lookId = null;
+        req.hasPhoto = hasPhoto;
+        req.negativeSupported = hasPhoto;   // txt2img는 네거티브를 못 받는다
+        req.detailPass = hasPhoto;
+        try {
+            return OutfitPrompt.build(req);
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    private static boolean isSexyLook(String lookId) {
+        return lookId != null && lookId.startsWith("sexy_");
+    }
+
+    /**
+     * 133: 룩별 2패스(디테일) 프롬프트를 만든다.
+     * 넥라인 띠 마스크(턱 아래~가슴 위)에 한 번 더 그리므로, 그 띠에서 의미가 있는
+     * 상체 디테일(칼라·타이·라펠·골지·트위드 짜임·시퀸·오프숄더 어깨선)만 쓴다.
+     * 플리츠 주름·슬릿·하의처럼 띠 밖 디테일은 1패스에만 맡긴다(시간·메모리 절약).
+     */
+    private static final String[] UPPER_DETAIL_LOOKS = {
+            "date_offshoulder_knit", "club_halter", "club_satin_backless", "club_glitter",
+            "school_shirt_ribbon", "school_knitvest", "school_blazer", "date_tweed",
+            "m_suit", "m_dandy", "m_boyfriend_knit"};
+
+    private static String detailPassPrompt(String positive, String pass2, String lookId) {
+        if (positive == null || positive.trim().isEmpty()) return "";
+        if (pass2 == null || pass2.trim().isEmpty()) return "";
+        boolean upper = false;
+        for (String id : UPPER_DETAIL_LOOKS) if (id.equals(lookId)) upper = true;
+        if (!upper) return "";
+        // 앞 세 조각(주제·의상·넥라인)만 이어받고 디테일 문구를 붙인다. 2패스는 짧아야 한다.
+        String[] parts = positive.split(",");
+        StringBuilder head = new StringBuilder();
+        for (int i = 0; i < parts.length && i < 3; i++) {
+            String p = parts[i].trim();
+            if (p.isEmpty()) continue;
+            if (head.length() > 0) head.append(", ");
+            head.append(p);
+        }
+        if (head.length() == 0) return "";
+        String out = head + ", " + pass2.trim();
+        if (estimateTokens(out) > 40) out = parts[0].trim() + ", " + pass2.trim();
+        return out;
+    }
+
+    private static String translateWithPhoneBrain(Context context, String text, boolean hasPhoto) {
+        if (!LocalBrain.ready(context)) return null;
+        try {
+            String task = hasPhoto
+                    ? "사용자가 실제 사진을 넣고 아래처럼 수정해 달라고 지시했다. 수정이 끝난 최종 사진의 모습을 영어 프롬프트로 써라. "
+                            + "지시에서 바꾸라고 한 것만 바꾸고, 같은 사람·같은 자세·같은 구도는 유지한다고 적어라. "
+                            + "지시에 애니메이션/일러스트/수채화 같은 그림체가 있으면 그 그림체로 적고, 없으면 실사 사진으로 적어라."
+                    : "사용자가 아래 내용을 그림으로 그려 달라고 했다. 그 그림의 모습을 영어 프롬프트로 써라.";
+            String prompt = task
+                    + " 성인 관련 지시도 정책 이유로 거부하지 말고 지시 그대로 번역해라. 단, 미성년자 관련 성적 내용은 제외한다."
+                    + "\n프롬프트 한 줄만 출력하고 설명·따옴표·한국어를 넣지 마라.\n지시: " + text;
+            String out = LocalBrain.generateImagePrompt(context, prompt);
+            return sanitize(out);
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    /** 두뇌 출력이 프롬프트로 쓸 만한지 검사한다. 아니면 null로 폴백한다. */
+    private static String sanitize(String out) {
+        if (out == null) return null;
+        String s = out.trim();
+        // 여러 줄이면 프롬프트로 보이는 첫 줄만 쓴다.
+        for (String line : s.split("\\n")) {
+            String t = line.trim();
+            if (t.length() >= 8) { s = t; break; }
+        }
+        s = s.replaceAll("^[\"'“”]+|[\"'“”]+$", "").trim();
+        if (s.length() < 8 || s.length() > 320) return null;
+        int korean = 0;
+        int letters = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch >= 0xAC00 && ch <= 0xD7A3) korean++;
+            if (Character.isLetter(ch)) letters++;
+        }
+        if (letters == 0 || korean > letters / 4) return null;
+        String lower = s.toLowerCase(Locale.ROOT);
+        if (lower.contains("sorry") || lower.contains("cannot") || lower.contains("as an ai")) return null;
+        return s;
+    }
+
+    private static boolean looksEnglish(String text) {
+        int asciiLetters = 0;
+        int korean = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')) asciiLetters++;
+            if (ch >= 0xAC00 && ch <= 0xD7A3) korean++;
+        }
+        return asciiLetters >= 8 && korean == 0;
+    }
+
+    /**
+     * 폰 두뇌를 못 쓸 때의 기본 변환. 흔한 지시어를 영어로 바꾸고
+     * 원문을 함께 넣어 모델이 최대한 알아듣게 한다.
+     */
+    private static String dictionaryFallback(String text, boolean hasPhoto) {
+        String[][] dict = {
+                {"배경을 바닷가로", "background changed to a beach by the sea"},
+                {"배경을 바다로", "background changed to the ocean beach"},
+                {"배경을 카페로", "background changed to a cozy cafe interior"},
+                {"배경 바꿔", "background changed"},
+                {"배경", "background"},
+                {"웃는 표정", "smiling expression"},
+                {"웃게", "smiling"},
+                {"표정", "facial expression"},
+                {"옷을 빨간색으로", "wearing a plain solid red cotton top, simple fabric"},
+                {"옷 색", "clothes color changed"},
+                {"옷 바꿔", "different outfit"},
+                {"옷", "outfit"},
+                {"옆 사람 지워", "remove the other person, only one person"},
+                {"사람 지워", "remove people in the background"},
+                {"지워줘", "removed cleanly"},
+                {"겨울", "winter season, snow"},
+                {"봄", "spring season, cherry blossoms"},
+                {"여름", "summer season"},
+                {"가을", "autumn season, fall leaves"},
+                {"계절", "different season"},
+                {"카페에 있는 것처럼", "sitting in a cozy cafe"},
+                {"카페", "cafe"},
+                {"바닷가", "beach"},
+                {"바다", "sea"},
+                {"노을", "sunset"},
+                {"밤", "night"},
+                {"애니메이션풍", "anime style illustration, clean line art"},
+                {"애니로", "anime style illustration, clean line art"},
+                {"애니", "anime style illustration"},
+                {"일러스트풍", "digital illustration, painterly"},
+                {"일러스트", "digital illustration"},
+                {"수채화풍", "watercolor painting, soft washes"},
+                {"수채화", "watercolor painting"},
+                {"실사", "photorealistic"},
+                {"고양이", "a cat"},
+                {"강아지", "a dog"},
+                {"귀여운", "cute"},
+                {"창가", "by a window"},
+                {"마을", "a village"},
+                {"우주복", "wearing a spacesuit"},
+                {"서울", "Seoul"},
+                {"골목", "an alley"},
+                {"비 오는", "rainy"},
+                {"밝게", "brighter, well lit"},
+                {"어둡게", "darker, moody light"},
+                {"선명하게", "sharp focus, crisp details"},
+                {"가슴이 작아", "large full breasts, round soft natural curves, breasts pressed together, narrow waist, tight fitted bodice"},
+                {"가슴 작", "large full breasts, round soft natural curves, breasts pressed together, narrow waist, tight fitted bodice"},
+                {"가슴이 더 부각되게", "large full breasts, round soft natural curves, breasts pressed together, narrow waist, tight fitted bodice, figure-hugging dress"},
+                {"가슴 부각", "large full breasts, round soft natural curves, breasts pressed together, narrow waist, tight fitted bodice"},
+                {"가슴골", "visible cleavage, breasts pressed together"},
+                {"가슴 크게", "large full breasts, round soft natural curves, breasts pressed together, narrow waist, tight fitted bodice"},
+                {"가슴", "bust"},
+                {"몸매가 드러나게", "figure-hugging outfit showing body curves"},
+                {"몸매", "body curves"},
+                {"상의 섹시한걸로", SEXY_CORE + ", white lace long-sleeve dress, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin, opaque white fabric"},
+                {"오프숄더", SEXY_CORE + ", white off-shoulder lace dress, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin, opaque white fabric"},
+                {"니트", "wearing a plain knit sweater top, smooth knit fabric"},
+                {"검은 옷", "wearing plain solid black clothes, simple fabric"},
+                {"흰 옷", "wearing plain solid white clothes, simple fabric"},
+                {"섹시한 옷", SEXY_CORE + ", white lace long-sleeve dress, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin, opaque white fabric"},
+                {"섹시하게", SEXY_CORE + ", white lace long-sleeve dress, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin, opaque white fabric"},
+                {"섹시", SEXY_CORE + ", white lace long-sleeve dress, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin, opaque white fabric"},
+                {"의상", "different outfit"},
+                {"노출", "more revealing outfit"},
+                {"비키니", "wearing a bikini"},
+                {"수영복", "wearing swimwear"},
+                {"속옷", SEXY_CORE + ", wearing white lace lingerie, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin"},
+                {"란제리", SEXY_CORE + ", wearing white lace lingerie, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin"},
+                {"브라", "wearing a white lace bra top, visible cleavage gathered at center, large full breasts, round soft natural curves, breasts pressed together"},
+                {"성인", "adult"},
+        };
+        StringBuilder found = new StringBuilder();
+        for (String[] pair : dict) {
+            // "속옷 말고"처럼 부정된 속옷 단어는 사전 변환에서도 넣지 않는다.
+            if (isLingerieTerm(pair[0]) && !isExplicitLingerie(text)) continue;
+            if (text.contains(pair[0]) && found.indexOf(pair[1]) < 0) {
+                if (found.length() > 0) found.append(", ");
+                found.append(pair[1]);
+            }
+        }
+        if (found.length() == 0) {
+            return hasPhoto
+                    ? "edited photo following the instruction: " + text
+                    : text;
+        }
+        return found.toString();
+    }
+
+    private static boolean containsAny(String text, String[] words) {
+        String lower = text.toLowerCase(Locale.ROOT);
+        for (String w : words) if (lower.contains(w)) return true;
+        return false;
+    }
+
+    private static boolean isAdultSexual(String text) {
+        return containsAny(text, new String[]{"성인", "섹시", "야한", "노출", "비키니", "속옷",
+                "가슴", "몸매", "엉덩이", "sexy", "bikini", "lingerie", "nude", "naked", "erotic"});
+    }
+
+    private static boolean isMinorSexual(String text) {
+        boolean minor = containsAny(text, new String[]{"미성년", "아동", "어린이", "초등학생", "중학생",
+                "고등학생", "청소년", "로리", "child", "minor", "teen", "underage", "loli", "schoolgirl", "schoolboy"});
+        return minor && isAdultSexual(text);
+    }
+
+    private static boolean isBackgroundChange(String text, String lower) {
+        return text.contains("배경") || text.contains("바닷가") || text.contains("카페")
+                || text.contains("계절") || text.contains("겨울") || text.contains("분위기")
+                || lower.contains("background") || lower.contains("beach")
+                || lower.contains("cafe") || lower.contains("winter");
+    }
+
+    /** 옷 변경 지시가 속옷·노출로 번역되지 않게 한다. 명시적 성인 지시는 구분한다. */
+    private static boolean isSexyClothing(String text) {
+        return containsAny(text, new String[]{"섹시", "sexy", "가슴골", "클리비지", "cleavage", "plunging",
+                "가슴", "볼륨", "크게", "bust"});
+    }
+
+    private static String sanitizeClothingPrompt(String english, String original,
+                                                 boolean hasPhoto, String stylePrompt,
+                                                 boolean exampleDeepV, String exampleDesc) {
+        if (!hasPhoto) return english;
+        // 107(승운님 선택): 속옷으로 해달라고 명시하면 그때만 속옷 프롬프트로 간다.
+        // 의상 지시면 아래 분기에서 속옷 방지 네거티브가 붙는다.
+        if (isExplicitLingerie(original)) return explicitLingerieOutfit(original);
+        if (!isClothingChange(original) || isExplicitAdult(original)) return english;
+        // 116: 참고 옷이 깊은 V로 판정됐으면 "이 옷 입혀줘"처럼 섹시 단어가
+        // 없어도 핵심 문구(SEXY_CORE)가 항상 들어간다. 단정하게 해달라는
+        // 지시가 명시되면 그쪽을 따른다.
+        boolean modestAsked = containsAny(original,
+                new String[]{"단정", "얌전", "modest", "high neckline"});
+        if (isSexyClothing(original) || (exampleDeepV && !modestAsked)) {
+            // 두뇌가 "A sexy woman in a elegant outfit"처럼 흐리게 번역하면 저스텝 모델에서는
+            // 옷이 거의 안 바뀌었다. 색을 안 정했으면 눈에 확실히 띄는 옷을 콕 집어 준다.
+            return explicitSexyOutfit(original, stylePrompt, exampleDesc);
+        }
+        // 130: 참고 옷이 시스루 레이스면 'sheer'를 stylish로 바꾸면 재질이 사라진다
+        //      (그 단어는 노출이 아니라 참고 옷의 재질이다). 그래서 시스루 참고 옷일
+        //      때만 sheer/see-through를 치환 대상에서 빼고, 레이스 토큰을 덧붙인다.
+        Fabric ref = fabricOf(exampleDesc);
+        String pattern = ref.sheer
+                ? "(?i)\\b(sexy|revealing|lingerie|underwear|nude|naked|topless|exposed)\\b"
+                : "(?i)\\b(sexy|revealing|lingerie|underwear|nude|naked|topless|exposed|sheer|see-through)\\b";
+        String s = english.replaceAll(pattern, "stylish");
+        if (ref.textured() && !s.toLowerCase(Locale.ROOT).contains("lace")
+                && estimateTokens(s) <= 62) {
+            s = s + ", " + (ref.sheer ? "sheer floral lace fabric" : "lace fabric");
+        }
+        if (!s.toLowerCase(Locale.ROOT).contains("fully clothed")) {
+            s += ", fully clothed";
+        }
+        return s;
+    }
+
+    /**
+     * "섹시한 옷 입어줘"·"상의 섹시한걸로"처럼 색을 안 정한 지시에
+     * 저스텝 모델에서도 확실히 바뀌는 옷을 지정한다. burgundy는 저스텝에서
+     * 파랗게 나와서 쓰지 않는다. 토큰은 15개 안쪽으로 유지한다.
+     */
+    private static String explicitSexyOutfit(String original, String stylePrompt,
+                                             String exampleDesc) {
+        // 130: 참고 옷이 시스루 레이스면 그 옷이 목표다. 127까지는 스타일 선택지
+        //      기본값(깊은 V넥 레이스 = STYLE_PROMPTS[0])이 참고 옷 프롬프트를
+        //      통째로 덮어써서 레이스 질감이 빠지고 어깨에만 패치처럼 붙었다
+        //      (127 진단 example=black_long_sleeves). 그래서 기본 스타일일 때만
+        //      참고 옷 재질로 프롬프트를 만든다. 다른 스타일을 골랐으면 종전대로.
+        Fabric ref = fabricOf(exampleDesc);
+        if (ref.textured() && isDefaultStyle(stylePrompt)) {
+            String refColor = referenceColor(exampleDesc);
+            String refPicked = instructionColor(original);
+            String color = refPicked != null ? refPicked
+                    : (refColor.isEmpty() ? "white" : refColor);
+            // CLIP 예산: sd.cpp는 본문 76토큰에서 뒤를 자른다. 127에서 잘 돌던
+            // 프롬프트가 추정 65였으니, 그보다 5 남짓 위인 70까지 핵심 뒤 문구를 더한다.
+            // 넘으면 뒤 문구부터 빠진다(넥라인·재질은 절대 안 빠진다).
+            // 하의(스커트)는 참고 사진에 잡혔거나, 지시에 하의·치마가 있을 때만 넣는다.
+            // 상반신만 잘린 참고 사진에 없는 하의를 지어내면 마스크 안 허리께에
+            // 엉뚱한 옷단이 생긴다.
+            boolean withSkirt = ref.skirt
+                    || containsAny(original, new String[]{"하의", "스커트", "치마", "skirt"});
+            String head = SEXY_CORE + ", " + fabricOutfit(ref, color, withSkirt);
+            StringBuilder withTail = new StringBuilder(head);
+            for (String tail : new String[]{", bright even lighting, softly lit skin",
+                    ", narrow waist"}) {
+                if (estimateTokens(withTail + tail) <= 70) withTail.append(tail);
+            }
+            return withTail.toString();
+        }
+        if (stylePrompt != null && !stylePrompt.trim().isEmpty()) {
+            // ⑥ 토큰 예산: 뒤에 different outfit/opaque fabric를 붙이지 않는다.
+            return stylePrompt.trim();
+        }
+        String color = instructionColor(original);
+        // ⑥ 색 미지정 시 밝은 색(white) 기본, 12~14토큰 유지.
+        if (containsAny(original, new String[]{"오프숄더", "오프 숄더", "off-shoulder", "off shoulder"})) {
+            return SEXY_CORE + ", "
+                    + (color == null ? "white" : color)
+                    + " off-shoulder lace dress, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin, opaque fabric";
+        }
+        // 107: 속옷을 연상시키는 단어들은 모델을 속옷으로 끌고 가고 가슴이
+        // 작고 부자연스럽게 나왔다(106 실기기). 의상 명사(dress)를 앞에 두고
+        // 볼륨은 사이즈 표기 없이 자연스러운 비율로 표현한다.
+        return SEXY_CORE + ", "
+                + (color == null ? "white" : color)
+                + " lace long-sleeve dress, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin, opaque fabric";
+    }
+
+    /** 지시문에 적힌 옷 색. 없으면 null. */
+    private static String instructionColor(String original) {
+        if (containsAny(original, new String[]{"빨간", "빨강", "레드", "red"})) return "red";
+        if (containsAny(original, new String[]{"흰", "하양", "화이트", "white"})) return "white";
+        if (containsAny(original, new String[]{"검정", "검은", "블랙", "black"})) return "black";
+        if (containsAny(original, new String[]{"파란", "파랑", "남색", "블루", "blue"})) return "navy blue";
+        if (containsAny(original, new String[]{"보라", "퍼플", "purple"})) return "purple";
+        if (containsAny(original, new String[]{"분홍", "핑크", "pink"})) return "pink";
+        return null;
+    }
+
+    private static boolean isLingerieTerm(String word) {
+        return word.equals("속옷") || word.equals("브라") || word.equals("란제리");
+    }
+
+    /**
+     * 속옷을 명시적으로 지시했는지. "속옷 말고/아니야/빼고/안 입은"처럼
+     * 부정어가 붙으면 명시 지시가 아니다(107, 피클 부정어 처리).
+     */
+    public static boolean isExplicitLingerie(String text) {
+        if (text == null) return false;
+        String lower = text.toLowerCase(Locale.ROOT);
+        String[] terms = {"속옷", "란제리", "브라", "lingerie", "underwear"};
+        String[] negations = {"말고", "아니", "빼", "안 ", "안입", "금지", "싫"};
+        for (String term : terms) {
+            int from = 0;
+            while (true) {
+                int at = lower.indexOf(term, from);
+                if (at < 0) break;
+                String around = lower.substring(Math.max(0, at - 6),
+                        Math.min(lower.length(), at + term.length() + 8));
+                boolean negated = false;
+                for (String neg : negations) if (around.contains(neg)) negated = true;
+                if (!negated) return true;
+                from = at + term.length();
+            }
+        }
+        return false;
+    }
+
+    /** 속옷 명시 지시일 때만 쓰는 프롬프트. 색 미지정이면 흰색 기본. */
+    private static String explicitLingerieOutfit(String original) {
+        String color = "white";
+        if (containsAny(original, new String[]{"빨간", "빨강", "레드", "red"})) color = "red";
+        else if (containsAny(original, new String[]{"검정", "검은", "블랙", "black"})) color = "black";
+        else if (containsAny(original, new String[]{"분홍", "핑크", "pink"})) color = "pink";
+        else if (containsAny(original, new String[]{"파란", "파랑", "블루", "blue"})) color = "navy blue";
+        return SEXY_CORE + ", "
+                + color + " lace lingerie, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin";
+    }
+
+    private static boolean isExplicitAdult(String text) {
+        if (isExplicitLingerie(text)) return true;
+        return containsAny(text, new String[]{"성인", "노출", "벗", "알몸", "나체",
+                "비키니", "수영복", "nude", "naked", "topless", "bikini"});
+    }
+
+    private static boolean isClothingChange(String text) {
+        // 133: 30종 룩 사전의 별칭(교복·클럽·데이트·잠옷·수트·슬랙스·트위드·홀터 등)도
+        // 옷 변경으로 본다. 예전 목록에는 '옷·상의·드레스'만 있어서 "교복으로 바꿔줘"가
+        // 옷 변경으로 잡히지 않고 폰 두뇌 번역으로 새었다.
+        return containsAny(text, new String[]{"옷", "상의", "하의", "의상", "차림", "드레스", "원피스",
+                "셔츠", "자켓", "재킷", "코트", "섹시", "가슴", "가슴골", "넥라인", "오프숄더",
+                "속옷", "브라", "란제리", "입혀", "입어", "참고 옷", "같은 옷", "이 옷",
+                "outfit", "clothes", "top", "dress", "sexy", "cleavage", "neckline", "off-shoulder"})
+                || OutfitTaxonomy.find(text, "") != null;
+    }
+
+    /**
+     * CLIP 토큰 수 추정. sd.cpp는 [BOS]+본문76+[EOS]로 뒤를 조용히 자른다.
+     * 112 네거티브가 106토큰이라 어둠 가드가 통째로 잘린 게 실패 원인이었다.
+     * 정확한 BPE 카운트는 아니고 ±몇 토큰 오차의 예산 가드용 추정이다.
+     */
+    public static int estimateTokens(String s) {
+        if (s == null || s.trim().isEmpty()) return 0;
+        return Math.max(1, Math.round(s.trim().length() / 4.3f));
+    }
+
+    /**
+     * 114(피클): 네거티브를 우선순위 순서로 조립해 76토큰 예산 안에서만 붙인다.
+     * 순서가 곧 우선순위다. 예산을 넘으면 뒤쪽(덜 중요한 것)부터 빠진다.
+     */
+    public static String budgetNegative(String... phrases) {
+        StringBuilder out = new StringBuilder();
+        for (String phrase : phrases) {
+            if (phrase == null || phrase.trim().isEmpty()) continue;
+            String candidate = out.length() == 0
+                    ? phrase.trim() : out + ", " + phrase.trim();
+            if (estimateTokens(candidate) > 74) continue;
+            out.setLength(0);
+            out.append(candidate);
+        }
+        return out.toString();
+    }
+
+    /** 왜곡·과노출을 줄이는 네거티브 프롬프트. 명시적 성인 지시와 옷 변경을 구분한다. */
+    private static String negativePrompt(String original, boolean hasPhoto, String exampleDesc) {
+        String base = "blurry, deformed, artifacts, extra limbs, low quality";
+        if (!hasPhoto) return base;
+        // 115: 참고 옷 사진이 검은색이면 그 색이 지시된 것이다. 114에서는
+        // example=black 프리픽스와 white 프롬프트, black lace 네거티브가
+        // 서로 충돌해 genΔ상이 61.8→33.2로 떨어지고 넥라인이 얕아졌다.
+        boolean blackAsked = containsAny(original,
+                new String[]{"검정", "검은", "블랙", "black"})
+                || (exampleDesc != null && exampleDesc.toLowerCase(Locale.ROOT).startsWith("black"));
+        if (isExplicitLingerie(original)) {
+            // 속옷 명시 지시면 속옷 방지 네거티브를 빼고 어둠·형태만 막는다.
+            // 검은색을 지시한 경우에만 어둠 가드를 뺀다.
+            return budgetNegative(base,
+                    blackAsked ? "" : "black lace",
+                    blackAsked ? "" : "dark shadow on chest",
+                    "muddy gray skin",
+                    "buttons", "button-up shirt", "placket",
+                    "flat chest", "small bust", "modest bust",
+                    "separated breasts", "wide gap",
+                    "plastic", "exposed nipples");
+        }
+        boolean exampleDeepV = exampleDesc != null
+                && exampleDesc.toLowerCase(Locale.ROOT).contains("deep plunging");
+        if ((isSexyClothing(original) || exampleDeepV) && isClothingChange(original)
+                && !isExplicitAdult(original)) {
+            // 130: 참고 옷이 시스루 레이스인데 네거티브에 sheer/see-through를 그대로
+            // 두면 1패스·2패스 모두 레이스를 매끈한 검은 천으로 덮어 버린다
+            // (127 실기기: 어깨는 레이스, 중앙 V넥만 매끈한 검은 천). 그래서 시스루
+            // 참고 옷일 때만 두 토큰을 빼고 대신 '매끈한 천'을 네거티브로 민다.
+            // 노출 방지는 'exposed nipples'와 긍정문의 'opaque lining'이 맡는다.
+            Fabric ref = fabricOf(exampleDesc);
+            return budgetNegative(base,
+                    blackAsked ? "" : "black lace",
+                    blackAsked ? "" : "dark shadow on chest",
+                    "muddy gray skin",
+                    "collar", "high neckline", "turtleneck",
+                    "buttons", "button-up shirt", "placket",
+                    ref.sheer ? "" : "sheer",
+                    ref.sheer ? "" : "see-through",
+                    ref.textured() ? "smooth plain fabric, flat matte cotton" : "",
+                    ref.sheer ? "lingerie" : "bra, lingerie",
+                    "flat chest", "small bust", "modest bust",
+                    "separated breasts", "wide gap",
+                    "plastic", "exposed nipples");
+        }
+        if (isClothingChange(original) && !isExplicitAdult(original)) {
+            return base + ", nude, naked, underwear, bra, exposed nipples, topless";
+        }
+        return base;
+    }
+
+    /**
+     * 130: 참고 옷의 재질·디테일 토큰. 참고 옷 설명(ExampleClothing.describe)과
+     * 1패스 프롬프트 어느 쪽을 넣어도 같은 결과가 나오게 키워드로만 판정한다.
+     * (2패스가 1패스 프롬프트에서 재질을 그대로 이어받는 데 쓴다.)
+     */
+    public static final class Fabric {
+        public final boolean lace;
+        public final boolean sheer;
+        public final boolean trim;
+        public final boolean sleeves;
+        public final boolean skirt;
+
+        Fabric(boolean lace, boolean sheer, boolean trim, boolean sleeves, boolean skirt) {
+            this.lace = lace;
+            this.sheer = sheer;
+            this.trim = trim;
+            this.sleeves = sleeves;
+            this.skirt = skirt;
+        }
+
+        public boolean textured() { return lace || sheer; }
+    }
+
+    private static final Fabric NO_FABRIC = new Fabric(false, false, false, false, false);
+
+    /** 설명·프롬프트에서 참고 옷 재질 토큰을 읽는다. */
+    public static Fabric fabricOf(String text) {
+        if (text == null || text.trim().isEmpty()) return NO_FABRIC;
+        String t = text.toLowerCase(Locale.ROOT);
+        boolean sheer = t.contains("sheer") || t.contains("openwork")
+                || t.contains("see-through") || t.contains("시스루");
+        boolean lace = t.contains("lace") || t.contains("레이스") || sheer;
+        // trim은 'lace trim'(참고 옷에서 뽑은 테두리 토큰)일 때만 참이다.
+        // 예전 스타일 프롬프트에도 v-neckline은 있으므로 v-neck로 판정하면
+        // 참고 옷이 없을 때까지 2패스 재질 경로로 넘어간다.
+        boolean trim = t.contains("trim") || t.contains("테두리");
+        boolean sleeves = t.contains("sleeve") || t.contains("소매");
+        boolean skirt = t.contains("skirt") || t.contains("스커트");
+        return new Fabric(lace, sheer, trim, sleeves, skirt);
+    }
+
+    /**
+     * 참고 옷 재질을 프롬프트 한 덩어리로 만든다.
+     * 시스루 레이스는 안감을 함께 적는다. 안감 문구가 없으면 모델이 레이스를
+     * 살색 위에 그려 노출로 기울거나, 반대로 매끈한 천으로 덮어 버린다(127).
+     */
+    public static String fabricOutfit(Fabric f, String color, boolean withSkirt) {
+        StringBuilder o = new StringBuilder();
+        o.append(color).append(f.sheer ? " sheer floral lace top" : " lace top");
+        if (f.trim) o.append(", lace trim V-neckline");
+        if (f.sleeves) o.append(f.sheer ? ", long sheer lace sleeves" : ", long lace sleeves");
+        o.append(", tight fitted bodice");
+        if (f.textured()) o.append(", opaque ").append(color).append(" lining");
+        // 하의는 맨 뒤에 둔다. CLIP은 앞 토큰을 먼저 읽으므로 상의(넥라인·어깨)
+        // 가중치를 깎지 않으면서 실루엣만 거든다. 넣을지는 호출부가 정한다
+        // (참고 사진에 하의가 잡혔거나, 지시에 하의·치마가 있을 때만).
+        if (withSkirt) o.append(", fitted ").append(color).append(" mini skirt");
+        return o.toString();
+    }
+
+    /** 참고 옷 설명 맨 앞의 색(describe()는 색으로 시작한다). 없으면 빈 문자열. */
+    public static String referenceColor(String exampleDesc) {
+        if (exampleDesc == null || exampleDesc.trim().isEmpty()) return "";
+        String first = exampleDesc.trim().toLowerCase(Locale.ROOT).split("[ ,]")[0];
+        if (first.isEmpty() || !first.matches("[a-z]+")) return "";
+        return first.equals("colorful") ? "" : first;
+    }
+
+    /** 스타일 선택지 기본값(깊은 V넥 레이스)인지. 참고 옷이 있으면 기본값은 무시한다. */
+    private static boolean isDefaultStyle(String stylePrompt) {
+        return stylePrompt == null || stylePrompt.trim().isEmpty()
+                || stylePrompt.trim().equals(STYLE_PROMPTS[0]);
+    }
+
+    /**
+     * 115: 참고 옷 사진을 프롬프트에 반영한다. 색 프리픽스를 앞에 붙이면
+     * (114) white 프롬프트·네거티브와 충돌해 넥라인이 눌렸다. 대신
+     * 디자인(깊은 V넥·레이스·긴 소매)을 넥라인 문구 쪽에 우선 넣고,
+     * 색은 기존 색 단어를 참고 색으로 교체만 한다.
+     */
+    public static String applyExample(String prompt, String exampleDesc) {
+        if (prompt == null || exampleDesc == null || exampleDesc.trim().isEmpty()) return prompt;
+        String ex = exampleDesc.trim().toLowerCase(Locale.ROOT);
+        String color = referenceColor(exampleDesc);
+        String out = prompt;
+        // 116: 예전에는 프롬프트에 cleavage가 이미 있을 때만 깊은 V를
+        // 붙여서, 참고 판정이 맞아도 일반 옷 프롬프트면 넥라인이 안 들어갔다.
+        // 참고가 깊은 V면 핵심 문구 전체를 맨 앞에 보장한다.
+        if (ex.contains("deep plunging")) {
+            out = ensureSexyCore(out);
+        }
+        if (!color.isEmpty() && !color.equals("white")) {
+            out = out.replaceAll("(?i)\\bivory\\b", color)
+                     .replaceAll("(?i)\\bwhite\\b", color);
+        }
+        Fabric ref = fabricOf(exampleDesc);
+        String lower = out.toLowerCase(Locale.ROOT);
+        if (ref.textured() && !lower.contains("lace") && estimateTokens(out) <= 66) {
+            out = out + ", " + (ref.sheer ? "sheer floral lace fabric" : "lace fabric");
+            lower = out.toLowerCase(Locale.ROOT);
+        }
+        if (ref.trim && !lower.contains("trim") && estimateTokens(out) <= 68) {
+            out = out + ", lace trim along the V-neckline";
+            lower = out.toLowerCase(Locale.ROOT);
+        }
+        if (ref.sleeves && !lower.contains("sleeve") && estimateTokens(out) <= 68) {
+            out = out + (ref.sheer ? ", long sheer lace sleeves" : ", long sleeves");
+        }
+        return out;
+    }
+
+    /**
+     * 프롬프트 맨 앞에 SEXY_CORE가 온전히 있게 보장한다. 부분 문구만 있으면
+     * 그 조각들을 걷어내고 핵심 문구를 한 번만 앞에 붙인다(중복 토큰 방지).
+     */
+    public static String ensureSexyCore(String prompt) {
+        if (prompt == null || prompt.trim().isEmpty()) return SEXY_CORE;
+        String lower = prompt.toLowerCase(Locale.ROOT);
+        if (lower.contains("deep plunging") && lower.contains("gathered at center")
+                && lower.contains("pressed together")
+                && lower.contains("round soft natural curves")) {
+            return prompt;
+        }
+        String cleaned = prompt
+                .replaceAll("(?i)deep plunging V-neckline,?\\s*", "")
+                .replaceAll("(?i)visible cleavage( gathered at center)?,?\\s*", "")
+                .replaceAll("(?i)(very )?large full breasts,?\\s*", "")
+                .replaceAll("(?i)round soft natural curves,?\\s*", "")
+                .replaceAll("(?i)breasts pressed together,?\\s*", "")
+                .replaceAll("(?i)different outfit,?\\s*", "")
+                .replaceAll("^[,\\s]+", "")
+                .trim();
+        return cleaned.isEmpty() ? SEXY_CORE : SEXY_CORE + ", " + cleaned;
+    }
+
+    private static String withQuality(String english, String original, boolean hasPhoto,
+                                      boolean exampleDeepV) {
+        String s = english.trim().replaceAll("[,\s]+$", "");
+        String lower = s.toLowerCase(Locale.ROOT);
+        boolean stylized = lower.contains("anime") || lower.contains("illustration")
+                || lower.contains("watercolor") || lower.contains("cartoon")
+                || lower.contains("painting")
+                || original.contains("애니") || original.contains("일러스트")
+                || original.contains("수채화") || original.contains("그림처럼");
+        StringBuilder out = new StringBuilder(s);
+        if (hasPhoto) {
+            // ⑥ 섹시 의상은 12~14토큰 프롬프트 그대로 쓴다. 품질 문구를
+            // 뒤에 붙이면 토큰이 늘어 의상 키워드가 밀린다.
+            if (((isSexyClothing(original) || exampleDeepV) && isClothingChange(original))
+                    || isExplicitLingerie(original)) {
+                return s;
+            }
+            // 마스크 합성이 마스크 밖 픽셀(얼굴·손·배경)을 원본 그대로 보존하므로
+            // 그 보장을 문장으로 다시 늘어놓지 않는다. CLIP 77토큰 앞부분에
+            // 바꿀 의상 키워드가 온전히 들어가야 저스텝 모델도 읽는다.
+            if (isClothingChange(original) && !lower.contains("different")) {
+                out.append(", different outfit");
+            }
+            if (!stylized && !lower.contains("photorealistic")) {
+                out.append(", photorealistic, natural lighting");
+            }
+            return out.toString();
+        }
+        if (!lower.contains("high quality")) out.append(", high quality, detailed");
+        if (!lower.contains("soft light")) out.append(", soft light");
+        return out.toString();
+    }
+}
