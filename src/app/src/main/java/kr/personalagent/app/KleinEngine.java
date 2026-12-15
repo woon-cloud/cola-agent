@@ -12,6 +12,7 @@ final class KleinEngine {
     static volatile boolean downloading;
     private static volatile boolean cancel;
     private static volatile boolean loaded;
+    private static volatile boolean verified;
 
     private static final String RAW = "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/klein/";
     // 파일명, URL, 바이트, sha256
@@ -48,10 +49,26 @@ final class KleinEngine {
         return true;
     }
     static void cancelDownload() { cancel = true; }
+    static File diffusionFile(Context c) { return new File(dir(c), FILES[4][0]); }
+    static File llmFile(Context c) { return new File(dir(c), FILES[5][0]); }
+    static File vaeFile(Context c) { return new File(dir(c), FILES[6][0]); }
+    /** 142 Cue: manifest 크기·SHA가 전부 맞을 때만 로드한다. 한 번 검증하면 프로세스 안에서는 재사용. */
+    static synchronized boolean verifyManifest(Context c) {
+        if (verified) return true;
+        if (!ready(c)) return false;
+        try {
+            if (!sha256(soFile(c)).equals(SO_SHA)) return false;
+            for (int i = 4; i < FILES.length; i++) {
+                File f = new File(dir(c), FILES[i][0]);
+                if (f.length() != Long.parseLong(FILES[i][2]) || !sha256(f).equals(FILES[i][3])) return false;
+            }
+            verified = true; return true;
+        } catch (Exception e) { return false; }
+    }
 
     static synchronized boolean loadLibrary(Context c) {
         if (loaded) return true;
-        if (!ready(c)) return false;
+        if (!verifyManifest(c)) return false;
         try { System.load(soFile(c).getAbsolutePath()); loaded = true; return true; }
         catch (Throwable e) { return false; }
     }
