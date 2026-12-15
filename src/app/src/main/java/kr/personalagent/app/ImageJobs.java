@@ -211,13 +211,18 @@ public final class ImageJobs {
             setCard(cardDb, cardId, STATUS_RUNNING, "말한 지시를 그림 설명으로 바꾸고 있어요.", null);
             ImagePromptTranslator.Result translated = ImagePromptTranslator.translate(
                     app, job.instruction, source != null,
-                    ImagePromptTranslator.STYLE_PROMPTS[clampStyle(styleIndex)]);
+                    ImagePromptTranslator.STYLE_PROMPTS[clampStyle(styleIndex)],
+                    exampleDesc == null ? "" : exampleDesc);
             String effectivePrompt = translated.englishPrompt == null ? "" : translated.englishPrompt;
-            // 예시 옷 사진은 색 참고 문구로만 반영한다(그대로 입히는 기능은 없음).
+            // 115: 참고 사진은 디자인 우선으로 병합한다. 색 프리픽스를 앞에
+            // 붙이면(114) white 프롬프트·black lace 네거티브와 충돌해
+            // genΔ상이 61.8→33.2로 떨어지고 넥라인이 얕아졌다.
             if (exampleDesc != null && !exampleDesc.trim().isEmpty() && source != null) {
-                effectivePrompt = exampleDesc.trim() + ", " + effectivePrompt;
+                effectivePrompt = ImagePromptTranslator.applyExample(
+                        effectivePrompt, exampleDesc.trim());
             }
             job.englishPrompt = effectivePrompt;
+            ImageEngine.lastExampleDesc = exampleDesc == null ? "" : exampleDesc.trim();
             checkCancelled(job);
 
             job.phaseText = "모델 준비 중";
