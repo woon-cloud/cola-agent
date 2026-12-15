@@ -1014,12 +1014,20 @@ public final class MainActivity extends Activity {
                     if (stage > interimStage) {
                         interimStage = stage;
                         long sec = elapsed / 1000;
-                        String interim = stage == 1
-                                ? "잠깐만요, 승운님. 답 정리 중이에요."
-                                : stage == 2
-                                ? "아직 생각 중이에요, 승운님. " + sec + "초째예요. 끝나는 대로 바로 답할게요."
-                                : "생각이 길어지고 있어요, 승운님. " + sec + "초째예요. "
-                                + "너무 오래 걸리면 스스로 멈추고 알려드릴게요.";
+                        // 123: 오래 걸리는 이유를 숨기지 않는다. 모델을 올리는 중이면 그렇게 말한다.
+                        String interim;
+                        if ("loading".equals(LocalBrain.phase)) {
+                            interim = "폰 두뇌를 올리고 있어요, 승운님. " + sec
+                                    + "초째예요. 처음 한 번만 걸리고 다음 말은 빨라요.";
+                        } else if (stage == 1) {
+                            interim = "잠깐만요, 승운님. 답 정리 중이에요.";
+                        } else if (stage == 2) {
+                            interim = "아직 생각 중이에요, 승운님. " + sec
+                                    + "초째예요. 끝나는 대로 바로 답할게요.";
+                        } else {
+                            interim = "생각이 길어지고 있어요, 승운님. " + sec + "초째예요. "
+                                    + "너무 오래 걸리면 스스로 멈추고 알려드릴게요.";
+                        }
                         showInterimBubble(interim);
                     }
                 }
@@ -2435,7 +2443,10 @@ public final class MainActivity extends Activity {
 
     private void runModelTask(String text, long workId) {
         // 이 동안 배경(우편함) 생성은 두뇌를 잡지 않고 양보한다.
+        // 123: 대화가 두뇌를 기다리는 중임을 알려, 배경 답장이 이미 생성 중이어도
+        // 다음 토큰에서 멈추고 자리를 비키게 한다(예전엔 대화가 그 뒤에서 1~3분을 세웠다).
         LocalBrain.beginUserTurn();
+        LocalBrain.beginUserWait();
         try {
             if (workId > 0) {
                 WorkCards.update(db, workId, "진행 중", "작업을 시작했어요.", null, null);
@@ -2450,6 +2461,7 @@ public final class MainActivity extends Activity {
         } catch (Throwable e) {
             finishModelTask(workId, "두뇌가 잠시 막혔어요. 다시 한 번 말해주세요.", false);
         } finally {
+            LocalBrain.endUserWait();
             LocalBrain.endUserTurn();
         }
     }
@@ -2715,7 +2727,10 @@ public final class MainActivity extends Activity {
         boolean phoneOnly = "phone".equals(mode) || "fast".equals(mode) || "big".equals(mode);
         boolean serverOnly = "server".equals(mode);
         boolean sensitive = ServerBrain.isSensitive(userText);
-        if (!phoneOnly && ServerBrain.anyConnected(this) && (serverOnly || !sensitive)) {
+        // 123: 방금 서버가 실패했으면 짧은 대화는 같은 실패를 또 기다리지 않고 폰 두뇌로 간다.
+        // (Groq 30초 + Gemini 30초를 매 말마다 세던 것이 "한 마디에 60초"의 한 축이었다.)
+        boolean serverSkip = fast && ServerBrain.recentlyFailed(120_000L);
+        if (!phoneOnly && !serverSkip && ServerBrain.anyConnected(this) && (serverOnly || !sensitive)) {
             ServerBrain.Result r = fast
                     ? ServerBrain.generateFastChain(this, prompt, stream)
                     : ServerBrain.generateChain(this, prompt, stream);
@@ -2752,6 +2767,7 @@ public final class MainActivity extends Activity {
             Intent svc = new Intent(this, AgentForegroundService.class);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svc); else startService(svc);
         } catch (Exception ignored) {}
+        long turnStartMs = System.currentTimeMillis();
         {
             boolean genericRetried = false;
             String basePrompt = prompt;
@@ -2769,6 +2785,17 @@ public final class MainActivity extends Activity {
                     if (tool == null) {
                         if (isGenericReply(reply) && !genericRetried) {
                             genericRetried = true;
+                            boolean phoneAnswer = lastBrainLabel != null
+                                    && (lastBrainLabel.contains("빠른 두뇌")
+                                    || lastBrainLabel.contains("큰 두뇌"));
+                            long spentMs = System.currentTimeMillis() - turnStartMs;
+                            if (phoneAnswer || spentMs > 25_000L) {
+                                // 123: 폰 두뇌로 이미 오래 걸린 답을 다시 60초 들여 쓰지 않는다.
+                                // generic 마무리만 떼고, 남는 게 없으면 짧은 대체 문장으로 답한다.
+                                String trimmed = cleanReply(reply);
+                                reply = trimmed.length() >= 12
+                                        ? trimmed : contextualFallbackReply(userText);
+                            } else {
                             String retryPrompt = current
                                     + "\n\n[다시 답하라] 방금 답은 generic한 사과·되묻기·선택지 반복이라 버렸다. "
                                     + "최근 대화와 기억을 보고 구체적으로 답하거나 바로 행동하라. 사과만 하지 마라. 같은 질문과 선택지를 반복하지 마라. "
@@ -2786,6 +2813,7 @@ public final class MainActivity extends Activity {
                                 tool = parseTool(retry);
                             } else {
                                 reply = contextualFallbackReply(userText);
+                            }
                             }
                         }
                         if (tool == null) { finalReply = reply; break; }
@@ -2835,9 +2863,27 @@ public final class MainActivity extends Activity {
                 finalReply = "두뇌가 잠시 막혔어요. 다시 시도할게요. 한 번만 다시 말해주세요.";
             }
             LocalBrain.consumeFallbackNotice();
+            logChatTiming(turnStartMs, userText);
             String reply = cleanReply(finalReply == null ? "끝났어요." : finalReply);
             finishModelTask(workId, reply, !reply.startsWith("두뇌가 잠시 막혔어요"));
         }
+    }
+
+    /**
+     * 123 진단: 한 마디에 시간이 어디서 들었는지 남긴다(설정 → 콜라 로그).
+     * 개인정보·본문은 넣지 않고 시간·두뇌 이름·토큰 수만 남긴다.
+     */
+    private void logChatTiming(long startedMs, String userText) {
+        try {
+            long totalMs = System.currentTimeMillis() - startedMs;
+            String brain = lastBrainLabel == null || lastBrainLabel.isEmpty()
+                    ? "폰 두뇌" : lastBrainLabel;
+            String detail = String.format(java.util.Locale.KOREA,
+                    "전체 %.1f초 · %s · 모델준비 %dms · 생성 %dms · %d자/%d토큰 · 서버 %s",
+                    totalMs / 1000.0, brain, LocalBrain.lastLoadMs, LocalBrain.lastGenerateMs,
+                    LocalBrain.lastOutChars, LocalBrain.lastMaxTokens, ServerBrain.timingSummary());
+            db.audit("chat_timing", detail);
+        } catch (Throwable ignored) {}
     }
 
     private String toolLabel(String name, String arg) {

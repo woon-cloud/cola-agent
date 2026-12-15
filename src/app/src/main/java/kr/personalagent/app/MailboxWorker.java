@@ -245,7 +245,17 @@ public final class MailboxWorker {
         replied.add(key);
         prefs.edit().putStringSet("mailbox_replied", replied).apply();
 
-        String[] generated = generateReply(app, message, sender, owner);
+        String[] generated;
+        try {
+            generated = generateReply(app, message, sender, owner);
+        } catch (LocalBrain.UserPriorityException busy) {
+            // 123: 사용자 대화가 두뇌를 쓰고 있으면 답장을 지금 쓰지 않는다.
+            // 선점한 키를 되돌려 다음 확인 때 다시 시도한다(먼저 답변하는 게 우선).
+            Set<String> rollback = new HashSet<>(prefs.getStringSet("mailbox_replied", new HashSet<>()));
+            rollback.remove(key);
+            prefs.edit().putStringSet("mailbox_replied", rollback).apply();
+            return false;
+        }
         String replyText = SuggestionSync.scrubPublic(generated[0]);
         String mention = owner ? "@사용자 " : "Muse".equals(kind) ? "@Muse "
                 : "pickle".equals(kind) ? "@피클 "
@@ -373,6 +383,9 @@ public final class MailboxWorker {
                     if (!fallbackReason.isEmpty()) label = label + " · " + fallbackReason;
                     return new String[]{cleaned, label};
                 }
+            } catch (LocalBrain.UserPriorityException busy) {
+                // 사용자 대화에 자리를 비켜 줬다. 기본 답장으로 때우지 않고 다음 차례로 미룬다.
+                throw busy;
             } catch (Throwable ignored) {}
         }
         if (owner) {

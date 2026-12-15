@@ -45,6 +45,27 @@ public final class ServerBrain {
 
     /** 마지막 서버 호출이 왜 실패했는지(키 값은 절대 넣지 않는다). 폴백 표시용. */
     public static volatile String lastFailureReason = "";
+    /**
+     * 123: 서버가 한 번 실패하면 짧은 대화에서는 같은 실패를 다시 기다리지 않는다.
+     * 예전에는 Groq 30초 + Gemini 30초를 매 말마다 기다려 "한 마디에 60초"가 됐다.
+     */
+    private static volatile long lastFailureAt = 0L;
+    /** 프로바이더별 마지막 소요(ms). -1은 이번 차례에 시도하지 않음. 진단용. */
+    private static volatile long lastGroqMs = -1L;
+    private static volatile long lastGeminiMs = -1L;
+
+    /** 최근 windowMs 안에 서버가 실패했으면 true. 짧은 대화는 폰 두뇌로 바로 간다. */
+    public static boolean recentlyFailed(long windowMs) {
+        long at = lastFailureAt;
+        return at > 0L && System.currentTimeMillis() - at < windowMs;
+    }
+
+    /** 진단용 요약(키·본문 없이 시간만). */
+    public static String timingSummary() {
+        return "groq " + (lastGroqMs < 0 ? "건너뜀" : lastGroqMs + "ms")
+                + " · gemini " + (lastGeminiMs < 0 ? "건너뜀" : lastGeminiMs + "ms")
+                + (lastFailureReason.isEmpty() ? "" : " · " + lastFailureReason);
+    }
 
     private ServerBrain() {}
 
@@ -104,10 +125,10 @@ public final class ServerBrain {
     /**
      * v0.10.46(121): 짧은 인사·짧은 질문용 빠른 경로. 같은 서버 모델을 쓰되
      * 출력 상한과 읽기 타임아웃을 줄여, 서버가 늘어지면 폰 두뇌로 빨리 넘어간다.
-     * 긴 작업은 기존 generateChain(1200토큰·60초)을 그대로 쓴다.
+     * 123: 30초는 너무 길었다. 짧은 말 한 마디에 60초를 쓰지 않게 8초로 줄인다.
      */
     public static Result generateFastChain(Context c, String prompt, LocalBrain.Stream stream) {
-        return generateChain(c, prompt, stream, SYSTEM, 420, 0.7, 30000);
+        return generateChain(c, prompt, stream, SYSTEM, 400, 0.7, 8000);
     }
 
     /** 예약 작업 실행용. 분석기 규칙이 아니라 대화와 같은 규칙(SYSTEM)으로 돈다. */
@@ -134,35 +155,44 @@ public final class ServerBrain {
      * 늘어지는 서버를 기다리지 않고 폰 두뇌 폴백으로 빨리 넘어간다.
      */
     public static Result generateMailboxChain(Context c, String prompt) {
-        return generateChain(c, prompt, null, MAILBOX_SYSTEM, 420, 0.6, 30000);
+        return generateChain(c, prompt, null, MAILBOX_SYSTEM, 420, 0.6, 10000);
     }
 
     private static Result generateChain(Context c, String prompt, LocalBrain.Stream stream,
                                         String system, int maxTokens, double temperature,
                                         int readTimeoutMs) {
         java.util.List<String> failures = new java.util.ArrayList<>();
+        lastGroqMs = -1L;
+        lastGeminiMs = -1L;
         if (groqConnected(c)) {
+            long started = System.currentTimeMillis();
             try {
                 LocalBrain.activeBrainLabel = "Groq 두뇌";
                 String out = groq(c, prompt, stream, system, maxTokens, temperature, readTimeoutMs);
-                if (!looksRefused(out)) { lastFailureReason = ""; return new Result(out, "Groq 두뇌"); }
+                lastGroqMs = System.currentTimeMillis() - started;
+                if (!looksRefused(out)) { lastFailureReason = ""; lastFailureAt = 0L; return new Result(out, "Groq 두뇌"); }
                 failures.add("Groq 빈 응답");
             } catch (Exception e) {
+                lastGroqMs = System.currentTimeMillis() - started;
                 failures.add("Groq " + shortReason(e));
             }
         }
         if (geminiConnected(c)) {
+            long started = System.currentTimeMillis();
             try {
                 LocalBrain.activeBrainLabel = "Gemini 두뇌";
                 String out = gemini(c, prompt, system, maxTokens, temperature, readTimeoutMs);
-                if (!looksRefused(out)) { lastFailureReason = ""; return new Result(out, "Gemini 두뇌"); }
+                lastGeminiMs = System.currentTimeMillis() - started;
+                if (!looksRefused(out)) { lastFailureReason = ""; lastFailureAt = 0L; return new Result(out, "Gemini 두뇌"); }
                 failures.add("Gemini 빈 응답");
             } catch (Exception e) {
+                lastGeminiMs = System.currentTimeMillis() - started;
                 failures.add("Gemini " + shortReason(e));
             }
         }
         lastFailureReason = failures.isEmpty() ? "서버 키 없음"
                 : "서버 응답 없음(" + String.join("/", failures) + ")";
+        lastFailureAt = System.currentTimeMillis();
         return null;
     }
 
@@ -291,7 +321,9 @@ public final class ServerBrain {
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         conn.setRequestMethod("POST");
         conn.setDoOutput(true);
-        conn.setConnectTimeout(readTimeoutMs <= 30000 ? 8000 : 15000);
+        // 123: 짧은 대화(8~10초 예산)는 연결도 짧게 잡는다. 예전엔 30초 예산에도 연결에 8초를 썼다.
+        conn.setConnectTimeout(readTimeoutMs <= 10000 ? 4000
+                : readTimeoutMs <= 30000 ? 8000 : 15000);
         conn.setReadTimeout(readTimeoutMs);
         conn.setRequestProperty("Content-Type", "application/json");
         conn.setRequestProperty("User-Agent", "cola-agent");

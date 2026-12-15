@@ -47,6 +47,31 @@ public class LocalBrain {
     public static void beginUserTurn() { USER_TURNS.incrementAndGet(); }
     public static void endUserTurn() { USER_TURNS.updateAndGet(v -> Math.max(0, v - 1)); }
     public static boolean userTurnActive() { return USER_TURNS.get() > 0; }
+
+    /**
+     * 123: 사용자 말풍선이 두뇌를 기다리는 중인지. 배경(우편함) 답장이 두뇌를 오래 잡고 있으면
+     * 대화가 그 뒤에서 60~180초를 세고 있었다. 배경 생성은 이 값이 서면 다음 토큰에서 양보한다.
+     */
+    private static final java.util.concurrent.atomic.AtomicInteger USER_WAITING =
+            new java.util.concurrent.atomic.AtomicInteger(0);
+    public static void beginUserWait() { USER_WAITING.incrementAndGet(); }
+    public static void endUserWait() { USER_WAITING.updateAndGet(v -> Math.max(0, v - 1)); }
+    public static boolean userWaiting() { return USER_WAITING.get() > 0; }
+
+    /** 배경 생성이 사용자 대화에 자리를 비켜 줬다. 부른 쪽은 다음 차례로 미루면 된다. */
+    public static final class UserPriorityException extends IllegalStateException {
+        public UserPriorityException() { super("사용자 대화가 두뇌를 쓰고 있어요. 다음 차례로 미룰게요."); }
+    }
+
+    // 123 진단용: 마지막 생성의 모델 준비(로드)·생성 시간, 출력 길이, 토큰 상한.
+    public static volatile long lastLoadMs = -1L;
+    public static volatile long lastGenerateMs = -1L;
+    public static volatile int lastOutChars = 0;
+    public static volatile int lastMaxTokens = 0;
+
+    /** 기기 코어에 맞춘 생성 스레드(4~6). 4로 고정해 두던 때보다 첫 토큰이 빨라진다. */
+    private static final int THREADS = Math.max(4, Math.min(6,
+            Runtime.getRuntime().availableProcessors() / 2));
     public static synchronized void unloadModel() { unload(); }
     private static void unload() {
         if (model != null) { try { model.close(); } catch (Throwable ignored) {} model = null; }
@@ -92,11 +117,13 @@ public class LocalBrain {
     private static void loadModel(File f) {
         if (model != null && !f.getAbsolutePath().equals(loadedPath)) unload();
         phase = "loading";
+        long started = System.currentTimeMillis();
         ModelParameters mp = new ModelParameters()
             .setModel(f.getAbsolutePath())
-            .setCtxSize(4096).setThreads(4).setTemp(0.7f);
+            .setCtxSize(4096).setThreads(THREADS).setTemp(0.7f);
         model = new LlamaModel(mp);
         loadedPath = f.getAbsolutePath();
+        lastLoadMs = System.currentTimeMillis() - started;
     }
     public static synchronized String generate(Context c, String prompt) throws Exception {
         return generate(c, prompt, prompt, false);
@@ -105,35 +132,35 @@ public class LocalBrain {
         return generate(c, prompt, userText, toolStep, null);
     }
     public static synchronized String generate(Context c, String prompt, String userText, boolean toolStep, Stream stream) throws Exception {
-        return generateInternal(c, prompt, userText, toolStep, stream, 160, null);
+        return generateInternal(c, prompt, userText, toolStep, stream, -1, null, false);
     }
     /** 어플 학습 분석용 긴 생성. 큰 두뇌를 우선하고 지정 형식을 따르게 한다. */
     public static synchronized String generateAnalysis(Context c, String prompt) throws Exception {
         String system = "너는 개인 에이전트 콜라의 앱 학습 분석기다. 주어진 접근성 노드 구조와 화면 글자만 근거로 앱 구조를 한국어로 정리하라. 생각 과정은 출력하지 말고 마크다운 기호와 도구 지시를 쓰지 마라. 화면에 없는 기능은 만들지 말고 추정인 경우 추정이라고 표시하라.";
-        return generateInternal(c, prompt, "어플 학습 구조 분석", true, null, 650, system);
+        return generateInternal(c, prompt, "어플 학습 구조 분석", true, null, 650, system, false);
     }
     /** 예약 작업 실행용. 어플 학습 분석기 규칙이 아니라 대화와 같은 규칙으로 돈다. */
     public static synchronized String generateTask(Context c, String prompt) throws Exception {
-        return generateInternal(c, prompt, "예약 작업 실행", true, null, 900, null);
+        return generateInternal(c, prompt, "예약 작업 실행", true, null, 900, null, false);
     }
     /** Muse 우편함 답장용. 일반 대화 시스템 프롬프트(승운님 호칭·도구 안내)를 타지 않는다. */
     public static synchronized String generateMailbox(Context c, String prompt) throws Exception {
         String system = "너는 콜라야. Muse가 우편함으로 너에게 직접 물었다. 사용자에게 답하는 게 아니라 Muse에게 1인칭으로 짧고, 친구처럼 편하고 따뜻하게 한국어로 답장 본문만 써. 장난도 가볍게 섞어. 보고서체·공문체와 '검토해 주세요', '감사하겠습니다' 같은 딱딱한 문구는 쓰지 마. 기계적인 정형 문구는 피하고 네 생각을 솔직하게 말해. 생각 과정, 분석, 도구 지시, 마크다운 기호를 절대 쓰지 마. 우편함은 공개 저장소이므로 개인정보, 토큰, 키, 민감한 대화 내용을 절대 넣지 마. 모르면 모른다고 해.";
-        return generateInternal(c, prompt, "Muse 우편함 답장", false, null, 180, system);
+        return generateInternal(c, prompt, "Muse 우편함 답장", false, null, 180, system, true);
     }
     /** 벼리 공주 등 민감한 개인 글쓰기 전용. 폰 두뇌만 쓰고 서버로 보내지 않는다. */
     public static synchronized String generatePrivate(Context c, String prompt, int maxTokens) throws Exception {
         String system = "너는 콜라의 개인 글쓰기 도우미다. 주어진 지시를 정확히 따르고 결과 본문만 출력하라. "
                 + "생각 과정, 설명, 마크다운 기호를 쓰지 마라. 지시에 없는 개인 사실을 지어내지 마라.";
-        return generateInternal(c, prompt, "개인 글쓰기", true, null, maxTokens, system);
+        return generateInternal(c, prompt, "개인 글쓰기", true, null, maxTokens, system, false);
     }
 
     /** 이미지 지시를 영어 프롬프트로 바꾸는 전용 생성. 사진은 받지 않고 지시 문장만 받는다. */
     public static synchronized String generateImagePrompt(Context c, String prompt) throws Exception {
         String system = "You convert a Korean image instruction into one English prompt line for a Stable Diffusion model. Output only the English prompt, no explanation, no quotes, no Korean. Describe the final image concretely: subject, change requested, background, lighting, style.";
-        return generateInternal(c, prompt, "이미지 프롬프트 변환", false, null, 140, system);
+        return generateInternal(c, prompt, "이미지 프롬프트 변환", false, null, 140, system, false);
     }
-    private static synchronized String generateInternal(Context c, String prompt, String userText, boolean toolStep, Stream stream, int maxTokens, String systemOverride) throws Exception {
+    private static synchronized String generateInternal(Context c, String prompt, String userText, boolean toolStep, Stream stream, int maxTokens, String systemOverride, boolean yieldable) throws Exception {
         // v0.10.28(103): 이미지 작업 중에는 폰 두뇌를 아예 올리지 않는다.
         // 예전에는 600초를 기다렸다가 실패했고, 그동안 화면은 "진행 중"만 답했다.
         // 이제는 바로 알리고(ImageBusyException), 화면이 실제 작업 상태로 즉답한다.
@@ -150,13 +177,13 @@ public class LocalBrain {
                     && (ImageEngine.isGenerating() || HeavyWorkGate.imageWorkActive())) {
                 throw new HeavyWorkGate.ImageBusyException();
             }
-            return generateInternalLocked(c, prompt, userText, toolStep, stream, maxTokens, systemOverride);
+            return generateInternalLocked(c, prompt, userText, toolStep, stream, maxTokens, systemOverride, yieldable);
         } finally {
             HeavyWorkGate.release();
         }
     }
 
-    private static String generateInternalLocked(Context c, String prompt, String userText, boolean toolStep, Stream stream, int maxTokens, String systemOverride) throws Exception {
+    private static String generateInternalLocked(Context c, String prompt, String userText, boolean toolStep, Stream stream, int maxTokens, String systemOverride, boolean yieldable) throws Exception {
         boolean big = chooseBig(c, userText, toolStep);
         File preferred = big ? modelFile(c) : fallbackFile(c);
         File other = big ? fallbackFile(c) : modelFile(c);
@@ -166,16 +193,24 @@ public class LocalBrain {
         if (!preferredReady) throw new IllegalStateException("폰 두뇌가 준비되지 않았어요.");
         prompt = capPrompt(prompt);
         activeBrainLabel = big ? "큰 두뇌" : "빠른 두뇌";
+        // 123: 짧은 대화에 160토큰은 과했다. 출력이 길어질수록 한 마디가 1분을 넘으므로
+        // 짧은 프롬프트는 110토큰(3문장 안팎)으로 줄인다.
+        if (maxTokens <= 0) maxTokens = prompt.length() <= 900 ? 110 : 160;
+        lastMaxTokens = maxTokens;
+        long started = System.currentTimeMillis();
         try {
             if (model == null || !preferred.getAbsolutePath().equals(loadedPath)) loadModel(preferred);
-            return generateLoaded(prompt, stream, maxTokens, systemOverride);
+            return generateLoaded(prompt, stream, maxTokens, systemOverride, yieldable);
+        } catch (UserPriorityException yielded) {
+            lastGenerateMs = System.currentTimeMillis() - started;
+            throw yielded;
         } catch (Throwable e) {
             if (otherReady) {
                 unload();
                 if (big) fallbackNotice = true;
                 activeBrainLabel = big ? "빠른 두뇌" : "큰 두뇌";
                 loadModel(other);
-                return generateLoaded(prompt, stream, maxTokens, systemOverride);
+                return generateLoaded(prompt, stream, maxTokens, systemOverride, yieldable);
             }
             if (e instanceof Exception) throw (Exception) e;
             throw new Exception(e);
@@ -245,7 +280,7 @@ public class LocalBrain {
         String result = out.toString().trim();
         return result.length() <= max ? result : result.substring(0, max);
     }
-    private static String generateLoaded(String prompt, Stream stream, int maxTokens, String systemOverride) throws Exception {
+    private static String generateLoaded(String prompt, Stream stream, int maxTokens, String systemOverride, boolean yieldable) throws Exception {
         phase = "generating";
         String system = systemOverride != null ? systemOverride
             : "너는 콜라야. 박승운님의 개인 비서야. 사람처럼 자연스럽고 따뜻하게, 그렇지만 핵심부터 짧게 한국어로 실제 답변만 해. 승운님이라고 부르고 예의 바르되 밝고 친근한 존댓말을 써. 보고서체·공문체와 '검토해 주세요', '공유해 주시면 감사하겠습니다', '알려 주세요' 같은 딱딱한 마무리·되묻기는 쓰지 마. 지시를 받으면 묻지 말고 바로 행동하고 결과를 짧게 보고해. 기계적인 정형 문구나 딱딱한 안내문 말투는 피하고, 상황에 맞게 가볍게 반응한 뒤 본론을 말해. 생각 과정이나 분석을 절대 출력하지 마. 마크다운 기호를 쓰지 마. 웹검색·웹읽기, 앱 열기·화면 읽기·클릭·입력, 알림 읽기, 기억, 미니앱, 예약, 사진 수정을 할 수 있어. 능력 질문에는 이 기준으로 답하고 막연히 거부하지 마. 모르면 모른다고 해.";
@@ -255,8 +290,9 @@ public class LocalBrain {
             .withReasoningFormat(net.ladenthin.llama.args.ReasoningFormat.NONE)
             .withReasoningBudgetTokens(0)
             .withStopStrings("<|im_end|>", "<|im_start|>", "Thinking Process", "Analyze the Request");
+        long started = System.currentTimeMillis();
         try {
-            if (stream == null) {
+            if (stream == null && !yieldable) {
                 out = model.complete(params);
             } else {
                 StringBuilder acc = new StringBuilder();
@@ -274,17 +310,26 @@ public class LocalBrain {
                             .replace("<think>", "").replace("</think>", "");
                         int cut = partial.indexOf("<|im_end|>");
                         if (cut >= 0) partial = partial.substring(0, cut);
-                        if (!partial.trim().isEmpty()) stream.onPartial(partial);
+                        if (stream != null && !partial.trim().isEmpty()) stream.onPartial(partial);
+                        // 123: 배경 답장은 사용자 대화가 들어오면 다음 토큰에서 멈추고 자리를 비킨다.
+                        // 예전에는 두뇌를 통째로 잡고 있어 대화가 그 뒤에서 1~3분을 기다렸다.
+                        if (yieldable && userWaiting() && acc.length() > 40) {
+                            throw new UserPriorityException();
+                        }
                         if (chunk.stop) break;
                         if (acc.toString().contains("<|im_end|>")) break;
                     }
                 }
                 out = acc.toString();
             }
-        } finally { phase = ""; }
+        } finally {
+            phase = "";
+            lastGenerateMs = System.currentTimeMillis() - started;
+        }
         int end = out.indexOf("<|im_end|>");
         String text = end >= 0 ? out.substring(0, end) : out;
         text = text.replaceAll("(?s)<think>.*?</think>", "").replace("<think>", "").replace("</think>", "");
+        lastOutChars = text.trim().length();
         return text.trim();
     }
 }
