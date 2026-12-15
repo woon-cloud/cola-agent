@@ -44,7 +44,9 @@ public final class AdminActivity extends Activity {
     private TextView chipBrain;
     private TextView chipCaption;
     private LinearLayout statusGrid;
-    private final TextView[] gridValues = new TextView[7];
+    // 138: 상태 그리드에서 고급 카드와 겹치던 4개(업데이트 설치·정확한 알람·건의 연결·두뇌 모드)를
+    // 빼고 두뇌 관련 3개만 남긴다.
+    private final TextView[] gridValues = new TextView[3];
     private TextView toggleGridText;
 
     // ③ 내 규칙
@@ -177,7 +179,7 @@ public final class AdminActivity extends Activity {
         card.addView(chipCaption);
 
         TextView more = new TextView(this);
-        more.setText("나머지 상태 7개 보기");
+        more.setText("나머지 상태 3개 보기");
         more.setTextSize(12.5f);
         more.setTextColor(UiTheme.CHAT_MUTED);
         more.setPadding(dp(16), dp(10), dp(16), dp(12));
@@ -223,15 +225,13 @@ public final class AdminActivity extends Activity {
         if (statusGrid == null) return;
         statusGrid.setVisibility(statusOpen ? View.VISIBLE : View.GONE);
         if (toggleGridText != null) {
-            toggleGridText.setText(statusOpen ? "나머지 상태 접기" : "나머지 상태 7개 보기");
+            toggleGridText.setText(statusOpen ? "나머지 상태 접기" : "나머지 상태 3개 보기");
         }
         if (statusOpen) fillStatusGrid();
     }
 
     private void fillStatusGrid() {
-        String[] labels = new String[]{
-                "업데이트 설치", "정확한 알람", "서버 두뇌",
-                "서버 두뇌 순서", "건의 연결", "두뇌 모드", "폰 두뇌"};
+        String[] labels = new String[]{"서버 두뇌", "서버 두뇌 순서", "폰 두뇌"};
         String[] values = statusValues();
         if (gridValues[0] == null) {
             statusGrid.removeAllViews();
@@ -266,20 +266,9 @@ public final class AdminActivity extends Activity {
     }
 
     private String[] statusValues() {
-        PowerManager power = getSystemService(PowerManager.class);
-        AlarmManager alarm = getSystemService(AlarmManager.class);
-        boolean battery = power != null && power.isIgnoringBatteryOptimizations(getPackageName());
-        boolean exactAlarm = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-                (alarm != null && alarm.canScheduleExactAlarms());
-        boolean install = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
-                getPackageManager().canRequestPackageInstalls();
         return new String[]{
-                onOff(install),
-                onOff(exactAlarm),
                 ServerBrain.statusSummary(this),
                 ServerBrain.chainSummary(this),
-                SuggestionSync.connected(this) ? "연결됨" : "안 됨",
-                brainModeLabel(prefs.getString("brain_mode", "auto")),
                 LocalBrain.ready9(this) ? "큰 두뇌 준비됨" : LocalBrain.ready4(this) ? "빠른 두뇌 준비됨" : "준비 안 됨"};
     }
 
@@ -395,16 +384,17 @@ public final class AdminActivity extends Activity {
         conditionValue = navRowValue(card, "조건부 자동 실행", this::showAutoConditionsDialog);
         card.addView(divider());
 
-        // (c) 자동 스위치 5개
+        // (c) 자동 스위치 3개 — 138: 실제로 부르는 곳이 없던 '대화에서 기억 자동 추출'
+        //     (rule_memory_auto_extract)과 '후속 제안 · 빠른 답장 칩'(rule_followup_suggest)은
+        //     껍데기 스위치라 화면에서 뺐다. 저장값·UserRules getter는 그대로 두고,
+        //     기억 자동 추출을 실제로 연결하는 건 기능 판에서 따로 다룬다.
         groupCaption(card, "자동");
-        switchRow(card, "대화에서 기억 자동 추출", null, "rule_memory_auto_extract", true, null);
         switchRow(card, "아침 브리핑 먼저 챙기기", null, "rule_morning_briefing", true, null);
         switchRow(card, "비서끼리 대화 주기 확인 (5분마다)", null, "mailbox_periodic_check", true,
                 (button, on) -> {
                     if (on) Scheduler.scheduleMailboxCheck(this);
                     else Scheduler.cancelMailboxCheck(this);
                 });
-        switchRow(card, "후속 제안 · 빠른 답장 칩", null, "rule_followup_suggest", true, null);
         switchRow(card, "자체 점검 건의를 카드로 보여주기", null, "rule_self_check_card", true, null);
 
         // (d) 사진 — '성인 사진 수정'은 고급 카드로 옮겼다(123: 첫 화면에 민망하게 노출되던 문제).
@@ -420,11 +410,12 @@ public final class AdminActivity extends Activity {
                     refresh();
                 });
 
-        // (e) 모드
-        card.addView(divider());
-        groupCaption(card, "모드");
-        modeValue = navRowValue(card, "모드 전환", this::showModeSwitcher);
-        navRowValue(card, "사용자 모드 지시", this::showCustomModeDialog);
+        // (e) 모드 — 138: '모드 전환'·'사용자 모드 지시' 2행은 화면에서 제거했다(승운님 결정).
+        //     다른 사람 초대 기능을 붙일 때 여기에 두 줄만 되살리면 된다.
+        //     showModeSwitcher()·showCustomModeDialog()·setMode()·UserRules.agentMode는 그대로 남겨
+        //     저장값(agent_mode·custom_mode_instruction)이 유지되므로 마이그레이션이 필요 없다.
+        //     되살릴 때 (a) 목록에 '관리자'를 꼭 남기고 (b) 별도 동작 없는 티켓팅·학습·블로그·성인은
+        //     '일반·업무·관리자·사용자 지정' 4개로 줄이며 (c) 현재 모드가 보이도록 라디오 목록으로 그린다.
 
         // (f) 노트
         TextView rulesNote = new TextView(this);
@@ -595,27 +586,23 @@ public final class AdminActivity extends Activity {
         groupCaption(advancedBody, "진단 · 데이터");
         navRowValue(advancedBody, "콜라 로그 확인",
                 () -> startActivity(new Intent(this, LogActivity.class)));
-        navRowValue(advancedBody, "시스템 알림 기록 정리", () -> {
-            AgentDb db = new AgentDb(this);
-            int removed = db.deleteSystemNotices();
-            db.close();
-            Toast.makeText(this, "시스템 알림 기록 " + removed
-                    + "개를 정리했어요. 대화와 기억은 그대로예요.", Toast.LENGTH_LONG).show();
-        });
+        navRowValue(advancedBody, "시스템 알림 기록 정리", this::confirmCleanSystemNotices);
         navRowValue(advancedBody, "백업 · 휴대폰 이전",
                 () -> startActivity(new Intent(this, BackupActivity.class)));
 
-        // 126: 성인 사진 수정은 고급 카드 **맨 끝**으로 내린다. 고급을 펼쳐도 바로
+        // 126: 이 항목은 고급 카드 **맨 끝**으로 내린다. 고급을 펼쳐도 바로
         // 눈에 띄지 않고, 첫 화면(기능 바로가기·내 규칙)에는 절대 나오지 않는다.
+        // 138: 이름을 '자유 의상 모드'로 바꿨다(승운님 결정). 저장 키는 rule_adult_photo_allowed
+        // 그대로라 기존 설정이 이어진다. 기본값은 지금처럼 켜짐(UserRules.adultPhotoAllowed).
         advancedBody.addView(divider());
-        groupCaption(advancedBody, "성인 · 민감");
-        switchRow(advancedBody, "성인 사진 수정", "폰 안에서만 처리 · 기본 차단",
+        groupCaption(advancedBody, "의상 · 민감");
+        switchRow(advancedBody, "자유 의상 모드", "폰 안에서만 처리",
                 "adult_photo_allowed", false, (button, on) -> {
                     UserRules.setAdultPhotoAllowed(this, on);
                     ((Switch) button).setChecked(on);
                     Toast.makeText(this, on
-                                    ? "성인 사진 수정을 허용했어요. 사진과 지시는 휴대폰 안에서만 처리해요."
-                                    : "성인 사진 수정을 차단했어요.", Toast.LENGTH_LONG).show();
+                                    ? "자유 의상 모드를 켰어요. 사진과 지시는 휴대폰 안에서만 처리해요."
+                                    : "자유 의상 모드를 껐어요.", Toast.LENGTH_LONG).show();
                 });
 
         applyAdvancedOpen();
@@ -1025,6 +1012,30 @@ public final class AdminActivity extends Activity {
                     SuggestionSync.saveToken(this, value);
                     Toast.makeText(this, "건의 연결됐어요.", Toast.LENGTH_SHORT).show();
                     refresh();
+                })
+                .setNegativeButton("취소", null)
+                .show();
+    }
+
+    /** 138: 알림 기록 정리는 한 번에 지워지므로, 지울 개수를 먼저 보여 주고 확인을 받는다. */
+    private void confirmCleanSystemNotices() {
+        AgentDb db = new AgentDb(this);
+        int count = db.countSystemNotices();
+        db.close();
+        if (count <= 0) {
+            Toast.makeText(this, "정리할 시스템 알림 기록이 없어요.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("시스템 알림 기록 정리")
+                .setMessage("새 버전·업데이트·대화 알림 같은 시스템 기록 " + count
+                        + "개를 지울까요? 대화와 기억은 그대로예요.")
+                .setPositiveButton("정리하기", (dialog, which) -> {
+                    AgentDb writable = new AgentDb(this);
+                    int removed = writable.deleteSystemNotices();
+                    writable.close();
+                    Toast.makeText(this, "시스템 알림 기록 " + removed
+                            + "개를 정리했어요. 대화와 기억은 그대로예요.", Toast.LENGTH_LONG).show();
                 })
                 .setNegativeButton("취소", null)
                 .show();

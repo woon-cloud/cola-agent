@@ -191,15 +191,26 @@ public final class AgentDb extends SQLiteOpenHelper {
         return result;
     }
 
+    /** 시스템 알림 기록 판별 조건. 개수 세기와 삭제가 같은 대상을 보도록 한 곳에 둔다. */
+    private static final String SYSTEM_NOTICE_WHERE =
+            "role='system' OR (role='agent' AND ("
+                    + "body LIKE '새 버전 %이 있어요%' OR body LIKE '새 버전 %가 있어요%' "
+                    + "OR body LIKE '업데이트 설치가 완료됐어요%' "
+                    + "OR body LIKE '업데이트 확인 중이에요%' "
+                    + "OR body LIKE '%대화에 새 메시지가 왔어요%' "
+                    + "OR body LIKE '%에게 답장했어요 (%'))";
+
+    /** 정리하기 전에 몇 개가 지워지는지 보여 주기 위한 개수. */
+    public int countSystemNotices() {
+        try (Cursor cursor = getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM messages WHERE " + SYSTEM_NOTICE_WHERE, null)) {
+            return cursor.moveToFirst() ? cursor.getInt(0) : 0;
+        }
+    }
+
     /** 시스템 알림 기록만 정리한다. 사용자 대화·기억은 건드리지 않는다. */
     public int deleteSystemNotices() {
-        return getWritableDatabase().delete("messages",
-                "role='system' OR (role='agent' AND ("
-                        + "body LIKE '새 버전 %이 있어요%' OR body LIKE '새 버전 %가 있어요%' "
-                        + "OR body LIKE '업데이트 설치가 완료됐어요%' "
-                        + "OR body LIKE '업데이트 확인 중이에요%' "
-                        + "OR body LIKE '%대화에 새 메시지가 왔어요%' "
-                        + "OR body LIKE '%에게 답장했어요 (%'))", null);
+        return getWritableDatabase().delete("messages", SYSTEM_NOTICE_WHERE, null);
     }
 
     /** 작업 카드 전체. 앱 재시작 복구에서 중단된 카드를 마감할 때 쓴다. */

@@ -90,9 +90,10 @@ public final class ImagePromptTranslator {
         if (isMinorSexual(text)) {
             throw new IllegalStateException("미성년자 관련 성적 내용은 만들 수 없어요.");
         }
-        // 성인 사진 수정은 업체 정책으로 막지 않는다. 제한은 사용자가 설정에서 정한다.
+        // 자유 의상 모드(138에서 '성인 사진 수정'에서 이름을 바꿈)는 업체 정책으로 막지 않는다.
+        // 제한은 사용자가 설정에서 정한다.
         if (isAdultSexual(text) && !UserRules.adultPhotoAllowed(context)) {
-            throw new IllegalStateException("설정에서 성인 사진 수정을 차단해 두셨어요. 설정 > 고급 · 개발자 설정 맨 아래에서 바꿀 수 있어요.");
+            throw new IllegalStateException("설정에서 자유 의상 모드를 꺼 두셨어요. 설정 > 고급 · 개발자 설정 맨 아래에서 바꿀 수 있어요.");
         }
 
         // 133: 옷 변경이면 30종 남녀 룩 사전(OutfitPrompt)이 먼저 판단한다.
