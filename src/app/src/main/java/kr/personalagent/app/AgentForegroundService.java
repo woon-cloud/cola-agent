@@ -41,11 +41,31 @@ public final class AgentForegroundService extends Service {
     public static boolean isImageActive() { return imageActive; }
     public static String activeImageGenerationId() { return imageGenerationId; }
 
-    private static String imageProgressBody() {
+    private static String etaText(android.content.Context context) {
+        long remain = ImageEngine.remainingSecondsEstimate();
+        if (remain <= 0 && context != null) {
+            // 0스텝에서도 예상 종료를 보여준다(승운님 지시). 실측 스텝 평균이
+            // 잡히기 전에는 모델 기준 전체 예상에서 지난 시간을 뺀다.
+            long elapsed = imageStartMs > 0
+                    ? Math.max(0L, (System.currentTimeMillis() - imageStartMs) / 1000L) : 0L;
+            remain = Math.max(0L, ImageEngine.estimatedSeconds(context) - elapsed);
+        }
+        if (remain <= 0) return "";
+        if (remain < 90) return "약 " + remain + "초 뒤 종료 예상";
+        return "약 " + Math.max(1L, Math.round(remain / 60.0)) + "분 뒤 종료 예상";
+    }
+
+    private static String imageProgressBody(android.content.Context context) {
         StringBuilder body = new StringBuilder();
         if (imageTotal > 0) body.append("생성 ").append(imageStep).append("/")
                 .append(imageTotal).append("스텝");
-        if (imagePhase != null && !imagePhase.isEmpty()) {
+        String eta = etaText(context);
+        if (!eta.isEmpty()) {
+            if (body.length() > 0) body.append(" · ");
+            body.append(eta);
+        }
+        if (imagePhase != null && !imagePhase.isEmpty()
+                && !imagePhase.contains("스텝")) {
             if (body.length() > 0) body.append(" · ");
             body.append(imagePhase);
         }
@@ -61,9 +81,13 @@ public final class AgentForegroundService extends Service {
     public static void startImageJob(android.content.Context context, String generationId,
                                      String title, int total) {
         // 서비스 시작이 늦거나 막혀도 알림부터 보이게 먼저 띄운다.
+        imageStartMs = System.currentTimeMillis();
+        String eta = etaText(context);
         NotificationHelper.showImageProgress(context, title,
-                "생성 0/" + Math.max(0, total) + "스텝 · 앱을 닫아도 이어서 해요",
-                0, total, System.currentTimeMillis());
+                "생성 0/" + Math.max(0, total) + "스텝"
+                        + (eta.isEmpty() ? "" : " · " + eta)
+                        + " · 앱을 닫아도 이어서 해요",
+                0, total, imageStartMs);
         Intent intent = new Intent(context, AgentForegroundService.class)
                 .setAction(ACTION_IMAGE_KEEP_ALIVE)
                 .putExtra(EXTRA_GENERATION_ID, generationId)
@@ -82,7 +106,7 @@ public final class AgentForegroundService extends Service {
             imageStep = Math.max(0, step);
             if (total > 0) imageTotal = total;
             imagePhase = phase == null ? "" : phase;
-            NotificationHelper.showImageProgress(context, imageTitle, imageProgressBody(),
+            NotificationHelper.showImageProgress(context, imageTitle, imageProgressBody(context),
                     imageStep, imageTotal, imageStartMs);
         }
         Intent intent = new Intent(context, AgentForegroundService.class)
@@ -156,7 +180,7 @@ public final class AgentForegroundService extends Service {
         if (imageIntent || imageActive) {
             startForegroundCompat(NotificationHelper.NOTIFICATION_IMAGE_PROGRESS,
                     NotificationHelper.imageProgressNotification(this, imageTitle,
-                            imageProgressBody(), imageStep, imageTotal,
+                            imageProgressBody(this), imageStep, imageTotal,
                             imageStartMs > 0 ? imageStartMs : System.currentTimeMillis()));
         } else {
             startForegroundCompat(NotificationHelper.NOTIFICATION_SERVICE,
@@ -266,7 +290,7 @@ public final class AgentForegroundService extends Service {
     private void refreshImageForeground() {
         startForegroundCompat(NotificationHelper.NOTIFICATION_IMAGE_PROGRESS,
                 NotificationHelper.imageProgressNotification(this, imageTitle,
-                        imageProgressBody(), imageStep, imageTotal,
+                        imageProgressBody(this), imageStep, imageTotal,
                         imageStartMs > 0 ? imageStartMs : System.currentTimeMillis()));
     }
 
