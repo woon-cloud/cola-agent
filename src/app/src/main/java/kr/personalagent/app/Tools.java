@@ -69,9 +69,15 @@ public final class Tools {
     }
 
     private static String fetch(String urlStr, int maxChars) throws Exception {
+        return fetch(urlStr, maxChars, 20000L);
+    }
+
+    /** 148 피클: readTimeout은 read()마다 리셋되므로 전체 데드라인을 따로 건다. */
+    private static String fetch(String urlStr, int maxChars, long deadlineMs) throws Exception {
+        long deadline = System.currentTimeMillis() + deadlineMs;
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        conn.setConnectTimeout(10000);
-        conn.setReadTimeout(15000);
+        conn.setConnectTimeout(5000);
+        conn.setReadTimeout(8000);
         conn.setInstanceFollowRedirects(true);
         conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
         conn.setRequestProperty("Accept-Language", "ko-KR,ko;q=0.9");
@@ -79,7 +85,10 @@ public final class Tools {
         try (BufferedReader r = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
             char[] buf = new char[8192];
             int n;
-            while ((n = r.read(buf)) != -1 && sb.length() < maxChars) sb.append(buf, 0, n);
+            while ((n = r.read(buf)) != -1 && sb.length() < maxChars) {
+                sb.append(buf, 0, n);
+                if (System.currentTimeMillis() > deadline) { conn.disconnect(); break; }
+            }
         }
         return sb.toString();
     }
@@ -110,7 +119,7 @@ public final class Tools {
 
     public static String webSearch(String query) {
         try {
-            String html = fetch("https://html.duckduckgo.com/html/?q=" + URLEncoder.encode(query, "UTF-8"), 400000);
+            String html = fetch("https://html.duckduckgo.com/html/?q=" + URLEncoder.encode(query, "UTF-8"), 400000, 7500L);
             StringBuilder out = new StringBuilder();
             Matcher m = Pattern.compile("(?is)<a[^>]*class=\"[^\"]*result__a[^\"]*\"[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>.*?result__snippet[^>]*>(.*?)</a>").matcher(html);
             int count = 0;
@@ -123,7 +132,7 @@ public final class Tools {
             if (count > 0) return out.toString().trim();
         } catch (Exception ignored) {}
         try {
-            String html = fetch("https://www.bing.com/search?q=" + URLEncoder.encode(query, "UTF-8"), 400000);
+            String html = fetch("https://www.bing.com/search?q=" + URLEncoder.encode(query, "UTF-8"), 400000, 7500L);
             StringBuilder out = new StringBuilder();
             Matcher m = Pattern.compile("(?is)<h2[^>]*>.*?<a[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>.*?</h2>.*?<p[^>]*>(.*?)</p>").matcher(html);
             int count = 0;
@@ -140,7 +149,7 @@ public final class Tools {
 
     public static String webRead(String url) {
         try {
-            String html = fetch(url, 600000);
+            String html = fetch(url, 600000, 20000L);
             String title = "";
             Matcher tm = Pattern.compile("(?is)<title[^>]*>(.*?)</title>").matcher(html);
             if (tm.find()) title = stripHtml(tm.group(1));
@@ -174,7 +183,9 @@ public final class Tools {
         try (java.io.InputStream in = conn.getInputStream();
              java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
             byte[] buf = new byte[8192]; int n; long total = 0;
+            long deadline = System.currentTimeMillis() + 60000L; // 148 피클: 다운로드 전체 데드라인
             while ((n = in.read(buf)) != -1) {
+                if (System.currentTimeMillis() > deadline) throw new Exception("download deadline");
                 total += n;
                 if (total > 50L * 1024 * 1024) throw new Exception("file too large");
                 fos.write(buf, 0, n);
