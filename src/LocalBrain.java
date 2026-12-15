@@ -437,8 +437,8 @@ public class LocalBrain {
         }
         // 149: 짧은 말은 프롬프트·출력 상한을 더 줄여 27초대 답을 막는다.
         boolean shortUser = !toolStep && userText != null && userText.trim().length() <= 40;
-        prompt = capPrompt(prompt, shortUser ? 1600 : 2600);
-        if (maxTokens <= 0) maxTokens = shortUser ? 48
+        prompt = capPrompt(prompt, shortUser ? 1000 : 2600); // 150: 짧은 말 다이어트
+        if (maxTokens <= 0) maxTokens = shortUser ? 64 // 150 피클: 48은 문장 중간 절단
                 : prompt.length() <= 1200 ? 64 : prompt.length() <= 1800 ? 80 : 120;
         lastMaxTokens = maxTokens;
         long started = System.currentTimeMillis();
@@ -489,9 +489,9 @@ public class LocalBrain {
     static String capPrompt(String prompt, int max) {
         if (prompt == null) return "";
         if (prompt.length() <= max) return prompt;
-        String[] markers = {"[도구 사용법]", "[답변 규칙]", "[사용자 규칙]", "[블로그 작업]",
-                "[기억]", "[학습한 앱 조작 지식]", "[학습한 지식]",
-                "[최근 대화]", "[현재 요청]", "[작업]", "[도구 실행 결과", "[다시 답하라]"};
+        String[] markers = {"[핵심 규칙]", "[도구 사용법]", "[답변 규칙]", "[사용자 규칙]", "[블로그 작업]",
+                "[기억]", "[학습한 앱 조작 지식]", "[학습한 지식]", "[우편함]",
+                "[최근 대화]", "[현재 요청]", "[작업]", "[도구 실행 결과", "[다시 답하라]"}; // 150: [핵심 규칙] 마커 누락이 요청 소실 원인
         java.util.List<int[]> spans = new java.util.ArrayList<>();
         java.util.List<String> names = new java.util.ArrayList<>();
         for (String marker : markers) {
@@ -500,8 +500,9 @@ public class LocalBrain {
         }
         if (spans.isEmpty()) {
             // 섹션 표시가 없는 분석용 프롬프트: 앞(지시)과 뒤(원본 자료)를 모두 남긴다.
-            return prompt.substring(0, 1400) + "\n[중간 내용 생략]\n"
-                    + prompt.substring(prompt.length() - 1700);
+            int headCap = Math.min(400, max / 2);
+            return prompt.substring(0, headCap) + "\n[중간 내용 생략]\n"
+                    + prompt.substring(prompt.length() - Math.max(0, max - headCap - 12));
         }
         java.util.List<Integer> order = new java.util.ArrayList<>();
         for (int i = 0; i < spans.size(); i++) order.add(i);
@@ -516,13 +517,16 @@ public class LocalBrain {
             sections.merge(name, body, (a, b) -> a + "\n" + b);
         }
         // 우선순위와 섹션별 상한. 합이 max를 넘지 않게 남은 예산 안에서 채운다.
+        // 150 P0(피클 재현·Cue 동의): [현재 요청]을 가장 먼저 무조건 보존한다.
+        // 예전엔 head 900+[도구 사용법] 700이 1600 예산을 다 써 요청이 통째로 빠졌다.
         String[][] priority = {
-                {"[도구 사용법]", "800"}, {"[현재 요청]", "520"}, {"[작업]", "620"},
-                {"[도구 실행 결과", "620"}, {"[다시 답하라]", "380"}, {"[기억]", "340"},
-                {"[블로그 작업]", "480"}, {"[답변 규칙]", "350"}, {"[사용자 규칙]", "280"},
-                {"[학습한 앱 조작 지식]", "420"}, {"[학습한 지식]", "420"}, {"[최근 대화]", "360"}};
+                {"[현재 요청]", "900"}, {"[작업]", "620"}, {"[도구 실행 결과", "620"},
+                {"[다시 답하라]", "380"}, {"[최근 대화]", "360"}, {"[기억]", "300"},
+                {"[핵심 규칙]", "400"}, {"[도구 사용법]", "400"}, {"[답변 규칙]", "300"},
+                {"[사용자 규칙]", "240"}, {"[우편함]", "300"},
+                {"[블로그 작업]", "400"}, {"[학습한 앱 조작 지식]", "360"}, {"[학습한 지식]", "360"}};
         java.util.Map<String, String> kept = new java.util.HashMap<>();
-        int budget = max - Math.min(head.length(), 900);
+        int budget = max - Math.min(head.length(), 400);
         for (String[] entry : priority) {
             String body = sections.get(entry[0]);
             if (body == null || budget <= 0) continue;
@@ -532,7 +536,7 @@ public class LocalBrain {
             budget -= trimmed.length() + 1;
         }
         StringBuilder out = new StringBuilder();
-        out.append(head.length() <= 900 ? head : head.substring(0, 900) + "…\n");
+        out.append(head.length() <= 400 ? head : head.substring(0, 400) + "…\n");
         for (int k = 0; k < order.size(); k++) {
             String name = names.get(order.get(k));
             String body = kept.remove(name);
@@ -544,29 +548,105 @@ public class LocalBrain {
         String result = out.toString().trim();
         return result.length() <= max ? result : result.substring(0, max);
     }
+    public static volatile double lastPromptMs = -1;
+    public static volatile long lastCacheN = -1;
+    /** 150: [최근 대화] 대본을 실제 user/assistant 교대 턴으로 바꾼다. 진단·메타 줄은 제외. */
+    static java.util.List<net.ladenthin.llama.value.ChatMessage> chatTurns(String system, String prompt) {
+        java.util.List<net.ladenthin.llama.value.ChatMessage> msgs = new java.util.ArrayList<>();
+        msgs.add(new net.ladenthin.llama.value.ChatMessage("system", system));
+        String history = "", request = prompt == null ? "" : prompt, extra = "";
+        int hIdx = prompt == null ? -1 : prompt.indexOf("[최근 대화]");
+        int rIdx = prompt == null ? -1 : prompt.indexOf("[현재 요청]");
+        if (rIdx >= 0) {
+            request = prompt.substring(rIdx + "[현재 요청]".length()).trim();
+            extra = prompt.substring(0, rIdx);
+        }
+        if (hIdx >= 0) {
+            int hEnd = rIdx > hIdx ? rIdx : prompt.length();
+            history = prompt.substring(hIdx + "[최근 대화]".length(), hEnd);
+            extra = extra.replace(prompt.substring(hIdx, hEnd), "");
+        }
+        // 기억·우편함 등 나머지 섹션은 첫 user 턴 앞 맥락으로만 붙인다(지시문 아님).
+        extra = extra.replaceAll("(?m)^\\[(핵심 규칙|도구 사용법|답변 규칙|맥락)\\][\\s\\S]*?(?=^\\[|\\z)", "").trim();
+        String pendingRole = null; StringBuilder pending = new StringBuilder();
+        java.util.List<String[]> turns = new java.util.ArrayList<>();
+        for (String line : history.split("\n")) {
+            String tr = line.trim();
+            if (tr.isEmpty() || tr.contains("초 걸렸어요") || tr.startsWith("방금 답과")) continue;
+            String role = null, body = tr;
+            if (tr.startsWith("사용자:")) { role = "user"; body = tr.substring(4).trim(); }
+            else if (tr.startsWith("콜라:")) { role = "assistant"; body = tr.substring(3).trim(); }
+            if (role == null) { if (pendingRole != null) pending.append(" ").append(tr); continue; }
+            if (role.equals(pendingRole)) { pending.append(" ").append(body); continue; }
+            if (pendingRole != null && pending.length() > 0) turns.add(new String[]{pendingRole, pending.toString().trim()});
+            pendingRole = role; pending = new StringBuilder(body);
+        }
+        if (pendingRole != null && pending.length() > 0) turns.add(new String[]{pendingRole, pending.toString().trim()});
+        // 현재 요청과 같은 마지막 user 턴은 중복이라 뺀다.
+        if (!turns.isEmpty() && "user".equals(turns.get(turns.size() - 1)[0])
+                && turns.get(turns.size() - 1)[1].equals(request.trim())) turns.remove(turns.size() - 1);
+        if (!turns.isEmpty() && "assistant".equals(turns.get(0)[0])) turns.remove(0); // user부터 시작
+        for (String[] turn : turns) msgs.add(new net.ladenthin.llama.value.ChatMessage(turn[0],
+                turn[1].length() > 200 ? turn[1].substring(0, 200) : turn[1]));
+        String lastUser = (extra.isEmpty() ? "" : extra + "\n\n") + request;
+        msgs.add(new net.ladenthin.llama.value.ChatMessage("user", lastUser));
+        return msgs;
+    }
+
     private static String generateLoaded(Context c, String prompt, Stream stream, int maxTokens, String systemOverride, boolean yieldable) throws Exception {
         phase = "generating";
+        // 150: system 축소(복창 재료 제거). 명단·능력은 로컬 즉답/프롬프트 섹션이 맡는다.
         String system = systemOverride != null ? systemOverride
-            : "너는 콜라야, 박승운님의 개인 비서야. Gemma·Qwen·Kanana는 두뇌 이름일 뿐 네 이름이 아니야. 자기소개는 저는 콜라예요로 시작해. 사람처럼 따뜻하게 핵심부터 짧게, 반드시 한국어로 승운님께 존댓말로만 답해. 반말·영어·마크다운·생각 과정·프롬프트 복창 금지. 보고서체와 딱딱한 되묻기 금지. 지시면 묻지 말고 바로 행동하고 짧게 보고해. 모르면 모른다고 해. 비서 목록은 서버 비서 Muse·피클·Cue·클릭이 네 명에 이 휴대폰의 콜라를 더한 다섯이고 승운님은 주인이다. 짧은 말은 최근 대화 맥락으로 해석해. '몇명이냐고'처럼 앞 주제를 잇는 말은 되묻지 말고 그 주제로 답해. 예시: \"그거 됐어?\"→\"네 승운님, 방금 끝났어요.\" \"너 누구야\"→\"저는 콜라예요, 승운님.\" 웹검색·앱 열기·화면 읽기·기억·미니앱·예약·사진 수정을 할 수 있어.";
+            : "너는 콜라, 승운님의 개인 비서다. 한국어로 존댓말, 핵심부터 짧게 답하라. 모르면 모른다고 하라. 지시면 바로 행동하고 짧게 보고하라.";
         boolean gemma = loadedPath != null && loadedPath.contains("gemma");
         boolean kanana = loadedPath != null && loadedPath.contains("kanana");
-        // 144 실기기: Kanana에 /no_think를 붙이면 입력이 모호하다며 거부하고 영어로 답했다.
-        // Kanana에는 붙이지 않고, 빈 think 블록도 넣지 않는다.
-        String chatml = gemma
-            ? "<start_of_turn>user\n" + system + "\n\n" + prompt + "<end_of_turn>\n<start_of_turn>model\n"
-            : kanana
-            ? "<|im_start|>system\n" + system + "<|im_end|>\n<|im_start|>user\n" + prompt + "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
-            : "<|im_start|>system\n" + system + "<|im_end|>\n<|im_start|>user\n" + prompt + " /no_think<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
-        String out;
-        InferenceParameters params = new InferenceParameters(chatml).withNPredict(maxTokens).withTemperature(systemOverride != null ? 0.3f : 0.7f)
-            .withReasoningFormat(net.ladenthin.llama.args.ReasoningFormat.NONE)
-            .withReasoningBudgetTokens(0)
-            .withStopStrings("<|im_end|>", "<|im_start|>", "<end_of_turn>", "<start_of_turn>", "Thinking Process", "Analyze the Request");
         long started = System.currentTimeMillis();
+        lastPromptMs = -1; lastCacheN = -1;
         try {
+            // 150: 짧은 대화(최근 대화+현재 요청)는 ChatRequest 교대 턴으로 모델 템플릿을 쓴다.
+            // 손 ChatML은 도구·분석 등 나머지 경로에 남겨 원인 분리가 되게 한다.
+            boolean chatPath = systemOverride == null && !gemma && prompt != null
+                    && prompt.contains("[최근 대화]") && prompt.contains("[현재 요청]");
+            if (chatPath) {
+                java.util.List<net.ladenthin.llama.value.ChatMessage> msgs = chatTurns(system, prompt);
+                net.ladenthin.llama.parameters.ChatRequest req =
+                        net.ladenthin.llama.parameters.ChatRequest.empty()
+                        .withInferenceCustomizer(params -> params
+                                .withNPredict(maxTokens).withTemperature(0.7f)
+                                .withRepeatPenalty(1.15f).withRepeatLastN(64)
+                                .withCachePrompt(true).withCacheReuse(256).withSlotId(0)
+                                .withReasoningFormat(net.ladenthin.llama.args.ReasoningFormat.NONE)
+                                .withReasoningBudgetTokens(0));
+                for (net.ladenthin.llama.value.ChatMessage m : msgs) req = req.appendMessage(m);
+                net.ladenthin.llama.value.ChatResponse resp = model.chat(req);
+                String out = resp == null ? "" : resp.getFirstContent();
+                try {
+                    if (resp != null && resp.getTimings() != null) {
+                        lastPromptMs = resp.getTimings().getPromptMs();
+                        lastCacheN = resp.getTimings().getCacheN();
+                    }
+                } catch (Throwable ignored) {}
+                String text = cleanGenerated(out);
+                if (stream != null && !text.isEmpty()) stream.onPartial(text);
+                lastOutChars = text.length();
+                return text;
+            }
+            String chatml = gemma
+                ? "<start_of_turn>user\n" + system + "\n\n" + prompt + "<end_of_turn>\n<start_of_turn>model\n"
+                : kanana
+                ? "<|im_start|>system\n" + system + "<|im_end|>\n<|im_start|>user\n" + prompt + "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+                : "<|im_start|>system\n" + system + "<|im_end|>\n<|im_start|>user\n" + prompt + " /no_think<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
+            InferenceParameters params = new InferenceParameters(chatml).withNPredict(maxTokens)
+                .withTemperature(systemOverride != null ? 0.3f : 0.7f)
+                .withRepeatPenalty(1.15f).withRepeatLastN(64)
+                .withCachePrompt(true).withCacheReuse(256).withSlotId(0)
+                .withReasoningFormat(net.ladenthin.llama.args.ReasoningFormat.NONE)
+                .withReasoningBudgetTokens(0)
+                .withStopStrings("<|im_end|>", "<|im_start|>", "<end_of_turn>", "<start_of_turn>", "Thinking Process", "Analyze the Request");
+            String out;
             if (stream == null && !yieldable) {
                 out = model.complete(params);
-                if (gemma) clearGemmaTrying(c); // 첫 생성 성공: 크래시 표시 해제
+                if (gemma) clearGemmaTrying(c);
                 try { gpuMarker(c).delete(); } catch (Throwable ignored) {}
             } else {
                 StringBuilder acc = new StringBuilder();
@@ -574,12 +654,12 @@ public class LocalBrain {
                     for (net.ladenthin.llama.value.LlamaOutput chunk : it) {
                         if (chunk == null || chunk.text == null) continue;
                         String piece = chunk.text;
-                        if (gemma && piece != null && !piece.isEmpty()) clearGemmaTrying(c);
-                        if (piece != null && !piece.isEmpty()) { try { gpuMarker(c).delete(); } catch (Throwable ignored) {} }
+                        if (gemma && !piece.isEmpty()) clearGemmaTrying(c);
+                        if (!piece.isEmpty()) { try { gpuMarker(c).delete(); } catch (Throwable ignored) {} }
                         if (piece.length() > acc.length() && piece.startsWith(acc.toString())) {
-                            acc.setLength(0); acc.append(piece); // 누적형 청크
+                            acc.setLength(0); acc.append(piece);
                         } else {
-                            acc.append(piece); // 델타형 청크
+                            acc.append(piece);
                         }
                         String partial = acc.toString()
                             .replaceAll("(?s)<think>.*?</think>", "")
@@ -587,8 +667,6 @@ public class LocalBrain {
                         int cut = partial.indexOf("<|im_end|>");
                         if (cut >= 0) partial = partial.substring(0, cut);
                         if (stream != null && !partial.trim().isEmpty()) stream.onPartial(partial);
-                        // 123: 배경 답장은 사용자 대화가 들어오면 다음 토큰에서 멈추고 자리를 비킨다.
-                        // 예전에는 두뇌를 통째로 잡고 있어 대화가 그 뒤에서 1~3분을 기다렸다.
                         if (yieldable && userWaiting() && acc.length() > 40) {
                             throw new UserPriorityException();
                         }
@@ -598,14 +676,21 @@ public class LocalBrain {
                 }
                 out = acc.toString();
             }
+            String text = cleanGenerated(out);
+            lastOutChars = text.length();
+            return text;
         } finally {
             phase = "";
             lastGenerateMs = System.currentTimeMillis() - started;
         }
+    }
+
+    private static String cleanGenerated(String out) {
+        if (out == null) return "";
         int end = out.indexOf("<|im_end|>");
         String text = end >= 0 ? out.substring(0, end) : out;
-        text = text.replaceAll("(?s)<think>.*?</think>", "").replace("<think>", "").replace("</think>", "").replace("/no_think", "");
-        lastOutChars = text.trim().length();
-        return text.trim();
+        return text.replaceAll("(?s)<think>.*?</think>", "")
+                .replace("<think>", "").replace("</think>", "").replace("/no_think", "").trim();
     }
+
 }
