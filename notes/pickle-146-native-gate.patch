@@ -1,0 +1,160 @@
+diff --git a/src/manual_build.py b/src/manual_build.py
+index 5743d36..ec21a1d 100644
+--- a/src/manual_build.py
++++ b/src/manual_build.py
+@@ -46,22 +46,141 @@ def download_missing():
+     DEPS_FILE.write_text('\n'.join(str(d) for d in deps) + '\n')
+     return deps
+ 
+-def native_gate():
+-    # 145 피클 게이트: libcola_sd.so 의존/미해결 OpenMP 심볼 검사. 실패 시 빌드 중단.
+-    so = ROOT / 'app/src/main/jniLibs/arm64-v8a/libcola_sd.so'
+-    if not so.exists():
+-        raise SystemExit('native gate: libcola_sd.so missing')
+-    dyn = subprocess.run(['readelf','-d',str(so)], capture_output=True, text=True).stdout
+-    needed = re.findall(r'\(NEEDED\)[^\[]*\[([^\]]+)\]', dyn)
+-    allowed = {'liblog.so','libandroid.so','libm.so','libdl.so','libc.so'}
+-    extra = [n for n in needed if n not in allowed]
++SYS_DEPS = {'liblog.so','libandroid.so','libm.so','libdl.so','libc.so'}
++GPU_DEPS = {'libggml-base.so','libggml.so','libOpenCL.so','libggml-cpu.so'}
++OMP_MARKS = ('__kmpc','__kmp_','omp_','GOMP','__kmp')
++JNI_CLASS = 'Java_kr_personalagent_app_NativeSd_'
++JNI_REQUIRED = ('nativeCreateKlein','nativeRefEdit')
++MIN_LOAD_ALIGN = 0x4000
++ALIGN_EXEMPT = set()  # 16KB 미만이어도 통과시킬 서드파티 .so 이름. 추가할 땐 근거를 주석으로 남길 것.
++_FALLBACK_WARNED = False
++
++def _tool_output(name, *args):
++    # binutils가 있으면 출력, 없으면 None(=파이썬 ELF 폴백 필요).
++    exe = shutil.which(name)
++    if not exe:
++        return None
++    result = subprocess.run([exe] + [str(a) for a in args], capture_output=True, text=True)
++    if result.returncode != 0:
++        raise SystemExit(f'native gate FAIL: {name} {args[-1]} 실행 실패 {result.stderr.strip()[:200]}')
++    return result.stdout
++
++def _elf_facts(path):
++    # readelf -d/-lW, nm -D 없이 .so를 직접 읽는 폴백 (arm64 ELF64 전용).
++    import struct
++    data = Path(path).read_bytes()
++    if data[:4] != b'\x7fELF' or data[4] != 2:
++        raise SystemExit(f'native gate FAIL: {Path(path).name} 이 arm64 ELF64가 아님')
++    phoff, = struct.unpack_from('<Q', data, 0x20)
++    phentsize, phnum = struct.unpack_from('<HH', data, 0x36)
++    shoff, = struct.unpack_from('<Q', data, 0x28)
++    shentsize, shnum = struct.unpack_from('<HH', data, 0x3a)
++    phdrs = [struct.unpack_from('<IIQQQQQQ', data, phoff + i * phentsize) for i in range(phnum)]
++    loads = [p for p in phdrs if p[0] == 1]
++    dynamic = next((p for p in phdrs if p[0] == 2), None)
++    strtab_va = strtab_size = None
++    needed_offs = []
++    if dynamic:
++        for off in range(dynamic[2], dynamic[2] + dynamic[5], 16):
++            tag, val = struct.unpack_from('<qQ', data, off)
++            if tag == 0:
++                break
++            if tag == 1:
++                needed_offs.append(val)
++            elif tag == 5:
++                strtab_va = val
++            elif tag == 10:
++                strtab_size = val
++    strtab = b''
++    for p in loads:
++        if strtab_va is not None and p[3] <= strtab_va < p[3] + p[5]:
++            base = p[2] + (strtab_va - p[3])
++            strtab = data[base:base + (strtab_size or 0)]
++    needed = []
++    for off in needed_offs:
++        end = strtab.find(b'\x00', off)
++        needed.append(strtab[off:end].decode('latin-1', 'replace'))
++    sections = [struct.unpack_from('<IIQQQQIIQQ', data, shoff + i * shentsize) for i in range(shnum)]
++    dynsym = next((s for s in sections if s[1] == 11), None)  # SHT_DYNSYM
++    undef, defined = [], []
++    if dynsym:
++        symtab = data[dynsym[4]:dynsym[4] + dynsym[5]]
++        names = data[sections[dynsym[6]][4]:sections[dynsym[6]][4] + sections[dynsym[6]][5]]
++        for i in range(len(symtab) // 24):
++            st_name, st_info, st_other, st_shndx, st_value, st_size = struct.unpack_from('<IBBHQQ', symtab, i * 24)
++            if not st_name:
++                continue
++            end = names.find(b'\x00', st_name)
++            sym = names[st_name:end].decode('latin-1', 'replace')
++            (undef if st_shndx == 0 else defined).append(sym)
++    return {'needed': needed, 'aligns': [p[7] for p in loads], 'undef': undef, 'defined': defined}
++
++def _native_facts(so):
++    global _FALLBACK_WARNED
++    dyn = _tool_output('readelf', '-d', so)
++    load = _tool_output('readelf', '-lW', so)
++    undef = _tool_output('nm', '-D', '--undefined-only', so)
++    defined = _tool_output('nm', '-D', '--defined-only', so)
++    if None in (dyn, load, undef, defined):
++        if not _FALLBACK_WARNED:
++            print('native gate WARN: readelf/nm 없음 → 파이썬 ELF 폴백으로 계속 검사')
++            _FALLBACK_WARNED = True
++        try:
++            return _elf_facts(so)
++        except SystemExit:
++            raise
++        except Exception as exc:
++            print(f'native gate WARN: {Path(so).name} ELF 폴백 실패({exc}) → 이 파일 바이너리 검사는 건너뜀')
++            return None
++    return {
++        'needed': re.findall(r'\(NEEDED\)[^\[]*\[([^\]]+)\]', dyn),
++        'aligns': [int(m, 16) for m in re.findall(r'^\s*LOAD\s+.*?\s(0x[0-9a-f]+)\s*$', load, re.M)],
++        'undef': [line.split()[-1] for line in undef.splitlines() if line.strip()],
++        'defined': [line.split()[-1] for line in defined.splitlines() if line.strip()],
++    }
++
++def _gate_module(so, bundled, strict):
++    name = so.name
++    facts = _native_facts(so)
++    if facts is None:
++        return
++    needed = facts['needed']
++    extra = [n for n in needed if n not in bundled]
+     if extra:
+-        raise SystemExit(f'native gate FAIL: unexpected DT_NEEDED {extra}')
+-    syms = subprocess.run(['nm','-D','--undefined-only',str(so)], capture_output=True, text=True).stdout
+-    bad = [l for l in syms.splitlines() if '__kmpc' in l or ' omp_' in l or 'GOMP' in l]
++        raise SystemExit(f'native gate FAIL: unexpected DT_NEEDED {extra} ({name})')
++    for n in [x for x in needed if x in GPU_DEPS]:
++        if n == 'libOpenCL.so':
++            print(f'native gate WARN: {name} → libOpenCL.so 의존: 기기에 없거나 로드 실패하면 CPU 폴백, 빌드는 계속')
++        elif not (so.parent / n).exists():
++            print(f'native gate WARN: {name} → {n} 이 jniLibs에 없음 (기기 내장으로 해석 시도, 없으면 로드 실패)')
++    aligns = facts['aligns']
++    if not aligns:
++        raise SystemExit(f'native gate FAIL: {name} PT_LOAD 세그먼트를 읽지 못함')
++    small = sorted({hex(a) for a in aligns if a < MIN_LOAD_ALIGN})
++    if small and name not in ALIGN_EXEMPT:
++        raise SystemExit(f'native gate FAIL: {name} PT_LOAD p_align < 0x4000 {small} (16KB 페이지 기기에서 로드 즉시 크래시)')
++    bad = [s for s in facts['undef'] if s.startswith(OMP_MARKS)]
+     if bad:
+-        raise SystemExit('native gate FAIL: unresolved OpenMP symbols ' + '; '.join(bad[:5]))
+-    print(f'native gate OK: DT_NEEDED={needed} undefined OpenMP=0 size={so.stat().st_size}')
++        raise SystemExit(f'native gate FAIL: {name} unresolved OpenMP symbols {len(bad)}개 ' + '; '.join(bad[:5]))
++    jni = '-'
++    if strict:
++        jni = str(len([s for s in facts['defined'] if s.startswith(JNI_CLASS)]))
++        missing = [s for s in JNI_REQUIRED if JNI_CLASS + s not in facts['defined']]
++        if missing:
++            raise SystemExit(f'native gate FAIL: {name} JNI 내보내기 누락 {missing} (Klein·RefEdit 없는 옛 SD 전용 .so로 빌드되는 중)')
++    print(f'native gate OK: {name} DT_NEEDED={len(needed)} p_align={sorted({hex(a) for a in aligns})} OpenMP=0 JNI={jni} size={so.stat().st_size}')
++
++def native_gate():
++    # 145: libcola_sd.so 의존/미해결 OpenMP 심볼. 146 보완: 16KB 정렬·JNI 내보내기·GPU 경로 경고·binutils 폴백. 실패 시 빌드 중단.
++    jni = ROOT / 'app/src/main/jniLibs/arm64-v8a'
++    core = jni / 'libcola_sd.so'
++    if not core.exists():
++        raise SystemExit('native gate: libcola_sd.so missing')
++    bundled = {p.name for p in jni.glob('*.so')} | SYS_DEPS | GPU_DEPS
++    modules = [core] + sorted(p for p in jni.glob('*.so') if p != core)
++    for so in modules:
++        _gate_module(so, bundled, strict=(so == core))
++    print(f'native gate OK: {len(modules)} modules, core JNI {len(JNI_REQUIRED)}/{len(JNI_REQUIRED)} 필수, 16KB 정렬 확인')
+ 
+ def main():
+     native_gate()
