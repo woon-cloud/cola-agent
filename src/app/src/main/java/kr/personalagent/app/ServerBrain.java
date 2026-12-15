@@ -247,13 +247,9 @@ public final class ServerBrain {
             if (skip.contains(v) || skip.contains(v.toLowerCase(java.util.Locale.ROOT))) continue;
             if (!parts.contains(v)) parts.add(v);
         }
-        if (account == null) {
-            // 계정ID 모양이 아니면 첫 값을 계정으로 보되, 짧은 조각은 계정으로 치지 않는다.
-            for (String v : parts) {
-                if (v.length() >= 16 && v.matches("[A-Za-z0-9_-]+")) { account = v; break; }
-            }
-        }
-        if (account == null || !account.matches("[A-Za-z0-9_-]+") || account.length() < 16) return null;
+        // 138: Cloudflare Account ID는 32자리 16진수다. 이메일·사용자명·긴 토큰을
+        // 계정ID로 잘못 세면 연결된 것처럼 보이거나 미리채움이 계속 틀어진다.
+        if (account == null || !account.matches("[0-9a-fA-F]{32}")) return null;
         String token = null;
         for (String v : parts) {
             if (v.equals(account)) continue;
@@ -304,30 +300,53 @@ public final class ServerBrain {
         return pair == null ? "" : pair[0];
     }
 
+    /** 저장값이 있는데 계정ID 형식이 달라 미리채울 수 없는지. */
+    public static boolean cloudflareAccountNeedsFix(Context c) {
+        String raw = rawKey(c, provider("cloudflare"));
+        return !raw.trim().isEmpty() && parseCloudflare(raw) == null;
+    }
+
+    private static String cloudflareTokenCandidate(String raw, String account) {
+        if (raw == null) return "";
+        String s = raw.replaceAll("https?://\\S+", " ")
+                .replace('：', ':').replace(';', ':').replace('|', ':');
+        String best = "";
+        for (String part : s.split("[\\s:,=]+")) {
+            String v = cleanKey(part).replaceAll("^[\\[\\(]+|[\\]\\)]+$", "");
+            if (v.length() < 8 || v.equals(account) || v.contains("@")
+                    || v.contains("/") || v.contains(".")) continue;
+            String lower = v.toLowerCase(java.util.Locale.ROOT);
+            if (lower.equals("account") || lower.equals("token") || lower.equals("bearer")
+                    || lower.equals("cloudflare")) continue;
+            if (v.length() > best.length()) best = v;
+        }
+        return best;
+    }
+
     /**
-     * 137 승운님 지시: 계정ID 칸과 토큰 칸을 따로 받는다.
-     * 돌려주는 값: ok / email(계정ID 칸에 이메일) / account(계정ID 형식) / token(토큰 없음·짧음).
-     * 토큰 칸이 비면 기존 토큰을 유지한다(화면에 토큰 값을 노출하지 않기 위해).
+     * 138 승운님 정정: 분리 입력칸을 버리고 기존 한 칸(계정ID:토큰)으로 되돌린다.
+     * 돌려주는 값: ok / existing(빈 입력이라 기존 연결 유지) / email / account / token.
+     * 실패하면 기존 저장값을 절대 덮거나 지우지 않는다. 토큰만 새로 붙여넣으면
+     * 저장된 계정ID를, 계정ID만 붙여넣으면 저장된 토큰을 이어 쓴다.
      */
-    public static String saveCloudflare(Context c, String accountInput, String tokenInput) {
+    public static String saveCloudflare(Context c, String input) {
         Provider p = provider("cloudflare");
-        String accountRaw = accountInput == null ? "" : accountInput.trim();
-        if (accountRaw.contains("@")) return "email";
+        String raw = input == null ? "" : input.trim();
+        String oldRaw = rawKey(c, p);
+        String[] old = parseCloudflare(oldRaw);
+        if (raw.isEmpty()) return old != null ? "existing" : "account";
+
         String account = null;
         java.util.regex.Matcher hex = java.util.regex.Pattern
-                .compile("(?<![0-9A-Za-z_-])[0-9a-fA-F]{32}(?![0-9A-Za-z_-])").matcher(accountRaw);
+                .compile("(?<![0-9A-Za-z_-])[0-9a-fA-F]{32}(?![0-9A-Za-z_-])").matcher(raw);
         if (hex.find()) account = hex.group();
-        if (account == null) {
-            java.util.regex.Matcher url = java.util.regex.Pattern
-                    .compile("(?:dash\\.cloudflare\\.com|accounts)/([A-Za-z0-9_-]+)").matcher(accountRaw);
-            if (url.find()) account = url.group(1);
+        String token = cloudflareTokenCandidate(raw, account);
+        if (account == null && old != null && token.length() >= 8 && !raw.contains("@")) {
+            account = old[0];
         }
-        if (account == null) account = cleanKey(accountRaw);
-        if (!account.matches("[A-Za-z0-9_-]{16,}")) return "account";
-        String token = cleanKey(tokenInput);
-        if (token.isEmpty()) {
-            String[] old = parseCloudflare(rawKey(c, p));
-            if (old != null) token = old[1];
+        if (account == null) return raw.contains("@") ? "email" : "account";
+        if (token.length() < 8) {
+            token = old != null ? old[1] : cloudflareTokenCandidate(oldRaw, account);
         }
         if (token.length() < 8) return "token";
         prefs(c).edit().putString(p.keyPref, account + ":" + token).apply();
@@ -350,7 +369,7 @@ public final class ServerBrain {
         if (raw.isEmpty()) return "";
         if ("cloudflare".equals(p.id)) {
             String[] pair = parseCloudflare(raw);
-            if (pair == null) return "형식 확인 필요: 저장된 값이 계정ID:토큰 형식이 아니에요. 계정ID와 토큰을 둘 다 넣어 주세요.";
+            if (pair == null) return "저장된 계정ID 형식이 달라요. 기존 값은 지우지 않았으니, 한 칸에 계정ID:토큰으로 다시 넣어 주세요.";
             return "저장됨: 계정ID " + pair[0] + " · 토큰 ••••" + tail4(pair[1]);
         }
         String k = cleanKey(raw);
