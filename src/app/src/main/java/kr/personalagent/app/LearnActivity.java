@@ -78,7 +78,7 @@ public final class LearnActivity extends Activity {
         getWindow().setStatusBarColor(UiTheme.CHAT_BG);
         getWindow().setNavigationBarColor(UiTheme.CHAT_BG);
         getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+                0);
 
         TextView title = new TextView(this);
         title.setText("학습");
