@@ -3,15 +3,20 @@ package kr.personalagent.app;
 import android.app.Activity;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.StatFs;
 import android.provider.MediaStore;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
@@ -28,6 +33,15 @@ import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.util.Locale;
 
+/**
+ * 이미지 AI 화면.
+ * 127(0.10.52): 승운님 캡처 지적(색이 안 맞고 구성이 산만함)으로 다크 카드 톤 + 카드 3장으로 재구성.
+ *  - 카드 1: 바꿀 사진 · 참고 옷 사진(썸네일 + 칩)
+ *  - 카드 2: 어떻게 바꿀까요? 입력칸 + 옵션 + 실행 버튼 + ▸ 생성 프롬프트 보기(접힘)
+ *  - 카드 3: 결과(나왔을 때만)
+ * 기능(얼굴 유지, 사진 없이 그림 생성, 참고 옷 첨부/지우기, 진행·완료·재개, 서버 편집 숨김)은 그대로.
+ * ImageEngine·PhotoEdit*·PhotoEditWorker 생성 로직은 이 판에서 한 줄도 건드리지 않았다.
+ */
 public final class ImageAiActivity extends Activity {
     private TextView statusView;
     private ProgressBar progressBar;
@@ -74,6 +88,14 @@ public final class ImageAiActivity extends Activity {
     /** v0.10.28(103): 화면이 보고 있는 이미지 작업(레지스트리). 화면을 나가도 계속 된다. */
     private ImageJobs.Job job;
 
+    // 127 구성 정리용 뷰
+    private ImageView photoPreview;
+    private TextView photoEmptyHint;
+    private TextView promptToggle;
+    private LinearLayout resultCard;
+    private TextView strengthHint;
+    private boolean promptOpen = false;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -83,7 +105,7 @@ public final class ImageAiActivity extends Activity {
         refreshModeUi();
         refreshStatus();
         String crashNotice = ImageEngine.checkPreviousCrash(this);
-        if (crashNotice != null) showProgress(crashNotice);
+        if (crashNotice != null) showNotice(crashNotice);
         // v0.10.28(103): 돌고 있는 작업이나 방금 끝난 결과를 화면에 복원한다.
         resumeJob();
         // 사진 화면 진입 시 이미지 모델을 미리 열어 생성 시작 로드를 줄인다.
@@ -100,10 +122,11 @@ public final class ImageAiActivity extends Activity {
                 if (source != null) {
                     inputBitmap = source;
                     inputView.setPhoto(source);
+                    refreshPhotoUi();
                 }
             }
             bindRunning();
-            showProgress("돌고 있는 이미지 작업이에요. 진행 상황은 아래에 표시돼요.");
+            showNotice("돌고 있는 이미지 작업이에요. 진행 상황은 아래에 표시돼요.");
             return;
         }
         ImageJobs.Job last = ImageJobs.lastFor(this, ImageJobs.KIND_IMAGE);
@@ -114,15 +137,13 @@ public final class ImageAiActivity extends Activity {
                 lastBitmap = result;
                 lastFile = new java.io.File(last.resultPath);
                 showResult(result);
-                resultView.setVisibility(android.view.View.VISIBLE);
-                saveButton.setVisibility(android.view.View.VISIBLE);
-                shareButton.setVisibility(android.view.View.VISIBLE);
-                showProgress("지난 이미지 작업 결과예요.\n" + last.message);
+                showResultCard(true);
+                showNotice("지난 이미지 작업 결과예요.\n" + last.message);
                 return;
             }
         }
         if (!ImageJobs.STATUS_DONE.equals(last.status)) {
-            showProgress(last.message);
+            showNotice(last.message);
         }
     }
 
@@ -132,166 +153,241 @@ public final class ImageAiActivity extends Activity {
     private void bindRunning() {
         busy = true;
         generateButton.setEnabled(false);
-        cancelButton.setVisibility(android.view.View.VISIBLE);
-        busyBar.setVisibility(android.view.View.VISIBLE);
+        cancelButton.setVisibility(View.VISIBLE);
+        busyBar.setVisibility(View.VISIBLE);
         startTicker(0);
     }
 
-    /** 127: 이미지 AI 화면을 다크 카드 단위로 묶는다. */
-    private LinearLayout sectionCard(LinearLayout root, String title) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(16), dp(14), dp(16), dp(16));
-        card.setBackground(UiTheme.card(this));
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.setMargins(0, dp(14), 0, 0);
-        card.setLayoutParams(params);
-        TextView head = new TextView(this);
-        head.setText(title);
-        head.setTextColor(UiTheme.TEXT);
-        head.setTextSize(16);
-        head.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        head.setPadding(0, 0, 0, dp(8));
-        card.addView(head);
-        root.addView(card);
-        return card;
-    }
-
     private void buildUi() {
+        // 127 Muse 배포 팔레트 그대로: 상태바·내비바를 채팅 배경색으로 두고 아이콘은 흰색.
+        getWindow().setStatusBarColor(UiTheme.CHAT_BG);
+        getWindow().setNavigationBarColor(UiTheme.CHAT_BG);
+        getWindow().getDecorView().setSystemUiVisibility(0);
         ScrollView scroll = new ScrollView(this);
         scrollView = scroll;
+        scroll.setBackgroundColor(UiTheme.CHAT_BG);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(22), dp(16), dp(40));
-        root.setBackgroundColor(UiTheme.BG);
+        root.setPadding(dp(18), dp(24), dp(18), dp(120));
+        root.setBackgroundColor(UiTheme.CHAT_BG);
 
         TextView title = new TextView(this);
         title.setText("이미지 AI");
-        title.setTextSize(28);
-        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        title.setTextColor(Color.WHITE);
+        UiTheme.warmTitle(title);
         root.addView(title);
 
+        TextView subtitle = new TextView(this);
+        subtitle.setText("사진을 넣고 말로 지시하면 알아서 고쳐요. 사진은 폰 안에만 머물러요.");
+        UiTheme.warmSubtitle(subtitle);
+        subtitle.setPadding(0, dp(4), 0, dp(12));
+        root.addView(subtitle);
+
+        // ── 슬림 상태 배너: 할 말이 있을 때만(모델 안내·오류·결과 알림) ──
         statusView = new TextView(this);
-        statusView.setTextColor(UiTheme.TEXT);
-        statusView.setPadding(dp(12), dp(12), dp(12), dp(12));
-        statusView.setBackground(UiTheme.card(this)); statusView.setLineSpacing(0, 1.25f);
+        statusView.setTextSize(13);
+        statusView.setTextColor(UiTheme.CHAT_MUTED);
+        statusView.setLineSpacing(0, 1.22f);
+        statusView.setBackground(UiTheme.warmCardBg(this));
+        statusView.setPadding(dp(14), dp(10), dp(14), dp(10));
+        statusView.setVisibility(View.GONE);
         LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        statusParams.setMargins(0, dp(12), 0, 0);
-        statusView.setLayoutParams(statusParams);
-        root.addView(statusView);
+        statusParams.bottomMargin = dp(10);
+        root.addView(statusView, statusParams);
 
         progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progressBar.setMax(1000);
-        progressBar.setVisibility(android.view.View.GONE);
+        progressBar.setProgressTintList(ColorStateList.valueOf(UiTheme.CHAT_ACCENT));
+        progressBar.setBackgroundTintList(ColorStateList.valueOf(UiTheme.SURFACE_3));
+        progressBar.setVisibility(View.GONE);
         LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        progressParams.setMargins(0, dp(10), 0, 0);
-        progressBar.setLayoutParams(progressParams);
-        root.addView(progressBar);
+        progressParams.bottomMargin = dp(10);
+        root.addView(progressBar, progressParams);
 
-        downloadButton = addButton(root, "이미지 모델 받기", v -> downloadModel());
+        downloadButton = fullButton(root, "이미지 모델 받기", v -> downloadModel(), true);
+        LinearLayout.LayoutParams downloadParams = (LinearLayout.LayoutParams)
+                downloadButton.getLayoutParams();
+        downloadParams.setMargins(0, 0, 0, dp(10));
+        downloadButton.setLayoutParams(downloadParams);
+        downloadButton.setVisibility(View.GONE);
 
-        LinearLayout promptCard = sectionCard(root, "말로 지시하기");
-        instructionLabel = new TextView(this);
-        instructionLabel.setTextColor(Color.WHITE);
-        instructionLabel.setTextSize(18);
-        instructionLabel.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        instructionLabel.setPadding(0, 0, 0, dp(6));
-        promptCard.addView(instructionLabel);
+        // ── 카드 1: 바꿀 사진 · 참고 옷 사진 ────────────────────────────
+        LinearLayout photoCard = card(root);
+        cardLabel(photoCard, "바꿀 사진");
 
-        promptView = new EditText(this);
-        promptView.setTextColor(Color.WHITE);
-        promptView.setTextSize(17);
-        promptView.setHintTextColor(UiTheme.FAINT);
-        UiTheme.input(promptView);
-        promptView.setPadding(dp(14), dp(14), dp(14), dp(14));
-        promptView.setMinLines(3);
-        promptView.setGravity(android.view.Gravity.TOP);
-        promptCard.addView(promptView);
-
-        englishPromptView = new TextView(this);
-        englishPromptView.setTextColor(UiTheme.FAINT);
-        englishPromptView.setTextSize(12);
-        englishPromptView.setPadding(0, dp(6), 0, 0);
-        englishPromptView.setVisibility(android.view.View.GONE);
-        promptCard.addView(englishPromptView);
-
-        // 113: 참고 옷 사진칸. PhotoEditActivity에만 있어 이 화면에선 안 보였다.
-        // 지시 입력칸 바로 아래에 바로 보이게 표시한다. 사진은 폰 안에만 보관한다.
-        LinearLayout photoCard = sectionCard(root, "사진 (선택)");
-        TextView exampleLabel = new TextView(this);
-        exampleLabel.setText("참고 옷 사진 (선택)");
-        exampleLabel.setTextColor(Color.WHITE);
-        exampleLabel.setTextSize(15);
-        exampleLabel.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        exampleLabel.setPadding(0, dp(4), 0, dp(4));
-        photoCard.addView(exampleLabel);
-        examplePreview = new ImageView(this);
-        examplePreview.setAdjustViewBounds(true);
-        examplePreview.setMaxHeight(dp(160));
-        examplePreview.setVisibility(android.view.View.GONE);
-        photoCard.addView(examplePreview);
-        exampleStatus = new TextView(this);
-        exampleStatus.setTextColor(UiTheme.FAINT);
-        exampleStatus.setTextSize(12);
-        exampleStatus.setText("첨부하면 참고 옷의 색을 참고해 비슷한 색으로 바꿔요. 참고 사진은 폰 안에만 두고 밖으로 올리지 않아요.");
-        photoCard.addView(exampleStatus);
-        LinearLayout exampleRow = new LinearLayout(this);
-        exampleRow.setOrientation(LinearLayout.HORIZONTAL);
-        exampleRow.addView(rowButton("참고 옷 사진 첨부", v -> pickExample()));
-        exampleRow.addView(rowButton("참고 지우기", v -> clearExample()));
-        photoCard.addView(exampleRow);
-        restoreExample();
-
-        TextView photoLabel = new TextView(this);
-        photoLabel.setText("실제 사진을 넣으면 얼굴·옷 영역을 자동으로 인식해 수정해요. 사진 없이 그림만 그릴 수도 있어요.");
-        photoLabel.setPadding(0, dp(12), 0, 0);
-        photoLabel.setTextColor(UiTheme.MUTED);
-        photoCard.addView(photoLabel);
-
-        inputView = new MaskEditorView(this);
-        inputView.setBackground(UiTheme.card(this)); UiTheme.roundedClip(inputView, 20);
-        inputView.setVisibility(android.view.View.GONE);
-        LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(
+        photoPreview = new ImageView(this);
+        photoPreview.setAdjustViewBounds(true);
+        photoPreview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        photoPreview.setMaxHeight(dp(196));
+        photoPreview.setVisibility(View.GONE);
+        UiTheme.roundedClip(photoPreview, 16);
+        LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        inputParams.setMargins(0, dp(10), 0, 0);
-        inputView.setLayoutParams(inputParams);
-        photoCard.addView(inputView);
+        previewParams.setMargins(dp(16), dp(6), dp(16), 0);
+        photoCard.addView(photoPreview, previewParams);
+
+        photoEmptyHint = new TextView(this);
+        photoEmptyHint.setText("아직 고른 사진이 없어요. 아래에서 사진을 고르거나 찍어 주세요.");
+        photoEmptyHint.setTextSize(13);
+        photoEmptyHint.setTextColor(UiTheme.CHAT_FAINT);
+        photoEmptyHint.setLineSpacing(0, 1.2f);
+        photoEmptyHint.setPadding(dp(16), dp(8), dp(16), dp(2));
+        photoCard.addView(photoEmptyHint);
 
         LinearLayout pickRow = new LinearLayout(this);
         pickRow.setOrientation(LinearLayout.HORIZONTAL);
-        pickRow.addView(rowButton("사진 선택", v -> pickPhoto()));
-        pickRow.addView(rowButton("촬영하기", v -> takePhoto()));
-        removePhotoButton = rowButton("사진 빼기", v -> removePhoto());
-        removePhotoButton.setVisibility(android.view.View.GONE);
+        pickRow.setPadding(dp(13), dp(6), dp(13), dp(10));
+        pickRow.addView(rowChip("사진 선택", v -> pickPhoto()));
+        pickRow.addView(rowChip("촬영하기", v -> takePhoto()));
+        removePhotoButton = rowChip("사진 빼기", v -> removePhoto());
+        removePhotoButton.setVisibility(View.GONE);
         pickRow.addView(removePhotoButton);
         photoCard.addView(pickRow);
 
+        photoCard.addView(divider());
 
+        cardLabel(photoCard, "참고 옷 사진 (선택)");
+        examplePreview = new ImageView(this);
+        examplePreview.setAdjustViewBounds(true);
+        examplePreview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        examplePreview.setMaxHeight(dp(120));
+        examplePreview.setVisibility(View.GONE);
+        UiTheme.roundedClip(examplePreview, 14);
+        LinearLayout.LayoutParams examplePreviewParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        examplePreviewParams.setMargins(dp(16), dp(4), dp(16), 0);
+        photoCard.addView(examplePreview, examplePreviewParams);
 
-        LinearLayout optionCard = sectionCard(root, "수정 옵션");
+        exampleStatus = new TextView(this);
+        exampleStatus.setTextColor(UiTheme.CHAT_MUTED);
+        exampleStatus.setTextSize(12);
+        exampleStatus.setLineSpacing(0, 1.2f);
+        exampleStatus.setText("첨부하면 참고 옷의 색을 비슷하게 맞춰요. 참고 사진도 폰 안에만 둬요.");
+        exampleStatus.setPadding(dp(16), dp(6), dp(16), dp(2));
+        photoCard.addView(exampleStatus);
+
+        LinearLayout exampleRow = new LinearLayout(this);
+        exampleRow.setOrientation(LinearLayout.HORIZONTAL);
+        exampleRow.setPadding(dp(13), 0, dp(13), dp(10));
+        exampleRow.addView(rowChip("참고 옷 사진 첨부", v -> pickExample()));
+        exampleRow.addView(rowChip("참고 지우기", v -> clearExample()));
+        photoCard.addView(exampleRow);
+        restoreExample();
+
+        // 마스크 보관용 뷰. 이 화면에는 직접 칠하기 UI가 없어 화면에 그리지 않는다
+        // (자동 마스크는 지시할 때 ImageEngine이 계산한다). setPhoto/maskBitmap 경로는 그대로 산다.
+        inputView = new MaskEditorView(this);
+        inputView.setVisibility(View.GONE);
+        root.addView(inputView, new LinearLayout.LayoutParams(1, 1));
+
+        // ── 카드 2: 어떻게 바꿀까요? ──────────────────────────────────
+        LinearLayout promptCard = card(root);
+        cardLabel(promptCard, "바꿀 내용");
+
+        instructionLabel = new TextView(this);
+        instructionLabel.setTextColor(UiTheme.CHAT_TEXT);
+        instructionLabel.setTextSize(17);
+        instructionLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        instructionLabel.setPadding(dp(16), dp(4), dp(16), dp(8));
+        promptCard.addView(instructionLabel);
+
+        promptView = new EditText(this);
+        promptView.setTextSize(15);
+        UiTheme.warmInput(promptView);
+        promptView.setMinLines(3);
+        promptView.setGravity(Gravity.TOP);
+        LinearLayout.LayoutParams promptParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        promptParams.setMargins(dp(16), 0, dp(16), 0);
+        promptCard.addView(promptView, promptParams);
+
+        // 영어 그림 설명은 평소엔 한 줄로 접어 두고 눌렀을 때만 펼친다.
+        promptToggle = new TextView(this);
+        promptToggle.setText("▸ 생성 프롬프트 보기");
+        promptToggle.setTextSize(12);
+        promptToggle.setTextColor(UiTheme.CHAT_FAINT);
+        promptToggle.setPadding(dp(16), dp(10), dp(16), dp(2));
+        promptToggle.setVisibility(View.GONE);
+        promptToggle.setOnClickListener(v -> setPromptOpen(!promptOpen));
+        promptCard.addView(promptToggle);
+
+        englishPromptView = new TextView(this);
+        englishPromptView.setTextSize(11.5f);
+        englishPromptView.setTextColor(UiTheme.CHAT_FAINT);
+        englishPromptView.setLineSpacing(0, 1.2f);
+        englishPromptView.setPadding(dp(16), dp(2), dp(16), dp(2));
+        englishPromptView.setVisibility(View.GONE);
+        promptCard.addView(englishPromptView);
+
+        promptCard.addView(divider());
+
+        LinearLayout options = new LinearLayout(this);
+        options.setOrientation(LinearLayout.VERTICAL);
+        options.setPadding(dp(16), dp(10), dp(16), dp(0));
+        promptCard.addView(options);
+
+        // 얼굴 유지 선택
+        keepFace = getSharedPreferences("photo_edit", MODE_PRIVATE).getBoolean("keepFace", true);
+        TextView faceCaption = new TextView(this);
+        faceCaption.setText("얼굴");
+        faceCaption.setTextSize(11.5f);
+        faceCaption.setTextColor(UiTheme.CHAT_FAINT);
+        faceCaption.setPadding(0, 0, 0, dp(6));
+        options.addView(faceCaption);
+        LinearLayout faceRow = new LinearLayout(this);
+        faceRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] faceLabels = {"얼굴 그대로", "얼굴도 바꾸기"};
+        for (int i = 0; i < faceLabels.length; i++) {
+            final boolean keep = i == 0;
+            Button b = new Button(this);
+            b.setText(faceLabels[i]);
+            b.setOnClickListener(v -> {
+                keepFace = keep;
+                getSharedPreferences("photo_edit", MODE_PRIVATE).edit()
+                        .putBoolean("keepFace", keep).apply();
+                refreshFaceButtons();
+            });
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            bp.setMargins(dp(0), 0, i == 0 ? dp(4) : 0, 0);
+            if (i == 0) bp.leftMargin = 0;
+            faceRow.addView(b, bp);
+            faceButtons.add(b);
+        }
+        options.addView(faceRow);
+        refreshFaceButtons();
+
+        // 수정 위치(폰/서버). 서버 편집은 승운님이 안 쓴다고 해 기본 숨김.
         editModeRow = new LinearLayout(this);
         editModeRow.setOrientation(LinearLayout.HORIZONTAL);
-        phoneModeButton = rowButton("폰에서 수정 (무료)", v -> setServerMode(false));
-        // 유료 서버 편집은 사용자가 안 한다고 해 기본 화면에서 숨긴다.
-        serverModeButton = rowButton("서버 편집 (유료·숨김)", v -> setServerMode(true));
-        serverModeButton.setVisibility(android.view.View.GONE);
-        editModeRow.addView(phoneModeButton);
-        editModeRow.setVisibility(android.view.View.GONE);
-        optionCard.addView(editModeRow);
+        editModeRow.setPadding(0, dp(8), 0, 0);
+        phoneModeButton = new Button(this);
+        phoneModeButton.setText("폰에서 수정 (무료)");
+        phoneModeButton.setOnClickListener(v -> setServerMode(false));
+        editModeRow.addView(phoneModeButton, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        serverModeButton = new Button(this);
+        serverModeButton.setText("서버 편집 (유료·숨김)");
+        serverModeButton.setOnClickListener(v -> setServerMode(true));
+        serverModeButton.setVisibility(View.GONE);
+        editModeRow.setVisibility(View.GONE);
+        options.addView(editModeRow);
 
+        // 바꾸는 정도
         strengthSection = new LinearLayout(this);
         strengthSection.setOrientation(LinearLayout.VERTICAL);
+        strengthSection.setPadding(0, dp(12), 0, 0);
         strengthLabel = new TextView(this);
-        strengthLabel.setTextColor(UiTheme.MUTED);
-        strengthLabel.setPadding(0, dp(14), 0, dp(4));
+        strengthLabel.setTextColor(UiTheme.CHAT_MUTED);
+        strengthLabel.setTextSize(12);
         strengthSection.addView(strengthLabel);
         strengthBar = new SeekBar(this);
         strengthBar.setMax(100);
         strengthBar.setProgress(95); // 기본 강도 95%: 75%에서는 원본 옷으로 복원됐다
+        strengthBar.setProgressTintList(ColorStateList.valueOf(UiTheme.SAGE));
+        strengthBar.setThumbTintList(ColorStateList.valueOf(UiTheme.SAGE));
+        strengthBar.setProgressBackgroundTintList(ColorStateList.valueOf(UiTheme.SURFACE_3));
         strengthBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
                 refreshStrengthLabel();
@@ -300,111 +396,203 @@ public final class ImageAiActivity extends Activity {
             @Override public void onStopTrackingTouch(SeekBar bar) {}
         });
         strengthSection.addView(strengthBar);
-        optionCard.addView(strengthSection);
+        strengthHint = new TextView(this);
+        strengthHint.setText("빨간 영역만 바뀌고 나머지는 원본 그대로예요.");
+        strengthHint.setTextSize(11.5f);
+        strengthHint.setTextColor(UiTheme.CHAT_FAINT);
+        strengthHint.setLineSpacing(0, 1.2f);
+        strengthSection.addView(strengthHint);
+        options.addView(strengthSection);
         refreshStrengthLabel();
 
-
-        // 113: 옷 스타일 선택 UI 제거(승운님 지시). 기본 깊은 V넥 레이스 경로 고정, 얼굴 선택만 유지.
-        keepFace = getSharedPreferences("photo_edit", MODE_PRIVATE).getBoolean("keepFace", true);
-        TextView faceLabel = new TextView(this);
-        faceLabel.setText("얼굴");
-        faceLabel.setTextColor(UiTheme.MUTED);
-        faceLabel.setPadding(0, dp(10), 0, dp(4));
-        optionCard.addView(faceLabel);
-        LinearLayout faceRow = new LinearLayout(this);
-        faceRow.setOrientation(LinearLayout.HORIZONTAL);
-        String[] faceLabels = {"얼굴 그대로", "얼굴도 바꾸기"};
-        for (int i = 0; i < faceLabels.length; i++) {
-            final boolean keep = i == 0;
-            Button b = new Button(this);
-            b.setText(faceLabels[i]);
-            b.setAllCaps(false);
-            b.setOnClickListener(v -> {
-                keepFace = keep;
-                getSharedPreferences("photo_edit", MODE_PRIVATE).edit()
-                        .putBoolean("keepFace", keep).apply();
-                refreshFaceButtons();
-            });
-            faceButtons.add(b);
-            faceRow.addView(b);
-        }
-        optionCard.addView(faceRow);
-        refreshFaceButtons();
-
-        LinearLayout resultCard = sectionCard(root, "결과");
-        generateButton = addButton(resultCard, "말한 대로 그려주기", v -> generate());
+        generateButton = fullButton(promptCard, "말한 대로 그려주기", v -> generate(), true);
 
         progressText = new TextView(this);
-        progressText.setTextColor(Color.rgb(232, 197, 150));
-        progressText.setTextSize(15);
-        progressText.setPadding(0, dp(12), 0, 0);
-        progressText.setVisibility(android.view.View.GONE);
-        resultCard.addView(progressText);
+        progressText.setTextColor(UiTheme.CHAT_MUTED);
+        progressText.setTextSize(13);
+        progressText.setLineSpacing(0, 1.22f);
+        LinearLayout.LayoutParams progressTextParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        progressTextParams.setMargins(dp(16), dp(10), dp(16), 0);
+        progressText.setLayoutParams(progressTextParams);
+        progressText.setVisibility(View.GONE);
+        promptCard.addView(progressText);
 
         busyBar = new ProgressBar(this);
         busyBar.setIndeterminate(true);
-        busyBar.setVisibility(android.view.View.GONE);
-        resultCard.addView(busyBar);
+        busyBar.setIndeterminateTintList(ColorStateList.valueOf(UiTheme.SAGE));
+        busyBar.setVisibility(View.GONE);
+        LinearLayout.LayoutParams busyParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        busyParams.setMargins(dp(16), dp(6), 0, 0);
+        promptCard.addView(busyBar, busyParams);
 
-        cancelButton = addButton(resultCard, "취소하기", v -> cancelGeneration());
-        cancelButton.setVisibility(android.view.View.GONE);
+        cancelButton = fullButton(promptCard, "취소하기", v -> cancelGeneration(), false);
+        cancelButton.setVisibility(View.GONE);
 
+        // ── 카드 3: 결과 (나왔을 때만) ────────────────────────────────
+        resultCard = card(root);
+        cardLabel(resultCard, "결과");
         resultView = new ImageView(this);
         resultView.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        // 배경을 투명하게 둬 미리보기 자체에서 검은 띠가 생기지 않게 한다.
-        resultView.setBackgroundColor(android.graphics.Color.TRANSPARENT);
-        UiTheme.roundedClip(resultView, 20);
-        resultView.setVisibility(android.view.View.GONE);
+        resultView.setBackgroundColor(Color.TRANSPARENT);
+        UiTheme.roundedClip(resultView, 18);
         LinearLayout.LayoutParams imageParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(340));
-        imageParams.setMargins(0, dp(14), 0, 0);
+        imageParams.setMargins(dp(16), dp(6), dp(16), 0);
         resultView.setLayoutParams(imageParams);
         resultCard.addView(resultView);
 
-        saveButton = addButton(resultCard, "갤러리에 저장", v -> saveToGallery());
-        shareButton = addButton(resultCard, "공유하기", v -> share());
-        copyDiagButton = addButton(resultCard, "진단 복사", v -> {
+        LinearLayout resultRow = new LinearLayout(this);
+        resultRow.setOrientation(LinearLayout.HORIZONTAL);
+        resultRow.setPadding(dp(13), dp(8), dp(13), dp(10));
+        saveButton = rowChip("갤러리에 저장", v -> saveToGallery());
+        shareButton = rowChip("공유하기", v -> share());
+        copyDiagButton = rowChip("진단 복사", v -> {
             android.content.ClipboardManager clipboard =
                     getSystemService(android.content.ClipboardManager.class);
             if (clipboard != null && progressText != null) {
                 clipboard.setPrimaryClip(android.content.ClipData.newPlainText(
                         "콜라 진단", progressText.getText()));
-                android.widget.Toast.makeText(this, "진단을 복사했어요.",
-                        android.widget.Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "진단을 복사했어요.", Toast.LENGTH_SHORT).show();
             }
         });
-        copyDiagButton.setVisibility(android.view.View.GONE);
-        saveButton.setVisibility(android.view.View.GONE);
-        shareButton.setVisibility(android.view.View.GONE);
+        resultRow.addView(saveButton);
+        resultRow.addView(shareButton);
+        resultRow.addView(copyDiagButton);
+        resultCard.addView(resultRow);
+        resultCard.setVisibility(View.GONE);
+        showResultCard(false);
+
+        // ── 아래 이동 칩 + 안내 ─────────────────────────────────────
+        LinearLayout linkRow = new LinearLayout(this);
+        linkRow.setOrientation(LinearLayout.HORIZONTAL);
+        linkRow.setPadding(0, dp(2), 0, 0);
+        linkRow.addView(rowChip("사진 수정 열기", v ->
+                startActivity(new Intent(this, PhotoEditActivity.class))));
+        linkRow.addView(rowChip("보조 앱 전체 보기", v ->
+                startActivity(new Intent(this, HelperAppsActivity.class))));
+        root.addView(linkRow);
 
         TextView note = new TextView(this);
-        note.setText("사진 수정은 무료로 휴대폰 안에서만 처리해요.");
-        note.setTextColor(UiTheme.FAINT);
-        note.setTextSize(12);
-        note.setPadding(0, dp(12), 0, 0);
-        resultCard.addView(note);
+        note.setText("사진 수정은 무료로 휴대폰 안에서만 처리해요. 한국어 지시는 폰 두뇌가 영어 그림 설명으로 바꿔 써요.");
+        note.setTextColor(UiTheme.CHAT_FAINT);
+        note.setTextSize(11.5f);
+        note.setLineSpacing(0, 1.25f);
+        note.setPadding(dp(4), dp(10), dp(4), 0);
+        root.addView(note);
 
         UiInsets.applyScroll(scroll);
         scroll.addView(root);
         setContentView(scroll);
     }
 
+    // ── 카드·칩 헬퍼(127 다크 카드 톤) ──────────────────────────────
+    private LinearLayout card(LinearLayout root) {
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setBackground(UiTheme.warmCardBg(this));
+        container.setElevation(dp(1));
+        container.setClipToOutline(true);
+        container.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(20));
+            }
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(14);
+        root.addView(container, lp);
+        return container;
+    }
+
+    private void cardLabel(LinearLayout card, String text) {
+        TextView label = new TextView(this);
+        label.setText(text);
+        label.setTextSize(11.5f);
+        label.setTextColor(UiTheme.CHAT_FAINT);
+        label.setTypeface(Typeface.DEFAULT_BOLD);
+        label.setLetterSpacing(0.06f);
+        label.setPadding(dp(16), dp(14), dp(16), dp(2));
+        card.addView(label);
+    }
+
+    private View divider() {
+        View line = new View(this);
+        line.setBackgroundColor(UiTheme.CHAT_BORDER);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        lp.setMargins(dp(16), dp(6), dp(16), 0);
+        line.setLayoutParams(lp);
+        return line;
+    }
+
+    /** 카드 안 알약 버튼(한 줄에 여러 개, 균등 폭). */
+    private Button rowChip(String text, View.OnClickListener listener) {
+        Button button = new Button(this);
+        button.setText(text);
+        warmPill(button, false);
+        button.setOnClickListener(listener);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        params.setMargins(dp(3), dp(6), dp(3), 0);
+        button.setLayoutParams(params);
+        return button;
+    }
+
+    /** 다크 카드용 알약. on=true면 세이지(선택·켜짐). */
+    private void warmPill(Button button, boolean on) {
+        button.setAllCaps(false);
+        button.setTextSize(13);
+        button.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        button.setTextColor(on ? UiTheme.SAGE_INK : UiTheme.CHAT_MUTED);
+        GradientDrawable bg = UiTheme.rounded(this,
+                on ? UiTheme.SAGE_SOFT : UiTheme.CHAT_SURFACE, 999);
+        bg.setStroke(dp(1), on ? UiTheme.SAGE : UiTheme.CHAT_BORDER);
+        button.setBackground(bg);
+        button.setPadding(dp(10), dp(8), dp(10), dp(8));
+        button.setMinHeight(0);
+        button.setMinimumHeight(0);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setElevation(0);
+        button.setStateListAnimator(null);
+        button.setSingleLine(true);
+        button.setEllipsize(TextUtils.TruncateAt.END);
+    }
+
+    /** 카드 폭 전체 버튼. primary=true면 콜라 레드 실행 버튼. */
+    private Button fullButton(LinearLayout parent, String text, View.OnClickListener listener,
+                              boolean primary) {
+        Button button = new Button(this);
+        button.setText(text);
+        if (primary) UiTheme.primary(button);
+        else UiTheme.secondary(button);
+        button.setOnClickListener(listener);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.setMargins(dp(16), dp(12), dp(16), dp(14));
+        button.setLayoutParams(params);
+        parent.addView(button);
+        return button;
+    }
+
     private void refreshStatus() {
         boolean ready = ImageEngine.ready(this);
         long have = ImageEngine.downloadedBytes(this);
         if (ready) {
-            statusView.setText("준비됐어요. 사진을 넣고 말로 지시하거나, 그림을 그려달라고 해주세요.");
-            downloadButton.setVisibility(android.view.View.GONE);
+            // 준비되면 배너는 띄우지 않는다(화면을 조용하게).
+            setStatus("");
+            downloadButton.setVisibility(View.GONE);
         } else {
             StatFs stat = new StatFs(getFilesDir().getAbsolutePath());
             long freeGb = stat.getAvailableBytes() / (1024L * 1024L * 1024L);
-            statusView.setText("사진 수정 전용 모델이 아직 없어요. 약 "
+            setStatus("사진 수정 모델이 아직 없어요. 약 "
                     + mb(ImageEngine.selectedModelBytes(this)) + "를 한 번만 받으면 돼요.\n"
                     + (have > 0 ? "받는 중이거나 끊겼어요. " + mb(have) + " / "
                             + mb(ImageEngine.selectedModelBytes(this)) + "\n" : "")
-                    + "연결: " + NetworkStatus.label(this) + "\n"
-                    + "남은 저장공간: 약 " + freeGb + "GB");
-            downloadButton.setVisibility(android.view.View.VISIBLE);
+                    + "연결: " + NetworkStatus.label(this) + " · 남은 저장공간 약 " + freeGb + "GB");
+            downloadButton.setVisibility(View.VISIBLE);
             downloadButton.setText(have > 0 ? "모델 이어받기"
                     : "이미지 모델 받기 (약 " + mb(ImageEngine.selectedModelBytes(this)) + ")");
         }
@@ -415,15 +603,25 @@ public final class ImageAiActivity extends Activity {
         return String.format(Locale.KOREA, "%.0fMB", bytes / 1048576.0);
     }
 
+    /** 슬림 상태 배너에 알린다. 빈 문자열이면 배너를 숨긴다. */
     private void setStatus(String text) {
-        runOnUiThread(() -> statusView.setText(text));
+        runOnUiThread(() -> {
+            if (statusView == null) return;
+            boolean show = text != null && !text.trim().isEmpty();
+            statusView.setText(show ? text : "");
+            statusView.setVisibility(show ? View.VISIBLE : View.GONE);
+        });
+    }
+
+    private void showNotice(String text) {
+        setStatus(text);
     }
 
     private void downloadModel() {
         if (busy) return;
         busy = true;
         downloadButton.setEnabled(false);
-        progressBar.setVisibility(android.view.View.VISIBLE);
+        progressBar.setVisibility(View.VISIBLE);
         progressBar.setProgress(0);
         String via = NetworkStatus.viaLabel(this);
         setStatus("모델을 " + via + " 받는 중이에요…");
@@ -432,18 +630,18 @@ public final class ImageAiActivity extends Activity {
                 ImageEngine.download(this, (done, total, eta) -> runOnUiThread(() -> {
                     progressBar.setProgress(total > 0 ? (int) (done * 1000 / total) : 0);
                     String etaText = eta > 0 ? " · 약 " + eta + "초 남음" : "";
-                    statusView.setText("모델 받는 중 (" + NetworkStatus.shortLabel(this) + ")\n"
+                    setStatus("모델 받는 중 (" + NetworkStatus.shortLabel(this) + ")\n"
                             + mb(done) + " / " + mb(total) + etaText);
                 }));
                 runOnUiThread(() -> {
-                    progressBar.setVisibility(android.view.View.GONE);
+                    progressBar.setVisibility(View.GONE);
                     Toast.makeText(this, "이미지 모델 준비됐어요.", Toast.LENGTH_LONG).show();
                     refreshStatus();
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
-                    progressBar.setVisibility(android.view.View.GONE);
-                    statusView.setText("모델 받기가 끊겼어요. 다시 누르면 이어받아요.\n연결: "
+                    progressBar.setVisibility(View.GONE);
+                    setStatus("모델 받기가 끊겼어요. 다시 누르면 이어받아요. 연결: "
                             + NetworkStatus.label(this));
                     refreshStatus();
                 });
@@ -480,7 +678,7 @@ public final class ImageAiActivity extends Activity {
             return;
         }
         if (!ImageEngine.ready(this)) {
-            showProgress("먼저 이미지 모델을 받아주세요. 위쪽 받기 버튼을 눌러주세요.");
+            setStatus("먼저 이미지 모델을 받아주세요. 위쪽 받기 버튼을 눌러주세요.");
             Toast.makeText(this, "먼저 이미지 모델을 받아주세요.", Toast.LENGTH_LONG).show();
             return;
         }
@@ -488,7 +686,7 @@ public final class ImageAiActivity extends Activity {
         final float strength = strengthBar.getProgress() / 100f;
         Bitmap mask = source != null && inputView.userEditedMask()
                 ? inputView.maskBitmap() : null;
-        englishPromptView.setVisibility(android.view.View.GONE);
+        resetPromptBox();
         job = ImageJobs.start(this, ImageJobs.KIND_IMAGE, source, mask, inputView.userEditedMask(),
                 instruction, 0, keepFace, strength,
                 exampleBitmap == null ? "" : ExampleClothing.describe(exampleBitmap));
@@ -499,7 +697,7 @@ public final class ImageAiActivity extends Activity {
         // v0.10.28(103): 생성은 ImageJobs(프로세스 공용)에서 돈다.
         // 화면을 나갔다 들어와도 n/12·취소·결과가 그대로 남고, 채팅은 이 상태로 즉답한다.
         showProgress(hasPhoto ? "지시대로 사진 수정을 시작했어요…" : "말한 대로 그림 만들기를 시작했어요…");
-        scrollView.post(() -> scrollView.fullScroll(android.view.View.FOCUS_DOWN));
+        scrollView.post(() -> scrollView.fullScroll(View.FOCUS_DOWN));
         bindRunning();
     }
 
@@ -508,14 +706,72 @@ public final class ImageAiActivity extends Activity {
     private void showResult(Bitmap bitmap) {
         bitmap = ImageEngine.trimBlackBorders(bitmap);
         resultView.setImageBitmap(bitmap);
-        int width = getResources().getDisplayMetrics().widthPixels - dp(36);
+        int width = getResources().getDisplayMetrics().widthPixels - dp(68);
         // 높이 상한·하한 없이 사진 비율 그대로. 그래야 위아래 검은 띠가 없다.
         int height = Math.max(1,
                 width * bitmap.getHeight() / Math.max(1, bitmap.getWidth()));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, height);
-        params.setMargins(0, dp(14), 0, 0);
+        params.setMargins(dp(16), dp(6), dp(16), 0);
         resultView.setLayoutParams(params);
+    }
+
+    /** 결과 카드(사진 + 저장·공유)를 보이거나 숨긴다. */
+    private void showResultCard(boolean show) {
+        if (resultCard != null) resultCard.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (resultView != null) resultView.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (saveButton != null) saveButton.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (shareButton != null) shareButton.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
+    /** 카드 1 미리보기를 사진 유무에 맞춰 갱신한다. */
+    private void refreshPhotoUi() {
+        boolean hasPhoto = inputBitmap != null;
+        if (photoPreview != null) {
+            if (hasPhoto) {
+                photoPreview.setImageBitmap(inputBitmap);
+                photoPreview.setVisibility(View.VISIBLE);
+            } else {
+                photoPreview.setImageBitmap(null);
+                photoPreview.setVisibility(View.GONE);
+            }
+        }
+        if (photoEmptyHint != null) {
+            photoEmptyHint.setVisibility(hasPhoto ? View.GONE : View.VISIBLE);
+        }
+        // 마스크 보관용 뷰는 이 화면에서 그리지 않는다.
+        if (inputView != null) inputView.setVisibility(View.GONE);
+    }
+
+    private void setPromptOpen(boolean open) {
+        promptOpen = open;
+        if (promptToggle != null) {
+            promptToggle.setText(open ? "▾ 생성 프롬프트 접기" : "▸ 생성 프롬프트 보기");
+        }
+        if (englishPromptView != null) {
+            englishPromptView.setVisibility(open ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    /** 새 작업을 시작할 때 접힌 프롬프트를 초기화한다. */
+    private void resetPromptBox() {
+        promptOpen = false;
+        if (promptToggle != null) {
+            promptToggle.setText("▸ 생성 프롬프트 보기");
+            promptToggle.setVisibility(View.GONE);
+        }
+        if (englishPromptView != null) {
+            englishPromptView.setText("");
+            englishPromptView.setVisibility(View.GONE);
+        }
+    }
+
+    /** 영어 그림 설명이 생기면 접힘 줄을 보여 준다(펼침 여부는 승운님이 정한다). */
+    private void setPromptText(String english) {
+        if (english == null || english.trim().isEmpty()) return;
+        englishPromptView.setText(english.trim());
+        promptToggle.setVisibility(View.VISIBLE);
+        setPromptOpen(promptOpen);
     }
 
     private void applyAutoMask() {
@@ -529,7 +785,7 @@ public final class ImageAiActivity extends Activity {
                     inputView.setMask(mask);
                     inputView.setEraseMode(false);
                     inputView.setEditingEnabled(false);
-                    setStatus("자동 인식으로 바꿀 영역을 잡았어요. 지시만 하면 돼요.");
+                    setStatus("바꿀 영역을 자동으로 잡았어요. 지시만 하면 돼요.");
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> setStatus(e.getMessage()));
@@ -582,8 +838,8 @@ public final class ImageAiActivity extends Activity {
         busy = true;
         generationStartMs = System.currentTimeMillis();
         generateButton.setEnabled(false);
-        cancelButton.setVisibility(android.view.View.VISIBLE);
-        busyBar.setVisibility(android.view.View.VISIBLE);
+        cancelButton.setVisibility(View.VISIBLE);
+        busyBar.setVisibility(View.VISIBLE);
         showProgress("서버 편집을 시작했어요…");
         currentGenerationId = "img-" + System.currentTimeMillis() + "-" + id;
         startTicker(id);
@@ -612,9 +868,7 @@ public final class ImageAiActivity extends Activity {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     showResult(bitmap);
-                    resultView.setVisibility(android.view.View.VISIBLE);
-                    saveButton.setVisibility(android.view.View.VISIBLE);
-                    shareButton.setVisibility(android.view.View.VISIBLE);
+                    showResultCard(true);
                     finishGeneration(id, "서버 편집 완성했어요. " + seconds
                             + "초 걸렸어요. 아래에서 저장하거나 공유할 수 있어요.");
                 });
@@ -628,14 +882,13 @@ public final class ImageAiActivity extends Activity {
     private void showProgress(String text) {
         if (progressText == null) return;
         progressText.setText(text);
-        progressText.setVisibility(android.view.View.VISIBLE);
+        progressText.setVisibility(View.VISIBLE);
         if (copyDiagButton != null) {
             boolean hasDiag = text != null && (text.contains("clothInMask")
                     || text.contains("wedgeW") || text.contains("chestDark"));
             copyDiagButton.setVisibility(hasDiag
-                    ? android.view.View.VISIBLE : android.view.View.GONE);
+                    ? View.VISIBLE : View.GONE);
         }
-        setStatus(text);
     }
 
     private void startImageKeepAlive() {
@@ -677,7 +930,7 @@ public final class ImageAiActivity extends Activity {
                         : "약 " + eta + "초 예상";
                 progressText.setText("작업 중이에요… " + elapsed + "초 경과 · " + etaText + step
                         + "\n완성도를 위해 오래 걸려도 진행 중이면 계속해요. 취소 버튼으로 언제든 멈출 수 있어요.");
-                progressText.setVisibility(android.view.View.VISIBLE);
+                progressText.setVisibility(View.VISIBLE);
                 ticker.postDelayed(this, 1000L);
             }
         }, 1000L);
@@ -697,29 +950,23 @@ public final class ImageAiActivity extends Activity {
                 + (remain > 0
                         ? "\n진행이 보이는 동안은 끝까지 기다려 주세요. 취소 버튼으로 언제든 멈출 수 있어요."
                         : "\n처음에는 모델을 불러오고 3스텝을 지나야 남은 시간이 잡혀요. 취소 버튼으로 언제든 멈출 수 있어요."));
-        progressText.setVisibility(android.view.View.VISIBLE);
-        if (englishPromptView.getVisibility() != android.view.View.VISIBLE
-                && active.englishPrompt != null && !active.englishPrompt.isEmpty()) {
-            englishPromptView.setText("그림 설명: " + active.englishPrompt);
-            englishPromptView.setVisibility(android.view.View.VISIBLE);
-        }
+        progressText.setVisibility(View.VISIBLE);
+        setPromptText(active.englishPrompt);
     }
 
     private void applyFinished(ImageJobs.Job finished) {
         ticker.removeCallbacksAndMessages(null);
         busy = false;
         generateButton.setEnabled(ImageEngine.ready(this));
-        cancelButton.setVisibility(android.view.View.GONE);
-        busyBar.setVisibility(android.view.View.GONE);
+        cancelButton.setVisibility(View.GONE);
+        busyBar.setVisibility(View.GONE);
         if (ImageJobs.STATUS_DONE.equals(finished.status)) {
             Bitmap result = ImageJobs.loadBitmap(finished.resultPath, 1600);
             if (result != null) {
                 lastBitmap = result;
                 lastFile = new java.io.File(finished.resultPath);
                 showResult(result);
-                resultView.setVisibility(android.view.View.VISIBLE);
-                saveButton.setVisibility(android.view.View.VISIBLE);
-                shareButton.setVisibility(android.view.View.VISIBLE);
+                showResultCard(true);
             }
         }
         showProgress(finished.message);
@@ -731,8 +978,8 @@ public final class ImageAiActivity extends Activity {
             busy = false;
             ticker.removeCallbacksAndMessages(null);
             generateButton.setEnabled(ImageEngine.ready(this));
-            cancelButton.setVisibility(android.view.View.GONE);
-            busyBar.setVisibility(android.view.View.GONE);
+            cancelButton.setVisibility(View.GONE);
+            busyBar.setVisibility(View.GONE);
         }
         showProgress(message);
     }
@@ -742,14 +989,14 @@ public final class ImageAiActivity extends Activity {
         if (active != null) {
             ImageJobs.cancel(this, active.cardId);
             progressText.setText("취소 요청을 보냈어요. 엔진이 멈추는 중이에요…");
-            progressText.setVisibility(android.view.View.VISIBLE);
+            progressText.setVisibility(View.VISIBLE);
             return;
         }
         if (!busy) return;
         cancelledId = generationId;
         ImageEngine.cancelGeneration();
         progressText.setText("취소 요청을 보냈어요. 엔진이 멈추는 중이에요…");
-        progressText.setVisibility(android.view.View.VISIBLE);
+        progressText.setVisibility(View.VISIBLE);
     }
 
     @Override
@@ -811,19 +1058,6 @@ public final class ImageAiActivity extends Activity {
         }
     }
 
-
-    private Button rowButton(String text, android.view.View.OnClickListener listener) {
-        Button button = new Button(this);
-        button.setText(text);
-        UiTheme.secondary(button);
-        button.setOnClickListener(listener);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        params.setMargins(dp(3), dp(8), dp(3), 0);
-        button.setLayoutParams(params);
-        return button;
-    }
-
     /** 사진 유무에 따라 지시 안내·예시·버튼 문구를 바꾼다. */
     private void refreshModeUi() {
         boolean hasPhoto = inputBitmap != null;
@@ -832,20 +1066,30 @@ public final class ImageAiActivity extends Activity {
                 ? "예: 배경을 바닷가로 바꿔줘 / 웃는 표정으로 바꿔줘 / 옆 사람 지워줘"
                 : "예: 창가에 앉은 귀여운 고양이 / 노을 지는 바닷가 마을");
         generateButton.setText(hasPhoto ? "지시대로 사진 수정하기" : "말한 대로 그려주기");
-        strengthSection.setVisibility(hasPhoto ? android.view.View.VISIBLE : android.view.View.GONE);
-        editModeRow.setVisibility(hasPhoto ? android.view.View.VISIBLE : android.view.View.GONE);
-        removePhotoButton.setVisibility(hasPhoto ? android.view.View.VISIBLE : android.view.View.GONE);
+        strengthSection.setVisibility(hasPhoto ? View.VISIBLE : View.GONE);
+        editModeRow.setVisibility(hasPhoto ? View.VISIBLE : View.GONE);
+        if (editModeRow.getChildCount() > 0) {
+            View child = editModeRow.getChildAt(0);
+            warmPill((Button) child, true);
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            child.setLayoutParams(bp);
+        }
+        removePhotoButton.setVisibility(hasPhoto ? View.VISIBLE : View.GONE);
+        refreshPhotoUi();
     }
 
     private void refreshStrengthLabel() {
-        strengthLabel.setText("바꾸는 정도 " + strengthBar.getProgress() + "%"
-                + "\n빨간 영역만 바뀌고 나머지는 원본 픽셀 그대로예요. 정도를 높이면 영역 안이 더 크게 바뀌어요.");
+        strengthLabel.setText("바꾸는 정도 " + strengthBar.getProgress() + "%");
+        if (strengthHint != null) {
+            strengthHint.setText("빨간 영역(바꿀 곳)만 바뀌고 나머지는 원본 그대로예요. "
+                    + "정도를 높이면 영역 안이 더 크게 바뀌어요.");
+        }
     }
 
     private void removePhoto() {
         inputBitmap = null;
         inputView.setPhoto(null);
-        inputView.setVisibility(android.view.View.GONE);
         refreshModeUi();
         setStatus("사진을 뺐어요. 말한 내용을 그림으로 그려줄게요.");
     }
@@ -873,15 +1117,15 @@ public final class ImageAiActivity extends Activity {
         if (examplePreview == null) return;
         if (exampleBitmap != null) {
             examplePreview.setImageBitmap(exampleBitmap);
-            examplePreview.setVisibility(android.view.View.VISIBLE);
+            examplePreview.setVisibility(View.VISIBLE);
             String desc = ExampleClothing.describe(exampleBitmap);
             exampleStatus.setText(desc.isEmpty()
                     ? "참고 옷 사진이 첨부돼 있어요. 폰 안에만 보관해요."
                     : "참고 옷 사진이 첨부돼 있어요. 색 참고: " + desc + " (폰 안에만 보관해요)");
         } else {
             examplePreview.setImageBitmap(null);
-            examplePreview.setVisibility(android.view.View.GONE);
-            exampleStatus.setText("첨부하면 참고 옷의 색을 참고해 비슷한 색으로 바꿔요. 참고 사진은 폰 안에만 두고 밖으로 올리지 않아요.");
+            examplePreview.setVisibility(View.GONE);
+            exampleStatus.setText("첨부하면 참고 옷의 색을 비슷하게 맞춰요. 참고 사진도 폰 안에만 둬요.");
         }
     }
 
@@ -939,7 +1183,6 @@ public final class ImageAiActivity extends Activity {
             inputBitmap = bitmap;
             inputView.setPhoto(bitmap);
             applyAutoMask();
-            inputView.setVisibility(android.view.View.VISIBLE);
             refreshModeUi();
             setStatus("사진을 넣었어요. 어떻게 바꿀지 말로 적어주세요.");
         } catch (Exception e) {
@@ -965,23 +1208,6 @@ public final class ImageAiActivity extends Activity {
         }
     }
 
-    private Button addButton(LinearLayout root, String text, android.view.View.OnClickListener listener) {
-        Button button = new Button(this);
-        button.setText(text);
-        if (text.contains("그려주기") || text.contains("수정하기") || text.contains("모델 받기")) {
-            UiTheme.primary(button);
-        } else {
-            UiTheme.secondary(button);
-        }
-        button.setOnClickListener(listener);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.setMargins(0, dp(10), 0, 0);
-        button.setLayoutParams(params);
-        root.addView(button);
-        return button;
-    }
-
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
@@ -989,9 +1215,7 @@ public final class ImageAiActivity extends Activity {
     private void refreshFaceButtons() {
         for (int i = 0; i < faceButtons.size(); i++) {
             boolean sel = (i == 0) == keepFace;
-            if (sel) UiTheme.selected(faceButtons.get(i));
-            else UiTheme.chip(faceButtons.get(i));
-            faceButtons.get(i).setTextSize(13);
+            warmPill(faceButtons.get(i), sel);
         }
     }
 }

@@ -173,6 +173,15 @@ public final class ImageResume {
     public static boolean canResume(Context context, long cardId) {
         if (cardId <= 0) return false;
         if (ImageJobs.isRunning() || ImageEngine.isGenerating()) return false;
+        return hasRecord(context, cardId);
+    }
+
+    /**
+     * 128: 다시 돌릴 요청이 남아 있는지만 본다(엔진·실행 상태와 무관).
+     * 방금 실패한 작업의 알림에 '다시 시작'을 달지 판단할 때 쓴다.
+     */
+    public static boolean hasRecord(Context context, long cardId) {
+        if (cardId <= 0) return false;
         JSONObject photo = validPhoto(context);
         if (photo != null && photo.optLong("cardId", 0L) == cardId) return true;
         JSONObject chat = validChat(context);

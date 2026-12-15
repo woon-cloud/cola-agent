@@ -82,6 +82,8 @@ public final class AgentForegroundService extends Service {
                                      String title, int total) {
         // 서비스 시작이 늦거나 막혀도 알림부터 보이게 먼저 띄운다.
         imageStartMs = System.currentTimeMillis();
+        // 128: 지난 작업의 완료·중단 알림은 새 작업을 시작할 때 정리한다.
+        ImageNotices.clear(context);
         String eta = etaText(context);
         NotificationHelper.showImageProgress(context, title,
                 "생성 0/" + Math.max(0, total) + "스텝"
@@ -178,6 +180,21 @@ public final class AgentForegroundService extends Service {
     public static boolean isPhotoEditRunning(long workId) {
         java.util.concurrent.Future<?> future = photoFuture;
         return future != null && !future.isDone() && (workId <= 0 || photoWorkId == workId);
+    }
+
+    /**
+     * 128: 중단 알림의 '다시 시작'으로 이어 돌릴 수 있는지.
+     * 엔진이 있고 모델이 준비됐으며 원본 사진(pending_photo.jpg)이 아직 남아 있어야 한다.
+     * (사진이 지워진 뒤 누르면 다시 돌릴 요청이 없으므로 버튼을 달지 않는다.)
+     */
+    static boolean canRetryFromNotice(android.content.Context context) {
+        try {
+            if (!ImageEngine.img2imgSupported() || !ImageEngine.ready(context)) return false;
+            java.io.File photo = PhotoEditWorker.pendingPhotoFile(context);
+            return photo.exists() && photo.length() > 0L;
+        } catch (Throwable e) {
+            return false;
+        }
     }
 
     private PowerManager.WakeLock wakeLock;
@@ -368,6 +385,8 @@ public final class AgentForegroundService extends Service {
         final String chatInstruction = instruction == null ? "" : instruction;
         // 125: 앱이 꺼져도 같은 지시로 다시 돌릴 수 있게 원본(pending_photo.jpg)과 지시를 묶어 남긴다.
         ImageResume.recordChatStart(this, workId, chatInstruction);
+        // 128: 지난 작업의 완료·중단 알림이 남아 있으면 새 작업을 시작하며 정리한다.
+        ImageNotices.clear(this);
         imageActive = true;
         imageGenerationId = generationId;
         imageTitle = "💻 사진 수정 중";
@@ -380,6 +399,8 @@ public final class AgentForegroundService extends Service {
             AgentDb db = new AgentDb(this);
             String result;
             boolean success;
+            // 128: 실패로 끝나 알림에 '다시 시작'을 달았으면 재개 기록을 지우지 않는다.
+            boolean keepResume = false;
             try {
                 if (workId > 0) {
                     WorkCards.markToolExecuted(db, workId, "사진 수정 중");
@@ -418,9 +439,18 @@ public final class AgentForegroundService extends Service {
                         ImageResultCards.fail(this, generationId, workId, "사진 수정 중", result);
                     }
                     db.addMessage("agent", result);
-                    NotificationHelper.showResult(this,
-                            success ? "콜라 사진 수정 완료" : "콜라 사진 수정 실패",
-                            result.length() > 160 ? result.substring(0, 160) : result);
+                    // 128: 진행 알림(2003)은 여기서 사라지므로, 끝난 사실을 상단바·잠금화면에
+                    //      남는 알림으로 다시 띄운다(2004 완료 / 2005 중단).
+                    if (success) {
+                        ImageNotices.done(this);
+                    } else {
+                        keepResume = canRetryFromNotice(this);
+                        ImageNotices.stopped(this, ImageNotices.shortReason(result),
+                                workId, keepResume);
+                    }
+                } else {
+                    // 사용자가 직접 멈춘 작업: 재시작 버튼 없이 짧게만 남긴다.
+                    ImageNotices.cancelled(this);
                 }
                 Intent done = new Intent(ACTION_PHOTO_EDIT_DONE)
                         .setPackage(getPackageName())
@@ -436,7 +466,8 @@ public final class AgentForegroundService extends Service {
                     photoWorkId = -1L;
                 }
                 // 125: 여기까지 왔으면 끝났든 취소됐든 프로세스가 살아 있다 → 재개 기록을 지운다.
-                ImageResume.clearChat(this, workId);
+                // 128: 단, 실패라 알림에 '다시 시작'을 달았으면 그 요청은 남겨 둔다.
+                if (!keepResume) ImageResume.clearChat(this, workId);
                 db.close();
                 finishJob(startId);
             }

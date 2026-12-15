@@ -314,14 +314,17 @@ public final class ImageJobs {
         job.running = false;
         job.endedAt = System.currentTimeMillis();
         job.phaseText = "";
-        // 125: 프로세스가 살아 있는 채로 끝났으니 재개용 요청은 남기지 않는다.
-        //      (중단은 이 finally를 못 지나므로 기록이 남아 있으면 그게 곧 재개 신호다.)
-        ImageResume.clearPhoto(app, job.cardId);
         String cardStatus = cardStatus(db, job.cardId);
         boolean cancelled = STATUS_CANCELLED.equals(job.status)
                 || STATUS_CANCELLED.equals(cardStatus) || STATUS_INTERRUPTED.equals(cardStatus);
         String status = success && !cancelled ? STATUS_DONE
                 : cancelled ? STATUS_CANCELLED : STATUS_FAILED;
+        // 125: 프로세스가 살아 있는 채로 끝났으니 재개용 요청은 남기지 않는다.
+        //      (중단은 이 finally를 못 지나므로 기록이 남아 있으면 그게 곧 재개 신호다.)
+        // 128: 단, 실패로 끝나 알림에 '다시 시작'을 다는 경우에는 그 요청을 남겨 둔다.
+        boolean keepResume = STATUS_FAILED.equals(status) && canRetryLater(app, job.cardId);
+        if (keepResume) ImageResume.markInterrupted(app, job.cardId);
+        else ImageResume.clearPhoto(app, job.cardId);
         job.status = status;
         if (message == null || message.trim().isEmpty()) {
             message = STATUS_DONE.equals(status) ? job.title + "이 끝났어요."
@@ -349,8 +352,30 @@ public final class ImageJobs {
             }
         }
         saveLast(app, job);
+        // 128: 작업이 끝나면 진행 알림(2003)이 사라진다. 끝난 사실을 상단바·잠금화면에
+        //      남기는 알림으로 다시 띄운다(2004 완료 / 2005 중단·취소).
+        if (STATUS_DONE.equals(status)) {
+            ImageNotices.done(app);
+        } else if (STATUS_CANCELLED.equals(status)) {
+            ImageNotices.cancelled(app);
+        } else {
+            ImageNotices.stopped(app, ImageNotices.shortReason(message), job.cardId, keepResume);
+        }
         stopKeepAlive(app);
         if (db != null) { try { db.close(); } catch (Throwable ignored) {} }
+    }
+
+    /**
+     * 128: 실패한 작업을 알림에서 다시 돌릴 수 있는지.
+     * 엔진·모델이 준비되어 있고 재개용 요청(원본·지시·옵션)이 남아 있어야 한다.
+     */
+    private static boolean canRetryLater(Context app, long cardId) {
+        try {
+            if (!ImageEngine.img2imgSupported() || !ImageEngine.ready(app)) return false;
+        } catch (Throwable e) {
+            return false;
+        }
+        return ImageResume.hasRecord(app, cardId);
     }
 
     private static int clampStyle(int styleIndex) {
@@ -581,6 +606,9 @@ public final class ImageJobs {
                 ImageResume.markInterrupted(context, job.cardId);
                 markInterruptedCard(context, job);
                 saveLast(context, job);
+                // 128: 앱이 꺼져 끊긴 사실도 상단바·잠금화면에 남긴다(요청이 남아 있으면 재시작 가능).
+                ImageNotices.stopped(context, "앱이 꺼져 중단됐어요", job.cardId,
+                        ImageResume.canResume(context, job.cardId));
             }
             return job;
         } catch (Throwable e) {

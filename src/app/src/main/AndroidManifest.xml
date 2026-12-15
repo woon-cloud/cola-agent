@@ -172,6 +172,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".ImageNoticeReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".BootReceiver"
             android:enabled="true"
             android:exported="true">
