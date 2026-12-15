@@ -125,6 +125,7 @@ public final class ExampleClothing {
         // 중심 후보마다 띠 통계를 다시 세는 대신, 후보별 V 띠 수를 직접 센다.
         int bestScore = -1;
         boolean deepV = false;
+        float bestCx = 0.5f;
         for (float cx = 0.38f; cx <= 0.621f; cx += 0.02f) {
             int vBands = 0, vBandsLow = 0;
             boolean wideOpen = false;
@@ -149,6 +150,7 @@ public final class ExampleClothing {
             int score = vBands + 2 * vBandsLow;
             if (score > bestScore) {
                 bestScore = score;
+                bestCx = cx;
                 deepV = wideOpen && ((vBands >= 3 && vBandsLow >= 2) || vBands >= 6);
             }
         }
@@ -172,19 +174,112 @@ public final class ExampleClothing {
                 }
             }
         }
+        // 130: 재질을 색·소매 길이까지만 뽑던 것을 넓힌다. 승운님이 127 결과와 비교해
+        //      짚은 세 가지(어깨만 두꺼운 레이스 패치 / 중앙 V넥만 매끈한 검은 천 /
+        //      하의 실루엣 약함)의 원인은 describe()가 "black deep plunging
+        //      V-neckline, lace, long sleeves"까지만 남겨 프롬프트가 일반
+        //      'black lace dress'로 수렴한 것이다. 그래서 ① 시스루(오픈워크)
+        //      ② V넥 테두리 레이스 ③ 레이스 소매 ④ 미니스커트를 따로 판정한다.
+        boolean lace = texN > 0 && (double) texHit / texN > 0.22;
+        boolean sheer = openworkRatio(px, w, h, step, bestCx) >= 0.10;
+        lace = lace || sheer;
+        boolean trim = deepV && lace;
+        boolean sleeves = sideN > 0 && (double) sideCloth / sideN > 0.62;
+        boolean skirt = hasMiniSkirt(px, w, h, step, bestCx);
         StringBuilder out = new StringBuilder();
-        if (deepV) {
-            out.append("deep plunging V-neckline, visible cleavage");
-        }
-        if (texN > 0 && (double) texHit / texN > 0.22) {
-            if (out.length() > 0) out.append(", ");
-            out.append("lace");
-        }
-        if (sideN > 0 && (double) sideCloth / sideN > 0.62) {
-            if (out.length() > 0) out.append(", ");
-            out.append("long sleeves");
-        }
+        if (deepV) appendPart(out, "deep plunging V-neckline");
+        if (sheer) appendPart(out, "sheer floral lace fabric");
+        else if (lace) appendPart(out, "lace fabric");
+        if (trim) appendPart(out, "lace trim along the V-neckline");
+        if (sleeves) appendPart(out, sheer ? "long sheer lace sleeves" : "long sleeves");
+        if (skirt) appendPart(out, "fitted mini skirt");
         return out.toString();
+    }
+
+    private static void appendPart(StringBuilder out, String part) {
+        if (out.length() > 0) out.append(", ");
+        out.append(part);
+    }
+
+    /**
+     * 130: 시스루(오픈워크) 레이스 판정.
+     * 어두운 천 한가운데에 피부색이 섞여 보이면(패턴 구멍으로 피부가 비침) 시스루
+     * 레이스다. 매끈한 검은 천은 타일 전체가 어둡고, 시스루라도 불투명 안감이 있으면
+     * 피부가 안 섞인다. 그래서 "한 타일 안에 어두운 천(25% 이상)과 피부(15% 이상)가
+     * 같이 있는 타일"의 비율로 본다. 얼굴·목은 y<0.38에서 제외하고 몸통 폭
+     * (cx±0.26)만 본다. 반환값은 그 비율(0~1).
+     * 한계: 피부 판정이 r>78이라 아주 어둡게 찍힌 피부는 세지 못한다(그때는
+     * 시스루로 판정하지 않고 기존 'lace fabric'으로 남는다 — 틀려도 손해가 작다).
+     */
+    private static double openworkRatio(int[] px, int w, int h, int step, float cx) {
+        int tile = Math.max(3, step * 3);
+        long clothTiles = 0, openTiles = 0;
+        int y0 = (int) (h * 0.38f), y1 = (int) (h * 0.86f);
+        int x0 = Math.max(0, (int) (w * (cx - 0.26f)));
+        int x1 = Math.min(w, (int) (w * (cx + 0.26f)));
+        for (int ty = y0; ty + tile <= y1; ty += tile) {
+            for (int tx = x0; tx + tile <= x1; tx += tile) {
+                int dark = 0, skin = 0, n = 0;
+                for (int y = ty; y < ty + tile; y += 2) {
+                    for (int x = tx; x < tx + tile; x += 2) {
+                        int p = px[y * w + x];
+                        int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
+                        boolean isSkin = isSkinToneSoft(r, g, b);
+                        int lum = (r * 77 + g * 151 + b * 28) >> 8;
+                        n++;
+                        if (!isSkin && lum < 95) dark++;
+                        if (isSkin) skin++;
+                    }
+                }
+                if (n == 0) continue;
+                double darkF = (double) dark / n;
+                double skinF = (double) skin / n;
+                if (darkF >= 0.25) clothTiles++;
+                if (darkF >= 0.18 && skinF >= 0.15) openTiles++;
+            }
+        }
+        return clothTiles == 0 ? 0 : (double) openTiles / clothTiles;
+    }
+
+    /**
+     * 130: 타이트한 미니스커트 판정. 엉덩이 띠(0.60~0.72)는 천인데 그 아래
+     * 허벅지 띠(0.80~0.96)가 피부면 하의가 짧게 끝난 미니스커트다.
+     * 상반신만 나온 참고 사진은 두 띠가 모두 천이라 걸리지 않는다.
+     */
+    private static boolean hasMiniSkirt(int[] px, int w, int h, int step, float cx) {
+        // 하반신 띠는 몸 중심이 화면 가운데에서 크게 벗어나지 않는다. V를 못 찾은
+        // 사진(bestCx=0.38 그대로)에서 창이 왼쪽으로 밀리지 않게 0.42~0.58로 묶는다.
+        float bodyCx = Math.max(0.42f, Math.min(0.58f, cx));
+        int x0 = Math.max(0, (int) (w * (bodyCx - 0.22f)));
+        int x1 = Math.min(w, (int) (w * (bodyCx + 0.22f)));
+        double hipCloth = bandRatio(px, w, h, step, x0, x1, 0.60f, 0.72f, false);
+        double thighSkin = bandRatio(px, w, h, step, x0, x1, 0.80f, 0.96f, true);
+        // 허벅지 띠에 배경(발밑 바닥)이 섞이는 사진이 흔해서 0.42로 둔다.
+        // 긴 하의 사진은 이 띠가 천이라 0에 가깝다(오인 위험 낮음).
+        return hipCloth >= 0.55 && thighSkin >= 0.42;
+    }
+
+    /**
+     * 가로 띠에서 피부 비율(skin=true) 또는 '어두운 천' 비율(skin=false)을 센다.
+     * 천은 비피부이면서 어두운(휘도<120) 픽셀만 센다 — 회색 배경·밝은 벽을
+     * 하의로 오인하지 않게.
+     */
+    private static double bandRatio(int[] px, int w, int h, int step,
+                                    int x0, int x1, float y0, float y1, boolean skin) {
+        int yy0 = Math.max(0, (int) (h * y0));
+        int yy1 = Math.min(h, (int) (h * y1));
+        long hit = 0, n = 0;
+        for (int y = yy0; y < yy1; y += step) {
+            for (int x = x0; x < x1; x += step) {
+                int p = px[y * w + x];
+                int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
+                boolean isSkin = isSkinToneSoft(r, g, b);
+                int lum = (r * 77 + g * 151 + b * 28) >> 8;
+                n++;
+                if (skin ? isSkin : (!isSkin && lum < 120)) hit++;
+            }
+        }
+        return n == 0 ? 0 : (double) hit / n;
     }
 
     /**

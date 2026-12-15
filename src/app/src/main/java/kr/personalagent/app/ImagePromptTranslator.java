@@ -110,7 +110,8 @@ public final class ImagePromptTranslator {
         }
         boolean exampleDeepV = exampleDesc != null
                 && exampleDesc.toLowerCase(Locale.ROOT).contains("deep plunging");
-        english = sanitizeClothingPrompt(english, text, hasPhoto, stylePrompt, exampleDeepV);
+        english = sanitizeClothingPrompt(english, text, hasPhoto, stylePrompt, exampleDeepV,
+                exampleDesc);
         return new Result(withQuality(english, text, hasPhoto, exampleDeepV),
                 negativePrompt(text, hasPhoto, exampleDesc), source);
     }
@@ -295,7 +296,7 @@ public final class ImagePromptTranslator {
 
     private static String sanitizeClothingPrompt(String english, String original,
                                                  boolean hasPhoto, String stylePrompt,
-                                                 boolean exampleDeepV) {
+                                                 boolean exampleDeepV, String exampleDesc) {
         if (!hasPhoto) return english;
         // 107(승운님 선택): 속옷으로 해달라고 명시하면 그때만 속옷 프롬프트로 간다.
         // 의상 지시면 아래 분기에서 속옷 방지 네거티브가 붙는다.
@@ -309,9 +310,20 @@ public final class ImagePromptTranslator {
         if (isSexyClothing(original) || (exampleDeepV && !modestAsked)) {
             // 두뇌가 "A sexy woman in a elegant outfit"처럼 흐리게 번역하면 저스텝 모델에서는
             // 옷이 거의 안 바뀌었다. 색을 안 정했으면 눈에 확실히 띄는 옷을 콕 집어 준다.
-            return explicitSexyOutfit(original, stylePrompt);
+            return explicitSexyOutfit(original, stylePrompt, exampleDesc);
         }
-        String s = english.replaceAll("(?i)\\b(sexy|revealing|lingerie|underwear|nude|naked|topless|exposed|sheer|see-through)\\b", "stylish");
+        // 130: 참고 옷이 시스루 레이스면 'sheer'를 stylish로 바꾸면 재질이 사라진다
+        //      (그 단어는 노출이 아니라 참고 옷의 재질이다). 그래서 시스루 참고 옷일
+        //      때만 sheer/see-through를 치환 대상에서 빼고, 레이스 토큰을 덧붙인다.
+        Fabric ref = fabricOf(exampleDesc);
+        String pattern = ref.sheer
+                ? "(?i)\\b(sexy|revealing|lingerie|underwear|nude|naked|topless|exposed)\\b"
+                : "(?i)\\b(sexy|revealing|lingerie|underwear|nude|naked|topless|exposed|sheer|see-through)\\b";
+        String s = english.replaceAll(pattern, "stylish");
+        if (ref.textured() && !s.toLowerCase(Locale.ROOT).contains("lace")
+                && estimateTokens(s) <= 62) {
+            s = s + ", " + (ref.sheer ? "sheer floral lace fabric" : "lace fabric");
+        }
         if (!s.toLowerCase(Locale.ROOT).contains("fully clothed")) {
             s += ", fully clothed";
         }
@@ -323,18 +335,40 @@ public final class ImagePromptTranslator {
      * 저스텝 모델에서도 확실히 바뀌는 옷을 지정한다. burgundy는 저스텝에서
      * 파랗게 나와서 쓰지 않는다. 토큰은 15개 안쪽으로 유지한다.
      */
-    private static String explicitSexyOutfit(String original, String stylePrompt) {
+    private static String explicitSexyOutfit(String original, String stylePrompt,
+                                             String exampleDesc) {
+        // 130: 참고 옷이 시스루 레이스면 그 옷이 목표다. 127까지는 스타일 선택지
+        //      기본값(깊은 V넥 레이스 = STYLE_PROMPTS[0])이 참고 옷 프롬프트를
+        //      통째로 덮어써서 레이스 질감이 빠지고 어깨에만 패치처럼 붙었다
+        //      (127 진단 example=black_long_sleeves). 그래서 기본 스타일일 때만
+        //      참고 옷 재질로 프롬프트를 만든다. 다른 스타일을 골랐으면 종전대로.
+        Fabric ref = fabricOf(exampleDesc);
+        if (ref.textured() && isDefaultStyle(stylePrompt)) {
+            String refColor = referenceColor(exampleDesc);
+            String refPicked = instructionColor(original);
+            String color = refPicked != null ? refPicked
+                    : (refColor.isEmpty() ? "white" : refColor);
+            // CLIP 예산: sd.cpp는 본문 76토큰에서 뒤를 자른다. 127에서 잘 돌던
+            // 프롬프트가 추정 65였으니, 그보다 5 남짓 위인 70까지 핵심 뒤 문구를 더한다.
+            // 넘으면 뒤 문구부터 빠진다(넥라인·재질은 절대 안 빠진다).
+            // 하의(스커트)는 참고 사진에 잡혔거나, 지시에 하의·치마가 있을 때만 넣는다.
+            // 상반신만 잘린 참고 사진에 없는 하의를 지어내면 마스크 안 허리께에
+            // 엉뚱한 옷단이 생긴다.
+            boolean withSkirt = ref.skirt
+                    || containsAny(original, new String[]{"하의", "스커트", "치마", "skirt"});
+            String head = SEXY_CORE + ", " + fabricOutfit(ref, color, withSkirt);
+            StringBuilder withTail = new StringBuilder(head);
+            for (String tail : new String[]{", bright even lighting, softly lit skin",
+                    ", narrow waist"}) {
+                if (estimateTokens(withTail + tail) <= 70) withTail.append(tail);
+            }
+            return withTail.toString();
+        }
         if (stylePrompt != null && !stylePrompt.trim().isEmpty()) {
             // ⑥ 토큰 예산: 뒤에 different outfit/opaque fabric를 붙이지 않는다.
             return stylePrompt.trim();
         }
-        String color = null;
-        if (containsAny(original, new String[]{"빨간", "빨강", "레드", "red"})) color = "red";
-        else if (containsAny(original, new String[]{"흰", "하양", "화이트", "white"})) color = "white";
-        else if (containsAny(original, new String[]{"검정", "검은", "블랙", "black"})) color = "black";
-        else if (containsAny(original, new String[]{"파란", "파랑", "남색", "블루", "blue"})) color = "navy blue";
-        else if (containsAny(original, new String[]{"보라", "퍼플", "purple"})) color = "purple";
-        else if (containsAny(original, new String[]{"분홍", "핑크", "pink"})) color = "pink";
+        String color = instructionColor(original);
         // ⑥ 색 미지정 시 밝은 색(white) 기본, 12~14토큰 유지.
         if (containsAny(original, new String[]{"오프숄더", "오프 숄더", "off-shoulder", "off shoulder"})) {
             return SEXY_CORE + ", "
@@ -347,6 +381,17 @@ public final class ImagePromptTranslator {
         return SEXY_CORE + ", "
                 + (color == null ? "white" : color)
                 + " lace long-sleeve dress, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin, opaque fabric";
+    }
+
+    /** 지시문에 적힌 옷 색. 없으면 null. */
+    private static String instructionColor(String original) {
+        if (containsAny(original, new String[]{"빨간", "빨강", "레드", "red"})) return "red";
+        if (containsAny(original, new String[]{"흰", "하양", "화이트", "white"})) return "white";
+        if (containsAny(original, new String[]{"검정", "검은", "블랙", "black"})) return "black";
+        if (containsAny(original, new String[]{"파란", "파랑", "남색", "블루", "blue"})) return "navy blue";
+        if (containsAny(original, new String[]{"보라", "퍼플", "purple"})) return "purple";
+        if (containsAny(original, new String[]{"분홍", "핑크", "pink"})) return "pink";
+        return null;
     }
 
     private static boolean isLingerieTerm(String word) {
@@ -455,17 +500,22 @@ public final class ImagePromptTranslator {
                 && exampleDesc.toLowerCase(Locale.ROOT).contains("deep plunging");
         if ((isSexyClothing(original) || exampleDeepV) && isClothingChange(original)
                 && !isExplicitAdult(original)) {
-            // 114(피클 확정안 74토큰): black lace를 맨 앞에 둔다. 이번 실패가
-            // 검은 레이스였기 때문이다. exaggerated proportions는 볼륨까지
-            // 눌러 빼고, nude 계열은 넥라인을 되돌려 넣지 않는다.
+            // 130: 참고 옷이 시스루 레이스인데 네거티브에 sheer/see-through를 그대로
+            // 두면 1패스·2패스 모두 레이스를 매끈한 검은 천으로 덮어 버린다
+            // (127 실기기: 어깨는 레이스, 중앙 V넥만 매끈한 검은 천). 그래서 시스루
+            // 참고 옷일 때만 두 토큰을 빼고 대신 '매끈한 천'을 네거티브로 민다.
+            // 노출 방지는 'exposed nipples'와 긍정문의 'opaque lining'이 맡는다.
+            Fabric ref = fabricOf(exampleDesc);
             return budgetNegative(base,
                     blackAsked ? "" : "black lace",
                     blackAsked ? "" : "dark shadow on chest",
                     "muddy gray skin",
                     "collar", "high neckline", "turtleneck",
                     "buttons", "button-up shirt", "placket",
-                    "sheer", "see-through",
-                    "bra", "lingerie",
+                    ref.sheer ? "" : "sheer",
+                    ref.sheer ? "" : "see-through",
+                    ref.textured() ? "smooth plain fabric, flat matte cotton" : "",
+                    ref.sheer ? "lingerie" : "bra, lingerie",
                     "flat chest", "small bust", "modest bust",
                     "separated breasts", "wide gap",
                     "plastic", "exposed nipples");
@@ -477,6 +527,78 @@ public final class ImagePromptTranslator {
     }
 
     /**
+     * 130: 참고 옷의 재질·디테일 토큰. 참고 옷 설명(ExampleClothing.describe)과
+     * 1패스 프롬프트 어느 쪽을 넣어도 같은 결과가 나오게 키워드로만 판정한다.
+     * (2패스가 1패스 프롬프트에서 재질을 그대로 이어받는 데 쓴다.)
+     */
+    public static final class Fabric {
+        public final boolean lace;
+        public final boolean sheer;
+        public final boolean trim;
+        public final boolean sleeves;
+        public final boolean skirt;
+
+        Fabric(boolean lace, boolean sheer, boolean trim, boolean sleeves, boolean skirt) {
+            this.lace = lace;
+            this.sheer = sheer;
+            this.trim = trim;
+            this.sleeves = sleeves;
+            this.skirt = skirt;
+        }
+
+        public boolean textured() { return lace || sheer; }
+    }
+
+    private static final Fabric NO_FABRIC = new Fabric(false, false, false, false, false);
+
+    /** 설명·프롬프트에서 참고 옷 재질 토큰을 읽는다. */
+    public static Fabric fabricOf(String text) {
+        if (text == null || text.trim().isEmpty()) return NO_FABRIC;
+        String t = text.toLowerCase(Locale.ROOT);
+        boolean sheer = t.contains("sheer") || t.contains("openwork")
+                || t.contains("see-through") || t.contains("시스루");
+        boolean lace = t.contains("lace") || t.contains("레이스") || sheer;
+        boolean trim = t.contains("trim") || t.contains("테두리")
+                || (lace && t.contains("v-neck"));
+        boolean sleeves = t.contains("sleeve") || t.contains("소매");
+        boolean skirt = t.contains("skirt") || t.contains("스커트");
+        return new Fabric(lace, sheer, trim, sleeves, skirt);
+    }
+
+    /**
+     * 참고 옷 재질을 프롬프트 한 덩어리로 만든다.
+     * 시스루 레이스는 안감을 함께 적는다. 안감 문구가 없으면 모델이 레이스를
+     * 살색 위에 그려 노출로 기울거나, 반대로 매끈한 천으로 덮어 버린다(127).
+     */
+    public static String fabricOutfit(Fabric f, String color, boolean withSkirt) {
+        StringBuilder o = new StringBuilder();
+        o.append(color).append(f.sheer ? " sheer floral lace top" : " lace top");
+        if (f.trim) o.append(", lace trim V-neckline");
+        if (f.sleeves) o.append(f.sheer ? ", long sheer lace sleeves" : ", long lace sleeves");
+        o.append(", tight fitted bodice");
+        if (f.textured()) o.append(", opaque ").append(color).append(" lining");
+        // 하의는 맨 뒤에 둔다. CLIP은 앞 토큰을 먼저 읽으므로 상의(넥라인·어깨)
+        // 가중치를 깎지 않으면서 실루엣만 거든다. 넣을지는 호출부가 정한다
+        // (참고 사진에 하의가 잡혔거나, 지시에 하의·치마가 있을 때만).
+        if (withSkirt) o.append(", fitted ").append(color).append(" mini skirt");
+        return o.toString();
+    }
+
+    /** 참고 옷 설명 맨 앞의 색(describe()는 색으로 시작한다). 없으면 빈 문자열. */
+    public static String referenceColor(String exampleDesc) {
+        if (exampleDesc == null || exampleDesc.trim().isEmpty()) return "";
+        String first = exampleDesc.trim().toLowerCase(Locale.ROOT).split("[ ,]")[0];
+        if (first.isEmpty() || !first.matches("[a-z]+")) return "";
+        return first.equals("colorful") ? "" : first;
+    }
+
+    /** 스타일 선택지 기본값(깊은 V넥 레이스)인지. 참고 옷이 있으면 기본값은 무시한다. */
+    private static boolean isDefaultStyle(String stylePrompt) {
+        return stylePrompt == null || stylePrompt.trim().isEmpty()
+                || stylePrompt.trim().equals(STYLE_PROMPTS[0]);
+    }
+
+    /**
      * 115: 참고 옷 사진을 프롬프트에 반영한다. 색 프리픽스를 앞에 붙이면
      * (114) white 프롬프트·네거티브와 충돌해 넥라인이 눌렸다. 대신
      * 디자인(깊은 V넥·레이스·긴 소매)을 넥라인 문구 쪽에 우선 넣고,
@@ -485,7 +607,7 @@ public final class ImagePromptTranslator {
     public static String applyExample(String prompt, String exampleDesc) {
         if (prompt == null || exampleDesc == null || exampleDesc.trim().isEmpty()) return prompt;
         String ex = exampleDesc.trim().toLowerCase(Locale.ROOT);
-        String color = ex.split("[ ,]")[0];
+        String color = referenceColor(exampleDesc);
         String out = prompt;
         // 116: 예전에는 프롬프트에 cleavage가 이미 있을 때만 깊은 V를
         // 붙여서, 참고 판정이 맞아도 일반 옷 프롬프트면 넥라인이 안 들어갔다.
@@ -493,17 +615,22 @@ public final class ImagePromptTranslator {
         if (ex.contains("deep plunging")) {
             out = ensureSexyCore(out);
         }
-        if (!color.isEmpty() && !color.equals("white") && !color.equals("colorful")) {
+        if (!color.isEmpty() && !color.equals("white")) {
             out = out.replaceAll("(?i)\\bivory\\b", color)
                      .replaceAll("(?i)\\bwhite\\b", color);
         }
-        if (ex.contains("lace") && !out.toLowerCase(Locale.ROOT).contains("lace")
-                && estimateTokens(out) <= 68) {
-            out = out + ", lace fabric";
+        Fabric ref = fabricOf(exampleDesc);
+        String lower = out.toLowerCase(Locale.ROOT);
+        if (ref.textured() && !lower.contains("lace") && estimateTokens(out) <= 66) {
+            out = out + ", " + (ref.sheer ? "sheer floral lace fabric" : "lace fabric");
+            lower = out.toLowerCase(Locale.ROOT);
         }
-        if (ex.contains("long sleeves") && !out.toLowerCase(Locale.ROOT).contains("sleeve")
-                && estimateTokens(out) <= 68) {
-            out = out + ", long sleeves";
+        if (ref.trim && !lower.contains("trim") && estimateTokens(out) <= 68) {
+            out = out + ", lace trim along the V-neckline";
+            lower = out.toLowerCase(Locale.ROOT);
+        }
+        if (ref.sleeves && !lower.contains("sleeve") && estimateTokens(out) <= 68) {
+            out = out + (ref.sheer ? ", long sheer lace sleeves" : ", long sleeves");
         }
         return out;
     }

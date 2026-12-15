@@ -196,6 +196,8 @@ public final class ImageEngine {
      * 시스템이 lowMemory를 띄운 상태) 1패스 결과를 쓴다.
      */
     private static final long PASS2_EXTREME_MIN_MEMORY_BYTES = 180L * 1024 * 1024;
+    /** 130: 2패스(넥라인 띠) 합성 페더 반경. 1패스는 111 결정대로 5px을 유지한다. */
+    private static final int PASS2_FEATHER_PX = 14;
     // 다음 빌드 기준: T가 저장된 뒤에는 max(2.5×T, 90초)로 조정한다.
 
     /** 저장된 스텝 평균 T초를 448px 기준으로 환산한다. 기록 없으면 0. */
@@ -1704,12 +1706,28 @@ public final class ImageEngine {
             String color = lower.contains("black") ? "black"
                     : lower.contains("red") ? "red"
                     : lower.contains("pink") ? "pink" : "white";
-            String pass2Prompt = ImagePromptTranslator.SEXY_CORE + ", "
-                    + color + " lace dress, tight fitted bodice, "
-                    + "bright even lighting, softly lit skin";
+            // 130: 2패스가 "black lace dress"처럼 뭉뚱그린 문구로 다시 그려서
+            //      어깨(1패스 레이스)와 중앙 V넥(2패스 매끈한 천)의 재질이 끊겼다
+            //      (127 실기기). 그래서 1패스 프롬프트에 실제로 들어간 재질 토큰
+            //      (참고 옷 유래 sheer floral lace·V넥 테두리·소매)을 그대로 이어받는다.
+            ImagePromptTranslator.Fabric p1Fabric =
+                    ImagePromptTranslator.fabricOf(prompt);
+            String pass2Prompt;
+            if (p1Fabric.textured()) {
+                pass2Prompt = ImagePromptTranslator.SEXY_CORE + ", "
+                        + ImagePromptTranslator.fabricOutfit(p1Fabric, color, false)
+                        + ", bright even lighting, softly lit skin";
+            } else {
+                pass2Prompt = ImagePromptTranslator.SEXY_CORE + ", "
+                        + color + " lace dress, tight fitted bodice, "
+                        + "bright even lighting, softly lit skin";
+            }
             // 네거티브도 1패스와 같은 74토큰 예산 가드로 조립한다.
             // 검은색을 지시한 경우에만 어둠 가드를 뺀다(115 규칙 유지).
             boolean blackAsked = "black".equals(color);
+            // 130: 1패스가 시스루 레이스면 2패스에서 sheer/see-through를
+            //      네거티브로 두면 안 된다(중앙만 매끈한 천이 되는 직접 원인).
+            //      대신 매끈한 천·이음선을 네거티브로 밀어 1패스 질감에 붙인다.
             String pass2Negative = ImagePromptTranslator.budgetNegative(
                     "high neckline, collar, turtleneck",
                     "flat chest, small bust, modest bust",
@@ -1718,8 +1736,13 @@ public final class ImageEngine {
                     blackAsked ? "" : "dark shadow on chest",
                     "muddy gray skin",
                     "button-up shirt, buttons, placket",
-                    "sheer, see-through",
+                    p1Fabric.sheer ? "" : "sheer, see-through",
+                    p1Fabric.textured()
+                            ? "smooth plain fabric, flat matte cotton, hard seam line" : "",
                     "blurry, deformed, plastic, exposed nipples");
+            String pass2FabricDiag = p1Fabric.textured()
+                    ? (p1Fabric.sheer ? "p2재질=시스루레이스" : "p2재질=레이스")
+                    : "p2재질=기본";
             // 128: 샘플링 전에 자바 힙을 한 번 정리하고 남은 메모리를 진단에 남긴다.
             //      (다음 실기기에서 이 숫자가 2패스 생존 여부를 가른다.)
             System.gc();
@@ -1735,9 +1758,9 @@ public final class ImageEngine {
             }
             lastPass2Diag = String.format(java.util.Locale.US,
                     " · pass2=넥라인띠크롭%dpx·캔버스%d·강도%d%%·%d스텝"
-                            + "·반폭0.42faceW·jaw+0.02~0.24·p2negTok≈%d·p2전가용%s",
+                            + "·반폭0.42faceW·jaw+0.02~0.24·%s·p2negTok≈%d·p2전가용%s",
                     side, pass2Canvas, Math.round(pass2Strength * 100), pass2Steps,
-                    ImagePromptTranslator.estimateTokens(pass2Negative),
+                    pass2FabricDiag, ImagePromptTranslator.estimateTokens(pass2Negative),
                     gbText(pass2AvailAfterGc));
             // 띠 밖은 1패스 합성본 픽셀 그대로, 턱 위는 원본 복원 유지.
             // 피클 14:15: compositeMasked 페더는 5px뿐이라 강도 0.78에서
@@ -1753,7 +1776,12 @@ public final class ImageEngine {
                 lastPass2Diag = " · pass2=실패(1패스 유지)";
                 return null;
             }
-            Bitmap result = compositeMasked(composited, generated, blendMask, prompt, keepFace);
+            // 130: 2패스 합성 페더를 5px→14px로 넓힌다. 111에서 8px가 얇은
+            //      소매 띠를 반씩 섞어 5px로 줄인 것은 1패스(마스크 전체) 이야기이고,
+            //      2패스 마스크는 넥라인 띠(반폭 0.42×얼굴폭≈106px)라 14px이어도
+            //      띠를 삼키지 않으면서 좌우·아래 경계의 이음선을 눅인다.
+            Bitmap result = compositeMasked(composited, generated, blendMask, prompt,
+                    keepFace, PASS2_FEATHER_PX);
             // 합성까지 마쳤으니 2패스 임시본은 바로 돌려준다.
             recycleQuietly(blendMask);
             recycleQuietly(generated);
@@ -2475,7 +2503,17 @@ public final class ImageEngine {
      * 마스크 영역만 생성 결과를 쓰고 나머지는 원본 픽셀 그대로 합성한다.
      * 경계는 마스크를 흐리게 해 자연스럽게 잇는다.
      */
-    private static Bitmap compositeMasked(Bitmap source, Bitmap generated, Bitmap mask, String prompt, boolean keepFace) {
+    private static Bitmap compositeMasked(Bitmap source, Bitmap generated, Bitmap mask,
+                                          String prompt, boolean keepFace) {
+        return compositeMasked(source, generated, mask, prompt, keepFace, 5);
+    }
+
+    /**
+     * featherRadius는 마스크 경계를 눅이는 블러 반경이다. 1패스는 5px(111: 8px가
+     * 얇은 소매 띠를 반씩 섞었다), 2패스는 PASS2_FEATHER_PX(130)을 쓴다.
+     */
+    private static Bitmap compositeMasked(Bitmap source, Bitmap generated, Bitmap mask,
+                                          String prompt, boolean keepFace, int featherRadius) {
         int w = source.getWidth(), h = source.getHeight();
         int longest = Math.max(w, h);
         if (longest > 2048) {
@@ -2497,8 +2535,9 @@ public final class ImageEngine {
         original.getPixels(origPx, 0, w, 0, 0, w, h);
         result.getPixels(resPx, 0, w, 0, 0, w, h);
         maskSized.getPixels(maskPx, 0, w, 0, 0, w, h);
-        int featherRadius = 5; // 111(피클): 8px 페더가 얇은 소매 띠를 반씩 원본 검정과 섞었다
-        maskPx = boxBlurAlpha(maskPx, w, h, featherRadius);
+        // 111(피클): 8px 페더가 얇은 소매 띠를 반씩 원본 검정과 섞었다 → 1패스 기본 5px.
+        // 130: 2패스(넥라인 띠)는 호출부가 14px을 넘긴다.
+        if (featherRadius > 0) maskPx = boxBlurAlpha(maskPx, w, h, featherRadius);
         for (int i = 0; i < origPx.length; i++) {
             int v = Math.max((maskPx[i] >> 16) & 0xFF,
                     Math.max((maskPx[i] >> 8) & 0xFF, maskPx[i] & 0xFF));
