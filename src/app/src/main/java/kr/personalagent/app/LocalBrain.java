@@ -13,6 +13,13 @@ public class LocalBrain {
     public static final long SMALL_BYTES = 1280835840L;
     public static final String SMALL_SHA256 = "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223";
     public static boolean readySmall(Context c) { File f=fallbackFile(c); return f.exists() && f.length()==SMALL_BYTES; }
+    // 143 승운님 확정: 작은두뇌 Kanana-2-3B(개인 사용, Powered by Kanana), Qwen3.5-2B 폴백.
+    public static final String KANANA_URL = "https://huggingface.co/DKTechin/kanana/resolve/0be0d3096bcdd2d080161a59645a310900755607/kanana-2-3b-instruct-Q4_K_M.gguf";
+    public static final long KANANA_BYTES = 2161793408L;
+    public static final String KANANA_SHA256 = "48e5f32692387a07e11bcc75d12327b7232998b560bbabf3ced41f7df2647610";
+    public static File kananaFile(Context c) { return new File(c.getFilesDir(), "brain_kanana.gguf"); }
+    public static boolean readyKanana(Context c) { File f=kananaFile(c); return f.exists() && f.length()==KANANA_BYTES; }
+    public static long kananaPartBytes(Context c) { File f=new File(c.getFilesDir(),"brain_kanana.gguf.part"); return f.exists()?f.length():0L; }
     public static long smallPartBytes(Context c) { File f=new File(c.getFilesDir(),"brain2.gguf.part"); return f.exists()?f.length():0L; }
     private static LlamaModel model;
     public static volatile boolean downloading = false;
@@ -101,8 +108,10 @@ public class LocalBrain {
     public static void cancelDownload() { downloadCancelled = true; }
     private static boolean isGemma(File f) { return f != null && f.getName().contains("gemma"); }
     public static boolean ready9(Context c) { File f = modelFile(c); return f.exists() && f.length() > 5000000000L; }
-    public static boolean ready4(Context c) { File f = fallbackFile(c); return f.exists() && f.length() > 1000000000L; }
-    public static boolean ready(Context c) { return ready9(c) || ready4(c); }
+    public static boolean ready4(Context c) { File f = fallbackFile(c); return f.exists() && f.length() > 2000000000L; } // 143 피클: 4B(2.74GB)만
+    public static boolean readyFast(Context c) { return readyKanana(c) || readySmall(c) || ready4(c); }
+    public static String fastBrainName(Context c) { return readyKanana(c) ? "Kanana-2-3B" : readySmall(c) ? "Qwen3.5-2B" : ready4(c) ? "Qwen3.5-4B" : "Qwen"; }
+    public static boolean ready(Context c) { return ready9(c) || readyFast(c); }
     public interface Progress { void on(long done, long total); }
     public interface Stream { void onPartial(String partial); }
     public static void download(Context c, Progress p) throws Exception {
@@ -112,8 +121,8 @@ public class LocalBrain {
     /** 135 받기, 136부터 다 받아도 자동 전환 없이 직접 선택할 때만 쓴다. */
     /** 142: SHA 검증 통과한 뒤에만 기존 작은두뇌를 교체한다. 실패하면 기존 두뇌 유지. */
     public static void downloadSmall(Context c, Progress p) throws Exception {
-        if (readySmall(c)) return;
-        downloadFile(c, SMALL_URL, fallbackFile(c), "brain2.gguf.part", SMALL_BYTES, p, SMALL_SHA256);
+        if (readyKanana(c)) return;
+        downloadFile(c, KANANA_URL, kananaFile(c), "brain_kanana.gguf.part", KANANA_BYTES, p, KANANA_SHA256);
         c.getSharedPreferences("owner", Context.MODE_PRIVATE).edit()
                 .putString("fast_brain_choice", "qwen").apply();
         unloadModel();
@@ -375,10 +384,12 @@ public class LocalBrain {
         java.util.List<File> candidates = new java.util.ArrayList<>();
         if (big) {
             if (ready9(c)) candidates.add(modelFile(c));
-            if (ready4(c)) candidates.add(fallbackFile(c));
+            if (readyKanana(c)) candidates.add(kananaFile(c));
+            if (readySmall(c) || ready4(c)) candidates.add(fallbackFile(c));
         } else {
             if (!forceQwen4 && gemmaSelected(c)) candidates.add(gemmaFile(c));
-            if (ready4(c)) candidates.add(fallbackFile(c));
+            if (readyKanana(c)) candidates.add(kananaFile(c));
+            if (readySmall(c) || ready4(c)) candidates.add(fallbackFile(c));
         }
         if (candidates.isEmpty()) throw new IllegalStateException("폰 두뇌가 준비되지 않았어요.");
         // 후보 진입 전 가용 메모리 체크: Gemma/9B 로드가 메모리로 죽을 상황이면
@@ -387,7 +398,7 @@ public class LocalBrain {
         if (candidates.size() > 1 && avail > 0L) {
             File first = candidates.get(0);
             boolean loadedAlready = first.getAbsolutePath().equals(loadedPath);
-            long need = isGemma(first) ? 5300L * 1024 * 1024 : 1400L * 1024 * 1024; // 141 피클 게이트
+            long need = (isGemma(first) ? 5300L : first.equals(modelFile(c)) ? 6600L : 1600L) * 1024 * 1024; // 143 피클: 9B 5.68GB 게이트 상향
             if (!loadedAlready && avail < need) {
                 candidates.remove(0);
                 fallbackNotice = true;
@@ -416,7 +427,7 @@ public class LocalBrain {
                     }
                     String out = generateLoaded(c, prompt, stream, maxTokens, systemOverride, yieldable);
                     lastBrainUsed = isGemma(candidate) ? "gemma"
-                            : candidate.equals(modelFile(c)) ? "qwen9" : (readySmall(c) ? "qwen2" : "qwen4");
+                            : candidate.equals(modelFile(c)) ? "qwen9" : candidate.equals(kananaFile(c)) ? "kanana" : (readySmall(c) ? "qwen2" : "qwen4");
                     if (i > 0) fallbackNotice = true;
                     return out;
                 } catch (UserPriorityException yielded) {
