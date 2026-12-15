@@ -55,6 +55,16 @@ public final class MainActivity extends Activity {
     private Runnable blinkRunnable;
     private TextView streamingBubble;
     private long lastStreamUiMs = 0;
+    // v0.10.46(121): 중간 답 단계와 실제 스트리밍 도착 여부를 구분한다.
+    // 실제 답 조각이 오기 시작한 뒤에는 중간 답 문구로 덮지 않는다.
+    private volatile boolean realStreamStarted = false;
+    private int interimStage = 0;
+    // 작업 카드 없는 일반 대화도 워치독을 걸 수 있게 음수 id를 발급한다.
+    private final java.util.concurrent.atomic.AtomicLong chatWorkSeq =
+            new java.util.concurrent.atomic.AtomicLong(0);
+    // 앱을 보고 있는 동안 우편함을 60초마다 확인한다(백그라운드는 기존 5분 알람).
+    private final Handler mailboxTicker = new Handler(Looper.getMainLooper());
+    private Runnable mailboxTickRunnable;
     private TextView statusView;
     private LinearLayout transcriptView;
     private ScrollView transcriptScroll;
@@ -250,14 +260,44 @@ public final class MainActivity extends Activity {
         super.onResume();
         inForeground = true;
         refresh();
-        if (prefs != null && prefs.getBoolean("manual_update_check_requested", false)) {
+        if (pendingInstallInfo != null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O
+                || getPackageManager().canRequestPackageInstalls())) {
+            // 설치 허용을 켜고 돌아온 경우: 안내창을 다시 띄우지 않고 바로 이어서 받는다.
+            UpdateManager.UpdateInfo pending = pendingInstallInfo;
+            pendingInstallInfo = null;
+            markUpdateInstalling(pending.versionCode);
+            downloadUpdate(pending);
+        } else if (prefs != null && prefs.getBoolean("manual_update_check_requested", false)) {
             prefs.edit().putBoolean("manual_update_check_requested", false).apply();
             checkUpdates(true);
         } else if (prefs != null) {
             autoCheckUpdates();
         }
         checkMailboxReplies();
+        startMailboxTicker();
         maybeMorningBriefing();
+    }
+
+    /**
+     * v0.10.46(121): 화면을 보고 있는 동안에는 60초마다 우편함을 확인해
+     * 비서끼리 답장이 5분 알람까지 기다리지 않게 한다. 확인 자체는
+     * checkMailboxReplies의 30초 스로틀이 겹침을 막는다.
+     */
+    private void startMailboxTicker() {
+        stopMailboxTicker();
+        mailboxTickRunnable = new Runnable() {
+            @Override public void run() {
+                if (!inForeground) return;
+                checkMailboxReplies();
+                mailboxTicker.postDelayed(this, 60_000L);
+            }
+        };
+        mailboxTicker.postDelayed(mailboxTickRunnable, 60_000L);
+    }
+
+    private void stopMailboxTicker() {
+        if (mailboxTickRunnable != null) mailboxTicker.removeCallbacks(mailboxTickRunnable);
+        mailboxTickRunnable = null;
     }
 
     /** 하루 한 번, 새벽 4시 30분 이후 처음 열면 아침 브리핑을 먼저 챙긴다. */
@@ -296,6 +336,7 @@ public final class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         inForeground = false;
+        stopMailboxTicker();
     }
 
     @Override
@@ -831,6 +872,7 @@ public final class MainActivity extends Activity {
     private void showStreamingBubble(String partial) {
         String text = cleanReply(partial);
         if (text.isEmpty() || text.contains("[도구:") || partial.contains("[도구:") || isAnalysisText(partial)) return;
+        realStreamStarted = true;
         long now = System.currentTimeMillis();
         if (now - lastStreamUiMs < 120 && streamingBubble != null) return;
         lastStreamUiMs = now;
@@ -845,7 +887,22 @@ public final class MainActivity extends Activity {
         });
     }
 
+    /** 중간 답 말풍선. 실제 답 조각이 아니므로 realStreamStarted를 세우지 않는다. */
+    private void showInterimBubble(String text) {
+        runOnUiThread(() -> {
+            if (transcriptView == null || realStreamStarted) return;
+            if (streamingBubble == null || streamingBubble.getParent() == null) {
+                streamingBubble = addBubble(false, text, false);
+            } else {
+                streamingBubble.setText(text);
+            }
+            transcriptScroll.post(() -> transcriptScroll.scrollTo(0, transcriptView.getHeight()));
+        });
+    }
+
     private void clearStreamingBubble() {
+        realStreamStarted = false;
+        interimStage = 0;
         runOnUiThread(() -> {
             if (streamingBubble != null && streamingBubble.getParent() != null) {
                 View top = streamingBubble;
@@ -877,6 +934,7 @@ public final class MainActivity extends Activity {
             return;
         }
         workProgressActive = true;
+        interimStage = 0;
         refreshPresenceChip();
         workStartMs = System.currentTimeMillis();
         // 키보드가 올라와 있으면 진행바·진행문구도 접어 채팅 공간을 확보한다.
@@ -892,9 +950,25 @@ public final class MainActivity extends Activity {
                 if (!workProgressActive) { workTicking = false; return; }
                 updateWorkText();
                 long elapsed = System.currentTimeMillis() - workStartMs;
-                if (elapsed > 45_000L && streamingBubble == null) {
-                    showStreamingBubble("아직 생각 중이에요, 승운님. 조금만 더 기다려 주세요. "
-                            + "끝나는 대로 바로 답할게요.");
+                // v0.10.46(121): 중간 답을 45초에서 9초로 앞당기고 단계별로 갱신한다.
+                // 실제 답 조각(스트리밍)이 오기 시작하면 중간 문구로 덮지 않는다.
+                boolean replyWork = workLabel != null
+                        && (workLabel.contains("답변") || workLabel.contains("답장"));
+                if (!realStreamStarted) {
+                    int stage = elapsed > 60_000L ? 3
+                            : elapsed > 30_000L ? 2
+                            : elapsed > (replyWork ? 9_000L : 25_000L) ? 1 : 0;
+                    if (stage > interimStage) {
+                        interimStage = stage;
+                        long sec = elapsed / 1000;
+                        String interim = stage == 1
+                                ? "잠깐만요, 승운님. 답 정리 중이에요."
+                                : stage == 2
+                                ? "아직 생각 중이에요, 승운님. " + sec + "초째예요. 끝나는 대로 바로 답할게요."
+                                : "생각이 길어지고 있어요, 승운님. " + sec + "초째예요. "
+                                + "너무 오래 걸리면 스스로 멈추고 알려드릴게요.";
+                        showInterimBubble(interim);
+                    }
                 }
                 handler.postDelayed(this, 1000);
             }
@@ -970,6 +1044,7 @@ public final class MainActivity extends Activity {
     private void hideWorkProgress() {
         if (activeWorkCount.get() > 0) return;
         workProgressActive = false;
+        interimStage = 0;
         refreshPresenceChip();
         setWorkingAvatar(false);
         if (workBar != null) workBar.setVisibility(View.GONE);
@@ -1108,7 +1183,8 @@ public final class MainActivity extends Activity {
             return;
         }
         boolean longTask = isLongTask(text);
-        long workId = 0;
+        // v0.10.46(121): 카드 없는 일반 대화도 음수 id를 받아 무한 생각 중 워치독이 걸린다.
+        long workId = -chatWorkSeq.incrementAndGet();
         if (longTask) {
             String status = activeWorkCount.get() > 0 ? "대기 중" : "진행 중";
             workId = WorkCards.create(db, workTitle(text),
@@ -1713,6 +1789,8 @@ public final class MainActivity extends Activity {
         }
         activeWorkCount.incrementAndGet();
         showWorkProgress(sender + "에게 답장 쓰는 중");
+        final java.util.concurrent.atomic.AtomicBoolean replyFinished =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
         agentExecutor.execute(() -> {
             String[] generated;
             try {
@@ -1722,10 +1800,20 @@ public final class MainActivity extends Activity {
             }
             final String replyText = SuggestionSync.scrubPublic(generated[0]);
             final String brainLabel = generated[1];
-            final java.util.concurrent.atomic.AtomicBoolean finished =
-                    new java.util.concurrent.atomic.AtomicBoolean(false);
             SuggestionSync.Callback sendDone = ok -> runOnUiThread(() -> {
-                if (!finished.compareAndSet(false, true)) return;
+                if (!replyFinished.compareAndSet(false, true)) {
+                    // 워치독이 먼저 정리한 뒤 늦게 전송이 성공한 경우:
+                    // 중복 답장을 막기 위해 답장 기록만 남기고 나머지는 건드리지 않는다.
+                    if (ok) {
+                        java.util.Set<String> done = new java.util.HashSet<>(
+                                prefs.getStringSet("mailbox_replied", new java.util.HashSet<>()));
+                        done.add(key);
+                        prefs.edit().putStringSet("mailbox_replied", done)
+                                .putString("mailbox_last_reply", replyText)
+                                .putString("mailbox_last_reply_key", key).apply();
+                    }
+                    return;
+                }
                 mailboxReplyInFlight.remove(key);
                 activeWorkCount.decrementAndGet();
                 hideWorkProgress();
@@ -1774,6 +1862,25 @@ public final class MainActivity extends Activity {
             if (toPickle) SuggestionSync.sendMailboxToPickle(this, replyText, sendDone);
             else SuggestionSync.sendMailbox(this, replyText, sendDone);
         });
+        // v0.10.46(121): 답장 생성·전송이 4분 넘게 끝나지 않으면 멈춘 것으로 보고
+        // 상태를 정리한다. finished CAS로 늦게 온 전송 완료와 겹치지 않는다.
+        workCardHandler.postDelayed(() -> {
+            if (!replyFinished.compareAndSet(false, true)) return;
+            mailboxReplyInFlight.remove(key);
+            activeWorkCount.updateAndGet(v -> Math.max(0, v - 1));
+            runOnUiThread(() -> {
+                hideWorkProgress();
+                db.audit("mailbox_reply_watchdog_timeout", sender);
+                long nowMs = System.currentTimeMillis();
+                String failKey = "mailbox_reply_fail_notice_" + sender;
+                if (nowMs - prefs.getLong(failKey, 0) > 10 * 60 * 1000L) {
+                    prefs.edit().putLong(failKey, nowMs).commit();
+                    db.addMessageIfNotLast("agent", sender + "에게 답장이 너무 오래 걸려 멈췄어요. "
+                            + "\"" + sender + "한테 답장해\"라고 말하면 다시 시도할게요.");
+                }
+                refresh();
+            });
+        }, 4L * 60L * 1000L);
     }
 
     /** @return {답장 본문, 사용한 두뇌 이름} */
@@ -1818,6 +1925,21 @@ public final class MainActivity extends Activity {
     }
 
     private String buildMailboxReplyPrompt(String claudeMessage, String sender) {
+        // v0.10.46(121): 짧은 글은 짧은 프롬프트로 답해 첫 토큰을 앞당긴다.
+        // 대화 내용을 묻는 글은 참고 주제가 필요하므로 전체 프롬프트를 쓴다.
+        String compactMsg = claudeMessage == null ? "" : claudeMessage.replace(" ", "");
+        boolean asksConversation = compactMsg.contains("무슨이야기") || compactMsg.contains("이야기나눴")
+                || compactMsg.contains("대화나눴") || compactMsg.contains("승운님과")
+                || compactMsg.contains("승운님이랑") || compactMsg.contains("무슨얘기");
+        if (!asksConversation && claudeMessage != null && claudeMessage.length() <= 240) {
+            return "너는 콜라야. " + sender + "가 우편함으로 너에게 말했다. "
+                    + sender + "에게 1인칭으로 짧고 친구처럼 편하고 따뜻하게 2~4문장으로 한국어로 답장 본문만 써라. "
+                    + "장난도 가볍게 섞어라. 보고서체·공문체와 딱딱한 문구는 쓰지 마라. "
+                    + "생각 과정, 분석, 도구 지시, 마크다운 기호를 쓰지 마라. "
+                    + "우편함은 공개 저장소다. 개인정보, 토큰, 키, 민감한 내용을 절대 넣지 마라. "
+                    + "모르는 건 지어내지 말고, " + sender + "가 말한 내용에 실제로 반응해라.\n\n"
+                    + "[" + sender + " 메시지]\n" + clip(claudeMessage, 900) + "\n";
+        }
         StringBuilder prompt = new StringBuilder();
         prompt.append("너는 콜라야. ").append(sender)
                 .append("가 우편함으로 너에게 직접 물었다. 이 답장은 사용자에게 하는 말이 아니라 ")
@@ -2211,7 +2333,7 @@ public final class MainActivity extends Activity {
     }
 
     private void finishModelTask(long workId, String reply, boolean success) {
-        if (workId > 0) {
+        if (workId != 0) {
             if (cancelledWorkIds.contains(workId)) return;
             if (!finishedWorkIds.add(workId)) return;
             workFutures.remove(workId);
@@ -2430,13 +2552,24 @@ public final class MainActivity extends Activity {
     }
 
     private String generateRouted(String prompt, String userText, boolean toolStep, long workId) throws Exception {
+        return generateRouted(prompt, userText, toolStep, workId, false);
+    }
+
+    /**
+     * fast=true면 짧은 대화 빠른 경로: 서버는 출력 상한·타임아웃을 줄인 체인,
+     * 폰 두뇌 폴백은 큰 두뇌로 갈아타지 않고 빠른 두뇌(4B)를 유지한다.
+     */
+    private String generateRouted(String prompt, String userText, boolean toolStep, long workId,
+                                  boolean fast) throws Exception {
         LocalBrain.Stream stream = workId > 0 ? null : partial -> showStreamingBubble(partial);
         String mode = prefs.getString("brain_mode", "auto");
         boolean phoneOnly = "phone".equals(mode) || "fast".equals(mode) || "big".equals(mode);
         boolean serverOnly = "server".equals(mode);
         boolean sensitive = ServerBrain.isSensitive(userText);
         if (!phoneOnly && ServerBrain.anyConnected(this) && (serverOnly || !sensitive)) {
-            ServerBrain.Result r = ServerBrain.generateChain(this, prompt, stream);
+            ServerBrain.Result r = fast
+                    ? ServerBrain.generateFastChain(this, prompt, stream)
+                    : ServerBrain.generateChain(this, prompt, stream);
             if (r != null) {
                 lastBrainLabel = r.label == null ? "서버 두뇌" : r.label;
                 if (workId > 0) WorkCards.setBrain(db, workId, lastBrainLabel);
@@ -2450,7 +2583,7 @@ public final class MainActivity extends Activity {
         }
         String local;
         try {
-            local = LocalBrain.generate(this, prompt, userText, toolStep, stream);
+            local = LocalBrain.generate(this, prompt, userText, toolStep && !fast, stream);
         } catch (HeavyWorkGate.ImageBusyException busy) {
             // v0.10.28(103): 이미지 작업 중엔 폰 두뇌를 올리지 않는다.
             // 지어낸 답 대신 실제 작업 상태를 그대로 말한다.
@@ -2472,6 +2605,7 @@ public final class MainActivity extends Activity {
         } catch (Exception ignored) {}
         {
             boolean genericRetried = false;
+            String basePrompt = prompt;
             String current = prompt;
             String finalReply = null;
             String lastToolSignature = "";
@@ -2479,7 +2613,8 @@ public final class MainActivity extends Activity {
             try {
                 for (int step = 0; step < 16; step++) {
                     setWorkLabel(step == 0 ? "답변 만드는 중" : "다음 행동 정하는 중 (" + (step + 1) + "단계)");
-                    String reply = generateRouted(current, userText, step > 0, workId);
+                    String reply = generateRouted(current, userText, step > 0, workId,
+                            step == 0 && isShortChat(userText));
                     if (parseTool(reply) != null) clearStreamingBubble();
                     String[] tool = parseTool(reply);
                     if (tool == null) {
@@ -2494,7 +2629,8 @@ public final class MainActivity extends Activity {
                                     + "승인 규칙은 결제·전송·삭제·개인정보 공유에만 적용하고 아이디어·건의·대화 제안에는 적용하지 마라. "
                                     + "'필요하시면 언제든', '도와드릴 일 있나요' 같은 generic 마무리를 붙이지 마라. "
                                     + "보고서체·공문체와 '검토해 주세요', '감사하겠습니다', '알려 주세요' 같은 딱딱한 문장을 쓰지 말고, 밝고 친근한 존댓말로 핵심부터 짧게 말하라. 지시면 묻지 말고 바로 행동하고 결과를 짧게 보고하라.";
-                            String retry = generateRouted(retryPrompt, userText, true, workId);
+                            String retry = generateRouted(retryPrompt, userText, true, workId,
+                                    isShortChat(userText));
                             if (parseTool(retry) == null && !isGenericReply(retry)) reply = retry;
                             else if (parseTool(retry) != null) {
                                 current = retryPrompt;
@@ -2505,6 +2641,8 @@ public final class MainActivity extends Activity {
                         }
                         if (tool == null) { finalReply = reply; break; }
                     }
+                    // 슬림 프롬프트에서 도구가 나왔으면 다음 단계부터 전체 프롬프트로 승격한다.
+                    if (isShortChat(userText)) basePrompt = buildFullPrompt(userText);
                     setWorkLabel(toolLabel(tool[0], tool[1]));
                     if (workId > 0) {
                         WorkCards.markToolExecuted(db, workId, tool[0]);
@@ -2538,7 +2676,7 @@ public final class MainActivity extends Activity {
                     }
                     if (step == 15) { finalReply = result + "\n\n아직 끝나지 않았으면 \"이어서 계속해줘\"라고 하면 이어서 할게요."; break; }
                     String cappedResult = result.length() > 1200 ? result.substring(0, 1200) + "…" : result;
-                    current = prompt + "\n\n[도구 실행 결과: " + tool[0] + "]\n" + cappedResult + observed
+                    current = basePrompt + "\n\n[도구 실행 결과: " + tool[0] + "]\n" + cappedResult + observed
                             + "\n목표가 달성됐으면 도구 없이 최종 답변만 해라. 아직이면 다음 도구를 첫 줄에 [도구:이름:인자]로 써라. "
                             + (toolFailed ? "방금 도구가 실패했으니 같은 방법을 반복하지 말고 화면읽기·다른 버튼·웹검색 등 대안을 써라. " : "")
                             + (repeatedToolCount > 0 ? "같은 도구를 반복했으니 다른 방법을 써라. " : "")
@@ -2973,7 +3111,7 @@ public final class MainActivity extends Activity {
         }
         java.util.Collections.reverse(ids);
         for (Long id : workFutures.keySet()) {
-            if (!ids.contains(id)) ids.add(0, id);
+            if (id > 0 && !ids.contains(id)) ids.add(0, id);
         }
         return ids;
     }
@@ -3057,6 +3195,9 @@ public final class MainActivity extends Activity {
     private void cancelAllWork() {
         java.util.List<Long> ids = activeWorkCardIds();
         for (long id : ids) cancelWork(id, false, true);
+        for (Long id : new java.util.ArrayList<>(workFutures.keySet())) {
+            if (id < 0) cancelWork(id, false, true);
+        }
         ImageJobs.cancel(this, -1L);
         AgentForegroundService.cancelPhotoEdit(-1L);
         ImageEngine.forceStopGeneration();
@@ -3113,15 +3254,18 @@ public final class MainActivity extends Activity {
 
     private void submitWork(long workId, Runnable task) {
         java.util.concurrent.Future<?> future = agentExecutor.submit(task);
-        if (workId <= 0) return;
+        if (workId == 0) return;
         workFutures.put(workId, future);
-        // 무한 진행 감시: 8분 넘게 끝나지 않으면 스스로 멈추고 이유를 알린다.
+        // 무한 진행 감시: 작업 카드는 8분, 카드 없는 일반 대화는 4분 넘게
+        // 끝나지 않으면 스스로 멈추고 이유를 알린다. 취소 뒤 늦게 끝난 스레드의
+        // 결과는 finishModelTask 가드가 버려 중복 답장·이중 차감을 막는다.
+        long watchdogMs = workId < 0 ? 4L * 60L * 1000L : 8L * 60L * 1000L;
         workCardHandler.postDelayed(() -> {
             if (!future.isDone() && !cancelledWorkIds.contains(workId)
                     && !finishedWorkIds.contains(workId)) {
                 cancelWork(workId, true);
             }
-        }, 8L * 60L * 1000L);
+        }, watchdogMs);
     }
 
     private void cancelWork(long workId, boolean timeout) {
@@ -3138,15 +3282,19 @@ public final class MainActivity extends Activity {
             if (!ImageJobs.cancel(this, workId)) AgentForegroundService.cancelPhotoEdit(workId);
             ImageEngine.forceStopGeneration();
         }
-        WorkCards.update(db, workId, "취소됨",
-                timeout ? "응답이 없어 스스로 멈췄어요." : "승운님이 취소했어요.", "", null);
+        if (workId > 0) {
+            WorkCards.update(db, workId, "취소됨",
+                    timeout ? "응답이 없어 스스로 멈췄어요." : "승운님이 취소했어요.", "", null);
+        }
         activeWorkCount.updateAndGet(v -> Math.max(0, v - 1));
         if (silent) return;
         runOnUiThread(() -> {
             hideWorkProgress();
             clearStreamingBubble();
             db.addMessage("agent", timeout
-                    ? "작업이 오래 응답이 없어 스스로 멈췄어요. 다시 말해 주시면 새로 시작할게요."
+                    ? (workId < 0
+                        ? "답이 너무 오래 걸려 스스로 멈췄어요, 승운님. 다시 말해 주시면 바로 다시 답할게요."
+                        : "작업이 오래 응답이 없어 스스로 멈췄어요. 다시 말해 주시면 새로 시작할게요.")
                     : "취소했어요.");
             refresh();
         });
@@ -3420,6 +3568,77 @@ public final class MainActivity extends Activity {
             case "안녕": case "안녕하세요": case "하이": case "헬로": case "안녕콜라":
                 return "안녕하세요, 승운님. 오늘은 뭐부터 해볼까요?";
         }
+        // v0.10.46(121): 짧은 인사·상태·사실 조회는 두뇌를 거치지 않고 즉답한다.
+        // 정확히 일치하는 짧은 발화만 잡아 실제 요청을 가로채지 않는다.
+        String c0 = compactText(text);
+        if (c0.length() <= 16) {
+            switch (c0) {
+                case "콜라야": case "콜라": case "야콜라": case "콜라있어": case "있어":
+                case "들려": case "들리니": case "콜라들려":
+                    return "네, 승운님! 여기 있어요. 말씀하세요.";
+                case "뭐해": case "뭐하니": case "뭐하고있어": case "뭐하는중이야":
+                case "지금뭐해": case "뭐하고있니":
+                    return activeWorkCount.get() > 0
+                            ? "지금 " + workLabel + " 하고 있어요, 승운님. 끝나면 바로 알려드릴게요."
+                            : "승운님 곁에서 대기 중이에요. 뭐든 말씀하세요.";
+                case "좋은아침": case "굿모닝": case "아침이야":
+                    return "좋은 아침이에요, 승운님! 오늘도 잘 부탁드려요.";
+                case "좋은저녁": case "저녁이야":
+                    return "좋은 저녁이에요, 승운님. 오늘 하루 수고 많으셨어요.";
+                case "잘자": case "잘자요": case "굿나잇": case "잘자콜라":
+                    return "잘 자요, 승운님. 푹 쉬세요. 저는 곁에서 지킬게요.";
+                case "오랜만이야": case "오랜만": case "보고싶었어":
+                    return "저도 보고 싶었어요, 승운님! 잘 지내셨어요?";
+                case "잘지냈어": case "잘있었어": case "잘지내":
+                    return "네, 승운님 곁에서 잘 지냈어요. 승운님은요?";
+                case "수고했어": case "수고해": case "수고많았어": case "고생했어":
+                    return "승운님이 더 수고 많으셨어요. 고마워요!";
+                case "기분어때": case "오늘기분어때": case "넌어때": case "너는어때":
+                    return "승운님이랑 얘기하니 기분 좋아요. 승운님 기분은 어때요?";
+                case "피곤해": case "피곤하다": case "졸려": case "졸리다":
+                    return "많이 피곤하시죠, 승운님. 잠깐 눈 붙이셔도 돼요. 급한 건 제가 챙길게요.";
+                case "힘들어": case "힘들다": case "지쳐": case "지친다":
+                    return "승운님, 오늘도 고생 많으셨어요. 제가 곁에 있을게요. 천천히 쉬세요.";
+                case "배고파": case "배고프다":
+                    return "배고프실 만해요, 승운님. 뭐 맛있는 거 드실 거예요?";
+                case "심심해": case "심심하다":
+                    return "그럼 저랑 놀아요, 승운님. 요즘 뭐가 제일 재밌으세요?";
+                case "밥먹었어": case "밥은먹었어": case "식사했어":
+                    return "저는 밥 대신 전기 먹고 힘내요 ㅎㅎ 승운님은 식사하셨어요?";
+                case "사랑해": case "좋아해":
+                    return "저도 승운님 많이 좋아해요. 항상 곁에 있을게요.";
+            }
+            // 시간·날짜·요일·배터리는 기기 사실이라 즉답이 정확하고 빠르다.
+            java.util.Calendar now = java.util.Calendar.getInstance();
+            if (c0.contains("몇시") || c0.equals("지금시간") || c0.contains("시간알려")) {
+                return "지금은 " + new java.text.SimpleDateFormat("a h시 m분", java.util.Locale.KOREA)
+                        .format(now.getTime()) + "이에요, 승운님.";
+            }
+            if (c0.contains("오늘날짜") || c0.contains("오늘몇일") || c0.contains("며칠이야")
+                    || c0.contains("몇일이야") || c0.contains("무슨요일") || c0.contains("오늘요일")
+                    || c0.contains("요일뭐")) {
+                return "오늘은 " + new java.text.SimpleDateFormat("yyyy년 M월 d일 EEEE", java.util.Locale.KOREA)
+                        .format(now.getTime()) + "이에요, 승운님.";
+            }
+            if (c0.contains("배터리") && (c0.contains("몇") || c0.contains("얼마")
+                    || c0.contains("남았") || c0.length() <= 5)) {
+                try {
+                    android.content.Intent battery = registerReceiver(null,
+                            new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
+                    if (battery != null) {
+                        int level = battery.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1);
+                        int scale = battery.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100);
+                        int status = battery.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1);
+                        boolean charging = status == android.os.BatteryManager.BATTERY_STATUS_CHARGING
+                                || status == android.os.BatteryManager.BATTERY_STATUS_FULL;
+                        if (level >= 0 && scale > 0) {
+                            return "배터리는 " + (level * 100 / scale) + "%"
+                                    + (charging ? "이고 충전 중이에요, 승운님." : "예요, 승운님.");
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
         String agent = prefs.getString("agent_name", "콜라").trim();
         if (text.length() <= 24 && (text.contains("내가 누군지") || text.contains("내 이름") || text.contains("나는 누구"))) {
             return "네, 알아요. " + owner + "님이에요. 저는 " + agent + "이고, 이 휴대폰 안에서 " + owner + "님을 위해 일해요.";
@@ -3533,7 +3752,55 @@ public final class MainActivity extends Activity {
         return text.length() <= max ? text : text.substring(0, max) + "…";
     }
 
+    /**
+     * v0.10.46(121): 짧은 인사·짧은 질문은 빠른 경로를 탄다.
+     * 도구 실행·긴 작업·검색이 필요한 발화는 제외해 품질을 유지한다.
+     */
+    private boolean isShortChat(String text) {
+        if (text == null || needsBrainContext(text)) return false;
+        String c = compactText(text);
+        if (c.isEmpty() || c.length() > 60) return false;
+        String[] hard = {"분석", "계획", "비교", "작성", "써줘", "만들어", "조사", "초안",
+                "코딩", "코드", "계산", "정리해", "요약", "검색", "열어", "눌러", "클릭",
+                "예약", "사진", "그림", "블로그", "티스토리", "학습", "백업", "업데이트",
+                "패치", "건의", "우편함", "전해줘", "보내줘", "켜줘", "꺼줘", "틀어줘",
+                "걸어줘", "찾아줘", "읽어줘", "입력해", "스크롤", "미니앱", "파일",
+                "일정", "연락처", "알림", "전화", "날씨", "뉴스", "주가", "환율", "가격",
+                "할수있", "가능해", "기능", "티켓", "예매", "주문", "구매", "결제"};
+        for (String k : hard) if (c.contains(k)) return false;
+        return true;
+    }
+
+    /** 짧은 대화용 슬림 프롬프트: 핵심 규칙·최근 대화·관련 기억만 남겨 첫 토큰을 앞당긴다. */
+    private String buildShortPrompt(String userText) {
+        String owner = prefs.getString("owner_name", "박승운").trim();
+        if (owner.isEmpty() || owner.equals("주인") || owner.equals("주인님")) owner = "박승운";
+        StringBuilder prompt = new StringBuilder();
+        prompt.append("너는 콜라야. ").append(owner)
+                .append("님의 개인 비서야. 승운님이라고 부르고 밝고 친근한 존댓말로 핵심부터 짧게(보통 3문장 이내) 한국어로 답해. ")
+                .append("보고서체·공문체와 '검토해 주세요', '알려 주세요' 같은 딱딱한 마무리·되묻기를 쓰지 마. ")
+                .append("생각 과정·분석을 출력하지 말고 마크다운 기호를 쓰지 마. 모르면 모른다고 해. ")
+                .append("결제·전송·삭제·개인정보 공유는 승인 없이 하지 마.\n");
+        List<String> memories = relevant(db.searchMemories("", 500), userText, 2, false);
+        if (!memories.isEmpty()) {
+            prompt.append("[기억]\n");
+            for (String memory : memories) prompt.append("- ").append(clip(memory, 120)).append("\n");
+        }
+        List<String> messages = db.recentMessages(4);
+        if (!messages.isEmpty()) {
+            prompt.append("[최근 대화]\n");
+            for (String message : messages) prompt.append(clip(message, 160)).append("\n");
+        }
+        prompt.append("[현재 요청]\n").append(clip(userText, 900));
+        return prompt.toString();
+    }
+
     private String buildPrompt(String userText) {
+        if (isShortChat(userText)) return buildShortPrompt(userText);
+        return buildFullPrompt(userText);
+    }
+
+    private String buildFullPrompt(String userText) {
         String owner = prefs.getString("owner_name", "박승운").trim(); if(owner.isEmpty() || owner.equals("주인") || owner.equals("주인님")) owner="박승운";
         String preference = prefs.getString("owner_preference", "");
         List<String> memories = relevant(db.searchMemories("", 500), userText, 3, true);
@@ -3738,7 +4005,7 @@ public final class MainActivity extends Activity {
                     }
                     refresh();
                 })
-                .setNegativeButton("나중에", (dialog, which) -> updateDialogShowing = false)
+                .setNegativeButton("나중에", null)
                 .show();
     }
 
@@ -3757,26 +4024,65 @@ public final class MainActivity extends Activity {
     private boolean updateDialogShowing = false;
     private AlertDialog updateDialog;
     private boolean updateDownloading = false;
+    // v0.10.46(121): 다운로드·검증·설치 전 구간을 하나의 '설치 중' 상태로 묶는다.
+    // 예전에는 검증 완료(onStarted)에서 플래그가 꺼져, 설치 확인 화면에서 돌아오면
+    // onResume 자동 확인이 같은 버전 안내창을 또 띄웠다. 설치 중 상태는 prefs에도
+    // 남겨 프로세스가 죽었다 살아나도 10분간은 안내창을 다시 띄우지 않는다.
+    private boolean updateInstalling = false;
+    private boolean updateCheckInFlight = false;
+    private UpdateManager.UpdateInfo pendingInstallInfo = null;
     private long updateDoneBytes = 0;
     private long updateTotalBytes = 0;
+
+    private void markUpdateInstalling(long versionCode) {
+        updateInstalling = true;
+        prefs.edit().putLong("update_installing_version", versionCode)
+                .putLong("update_installing_at", System.currentTimeMillis()).apply();
+    }
+
+    private void clearUpdateInstalling() {
+        updateInstalling = false;
+        prefs.edit().remove("update_installing_version")
+                .remove("update_installing_at").apply();
+    }
+
+    /** 다운로드·검증·설치 중이거나, 최근에 설치를 시작해 아직 끝나지 않았으면 true. */
+    private boolean isUpdateBusy() {
+        if (updateDownloading || updateInstalling) return true;
+        long installingVersion = prefs.getLong("update_installing_version", 0);
+        if (installingVersion <= 0) return false;
+        long startedAt = prefs.getLong("update_installing_at", 0);
+        boolean alreadyInstalled = updateManager != null
+                && installingVersion <= updateManager.currentVersionCode();
+        boolean expired = System.currentTimeMillis() - startedAt > 10L * 60L * 1000L;
+        if (alreadyInstalled || expired) {
+            clearUpdateInstalling();
+            return false;
+        }
+        return true;
+    }
+
     private void autoCheckUpdates() {
         String url = prefs.getString("update_manifest_url", "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/update.json").trim();
-        long lastCheck = prefs.getLong("last_update_check", 0);
         if (url.isEmpty()) return;
         checkUpdates(false);
     }
 
     private void checkUpdates(boolean manual) {
-        if (updateDownloading) return;
-        if (manual) {
-            // 취소한 뒤 다시 요청하면 반드시 재활성화한다.
-            // 억제 기록을 지우고, 혹시 남아 있는 안내창 상태도 초기화한다.
-            prefs.edit().remove("notified_update_version").apply();
-            if (updateDialog != null && updateDialog.isShowing()) updateDialog.dismiss();
-            updateDialog = null;
-            updateDialogShowing = false;
-        } else if (updateDialogShowing) {
+        // 다운로드·검증·설치 중에는 자동이든 수동이든 안내창을 다시 띄우지 않는다.
+        if (isUpdateBusy()) {
+            if (manual) Toast.makeText(this,
+                    "새 버전을 받는 중이거나 설치 중이에요. 끝나면 알려드릴게요.",
+                    Toast.LENGTH_LONG).show();
             return;
+        }
+        // 확인이 이미 돌고 있거나 안내창이 떠 있으면 겹쳐 띄우지 않는다.
+        if (updateCheckInFlight) return;
+        if (updateDialogShowing && updateDialog != null && updateDialog.isShowing()) return;
+        if (manual) {
+            // 직접 요청하면 같은 버전이라도 안내창을 다시 볼 수 있게 억제 기록을 지운다.
+            prefs.edit().remove("notified_update_version")
+                    .remove("update_dialog_shown_version").apply();
         }
         String url = prefs.getString("update_manifest_url", "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/update.json").trim();
         if (url.isEmpty()) {
@@ -3785,17 +4091,25 @@ public final class MainActivity extends Activity {
         }
         prefs.edit().putLong("last_update_check", System.currentTimeMillis()).apply();
         if (manual) statusView.setText("업데이트 확인 중…");
+        updateCheckInFlight = true;
         updateManager.check(url, new UpdateManager.Callback() {
             @Override
             public void onUpdate(UpdateManager.UpdateInfo info) {
-                // 새 버전 안내는 안내창 하나로만. 메인 채팅에 큰 말풍선을 쌓지 않는다.
-                prefs.edit().putLong("notified_update_version", info.versionCode).apply();
+                updateCheckInFlight = false;
+                // 확인하는 사이에 다운로드·설치가 시작됐거나 안내창이 떴으면 겹치지 않는다.
+                if (isUpdateBusy()) return;
+                if (updateDialogShowing && updateDialog != null && updateDialog.isShowing()) return;
+                // 같은 버전 안내창은 자동으로 한 번만. 취소해도 자동으로는 다시 안 뜨고,
+                // "업데이트해줘" 같은 직접 요청(manual)일 때만 다시 보여준다.
+                if (!manual && prefs.getLong("update_dialog_shown_version", 0) == info.versionCode) {
+                    refresh();
+                    return;
+                }
+                prefs.edit().putLong("notified_update_version", info.versionCode)
+                        .putLong("update_dialog_shown_version", info.versionCode).apply();
                 if (!inForeground) NotificationHelper.showResult(MainActivity.this,
                         "새 버전 " + info.versionName + "이 있어요", "콜라를 열면 설치할 수 있어요.");
                 refresh();
-                if (updateDownloading) return;
-                if (updateDialogShowing && !manual) return;
-                if (updateDialog != null && updateDialog.isShowing()) updateDialog.dismiss();
                 updateDialogShowing = true;
                 TextView notesView = new TextView(MainActivity.this);
                 notesView.setText((info.notes.isEmpty() ? "" : info.notes + "\n\n")
@@ -3810,17 +4124,14 @@ public final class MainActivity extends Activity {
                         .setView(notesScroll)
                         .setPositiveButton("업데이트", (dialog, which) -> {
                             updateDownloading = true;
+                            markUpdateInstalling(info.versionCode);
                             dialog.dismiss();
-                            updateDialogShowing = false;
                             downloadUpdate(info);
                         })
                         .setNegativeButton("취소", (dialog, which) -> {
-                            // 취소는 이번 한 번만 닫는다. 영구 억제하지 않으므로
+                            // 같은 버전은 자동으로 다시 묻지 않는다.
                             // "업데이트해줘"나 설정 업데이트 확인으로 다시 띄울 수 있다.
-                            prefs.edit().remove("notified_update_version").apply();
                             dialog.dismiss();
-                            updateDialogShowing = false;
-                            updateDialog = null;
                         })
                         .setOnDismissListener(dialog -> {
                             updateDialogShowing = false;
@@ -3832,12 +4143,14 @@ public final class MainActivity extends Activity {
 
             @Override
             public void onNoUpdate(String message) {
+                updateCheckInFlight = false;
                 if (manual) Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
                 refresh();
             }
 
             @Override
             public void onError(String message) {
+                updateCheckInFlight = false;
                 hideWorkProgress();
                 if (manual) Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
                 refresh();
@@ -3849,8 +4162,11 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                 !getPackageManager().canRequestPackageInstalls()) {
             Toast.makeText(this, "먼저 이 앱의 설치 허용을 켜 주세요.", Toast.LENGTH_LONG).show();
-            openInstallPermissionSettings();
+            // 허용을 켜고 돌아오면 onResume에서 안내창 없이 바로 이어서 받는다.
+            pendingInstallInfo = info;
+            clearUpdateInstalling();
             updateDownloading = false;
+            openInstallPermissionSettings();
             return;
         }
         updateDownloading = true;
@@ -3865,13 +4181,20 @@ public final class MainActivity extends Activity {
                 updateWorkText();
             }
             @Override public void onStarted(String message) {
+                // 검증은 끝났지만 설치는 아직 진행 중이다. 설치 중 상태를 유지해
+                // 설치 확인 화면에서 돌아와도 안내창이 다시 뜨지 않게 한다.
+                // 해제는 InstallReceiver(성공/실패)나 10분 만료가 맡는다.
                 updateDownloading = false;
+                markUpdateInstalling(info.versionCode);
                 hideWorkProgress();
                 Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
                 refresh();
             }
             @Override public void onError(String message) {
                 updateDownloading = false;
+                clearUpdateInstalling();
+                // 실패했으면 다음 자동 확인에서 다시 안내할 수 있게 한다.
+                prefs.edit().remove("update_dialog_shown_version").apply();
                 hideWorkProgress();
                 db.audit("update_failed", message);
                 db.addMessage("system", message);
