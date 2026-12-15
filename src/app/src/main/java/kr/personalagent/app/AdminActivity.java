@@ -69,6 +69,14 @@ public final class AdminActivity extends Activity {
     private TextView exactAlarmValue;
     private android.widget.Button brainButton;
 
+    // 132: 업데이트 버튼 상태(최신이면 비활성, 새 버전 있을 때만 활성)
+    private LinearLayout updateRow;
+    private TextView updateTitle;
+    private TextView updateSub;
+    private TextView updateChevron;
+    private boolean updateCheckInFlight;
+    private long lastUpdateButtonCheck;
+
     private boolean advancedOpen;
     private boolean approvalOpen;
     private boolean statusOpen;
@@ -101,6 +109,7 @@ public final class AdminActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (unlocked) refresh();
+        if (updateRow != null) checkUpdateButton(false);
     }
 
     private void buildUi() {
@@ -277,13 +286,16 @@ public final class AdminActivity extends Activity {
     private void buildFeatureCard(LinearLayout root) {
         LinearLayout card = card(root);
         // 123: 승운님이 '업데이트가 어디 있냐'고 하셨다. 고급 접힘 안에 두지 않고 맨 위에 둔다.
-        navRow(card, "업데이트 확인", "지금 버전 " + appVersionName() + " · 눌러서 확인", null,
-                () -> {
-                    prefs.edit().putBoolean("manual_update_check_requested", true).apply();
-                    Intent intent = new Intent(this, MainActivity.class);
-                    intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                    startActivity(intent);
-                });
+        // 132: 최신 버전이면 비활성으로 두고, 새 버전이 있을 때만 눌리게 한다.
+        //      설정에 들어올 때 자동으로 확인해 상태를 반영한다.
+        updateRow = navRow(card, "업데이트", "지금 버전 " + appVersionName() + " · 확인 중…", null,
+                this::onUpdateButtonClicked);
+        LinearLayout updateColumn = (LinearLayout) updateRow.getChildAt(0);
+        updateTitle = (TextView) updateColumn.getChildAt(0);
+        updateSub = (TextView) updateColumn.getChildAt(1);
+        updateChevron = (TextView) updateRow.getChildAt(updateRow.getChildCount() - 1);
+        setUpdateButtonState(false, "지금 버전 " + appVersionName() + " · 확인 중…");
+        checkUpdateButton(false);
         navRow(card, "음성 · 답변 읽어주기", "목소리 고르기 · 말로 답 듣기", null,
                 () -> startActivity(new Intent(this, VoiceSettingsActivity.class)));
         navRow(card, "이미지 AI", "그림 그리기 · 사진 수정", null,
@@ -292,6 +304,65 @@ public final class AdminActivity extends Activity {
                 () -> startActivity(new Intent(this, PhotoEditActivity.class)));
         navRow(card, "보조 앱", "콜라가 쓸 앱 연결", null,
                 () -> startActivity(new Intent(this, HelperAppsActivity.class)));
+    }
+
+
+    private void setUpdateButtonState(boolean enabled, String sub) {
+        if (updateRow == null) return;
+        updateRow.setEnabled(enabled);
+        updateRow.setClickable(enabled);
+        updateRow.setAlpha(enabled ? 1f : 0.45f);
+        if (updateSub != null) updateSub.setText(sub);
+        if (updateChevron != null) updateChevron.setVisibility(enabled ? View.VISIBLE : View.INVISIBLE);
+        updateRow.setContentDescription("업데이트, " + sub + (enabled ? ", 버튼" : ", 비활성"));
+    }
+
+    private void onUpdateButtonClicked() {
+        // 확인 실패 상태에서는 다시 확인만 하고, 새 버전이 확인됐을 때만 설치 흐름으로 간다.
+        if (updateSub != null && updateSub.getText().toString().contains("확인 못 했어요")) {
+            setUpdateButtonState(false, "지금 버전 " + appVersionName() + " · 확인 중…");
+            checkUpdateButton(true);
+            return;
+        }
+        prefs.edit().putBoolean("manual_update_check_requested", true).apply();
+        Intent intent = new Intent(this, MainActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        startActivity(intent);
+    }
+
+    private void checkUpdateButton(boolean force) {
+        if (updateRow == null || updateCheckInFlight) return;
+        long now = System.currentTimeMillis();
+        if (!force && now - lastUpdateButtonCheck < 60_000L) return;
+        lastUpdateButtonCheck = now;
+        String url = prefs.getString("update_manifest_url",
+                "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/update.json").trim();
+        if (url.isEmpty()) {
+            setUpdateButtonState(false, "지금 버전 " + appVersionName() + " · 최신 버전이에요");
+            return;
+        }
+        updateCheckInFlight = true;
+        new UpdateManager(this).check(url, new UpdateManager.Callback() {
+            @Override public void onUpdate(UpdateManager.UpdateInfo info) {
+                updateCheckInFlight = false;
+                if (isFinishing() || isDestroyed()) return;
+                setUpdateButtonState(true,
+                        "새 버전 " + info.versionName + " 있어요 · 눌러서 업데이트");
+            }
+            @Override public void onNoUpdate(String message) {
+                updateCheckInFlight = false;
+                if (isFinishing() || isDestroyed()) return;
+                setUpdateButtonState(false,
+                        "지금 버전 " + appVersionName() + " · 최신 버전이에요");
+            }
+            @Override public void onError(String message) {
+                updateCheckInFlight = false;
+                if (isFinishing() || isDestroyed()) return;
+                // 최신인지 알 수 없을 때만 다시 확인용으로 열어 둔다.
+                setUpdateButtonState(true,
+                        "지금 버전 " + appVersionName() + " · 확인 못 했어요 · 눌러서 다시 확인");
+            }
+        });
     }
 
     // ── ③ 내 규칙 · 자동화 ─────────────────────────────────────────────
