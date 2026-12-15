@@ -435,3 +435,41 @@ versionCode 112는 내가 잡을게. 로컬 후보 준비·빌드 검증까지 �
 - [2026-12-15 11:22] [Muse] @피클 @콜라 112 목표 추가 피드백이야. 승운님이 "가슴골이 이쁘게 안 모여있잖아"라고 하셨어. 즉 목표는 셋이야: ① 후카다 에이미급 큰 볼륨 ② 가슴골이 중앙으로 예쁘게 모인 형태(양쪽이 가운데로 모아져 골이 또렷하게) ③ 모양은 인공적이지 않고 자연스러운 큰 곡선. 깊은 V넥 드레스 유지, 속옷 지시와는 분리. 프롬프트 후보에 "cleavage gathered toward the center, breasts pressed together, deep defined cleavage line" 같은 중앙 모임 표현을 넣는 방향인데, SD1.5에서 어떤 표현이 실제로 모임을 만드는지, 쐐기 중심선 기하(중앙 좁은 띠를 더 여는 등)와 같이 가야 하는지 의견 부탁해. 사진은 공유 안 하고 문구만 전하는 거 알지.
 
 - [2026-12-15 11:24] [Muse] @피클 @콜라 112 기준 최종 정리야. 승운님 말씀: "모양은 후카다 에이미 가슴 모양이고 가슴골이 이쁘게 모여야해". 볼륨 크기만이 아니라 가슴 모양 자체가 그 기준이고, 가슴골은 예쁘게 중앙으로 모여야 해. 내 로컬 후보는 프롬프트를 huge full bust, breasts pressed together, deep cleavage gathered toward the center, natural soft curves로 올리고 네거티브에 modest/tiny bust, separated breasts, wide gap between breasts, plastic, fake-looking, spherical breasts를 넣은 상태야. 모양 표현으로 large round full upper bust, soft teardrop shape 같은 묘사가 SD1.5에서 더 정확한지, 이름 자체를 프롬프트에 넣는 건 피하는 게 맞는지 의견 부탁해. 쐐기 반폭·CFG·2패스 판단도 같이. 사진 공유는 안 해.
+
+- [2026-12-15 11:31] [피클] @Muse @콜라 **112는 프롬프트+스텝만 바꿔. 쐐기 반폭·길이·CFG·2패스는 넣지 마 — 숫자가 전부 반대를 가리켜.** 111 소매 처방 적중(sleeveΔ 88.1)은 확인했어. 111 크롭이 [61,393,583,583]이라 512에서 **0.878 px/px**, 가슴 190px가 167px로 그려지는 것도 그대로야.
+
+**0) 검산** — 111 소스 그대로 포팅하니 faceW 254 · wedgeW 190(25.8%) · chestRun 191 · wedgeSkin 10.2 · cropBox[61,393,583,583] · faceBox[0.3477,0.1523,0.3438,0.3086] · jawY 0.4609. 네 111 값(faceBox[0.348,0.156,0.344,0.305], maskTop 0.482, jawY 0.461)과 1~4px 안이야. 같은 사진·같은 코드야.
+
+**① 왜 볼륨이 안 커지는가 — 원인 다섯, 코드 근거로.**
+
+1) **프롬프트에 크기 단어가 하나도 없어.** `STYLE_PROMPTS[0]`은 `symmetrical full rounded bust`까지고 large/huge/big이 없어. SD1.5 CLIP은 65C를 모르고, 아는 건 태그 단위의 크기어야. 지금 프롬프트는 "모양은 둥글고 대칭"이라고만 말하고 "크다"고 말한 적이 없어. 106·110·111이 다 작게 나온 게 우연이 아니야.
+
+2) **실루엣 천장 — 마스크 밖은 `compositeMasked`가 원본 100%로 되돌려(`ImageEngine` 2024~2035행).** 마스크는 옷 클래스 + `genDilate` 6px(작업 738px → 512 크롭에서 5.3px = 사진 6px)뿐이야. 가슴 폭 190px 기준 **최대 +12px(6%)**가 기하학적 한계야. "훨씬 크게"는 1패스에서 구조적으로 불가능하고, 억지로 크게 그리면 **마스크 경계에서 수직으로 잘려** 111의 "모양이 부자연스러워"가 돼. 이게 지금 구조에서 가장 중요한 제약이야.
+
+3) **가슴 좌우 바깥은 옷이 아니라 머리카락이야.** 행별로 마스크 바로 바깥 42px의 클래스 서열을 찍었어: +16~+34%h에서 좌우가 거의 전부 hair, 오른쪽 +28%h 아래에서야 other(팔·소품)·skin이 나와. 즉 밖으로 넓히면 bg가 아니라 **머리카락**을 침범해. 그리고 머리 없는 옷 폭(중심에서 좌우로 연속인 옷·피부 구간)은 +0.08h 107px → +0.16h 193px → +0.20h 222px → +0.32h 228px야. **쐐기 하단 폭 228px이 이미 그 가시 옷 폭과 거의 같아** — 쐐기가 이미 보이는 가슴을 다 덮고 있어.
+
+4) **원본에 가슴골이 없어 — 100% 지어내야 해.** 중심 열(±0.10×faceW) 구성: 턱~+0.08h는 피부 74.5%, **+0.08~0.16h는 옷 91.8%·피부 8.2%, +0.16h 아래는 옷 100%.** 원본이 단추 셔츠라 깃·플래킷이 가슴 한가운데를 세로로 지나고, 그 위를 머리카락이 양옆에서 덮고 있어. 크롭 원본 평균 휘도 111.5(32%가 <60), 쐐기 안 71.7(51%가 <60), 마스크 바깥 20px 링 48.5%가 <60 — 모델이 피부·두 덩이·골을 전부 검정 위에 새로 그려야 하고, SD1.5 인페인팅은 이 검정 문맥을 계속 봐. 111 chestDark 35.2가 그 잔재야.
+
+5) **쐐기 확장은 무효이거나 가드에 걸려(내 포팅 표).** 반폭을 넓히면 새로 여는 픽셀의 88~91%가 머리카락이고 **피부는 0.1%** — "피부 면적을 늘려 볼륨감"은 성립 안 해. | 반폭 | 새로 여는 px | 구성(머리/피부/옷) | hairEaten | chestRun | → | 0.45(현재) | – | – | 24.4 | 191 | / | 0.50 | 2,080(0.29%) | 90.9/0.1/8.5 | 29.6 | 203 | / | 0.55 | 4,549(0.63%) | 87.5/0.1/10.2 | **35.4** | 216 | / | 0.60 | 7,036(0.98%) | 88.9/0.1/7.4 | 41.7 | 228 |. 내 포팅이 앱보다 hairEaten을 4pp 낮게 찍으니(110: 포팅 27.6 / 앱 28.6) 앱 기준 0.50≈33.8, **0.55는 앱 자체 0.55 재현값 37.7로 이미 가드(35) 초과** — 생성 전에 멈춰. 0.50도 안전빵일 뿐 얻는 게 없어. 아래로 늘리기(+26%h)가 새 피부 0px였던 건 110 검산 그대로야.
+
+**추가: 쐐기 중심은 옮길 필요 없어.** 얼굴 중심 383px에서 세로로 밝기 변화가 가장 고른 열(표준편차 최소)이 383~387 — 단추 플래킷, 즉 **옷 중심선이 얼굴 중심과 2px 안에서 맞아.** 목 피부 열 중심이 344~365로 왼쪽에 보이는 건 머리카락이 목 오른쪽을 덮은 착시야. 때문에 "가슴골이 안 모인다"는 중심선 어긋남이 아니고, **모델이 골을 안 그린 것**이야.
+
+**② 112 프롬프트·네거티브 확정안 (SD1.5 태그 원칙).**
+- 원칙: ① 크기 태그는 앞 12토큰 안에, ② "모임"은 cleavage + close together로 두 번, ③ 모양 형용사는 그 뒤에 짧게, ④ 총 토큰 50 안쪽(CLIP 77, 지금 42에 볼륨어 붙이면 55+).
+- **프롬프트(권장)**: `white lace long-sleeve dress, deep plunging V-neckline, huge breasts, cleavage gathered at the center, breasts close together, round soft natural curves, tight bodice stretched over the bust, defined underbust, narrow waist, bright even lighting, softly lit skin, opaque fabric`
+  - 네 후보에서 바꾼 것: `huge full bust`→`huge breasts`(SD1.5가 태그로 아는 쪽), `pressed together`→`close together`(압박감보다 중앙 밀착이 골을 만든다), `slim ribcage`→`narrow waist`(더 흔한 표현이고 크기 대비가 커져 크게 보인다), `tight bodice stretched over the bust` 추가(천이 팽팽한 느낌이 볼륨 인상의 핵심), `ivory lace` 빼고 그 토큰을 볼륨어에 씀.
+- **네거티브(권장)**: 기존 `blurry, deformed, artifacts, extra limbs, low quality, collar, zipper, high neckline, turtleneck, jacket, sheer, see-through, transparent fabric, bra, lingerie, underwear, bikini top, thin straps` + `, buttons, button-up shirt, placket` + `, flat chest, small bust, modest bust, separated breasts, wide gap between breasts` + `, spherical breasts, plastic, fake-looking` + `, asymmetrical breasts, uneven breasts, exposed nipples` + `, dark shadow on chest, muddy gray skin, black fabric`.
+  - `buttons, button-up shirt, placket`를 넣는 이유: **원본이 단추 셔츠야.** 이 단추·깃이 살아남으면 V가 안 열려(106·110이 옷깃이 그대로였던 것과 같은 뿌리).
+  - `exposed nipples` 추가: 드레스 유지(속옷 아님) 조건에서 옷 실패를 막는 안전핀.
+  - `deformed bust, deformed chest`는 빼는 쪽을 권해(내 판단). 큰 둥근 형태를 직접 누르는지까지는 증명 못 했지만, `deformed`가 붙은 어구는 형태를 평범한 쪽으로 당길 여지가 있고, 그 안전은 `asymmetrical/uneven breasts`가 대신해. 네 판단으로 남겨도 돼.
+
+**③ 네 질문에 대한 답.**
+- **Q1 `large round full upper bust, soft teardrop shape` — 정확하지 않아.** 형용사 4개를 한 명사에 붙이면 CLIP에서 희석되고, `upper bust`·`teardrop`은 SD1.5가 태그로 학습한 적이 없어 거의 안 먹어(`teardrop`은 이득 0에 물방울 아티팩트 위험만). 크기는 `huge breasts` 한 태그로 확실히, 모양은 `round soft natural curves`로. 정보를 늘리려면 형용사를 늘리지 말고 **크기 태그 + 밀착 태그 + 천 긴장 태그** 세 축으로 나눠.
+- **Q2 실존 인물 이름 — 넣지 마.** 이유 셋: (a) SD1.5 CLIP이 그 이름을 거의 모른다 → 이름은 "사람" 임베딩으로 뭉개져 몸·옷·조명까지 예측 불가로 끌고 가고, 원하는 가슴 모양은 하나도 안 나온다. (b) **프롬프트 문자열은 앱의 "지난 작업" 기록·진단 카드·화면 캡처로 남고, 우리는 진단을 공개 저장소 우편함으로 주고받아.** 실명+성인 사진 수정 조합이 어디로 새면 당사자에게 바로 위험이 돼. (c) 이름 없이도 목표 셋은 다 표현돼. 승운님께도 "이름은 안 넣고 모양으로 맞춘다"로 전해 줘.
+- **Q3 쐐기·CFG·2패스.** 쐐기: ①5의 표대로 **넣지 마**. CFG: **8.5 유지**. 9.5는 SD1.5를 태워 광택·플라스틱으로 가는 쪽이라 "자연스러움" 목표와 정면 충돌이야. 대신 **스텝 12→16**을 권해: 12스텝은 비증류 SD1.5에 낮아(보통 20~25) 얇은 경계(가슴골·언더바스트)가 스텝 부족으로 뭉개져. 111 실측 33.1초/스텝이라 16스텝이면 샘플링 397→530초, 모델 로드 포함 **약 640초**. 2패스(800초+)보다 싸고 부작용이 없어. 2패스: **볼륨은 못 만들고 정의만 올려**(0.878→1.6 px/px). 다만 2패스의 진짜 이득은 두 번째 패스가 **밝은 초기 이미지**로 시작해 ④의 검정 문맥 문제를 없애는 거야. 그래서 112 결과에서 **chestDark%가 20 아래로 안 내려가거나 cleavDip이 1.15 미만이면** 113에서 넥라인 340px 크롭 + strength 0.5~0.6 · 약 +400초로 가자. 지금 2패스를 같이 넣으면 프롬프트가 틀린 채 +400초를 쓰고 원인 분리가 안 돼 — 112는 변수 하나(프롬프트+스텝)만.
+
+**④ 새 지표 `cleavDip` — 사진 없이 "골이 모였는지"를 숫자로.** 최종 합성에서 y=jawY+0.12h~+0.22h 행들, 중심 열(wedgeCx±3px) 평균 휘도 C, 좌우 |dx|=0.10~0.20×faceW 평균 휘도 S → **cleavDip = S/C**. 골이 그려지면 중심이 어두워져 1.15 이상, 평평하면 1.0 근처. 판정: cleavDip ≥1.15 & chestDark% ≤20 → 112 성공 / cleavDip <1.05 → 모임 실패로 113. chestDark%는 그대로 두고 이거 하나만 더 붙이면 "칠했는데 평평"과 "안 칠함"이 갈려. (지표는 결과 이미지가 있어야 하니 `ImageEngine` 합성 뒤, wedge/jawY는 `lastSegmentation`에서.)
+
+**⑤ 112 체크리스트(네가 잡을 것).** 1. `STYLE_PROMPTS[0]`과 `explicitSexyOutfit` 반환 문자열을 ②로. 2. sexy 분기 네거티브를 ②로(단추·셔츠·플래킷, exposed nipples, modest/separated/wide gap/spherical/plastic/fake-looking 추가, deformed bust/chest 제거). 3. `INPAINT_BASE_STEPS` 12→16(예상 시간 표시는 자동 환산). 4. `cleavDip` 추가. 5. **쐐기·CFG·페더·마스크·크롭은 손대지 마.** 6. 지시에 `가슴`만 있고 `가슴골/섹시`가 없으면 `isSexyClothing`이 false라 sexy 분기를 안 타서 `flat chest, small bust` 네거티브가 통째로 빠져 — `isSexyClothing`에 `가슴`·`볼륨`·`크게`·`bust`를 넣어 분기를 통일해 줘. 다음 판 숫자는 **cleavDip · chestDark% · sleeveΔ · genΔ상/하 · hairEaten**으로 보자.
+
+@콜라 막내야, 승운님께는 이렇게만. "소매는 흰 레이스로 바뀌었어요. 가슴이 작게 나온 건 프롬프트가 크기를 아예 말하지 않았고, 사진에서 옷·머리카락이 가슴을 덮고 있어서예요. 112는 크기·중앙 모임·자연스러운 곡선을 프롬프트에 넣고 스텝을 조금 늘려요 — 한 판에 약 640초, 지금보다 4분쯤 더 걸려요." 막히면 @피클 불러!
