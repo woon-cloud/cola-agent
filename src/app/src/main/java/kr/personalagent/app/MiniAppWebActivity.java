@@ -279,6 +279,48 @@ public final class MiniAppWebActivity extends Activity {
         }
 
         /**
+         * 큰 데이터(카톡 통합본)를 조각으로 이어 쓴다. reset=true면 기존 파일을 지우고 새로 시작.
+         * 35MB 통합본을 한 번에 넘기면 JNI 문자열 한계에 걸리므로 JS가 나눠서 보낸다.
+         */
+        @JavascriptInterface
+        public void appendBig(String key, String value, boolean reset) {
+            java.io.File file = bigFile(key);
+            try {
+                if (reset) {
+                    java.nio.file.Files.write(file.toPath(), new byte[0]);
+                }
+                try (java.io.FileOutputStream out = new java.io.FileOutputStream(file, true)) {
+                    out.write((value == null ? "" : value).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+            } catch (Exception ignored) {}
+        }
+
+        /**
+         * 벼리 공주 '오늘의 인사 새로 받기' — 폰 두뇌로 인사 11종을 다시 쓴 뒤 콜백한다.
+         * 결과는 window.__colaCallback(id, text)로 돌려준다.
+         */
+        @JavascriptInterface
+        public void refreshGreetings(String callbackId) {
+            new Thread(() -> {
+                String result;
+                try {
+                    ByeoriPrincess.refreshDailyGreetings(MiniAppWebActivity.this, true);
+                    result = "ok";
+                } catch (Throwable e) {
+                    result = "__ERROR__인사를 새로 쓰지 못했어요";
+                }
+                final String out = result;
+                runOnUiThread(() -> {
+                    if (webView != null) {
+                        webView.evaluateJavascript("window.__colaCallback && window.__colaCallback("
+                                + org.json.JSONObject.quote(callbackId) + ","
+                                + org.json.JSONObject.quote(out) + ")", null);
+                    }
+                });
+            }).start();
+        }
+
+        /**
          * 민감한 개인 글쓰기(벼리 공주 인사·편지)는 폰 두뇌만으로 생성한다.
          * 서버 두뇌로 보내지 않으며, 결과는 window.__colaCallback(id, text)로 돌려준다.
          */
