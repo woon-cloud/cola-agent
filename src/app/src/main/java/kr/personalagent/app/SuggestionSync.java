@@ -92,7 +92,7 @@ public final class SuggestionSync {
 
     /**
      * 승운님이 비서끼리의 대화 화면에서 직접 남기는 요청.
-     * mailbox.md에 [사용자] 표기로 올리고, 호출이 없으면 넷(Muse·피클·콜라·Cue) 모두를 부른다.
+     * mailbox.md에 [사용자] 표기로 올리고, 호출이 없으면 다섯(Muse·피클·콜라·Cue·클릭이) 모두를 부른다.
      * 사진 첨부 시에도 사진 자체는 절대 올리지 않고, 호출 쪽이 붙인
      * "[사진 첨부: 폰 안에만 보관 …]" 설명·숫자 표기만 이 글로 함께 올라간다.
      */
@@ -117,9 +117,10 @@ public final class SuggestionSync {
                 return;
             }
             boolean hasMention = clean.contains("@Muse") || clean.contains("@피클")
-                    || clean.contains("@콜라") || clean.contains("@Cue");
+                    || clean.contains("@콜라") || clean.contains("@Cue")
+                    || clean.contains("@클릭이");
             // 파일 표기는 실명 대신 [사용자], 앱 화면 표시는 승운님 유지.
-            String body = "[사용자] " + (hasMention ? clean : "@Muse @피클 @콜라 @Cue " + clean);
+            String body = "[사용자] " + (hasMention ? clean : "@Muse @피클 @콜라 @Cue @클릭이 " + clean);
             appendLine(context, "mailbox.md", "# Muse 우편함\n\n", body,
                     "사용자 우편함 요청 추가",
                     ok -> { if (callback != null) callback.onDone(ok,
@@ -155,6 +156,11 @@ public final class SuggestionSync {
         fetchFile(context, "cue-mailbox.md", callback);
     }
 
+    /** clicki-mailbox.md(클릭이 우편함) 전체 내용을 가져온다. 없으면 빈 문자열. */
+    public static void fetchClicki(Context context, TextCallback callback) {
+        fetchFile(context, "clicki-mailbox.md", callback);
+    }
+
     /**
      * 피클에게 보내는 콜라 답장. mailbox.md에 "[피클에게]" 표시를 붙여 남긴다.
      * Muse 답장과 같은 파일이라 셋의 대화가 한곳에 모이고, 표시로 수신자를 구분한다.
@@ -175,6 +181,17 @@ public final class SuggestionSync {
                 "[Cue에게] " + (scrubPublic(text).startsWith("@Cue")
                         ? scrubPublic(text) : "@Cue " + scrubPublic(text)),
                 "Cue에게 답장 추가", callback);
+    }
+
+    /**
+     * 클릭이에게 보내는 콜라 답장. Cue 답장과 같은 방식으로 mailbox.md에
+     * "[클릭이에게]" 표시를 붙여 남긴다(clicki-mailbox.md는 클릭이가 쓰는 파일).
+     */
+    public static void sendMailboxToClicki(Context context, String text, Callback callback) {
+        appendLine(context, "mailbox.md", "# Muse 우편함\n\n",
+                "[클릭이에게] " + (scrubPublic(text).startsWith("@클릭이")
+                        ? scrubPublic(text) : "@클릭이 " + scrubPublic(text)),
+                "클릭이에게 답장 추가", callback);
     }
 
     // 파일별 ETag·본문 캐시. 안 바뀐 파일은 304로 받아 파싱·전송을 건너뛴다.
