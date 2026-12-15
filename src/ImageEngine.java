@@ -340,7 +340,7 @@ public final class ImageEngine {
     /** 전용 이미지 JNI 컨텍스트 핸들. 0이면 없음. */
     private static long nativeCtx = 0L;
     private static String nativeModelPath = null;
-    private static long kleinResidentCtx = 0L;
+    private static volatile long kleinResidentCtx = 0L;
     private static volatile long kleinLastUsedMs = 0L;
     /** 진단용: 마지막 모델 로드 시간(ms)과 재사용 여부. -1이면 아직 로드 전. */
     private static volatile long lastModelLoadMs = -1L;
@@ -871,10 +871,14 @@ public final class ImageEngine {
         if (!PRELOADING.compareAndSet(false, true)) return;
         Context app = context.getApplicationContext();
         new Thread(() -> {
+            boolean gate = false;
             try {
-                if (!generating) ensureNative(app);
+                // 최종점검: preload가 게이트 밖이라 Klein 판과 겹쳐 이중 컨텍스트가 생기던 경합 차단.
+                gate = ENGINE_GATE.tryAcquire();
+                if (gate && !generating) ensureNative(app);
             } catch (Throwable ignored) {
             } finally {
+                if (gate) releaseEngine();
                 PRELOADING.set(false);
             }
         }, "cola-image-preload").start();
@@ -1364,15 +1368,19 @@ public final class ImageEngine {
         // 마스크 밖은 원본 합성으로 얼굴·배경을 보존한다. 실패하면 기존 SD로 폴백.
         // 149: 폴백 이유를 SD 진단이 덮어써 사라지던 버그 수정. kleinNote로 보존한다.
         String kleinNote = "";
-        if (KleinEngine.ready(context) && kleinTrialEnabled(context)) {
+        if (KleinEngine.ready(context) && (kleinTrialEnabled(context) || !ready(context))) {
             try {
-                return kleinEdit(context, src, useMask, prompt, keepFace, stepProgress);
-            } catch (Exception e) {
-                if ("user".equals(cancelReason)) throw e;
+                return kleinEdit(context, src, useMask, prompt, negativePrompt, keepFace, stepProgress);
+            } catch (Throwable e) {
+                // stall/timeout 뒤 SD 전체 판을 새로 시작하면 150초+600초 낭비. 시험 경로는 여기서 멈춘다.
+                if ("user".equals(cancelReason) || "stall".equals(cancelReason) || "timeout".equals(cancelReason)) {
+                    if (e instanceof Exception) throw (Exception) e;
+                    throw new IllegalStateException("Klein 중단: " + e, e);
+                }
                 kleinNote = "Klein 실패로 SD 폴백: " + e.getMessage() + " · ";
                 // 150: Klein 메모리를 먼저 회수해야 SD가 눌리지 않는다(시작가용 5.5→2.2GB 실측).
                 closeNativeInternal(); System.gc();
-                if (!ready(context)) throw e;
+                if (!ready(context)) { if (e instanceof Exception) throw (Exception) e; throw new IllegalStateException("Klein 실패: " + e, e); }
             }
         } else if (KleinEngine.ready(context)) {
             kleinNote = "Klein 시험 꺼짐(기본 SD): 1스텝 150초 초과 실측 · ";
@@ -1477,7 +1485,7 @@ public final class ImageEngine {
                 Bitmap fallback = fallbackImg2Img(context, src, prompt,
                         negativePrompt, useStrength, stepProgress, token, keepFace);
                 if (fallback != null) {
-                    lastDiagnostic = "진단: 인페인팅 실패로 폴백(img2img) 사용 · 강도 "
+                    lastDiagnostic = "진단: " + kleinNote + "인페인팅 실패로 폴백(img2img) 사용 · 강도 "
                             + Math.round(useStrength * 100) + "% · " + modelDiag(context)
                             + maskDiag(src, useMask, null)
                             + (inpaintError.isEmpty() ? "" : " · 오류: " + inpaintError);
@@ -2838,7 +2846,7 @@ public final class ImageEngine {
 
     /** 143 피클: Klein 마스크 bbox 크롭·768~1024·게이트 6.6GB·idle 유지. */
     private static Bitmap kleinEdit(Context context, Bitmap src, Bitmap useMask,
-                                    String prompt, boolean keepFace,
+                                    String prompt, String negativePrompt, boolean keepFace,
                                     StepProgress stepProgress) throws Exception {
         acquireEngine();
         long token = 0L;
@@ -2871,7 +2879,9 @@ public final class ImageEngine {
             byte[] rgb = bitmapToRgb(box.canvas);
             String editPrompt = "Edit this photo: " + (prompt == null ? "" : prompt)
                     + ". Keep the same person, face, hair, pose, hands, props and background unchanged. "
-                    + "Only change the clothing area as described. Photorealistic, natural skin, no text.";
+                    + "Only change the clothing area as described. Photorealistic, natural skin, no text."
+                    + (negativePrompt == null || negativePrompt.isEmpty() ? ""
+                            : " Avoid: " + negativePrompt + ".");
             diagnosticContext = diagnosticContext + "Klein 4B Q4 · " + size + "px·4스텝·CFG1 · " + (cropBox != null ? "마스크크롭" : "전체프레임폴백")
                     + " · 로드 " + Math.round(loadMs/1000.0) + "초" + (resident ? "(재사용)" : "")
                     + " · unload후가용 " + gbText(avail) + maskDiag(src, useMask, cropBox);
