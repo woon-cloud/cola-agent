@@ -4300,9 +4300,23 @@ public final class MainActivity extends Activity {
     }
 
     private void autoCheckUpdates() {
+        // 128: 이미지 작업이 돌고 있을 때 업데이트 안내창을 띄우면, 그 사이 사용자가 설치를 누르거나
+        //      패키지 설치로 프로세스가 갈리면서 10분 넘게 돈 생성을 통째로 잃는다.
+        //      작업이 끝난 뒤의 다음 자동 확인으로 미룬다.
+        if (imageWorkBusy()) return;
         String url = prefs.getString("update_manifest_url", "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/update.json").trim();
         if (url.isEmpty()) return;
         checkUpdates(false);
+    }
+
+    /** 이미지 생성·사진 수정이 도는 중인지(업데이트·재시작으로 끊기면 안 되는 작업). */
+    private boolean imageWorkBusy() {
+        try {
+            return ImageJobs.isRunning() || ImageEngine.isGenerating()
+                    || AgentForegroundService.isImageActive();
+        } catch (Throwable e) {
+            return false;
+        }
     }
 
     private void checkUpdates(boolean manual) {
@@ -4396,6 +4410,13 @@ public final class MainActivity extends Activity {
     }
 
     private void downloadUpdate(UpdateManager.UpdateInfo info) {
+        // 128: 이미지 작업 중 설치는 프로세스를 갈아엎어 진행 중인 생성을 잃는다.
+        //      작업이 끝난 뒤에 다시 눌러 달라고 알리고 여기서 멈춘다.
+        if (imageWorkBusy()) {
+            Toast.makeText(this, "이미지 작업이 끝난 뒤에 설치할게요. 작업은 앱을 닫아도 이어져요.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                 !getPackageManager().canRequestPackageInstalls()) {
             Toast.makeText(this, "먼저 이 앱의 설치 허용을 켜 주세요.", Toast.LENGTH_LONG).show();

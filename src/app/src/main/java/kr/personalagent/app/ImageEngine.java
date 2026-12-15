@@ -189,6 +189,11 @@ public final class ImageEngine {
     /** 진행 콜백이 이 시간 동안 전혀 없으면 멈춤으로 보고 중단한다.
      *  정상 스텝 평균이 40초를 넘을 수 있어 40초 기준은 쓰지 않는다. */
     private static final long STALL_TIMEOUT_SECONDS = 150L;
+    /**
+     * 128: 2패스 직전에 필요한 여유 메모리. 모델(1.75GB)을 들고 있는 상태에서
+     * 448 디코드를 한 번 더 하려면 이 정도는 남아야 한다. 이보다 적으면 1패스 결과를 쓴다.
+     */
+    private static final long PASS2_MIN_MEMORY_BYTES = 600L * 1024 * 1024;
     // 다음 빌드 기준: T가 저장된 뒤에는 max(2.5×T, 90초)로 조정한다.
 
     /** 저장된 스텝 평균 T초를 448px 기준으로 환산한다. 기록 없으면 0. */
@@ -350,6 +355,45 @@ public final class ImageEngine {
 
     private static File markerFile(Context context) {
         return new File(context.getFilesDir(), "image_generation_in_progress");
+    }
+
+    /** 지금 남은 메모리(바이트). 못 읽으면 0. */
+    private static long availMemBytes(Context context) {
+        try {
+            android.app.ActivityManager am =
+                    context.getSystemService(android.app.ActivityManager.class);
+            if (am == null) return 0L;
+            android.app.ActivityManager.MemoryInfo info =
+                    new android.app.ActivityManager.MemoryInfo();
+            am.getMemoryInfo(info);
+            return info.availMem;
+        } catch (Throwable e) {
+            return 0L;
+        }
+    }
+
+    /** 메모리 숫자를 "1.4GB"처럼 짧게. */
+    private static String gbText(long bytes) {
+        if (bytes <= 0L) return "?";
+        double gb = bytes / (1024.0 * 1024.0 * 1024.0);
+        return (Math.round(gb * 10.0) / 10.0) + "GB";
+    }
+
+    /**
+     * 128: 생성 시작 전에 요구할 여유 메모리.
+     *
+     * 이 엔진의 피크는 모델 파일 1.75GB + UNet·VAE 활성·작업 버퍼 0.65GB +
+     * Java 비트맵·네이티브 입출력 0.15GB ≈ 2.55GB다(inpaintProfile 주석의 추정).
+     * 127까지는 600MB만 보고 통과시켜, 시작은 되고 10여 분 뒤 메모리 압박으로
+     * 프로세스가 통째로 잘리는 일이 있었다(승운님 127 실기기: 2패스 무렵 14분 43초 종료).
+     *
+     * 다만 모델을 이미 메모리에 들고 있는 재사용 런에서는 같은 몫을 또 요구하면
+     * 정상 기기까지 막히므로, 그때는 낮은 기준만 본다.
+     */
+    private static long memoryNeedBytes() {
+        long resident;
+        synchronized (STATE_LOCK) { resident = nativeCtx; }
+        return resident != 0L ? 400L * 1024 * 1024 : 1200L * 1024 * 1024;
     }
 
     /**
@@ -571,8 +615,9 @@ public final class ImageEngine {
             LocalBrain.unloadModel();
             System.gc();
             am.getMemoryInfo(info);
-            if (info.lowMemory || info.availMem < 600L * 1024 * 1024) {
-                throw new IllegalStateException("메모리가 부족해 이미지 생성을 시작하지 않았어요. 다른 앱을 닫고 다시 해주세요.");
+            if (info.lowMemory || info.availMem < memoryNeedBytes()) {
+                throw new IllegalStateException("메모리가 부족해 이미지 생성을 시작하지 않았어요(남은 "
+                        + gbText(info.availMem) + "). 다른 앱을 닫고 다시 해주세요.");
             }
         }
         android.os.PowerManager pm = context.getSystemService(android.os.PowerManager.class);
@@ -1494,6 +1539,18 @@ public final class ImageEngine {
             String lower = prompt == null ? ""
                     : prompt.toLowerCase(java.util.Locale.ROOT);
             if (!lower.contains("cleavage")) return null;
+            // 128: 2패스는 1패스 결과 위에 448 생성을 한 번 더 얹는다(모델은 그대로 들고 있음).
+            //      승운님 127 실기기에서 1패스 뒤 이 단계 무렵(14분 43초)에 앱이 통째로 꾸졌다.
+            //      비정상 종료 뒤 안전 단계이거나 남은 메모리가 빠듯하면 1패스 결과를 그대로 쓴다.
+            if (safeLevel(context) >= 1) {
+                lastPass2Diag = " · pass2=건너뜀(안전단계)";
+                return null;
+            }
+            long pass2Avail = availMemBytes(context);
+            if (pass2Avail > 0L && pass2Avail < PASS2_MIN_MEMORY_BYTES) {
+                lastPass2Diag = " · pass2=건너뜀(가용" + gbText(pass2Avail) + ")";
+                return null;
+            }
             if (!lastAutoSegUsed || lastSegmentation == null
                     || lastSegmentation.wedge == null) {
                 lastPass2Diag = " · pass2=건너뜀(분할없음)";
