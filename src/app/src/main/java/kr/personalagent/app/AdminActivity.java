@@ -269,7 +269,7 @@ public final class AdminActivity extends Activity {
         return new String[]{
                 ServerBrain.statusSummary(this),
                 ServerBrain.chainSummary(this),
-                LocalBrain.ready9(this) ? "큰 두뇌 준비됨" : LocalBrain.ready4(this) ? "빠른 두뇌 준비됨" : "준비 안 됨"};
+                LocalBrain.ready9(this) ? "큰 두뇌 준비됨" : LocalBrain.readyFast(this) ? "빠른 두뇌 " + LocalBrain.fastBrainName(this) + " 준비됨" : "준비 안 됨"};
     }
 
     // ── ② 기능 바로가기 ─────────────────────────────────────────────────
@@ -527,9 +527,9 @@ public final class AdminActivity extends Activity {
                     })
                     .setNegativeButton("취소", null).show();
         });
-        smallDownloadValue = navRowValue(advancedBody, "작은 두뇌 Qwen3.5-2B 받기", () -> {
-            if (LocalBrain.readySmall(this)) {
-                Toast.makeText(this, "작은 두뇌는 이미 Qwen3.5-2B예요. 큰 두뇌 9B는 그대로예요.", Toast.LENGTH_LONG).show();
+        smallDownloadValue = navRowValue(advancedBody, "작은 두뇌 Kanana-2-3B 받기", () -> {
+            if (LocalBrain.readyKanana(this)) {
+                Toast.makeText(this, "작은 두뇌는 이미 Kanana-2-3B예요. Qwen 폴백과 큰 두뇌 9B는 그대로예요. Powered by Kanana", Toast.LENGTH_LONG).show();
                 return;
             }
             if (LocalBrain.downloading) {
@@ -540,11 +540,11 @@ public final class AdminActivity extends Activity {
                 return;
             }
             long free = getFilesDir().getUsableSpace();
-            long part = LocalBrain.smallPartBytes(this);
-            boolean enough = free > (LocalBrain.SMALL_BYTES - part) + 500_000_000L;
+            long part = LocalBrain.kananaPartBytes(this);
+            boolean enough = free > (LocalBrain.KANANA_BYTES - part) + 500_000_000L;
             new AlertDialog.Builder(this).setTitle("작은 두뇌 바꾸기")
                     .setMessage(String.format(java.util.Locale.KOREA,
-                            "Qwen3.5-2B 약 1.3GB를 받아 해시 검증 후 빠른 두뇌를 교체해요. 지금 남은 공간 약 %.1fGB예요. 실패하면 기존 두뇌 그대로고, 큰 두뇌 9B와 기본대화 서버우선은 그대로예요.%s",
+                            "Kanana-2-3B 약 2.2GB를 받아 해시 검증 후 작은두뇌로 써요(Powered by Kanana, 개인 사용). Qwen3.5-2B는 폴백으로 유지돼요. 지금 남은 공간 약 %.1fGB예요. 실패하면 기존 두뇌 그대로예요.%s",
                             free / 1e9, enough ? "" : "\n\n공간이 부족해요."))
                     .setPositiveButton(enough ? "받기" : "확인", (d, w) -> {
                         if (!enough) return;
@@ -566,7 +566,7 @@ public final class AdminActivity extends Activity {
             if (KleinEngine.ready(this)) {
                 Toast.makeText(this, KleinEngine.loadLibrary(this)
                         ? "새 이미지 엔진이 준비됐어요. 기존 엔진도 그대로 있어요."
-                        : "파일은 있는데 엔진 로드에 실패했어요. 기존 엔진은 그대로예요.", Toast.LENGTH_LONG).show();
+                        : "파일은 있는데 엔진 로드에 실패했어요: " + KleinEngine.lastLoadError + " 기존 엔진은 그대로예요.", Toast.LENGTH_LONG).show();
                 return;
             }
             long free = getFilesDir().getUsableSpace();
@@ -696,7 +696,7 @@ public final class AdminActivity extends Activity {
         if (chipApp == null) return;
         boolean ax = AgentAccessibilityService.isRunning();
         boolean nl = isNotificationListenerEnabled();
-        boolean brain = LocalBrain.ready9(this) || LocalBrain.ready4(this)
+        boolean brain = LocalBrain.ready9(this) || LocalBrain.readyFast(this)
                 || ServerBrain.anyConnected(this);
         styleChip(chipApp, "앱 제어", ax);
         styleChip(chipNoti, "알림 읽기", nl);
@@ -758,11 +758,11 @@ public final class AdminActivity extends Activity {
                             : "약 5.0GB");
         }
         if (smallDownloadValue != null) {
-            smallDownloadValue.setText(LocalBrain.readySmall(this) ? "사용 중 ✓ Qwen3.5-2B"
+            smallDownloadValue.setText(LocalBrain.readyKanana(this) ? "사용 중 ✓ Kanana-2-3B"
                     : LocalBrain.downloading ? "받는 중… 눌러서 취소"
-                    : LocalBrain.smallPartBytes(this) > 0
-                            ? "이어받기 · " + (LocalBrain.smallPartBytes(this) * 100 / LocalBrain.SMALL_BYTES) + "% 받음"
-                            : "약 1.3GB · 가벼운 빠른 두뇌");
+                    : LocalBrain.kananaPartBytes(this) > 0
+                            ? "이어받기 · " + (LocalBrain.kananaPartBytes(this) * 100 / LocalBrain.KANANA_BYTES) + "% 받음"
+                            : "약 2.2GB · 한국어·도구호출");
         }
         if (brainModeValue != null) {
             brainModeValue.setText(brainModeLabel(prefs.getString("brain_mode", "auto")));
