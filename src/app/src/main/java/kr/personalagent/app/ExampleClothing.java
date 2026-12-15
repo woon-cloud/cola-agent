@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 예시 옷 사진(승운님이 첨부한 다른 사람 옷 캡처 등).
@@ -23,8 +25,13 @@ public final class ExampleClothing {
 
     public static boolean save(Context context, Bitmap bitmap) {
         if (bitmap == null) return false;
+        // 133: 다크모드 스크린샷의 검은 UI 띠를 저장 전에 잘라낸다. 저장해 두면
+        // 이후 분석이 항상 같은 좌표계를 쓰고, 검은 띠를 '검은 긴팔'로 읽지 않는다.
+        Bitmap stored = screenCropBitmap(bitmap);
         try (FileOutputStream out = new FileOutputStream(file(context))) {
-            return bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out);
+            boolean ok = stored.compress(Bitmap.CompressFormat.JPEG, 90, out);
+            if (ok) clearRefined(context);
+            return ok;
         } catch (Exception e) {
             return false;
         }
@@ -50,9 +57,197 @@ public final class ExampleClothing {
     /**
      * 예시 사진 중앙부(옷이 있을 자리)에서 피부색을 빼고 가장 많은 색을 뽑아
      * 영어 색 이름으로 바꾼다. 실패하면 빈 문자열.
+     *
+     * 133: ① 상하단 UI 띠를 먼저 잘라낸다(130 실기기에서 다크모드 캡처의 검은 UI를
+     * 검은 긴팔 셔츠로 읽은 사고) ② 레거시 판정(깊은 V·시스루 레이스·소매·미니스커트)은
+     * 그대로 두고 ③ 옷 분석기(OutfitAnalyzer)가 뽑은 넥라인·소매·하의·기장·재질·패턴을
+     * 겹치지 않게 덧붙인다. 교복 셔츠 캡처처럼 레거시가 '검은 긴팔'로만 읽던 사진도
+     * 하이넥·흰색·플리츠 같은 실제 속성이 함께 남는다.
      */
     public static String describe(Bitmap bitmap) {
         if (bitmap == null) return "";
+        try {
+            Bitmap shot = screenCropBitmap(bitmap);
+            String base = describeLegacy(shot);
+            OutfitAnalyzer.Attrs attrs = analyze(shot);
+            String extra = attrs == null ? "" : attrs.toEnglish();
+            String gender = attrs == null || attrs.genderHint.isEmpty() ? ""
+                    : ("M".equals(attrs.genderHint) ? "male figure" : "female figure");
+            return mergeDesc(base, extra, gender);
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    /**
+     * 133: A단계(옷 마스크) 분석 결과를 캐시해 두고 쓰는 진입점.
+     * 세그멘테이션 모델이 준비돼 있으면 배경 스레드에서 한 번 정밀 분석해 두고,
+     * 그 전에는 B단계(픽셀) 결과를 바로 돌려준다(화면이 기다리지 않게).
+     */
+    public static String describe(Context context, Bitmap bitmap) {
+        if (bitmap == null) return "";
+        String base = describe(bitmap);
+        if (context == null) return base;
+        String key = cacheKey(context);
+        String cachedKey = prefs(context).getString("desc_key", "");
+        String cachedDesc = prefs(context).getString("desc", "");
+        if (!cachedDesc.isEmpty() && cachedKey.equals(key)) return cachedDesc;
+        refineAsync(context, bitmap, base, key);
+        return base;
+    }
+
+    /** 화면 표시용(폰 안 분석 결과). */
+    public static String describeKorean(Bitmap bitmap) {
+        if (bitmap == null) return "";
+        try {
+            return analyze(screenCropBitmap(bitmap)).toKorean();
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    /** 옷 분석기 B단계(픽셀만). 마스크가 없을 때의 기본 경로. */
+    public static OutfitAnalyzer.Attrs analyze(Bitmap bitmap) {
+        if (bitmap == null) return new OutfitAnalyzer.Attrs();
+        try {
+            Bitmap shot = screenCropBitmap(bitmap);
+            int w = shot.getWidth(), h = shot.getHeight();
+            if (w < 32 || h < 32) return new OutfitAnalyzer.Attrs();
+            int[] px = new int[w * h];
+            shot.getPixels(px, 0, w, 0, 0, w, h);
+            return OutfitAnalyzer.analyze(new OutfitAnalyzer.Input(px, w, h));
+        } catch (Throwable e) {
+            return new OutfitAnalyzer.Attrs();
+        }
+    }
+
+    /** 스크린샷 상하단 UI 띠를 잘라낸 사본. 자를 게 없으면 원본을 그대로 준다. */
+    static Bitmap screenCropBitmap(Bitmap bitmap) {
+        if (bitmap == null) return null;
+        try {
+            int w = bitmap.getWidth(), h = bitmap.getHeight();
+            if (w < 32 || h < 32) return bitmap;
+            int[] px = new int[w * h];
+            bitmap.getPixels(px, 0, w, 0, 0, w, h);
+            int[] crop = OutfitAnalyzer.screenCrop(px, w, h);
+            if (crop == null || crop[2] <= 0 || crop[3] <= 0) return bitmap;
+            return Bitmap.createBitmap(bitmap, crop[0], crop[1], crop[2], crop[3]);
+        } catch (Throwable e) {
+            return bitmap;
+        }
+    }
+
+    /**
+     * 133: 레거시 판정과 분석기 판정을 합친다. 같은 것을 두 번 쓰면 CLIP 토큰만 먹고
+     * 서로 부딪히므로, 넥라인·소매·하의는 이미 말한 쪽을 남기고 건너뛴다.
+     */
+    static String mergeDesc(String base, String extra, String genderToken) {
+        StringBuilder out = new StringBuilder(base == null ? "" : base.trim());
+        String cur = out.toString().toLowerCase(Locale.ROOT);
+        if (genderToken != null && !genderToken.isEmpty() && !cur.contains(genderToken)) {
+            if (out.length() > 0) out.append(", ");
+            out.append(genderToken);
+            cur = out.toString().toLowerCase(Locale.ROOT);
+        }
+        if (extra == null || extra.trim().isEmpty()) return out.toString();
+        for (String piece : extra.split(",")) {
+            String p = piece.trim();
+            if (p.isEmpty()) continue;
+            String low = p.toLowerCase(Locale.ROOT);
+            if (cur.contains(low)) continue;
+            boolean neck = low.contains("neckline") || low.contains("deep v") || low.contains("turtleneck");
+            if (neck && (cur.contains("neckline") || cur.contains("v-neck"))) continue;
+            if (low.contains("sleeve") && cur.contains("sleeve")) continue;
+            if ((low.equals("skirt") || low.equals("pants"))
+                    && (cur.contains("skirt") || cur.contains("pants"))) continue;
+            if (low.contains("mini length") && cur.contains("mini skirt")) continue;
+            if (out.length() > 0) out.append(", ");
+            out.append(p);
+            cur = out.toString().toLowerCase(Locale.ROOT);
+        }
+        return out.toString();
+    }
+
+    // ── 133: A단계(옷 마스크) 정밀 분석 캐시 ─────────────────────────
+    private static final AtomicBoolean REFINING = new AtomicBoolean(false);
+
+    private static android.content.SharedPreferences prefs(Context context) {
+        return context.getSharedPreferences("example_clothing", Context.MODE_PRIVATE);
+    }
+
+    private static String cacheKey(Context context) {
+        File f = file(context);
+        return f.length() + ":" + f.lastModified();
+    }
+
+    private static void clearRefined(Context context) {
+        try {
+            prefs(context).edit().remove("desc").remove("desc_key").apply();
+        } catch (Throwable ignored) {}
+    }
+
+    /**
+     * 세그멘테이션 모델이 준비돼 있으면 옷 마스크(A단계)로 한 번 더 정밀하게 읽어 캐시한다.
+     * 흰·크림 옷은 픽셀만으로 배경에 삼켜지므로(합성 검증) A단계가 있으면 그쪽이 낫다.
+     * 모델이 없으면(다운로드 전) 아무 것도 하지 않고 B단계 결과를 그대로 쓴다.
+     */
+    private static void refineAsync(Context context, final Bitmap bitmap, final String base,
+                                    final String key) {
+        if (!AutoSegmentation.modelReady(context)) return;
+        if (!REFINING.compareAndSet(false, true)) return;
+        final Context app = context.getApplicationContext();
+        new Thread(() -> {
+            try {
+                OutfitAnalyzer.Attrs attrs = analyzeWithMask(app, bitmap);
+                if (attrs == null) return;
+                String gender = attrs.genderHint.isEmpty() ? ""
+                        : ("M".equals(attrs.genderHint) ? "male figure" : "female figure");
+                String merged = mergeDesc(base, attrs.toEnglish(), gender);
+                if (merged.equals(base)) return;
+                prefs(app).edit().putString("desc_key", key).putString("desc", merged).apply();
+            } catch (Throwable ignored) {
+            } finally {
+                REFINING.set(false);
+            }
+        }, "cola-example-outfit").start();
+    }
+
+    /** A단계: MediaPipe 옷 마스크 + 얼굴 좌표를 분석기에 넣는다. */
+    static OutfitAnalyzer.Attrs analyzeWithMask(Context context, Bitmap bitmap) {
+        if (bitmap == null) return new OutfitAnalyzer.Attrs();
+        Bitmap shot = screenCropBitmap(bitmap);
+        int w = shot.getWidth(), h = shot.getHeight();
+        if (w < 32 || h < 32) return new OutfitAnalyzer.Attrs();
+        int[] px = new int[w * h];
+        shot.getPixels(px, 0, w, 0, 0, w, h);
+        OutfitAnalyzer.Input in = new OutfitAnalyzer.Input(px, w, h);
+        try {
+            AutoSegmentation.Result seg = AutoSegmentation.segmentClothes(context, shot);
+            if (seg != null && seg.clothesMask != null) {
+                int mw = seg.clothesMask.getWidth(), mh = seg.clothesMask.getHeight();
+                int[] mp = new int[mw * mh];
+                seg.clothesMask.getPixels(mp, 0, mw, 0, 0, mw, mh);
+                byte[] mask = new byte[mw * mh];
+                for (int i = 0; i < mp.length; i++) {
+                    int p = mp[i];
+                    int lum = (((p >> 16) & 0xFF) * 77 + ((p >> 8) & 0xFF) * 151 + (p & 0xFF) * 28) >> 8;
+                    mask[i] = (byte) (lum > 128 ? 255 : 0);
+                }
+                in.withMask(mask, mw, mh);
+            }
+            if (seg != null) {
+                in.withFace(seg.faceBoxFor(w, h), seg.jawYFor(w, h));
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            return OutfitAnalyzer.analyze(in);
+        } catch (Throwable e) {
+            return new OutfitAnalyzer.Attrs();
+        }
+    }
+
+    private static String describeLegacy(Bitmap bitmap) {
         try {
             int w = bitmap.getWidth(), h = bitmap.getHeight();
             int x0 = (int) (w * 0.20f), x1 = (int) (w * 0.80f);

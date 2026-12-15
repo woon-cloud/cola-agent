@@ -475,10 +475,13 @@ public final class PhotoEditActivity extends Activity {
         if (exampleBitmap != null) {
             examplePreview.setImageBitmap(exampleBitmap);
             examplePreview.setVisibility(android.view.View.VISIBLE);
-            String desc = ExampleClothing.describe(exampleBitmap);
+            String desc = ExampleClothing.describe(this, exampleBitmap);
+            String reading = ExampleClothing.describeKorean(exampleBitmap);
             exampleStatus.setText(desc.isEmpty()
                     ? "참고 옷 사진이 첨부돼 있어요. 폰 안에만 보관해요."
-                    : "참고 옷 사진이 첨부돼 있어요. 색 참고: " + desc + " (폰 안에만 보관해요)");
+                    : "참고 옷 사진이 첨부돼 있어요."
+                    + (reading.isEmpty() ? "" : "\n옷 분석: " + reading)
+                    + "\n(폰 안에서만 읽어요)");
         } else {
             examplePreview.setImageBitmap(null);
             examplePreview.setVisibility(android.view.View.GONE);
@@ -583,7 +586,7 @@ public final class PhotoEditActivity extends Activity {
         englishPromptView.setVisibility(android.view.View.GONE);
         // v0.10.28(103): 생성은 Activity가 아니라 ImageJobs(프로세스 공용)에서 돈다.
         // 화면을 나갔다 들어와도 n/12·취소·결과가 그대로 남고, 채팅은 이 상태로 즉답한다.
-        String exampleDesc = exampleBitmap == null ? "" : ExampleClothing.describe(exampleBitmap);
+        String exampleDesc = exampleBitmap == null ? "" : ExampleClothing.describe(this, exampleBitmap);
         job = ImageJobs.start(this, ImageJobs.KIND_PHOTO, source, mask, userEdited,
                 instruction, 0, keepFace, strength, exampleDesc);
         if (job == null) {

@@ -14,8 +14,16 @@ public final class ImagePromptTranslator {
     public static final class Result {
         public final String englishPrompt;
         public final String negativePrompt;
-        /** "폰 두뇌", "영어 원문", "기본 변환" 중 하나. */
+        /** "폰 두뇌", "영어 원문", "기본 변환", "옷 사전" 중 하나. */
         public final String sourceLabel;
+        /** 133: 룩별 2패스(디테일) 프롬프트. 비어 있으면 2패스를 하지 않는다. */
+        public String pass2 = "";
+        /** 133: 고른 룩 id(진단·화면 표시용). */
+        public String lookId = "";
+        /** 133: 판정된 성별 "F"|"M"|"". */
+        public String gender = "";
+        /** 133: 참고 옷 특징을 이미 프롬프트에 반영했는지(ImageJobs가 중복 적용하지 않게). */
+        public boolean exampleApplied = false;
 
         Result(String englishPrompt, String sourceLabel) {
             this(englishPrompt, "", sourceLabel);
@@ -87,6 +95,21 @@ public final class ImagePromptTranslator {
             throw new IllegalStateException("설정에서 성인 사진 수정을 차단해 두셨어요. 설정 > 고급 · 개발자 설정 맨 아래에서 바꿀 수 있어요.");
         }
 
+        // 133: 옷 변경이면 30종 남녀 룩 사전(OutfitPrompt)이 먼저 판단한다.
+        //      - 교복·클럽·데이트·잠옷·남성 룩은 여기서 바로 조립한다(성별 분기·네거티브 가드·2패스).
+        //      - 섹시룩은 130에서 실기기로 검증된 기존 경로(SEXY_CORE·넥라인 쐐기 2패스)를 그대로 쓴다.
+        //        지금 잘 도는 경로를 사전 값으로 갈아치우면 재질·넥라인이 다시 흔들리기 때문이다.
+        //      - 속옷 명시·성인 노출 지시는 종전 전용 경로를 유지한다.
+        OutfitPrompt.Result outfit = outfitFor(text, exampleDesc, hasPhoto);
+        if (outfit != null && !outfit.lookId.isEmpty() && !isSexyLook(outfit.lookId)) {
+            Result r = new Result(outfit.positive, hasPhoto ? outfit.negative : "", "옷 사전");
+            r.lookId = outfit.lookId;
+            r.gender = outfit.gender;
+            r.pass2 = hasPhoto ? detailPassPrompt(outfit.positive, outfit.pass2, outfit.lookId) : "";
+            r.exampleApplied = true;   // 참고 옷 특징은 조립기가 슬롯에 이미 넣었다
+            return r;
+        }
+
         String english;
         String source;
         if (hasPhoto && stylePrompt != null && !stylePrompt.trim().isEmpty()
@@ -114,6 +137,70 @@ public final class ImagePromptTranslator {
                 exampleDesc);
         return new Result(withQuality(english, text, hasPhoto, exampleDeepV),
                 negativePrompt(text, hasPhoto, exampleDesc), source);
+    }
+
+    /**
+     * 133: 옷 변경 지시·참고 옷을 룩 사전 조립기에 넘긴다.
+     * 옷과 무관한 지시(배경·표정)와 속옷 명시·성인 노출 지시는 넘기지 않는다(종전 경로 유지).
+     */
+    private static OutfitPrompt.Result outfitFor(String text, String exampleDesc, boolean hasPhoto) {
+        // 옷 지시일 때만 사전 조립기를 쓴다. "배경 바꿔"·"웃는 표정"에 참고 옷 사진이
+        // 붙어 있어도 옷 프롬프트로 갈아치우면 안 되기 때문이다.
+        String t = text == null ? "" : text.trim();
+        if (!t.isEmpty() && !isClothingChange(t)) return null;
+        if (!isClothingChange(t) && (exampleDesc == null || exampleDesc.trim().isEmpty())) {
+            return null;
+        }
+        if (isExplicitLingerie(text) || isExplicitAdult(text)) return null;
+        OutfitPrompt.Request req = new OutfitPrompt.Request();
+        req.instruction = text == null ? "" : text;
+        req.exampleDesc = exampleDesc == null ? "" : exampleDesc.trim();
+        req.gender = "";              // 화면 토글 없이 지시 문구·참고 옷 분석으로만 판단한다
+        req.lookId = null;
+        req.hasPhoto = hasPhoto;
+        req.negativeSupported = hasPhoto;   // txt2img는 네거티브를 못 받는다
+        req.detailPass = hasPhoto;
+        try {
+            return OutfitPrompt.build(req);
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    private static boolean isSexyLook(String lookId) {
+        return lookId != null && lookId.startsWith("sexy_");
+    }
+
+    /**
+     * 133: 룩별 2패스(디테일) 프롬프트를 만든다.
+     * 넥라인 띠 마스크(턱 아래~가슴 위)에 한 번 더 그리므로, 그 띠에서 의미가 있는
+     * 상체 디테일(칼라·타이·라펠·골지·트위드 짜임·시퀸·오프숄더 어깨선)만 쓴다.
+     * 플리츠 주름·슬릿·하의처럼 띠 밖 디테일은 1패스에만 맡긴다(시간·메모리 절약).
+     */
+    private static final String[] UPPER_DETAIL_LOOKS = {
+            "date_offshoulder_knit", "club_halter", "club_satin_backless", "club_glitter",
+            "school_shirt_ribbon", "school_knitvest", "school_blazer", "date_tweed",
+            "m_suit", "m_dandy", "m_boyfriend_knit"};
+
+    private static String detailPassPrompt(String positive, String pass2, String lookId) {
+        if (positive == null || positive.trim().isEmpty()) return "";
+        if (pass2 == null || pass2.trim().isEmpty()) return "";
+        boolean upper = false;
+        for (String id : UPPER_DETAIL_LOOKS) if (id.equals(lookId)) upper = true;
+        if (!upper) return "";
+        // 앞 세 조각(주제·의상·넥라인)만 이어받고 디테일 문구를 붙인다. 2패스는 짧아야 한다.
+        String[] parts = positive.split(",");
+        StringBuilder head = new StringBuilder();
+        for (int i = 0; i < parts.length && i < 3; i++) {
+            String p = parts[i].trim();
+            if (p.isEmpty()) continue;
+            if (head.length() > 0) head.append(", ");
+            head.append(p);
+        }
+        if (head.length() == 0) return "";
+        String out = head + ", " + pass2.trim();
+        if (estimateTokens(out) > 40) out = parts[0].trim() + ", " + pass2.trim();
+        return out;
     }
 
     private static String translateWithPhoneBrain(Context context, String text, boolean hasPhoto) {
@@ -441,10 +528,14 @@ public final class ImagePromptTranslator {
     }
 
     private static boolean isClothingChange(String text) {
+        // 133: 30종 룩 사전의 별칭(교복·클럽·데이트·잠옷·수트·슬랙스·트위드·홀터 등)도
+        // 옷 변경으로 본다. 예전 목록에는 '옷·상의·드레스'만 있어서 "교복으로 바꿔줘"가
+        // 옷 변경으로 잡히지 않고 폰 두뇌 번역으로 새었다.
         return containsAny(text, new String[]{"옷", "상의", "하의", "의상", "차림", "드레스", "원피스",
                 "셔츠", "자켓", "재킷", "코트", "섹시", "가슴", "가슴골", "넥라인", "오프숄더",
                 "속옷", "브라", "란제리", "입혀", "입어", "참고 옷", "같은 옷", "이 옷",
-                "outfit", "clothes", "top", "dress", "sexy", "cleavage", "neckline", "off-shoulder"});
+                "outfit", "clothes", "top", "dress", "sexy", "cleavage", "neckline", "off-shoulder"})
+                || OutfitTaxonomy.find(text, "") != null;
     }
 
     /**

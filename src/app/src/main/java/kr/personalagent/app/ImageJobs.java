@@ -256,7 +256,7 @@ public final class ImageJobs {
             // 115: 참고 사진은 디자인 우선으로 병합한다. 색 프리픽스를 앞에
             // 붙이면(114) white 프롬프트·black lace 네거티브와 충돌해
             // genΔ상이 61.8→33.2로 떨어지고 넥라인이 얕아졌다.
-            if (exampleDesc != null && !exampleDesc.trim().isEmpty() && source != null) {
+            if (exampleDesc != null && !exampleDesc.trim().isEmpty() && !translated.exampleApplied) {
                 effectivePrompt = ImagePromptTranslator.applyExample(
                         effectivePrompt, exampleDesc.trim());
             }
@@ -281,7 +281,8 @@ public final class ImageJobs {
                 Bitmap useMask = (userEditedMask && mask != null) ? mask
                         : ImageEngine.autoMask(app, source, effectivePrompt);
                 result = ImageEngine.inpaint(app, source, useMask, effectivePrompt,
-                        translated.negativePrompt, strength, progress, keepFace);
+                        translated.negativePrompt, strength, progress, keepFace,
+                        translated.pass2);
             }
             checkCancelled(job);
             job.resultPath = saveBitmap(app, result, "result", Bitmap.CompressFormat.PNG, 100);
