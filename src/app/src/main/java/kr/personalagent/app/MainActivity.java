@@ -3997,9 +3997,20 @@ public final class MainActivity extends Activity {
                 || compactName.contains("승운님누구"))) {
             return owner + "님은 제 주인이세요. 저는 " + agent + "이고, 이 휴대폰 안에서 " + owner + "님을 위해 일해요.";
         }
-        if (text.length() <= 24 && (text.contains("내가 누군지") || text.contains("내 이름") || text.contains("나는 누구")
-                || text.contains("나 누군지") || text.contains("내가 누구게") || text.contains("나 누구"))) {
-            return "네, 알아요. " + owner + "님이에요. 저는 " + agent + "이고, 이 휴대폰 안에서 " + owner + "님을 위해 일해요.";
+        // 146: "나의 이름이 무엇인지 기억하니"도 로컬 즉답. 두뇌에 맡기면 1분 넘게 걸렸다.
+        if (text.length() <= 30 && (text.contains("내가 누군지") || text.contains("내 이름") || text.contains("나는 누구")
+                || text.contains("나 누군지") || text.contains("내가 누구게") || text.contains("나 누구")
+                || compactName.contains("나의이름") || compactName.contains("내이름이뭐")
+                || compactName.contains("내이름기억") || compactName.contains("이름기억하")
+                || compactName.contains("이름이무엇") || compactName.contains("이름뭐야")
+                || compactName.contains("이름알아"))) {
+            return "네, 기억해요. " + owner + "님이에요. 저는 " + agent + "이고, 이 휴대폰 안에서 " + owner + "님을 위해 일해요.";
+        }
+        // 146: "서버말고 작은두뇌로 답해" 단독 명령은 모드만 바꾸고 즉답한다.
+        // 예전에는 이 한 마디 자체를 작은두뇌가 생성하느라 다음 질문까지 줄이 막혔다.
+        if (compactName.matches("(서버말고|서버는말고|서버없이)?(작은두뇌로|작은두뇌만|폰두뇌로)(답해줘|답해|해줘|해|바꿔줘|바꿔)?")) {
+            prefs.edit().putString("brain_mode", "fast").apply();
+            return "네 승운님, 작은두뇌로 답할게요. 뭐든 물어보세요.";
         }
         if (text.length() <= 24 && (text.contains("너는 누구") || text.contains("네 이름") || text.contains("니 이름"))) {
             return "저는 " + agent + "예요. " + owner + "님 곁에서 일하는 개인 비서예요. " + LocalBrain.fastBrainName(this) + "는 지금 쓰는 작은 두뇌 이름일 뿐 제 이름은 " + agent + "예요.";
@@ -4138,15 +4149,15 @@ public final class MainActivity extends Activity {
         // 145 피클: 지시문은 system(LocalBrain/ServerBrain)이 담당한다.
         // 유저 턴에는 기억·최근 대화·현재 요청만 넣어 복창을 막는다.
         StringBuilder prompt = new StringBuilder();
-        List<String> memories = relevant(db.searchMemories("", 500), userText, 3, true);
+        List<String> memories = relevant(db.searchMemories("", 500), userText, 2, true);
         if (!memories.isEmpty()) {
             prompt.append("[기억]\n");
-            for (String memory : memories) prompt.append("- ").append(clip(memory, 120)).append("\n");
+            for (String memory : memories) prompt.append("- ").append(clip(memory, 90)).append("\n");
         }
-        List<String> messages = db.recentMessages(6);
+        List<String> messages = db.recentMessages(4);
         if (!messages.isEmpty()) {
             prompt.append("[최근 대화]\n");
-            for (String message : messages) prompt.append(clip(message, 220)).append("\n");
+            for (String message : messages) prompt.append(clip(message, 140)).append("\n");
         }
         prompt.append("[현재 요청]\n").append(clip(userText, 900));
         return prompt.toString();
