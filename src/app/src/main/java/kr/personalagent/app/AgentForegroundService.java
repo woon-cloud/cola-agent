@@ -12,6 +12,7 @@ public final class AgentForegroundService extends Service {
     public static final String ACTION_RUN_TASK = "kr.personalagent.app.RUN_TASK";
     public static final String ACTION_DOWNLOAD_BRAIN = "kr.personalagent.app.DOWNLOAD_BRAIN";
     public static final String ACTION_DOWNLOAD_GEMMA = "kr.personalagent.app.DOWNLOAD_GEMMA";
+    public static final String ACTION_DOWNLOAD_KLEIN = "kr.personalagent.app.DOWNLOAD_KLEIN";
     public static final String ACTION_MAILBOX_CHECK = "kr.personalagent.app.MAILBOX_CHECK";
     public static final String ACTION_BYEORI_GREETINGS = "kr.personalagent.app.BYEORI_GREETINGS";
     public static final String ACTION_PHOTO_EDIT = "kr.personalagent.app.PHOTO_EDIT";
@@ -228,6 +229,9 @@ public final class AgentForegroundService extends Service {
         }
         if (intent != null && ACTION_DOWNLOAD_GEMMA.equals(intent.getAction())) {
             handled = true; downloadBrain(startId, true);
+        }
+        if (intent != null && ACTION_DOWNLOAD_KLEIN.equals(intent.getAction())) {
+            handled = true; downloadKlein(startId);
         }
         if (intent != null && ACTION_RUN_TASK.equals(intent.getAction())) {
             handled = true;
@@ -510,6 +514,29 @@ public final class AgentForegroundService extends Service {
                 NotificationHelper.showResult(this, cancelled ? "두뇌 받기 취소" : "두뇌 다운로드 실패",
                         cancelled ? "받은 만큼은 남아 있어요. 설정에서 다시 누르면 이어받아요."
                                 : "연결을 확인하고 설정에서 다시 누르면 이어받아요.");
+            } finally { finishJob(startId); }
+        }).start();
+    }
+
+    private void downloadKlein(int startId) {
+        activeJobs.incrementAndGet();
+        acquireLocks(60 * 60 * 1000L, true);
+        new Thread(() -> {
+            try {
+                final int[] lastPct = {-1};
+                KleinEngine.download(this, (done, total, label) -> {
+                    int pct = total > 0 ? (int) (done * 100 / total) : 0;
+                    if (pct == lastPct[0]) return;
+                    lastPct[0] = pct;
+                    NotificationHelper.showProgressSilent(this, "새 이미지 엔진 받는 중 " + pct + "%",
+                            (done / 1048576) + "/" + (total / 1048576) + "MB · " + NetworkStatus.viaLabel(this) + " 받는 중", pct);
+                });
+                NotificationHelper.clearProgressSilent(this);
+                NotificationHelper.showResult(this, "새 이미지 엔진 준비 완료", "Klein 엔진과 모델을 받았고 해시 검증까지 끝났어요. 기존 엔진도 그대로 있어요.");
+            } catch (Exception e) {
+                NotificationHelper.clearProgressSilent(this);
+                NotificationHelper.showResult(this, "새 이미지 엔진 받기 중단",
+                        "받은 만큼은 남아 있어요. 설정에서 다시 누르면 이어받아요. 기존 엔진은 그대로예요.");
             } finally { finishJob(startId); }
         }).start();
     }
