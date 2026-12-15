@@ -201,6 +201,12 @@ public final class AgentDb extends SQLiteOpenHelper {
         return result;
     }
 
+    /** 메인 채팅 말풍선·작업카드 한 건 삭제(111, 승운님 요청). */
+    public int deleteMessage(long id) {
+        return getWritableDatabase().delete("messages", "id=?",
+                new String[]{String.valueOf(id)});
+    }
+
     public void updateMessage(long id, String body) {
         ContentValues values = new ContentValues();
         values.put("body", body);
