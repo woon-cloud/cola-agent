@@ -58,6 +58,7 @@ public final class AdminActivity extends Activity {
     private LinearLayout advancedBody;
     private TextView advancedToggle;
     private TextView brainDownloadValue;
+    private TextView gemmaDownloadValue;
     private TextView brainModeValue;
     // 129: 서버 두뇌를 제공자 목록으로 그린다(예전 groqValue·geminiValue 두 줄 대신).
     private final java.util.Map<String, TextView> providerRows = new java.util.HashMap<>();
@@ -467,7 +468,7 @@ public final class AdminActivity extends Activity {
         card.addView(advancedBody);
 
         groupCaption(advancedBody, "두뇌");
-        brainDownloadValue = navRowValue(advancedBody, "새 두뇌 받기", () -> {
+        brainDownloadValue = navRowValue(advancedBody, "큰 두뇌 받기", () -> {
             if (LocalBrain.ready9(this)) {
                 Toast.makeText(this, "이미 최신 두뇌예요.", Toast.LENGTH_SHORT).show();
                 return;
@@ -480,6 +481,21 @@ public final class AdminActivity extends Activity {
                     Toast.LENGTH_LONG).show();
             android.content.Intent i = new android.content.Intent(this, AgentForegroundService.class);
             i.setAction(AgentForegroundService.ACTION_DOWNLOAD_BRAIN);
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
+        });
+        gemmaDownloadValue = navRowValue(advancedBody, "빠른 두뇌 Gemma 받기", () -> {
+            if (LocalBrain.readyGemma(this)) {
+                Toast.makeText(this, "Gemma 빠른 두뇌를 쓰고 있어요.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (LocalBrain.downloading) {
+                Toast.makeText(this, "이미 받는 중이에요.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            Toast.makeText(this, "Gemma 빠른 두뇌(약 5GB) 다운로드 시작했어요. 다른 앱 써도 계속 받아요.",
+                    Toast.LENGTH_LONG).show();
+            android.content.Intent i = new android.content.Intent(this, AgentForegroundService.class);
+            i.setAction(AgentForegroundService.ACTION_DOWNLOAD_GEMMA);
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
         });
         brainButton = null;
@@ -628,6 +644,10 @@ public final class AdminActivity extends Activity {
         if (brainDownloadValue != null) {
             brainDownloadValue.setText(LocalBrain.ready9(this) ? "준비됨 ✓ 최신"
                     : LocalBrain.downloading ? "받는 중…" : "약 5.7GB");
+        }
+        if (gemmaDownloadValue != null) {
+            gemmaDownloadValue.setText(LocalBrain.readyGemma(this) ? "준비됨 ✓ 사용 중"
+                    : LocalBrain.downloading ? "받는 중…" : "약 5.0GB");
         }
         if (brainModeValue != null) {
             brainModeValue.setText(brainModeLabel(prefs.getString("brain_mode", "auto")));
