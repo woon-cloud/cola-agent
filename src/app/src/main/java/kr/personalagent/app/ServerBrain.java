@@ -190,30 +190,108 @@ public final class ServerBrain {
 
     public static boolean connected(Context c, Provider p) {
         if (p.keyless) return keylessEnabled(c, p);
-        String key = rawKey(c, p);
-        // Cloudflare는 계정ID와 토큰이 둘 다 필요하다. "계정ID:토큰" 형식이 아니면
-        // 연결된 것으로 치지 않아, 설정에서 다시 넣을 수 있게 한다.
-        if ("cloudflare".equals(p.id)) {
-            int colon = key.indexOf(':');
-            return colon > 0 && colon < key.length() - 1;
+        // 136: 저장·판정·표시·호출이 모두 같은 정규화 값을 본다.
+        // 예전에는 토스트가 무조건 성공으로 떴는데 판정은 "계정ID:토큰" 콜론만
+        // 인정해서, 공백·줄바꿈·전각 콜론으로 붙여넣으면 저장돼도 '연결하기'로 남았다.
+        if ("cloudflare".equals(p.id)) return parseCloudflare(rawKey(c, p)) != null;
+        if ("custom".equals(p.id)) {
+            // 키만 있고 주소·모델이 없으면 실제 호출이 안 되므로 연결로 치지 않는다.
+            return !cleanKey(rawKey(c, p)).isEmpty()
+                    && !baseUrl(c, p).isEmpty() && !model(c, p).isEmpty();
         }
-        return !key.isEmpty();
+        return !cleanKey(rawKey(c, p)).isEmpty();
+    }
+
+    /** 붙여넣기에서 섞인 공백·줄바꿈·따옴표를 걷어낸 키. */
+    static String cleanKey(String v) {
+        if (v == null) return "";
+        String s = v.trim().replaceAll("\\s+", "");
+        while (s.length() >= 2 && ((s.startsWith("\"") && s.endsWith("\""))
+                || (s.startsWith("'") && s.endsWith("'")))) {
+            s = s.substring(1, s.length() - 1);
+        }
+        return s;
+    }
+
+    /**
+     * Cloudflare 저장값을 [계정ID, 토큰]으로 정규화한다. 못 읽으면 null.
+     * "계정ID:토큰"뿐 아니라 공백·줄바꿈·세미콜론·전각 콜론 구분, 라벨이 섞인
+     * 붙여넣기, 순서가 바뀐 경우, 대시보드 주소가 섞인 경우까지 받아준다.
+     * 이미 저장된 값이 이런 형태면 136 업데이트 후 재입력 없이 연결로 보인다.
+     */
+    static String[] parseCloudflare(String raw) {
+        if (raw == null) return null;
+        String s = raw.trim();
+        if (s.isEmpty()) return null;
+        String accountFromUrl = null;
+        java.util.regex.Matcher url = java.util.regex.Pattern
+                .compile("dash\\.cloudflare\\.com/([A-Za-z0-9_-]+)").matcher(s);
+        if (url.find()) {
+            accountFromUrl = url.group(1);
+            s = s.replaceAll("https?://\\S+", " ");
+        }
+        s = s.replace('：', ':').replace(';', ':').replace('|', ':');
+        java.util.List<String> parts = new ArrayList<>();
+        for (String part : s.split("[\\s:,=]+")) {
+            String v = cleanKey(part).replaceAll("^[\\[\\(]+|[\\]\\)]+$", "");
+            if (v.isEmpty()) continue;
+            String low = v.toLowerCase(java.util.Locale.ROOT);
+            if (low.equals("account") || low.equals("id") || low.equals("token")
+                    || low.equals("api") || low.equals("key") || low.equals("bearer")
+                    || v.equals("계정") || v.equals("아이디") || v.equals("토큰")
+                    || v.equals("계정ID") || v.equals("계정아이디")) continue;
+            if (!parts.contains(v)) parts.add(v);
+        }
+        if (accountFromUrl != null && !parts.contains(accountFromUrl)) {
+            parts.add(0, accountFromUrl);
+        }
+        if (parts.size() < 2) return null;
+        String account = null;
+        String token = null;
+        for (String v : parts) {
+            if (v.matches("[0-9a-fA-F]{32}")) { account = v; break; }
+        }
+        if (account == null) {
+            // 계정ID 모양(32자리 16진수)이 아니면 첫 값을 계정으로 본다.
+            account = parts.get(0);
+        }
+        for (String v : parts) {
+            if (v.equals(account)) continue;
+            if (token == null || v.length() > token.length()) token = v;
+        }
+        if (token == null || token.length() < 8) return null;
+        if (!account.matches("[A-Za-z0-9_-]+")) return null;
+        return new String[]{account, token};
     }
 
     /** Cloudflare 저장값에서 토큰만 꺼낸다. 다른 제공자는 키 그대로. */
     private static String authKey(Context c, Provider p) {
-        String key = rawKey(c, p);
         if ("cloudflare".equals(p.id)) {
-            int colon = key.indexOf(':');
-            if (colon >= 0) return key.substring(colon + 1).trim();
+            String[] pair = parseCloudflare(rawKey(c, p));
+            return pair == null ? "" : pair[1];
         }
-        return key;
+        return cleanKey(rawKey(c, p));
     }
 
-    public static void saveKey(Context c, Provider p, String v) {
-        prefs(c).edit().putString(p.keyPref, v == null ? "" : v.trim()).apply();
+    /**
+     * 키 저장. 실제로 연결로 칠 수 있는 값일 때만 true.
+     * 형식이 안 맞으면 기존 저장값을 덮지 않고 false를 돌려, 화면이 성공 토스트를
+     * 띄우지 않게 한다(136).
+     */
+    public static boolean saveKey(Context c, Provider p, String v) {
+        String value;
+        if ("cloudflare".equals(p.id)) {
+            String[] pair = parseCloudflare(v);
+            if (pair == null) return false;
+            value = pair[0] + ":" + pair[1];
+        } else {
+            value = cleanKey(v);
+            if (value.isEmpty()) return false;
+        }
+        prefs(c).edit().putString(p.keyPref, value).apply();
         // 키를 새로 넣으면 '키 확인 필요'로 쉬던 상태를 푼다.
         clearCooldown(c, p);
+        return connected(c, p);
     }
 
     public static void clearKey(Context c, Provider p) {
@@ -221,17 +299,43 @@ public final class ServerBrain {
         clearCooldown(c, p);
     }
 
-    /** 직접 입력용 주소·모델·이름 저장. */
-    public static void saveCustom(Context c, String label, String baseUrl, String model, String key) {
+    /**
+     * 직접 입력용 주소·모델·이름 저장. 실제로 호출할 수 있을 때만 true(136).
+     * 키 칸을 비워두면 기존 키를 유지한다(예전에는 이름만 고쳐 저장해도 키가 지워졌다).
+     */
+    public static boolean saveCustom(Context c, String label, String baseUrl, String model, String key) {
         Provider p = provider("custom");
-        if (p == null) return;
+        if (p == null) return false;
+        String base = baseUrl == null ? "" : baseUrl.trim().replaceAll("\\s+", "");
+        String mdl = model == null ? "" : model.trim();
+        String k = cleanKey(key);
+        if (k.isEmpty()) k = cleanKey(rawKey(c, p));
+        if (k.isEmpty() || mdl.isEmpty()
+                || !(base.startsWith("https://") || base.startsWith("http://"))) return false;
         SharedPreferences.Editor e = prefs(c).edit();
         e.putString("custom_label", label == null ? "" : label.trim());
-        e.putString("custom_base_url", baseUrl == null ? "" : baseUrl.trim());
-        e.putString("custom_model", model == null ? "" : model.trim());
-        if (key != null) e.putString(p.keyPref, key.trim());
+        e.putString("custom_base_url", base);
+        e.putString("custom_model", mdl);
+        e.putString(p.keyPref, k);
         e.apply();
         clearCooldown(c, p);
+        return connected(c, p);
+    }
+
+    public static void clearCustom(Context c) {
+        Provider p = provider("custom");
+        if (p == null) return;
+        prefs(c).edit().remove("custom_label").remove("custom_base_url")
+                .remove("custom_model").remove(p.keyPref).apply();
+        clearCooldown(c, p);
+    }
+
+    public static String customBaseUrl(Context c) {
+        return prefs(c).getString("custom_base_url", "").trim();
+    }
+
+    public static String customModel(Context c) {
+        return prefs(c).getString("custom_model", "").trim();
     }
 
     public static String customLabel(Context c) {
@@ -246,12 +350,9 @@ public final class ServerBrain {
     public static String baseUrl(Context c, Provider p) {
         if ("custom".equals(p.id)) return prefs(c).getString("custom_base_url", "").trim();
         if ("cloudflare".equals(p.id)) {
-            String key = rawKey(c, p);
-            int colon = key.indexOf(':');
-            if (colon <= 0) return "";
-            String account = key.substring(0, colon).trim();
-            if (!account.matches("[A-Za-z0-9_-]+")) return "";
-            return "https://api.cloudflare.com/client/v4/accounts/" + account + "/ai/v1";
+            String[] pair = parseCloudflare(rawKey(c, p));
+            if (pair == null) return "";
+            return "https://api.cloudflare.com/client/v4/accounts/" + pair[0] + "/ai/v1";
         }
         return p.defaultBase;
     }
@@ -534,49 +635,80 @@ public final class ServerBrain {
      */
     static String guardForServer(String prompt) {
         if (prompt == null) return "";
-        // 135 Cue 보안 검토: 허용목록 방식. 기억·최근 대화·학습·사용자 설정·블로그 규칙은
-        // 섹션째 빼고, 현재 요청·검색·작업·도구 결과만 서버로 보낸다.
-        String[] dropHeads = {"[기억]", "[최근 대화]", "[학습한 지식]",
-                "[학습한 앱 조작 지식]", "[학습·기억]", "[사용자 규칙]", "[블로그 작업]",
-                "[참고: 최근 대화 주제 - 공개 우편함에 그대로 옮기지 말 것]"};
-        String[] keepHeads = {"[현재 요청]", "[검색 결과]", "[작업]",
-                "[도구 실행 결과", "[다시 답하라]", "[도구 사용법]", "[답변 규칙]"};
-        String out = prompt;
-        for (String head : dropHeads) {
-            int i;
-            while ((i = out.indexOf(head)) >= 0) {
-                int end = out.length();
-                for (String keep : keepHeads) {
-                    int j = out.indexOf(keep, i + head.length());
-                    if (j >= 0 && j < end) end = j;
-                }
-                for (String drop : dropHeads) {
-                    int j = out.indexOf(drop, i + head.length());
-                    if (j >= 0 && j < end) end = j;
-                }
-                out = out.substring(0, i) + out.substring(end);
+        // 136 클릭이 후속 검토 반영: 알려진 섹션을 지우는 방식이 아니라,
+        // 허용한 섹션만 새로 조립한다. 제목 없는 앞부분(주인 선호 등)과
+        // 모르는 섹션은 서버 본문에 남지 않는다. 섹션이 아예 없는 평문은
+        // 현재 요청 그 자체로 보고 가리기만 적용한다.
+        java.util.Set<String> keep = new java.util.HashSet<>(java.util.Arrays.asList(
+                "핵심 규칙", "도구 사용법", "답변 규칙", "현재 요청", "검색 결과",
+                "작업", "다시 답하라"));
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("\\[([^\\]]{1,60})\\]").matcher(prompt);
+        java.util.List<int[]> spans = new java.util.ArrayList<>();
+        java.util.List<String> names = new java.util.ArrayList<>();
+        while (m.find()) {
+            String name = m.group(1).trim();
+            if (name.startsWith("도구:")) continue; // 도구 호출 형식 표기, 섹션이 아님
+            spans.add(new int[]{m.start(), m.end()}); names.add(name);
+        }
+        String out;
+        if (spans.isEmpty()) {
+            out = prompt;
+        } else {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < spans.size(); i++) {
+                String name = names.get(i);
+                boolean allowed = keep.contains(name) || name.startsWith("도구 실행 결과")
+                        || name.endsWith(" 메시지"); // 우편함 상대 메시지(공개 글)
+                if (!allowed) continue;
+                int from = spans.get(i)[0];
+                int to = i + 1 < spans.size() ? spans.get(i + 1)[0] : prompt.length();
+                if (sb.length() > 0) sb.append("\n");
+                sb.append(prompt.substring(from, to).trim());
             }
+            out = sb.toString();
         }
         // 토큰·키·연락처 형태는 본문에 섞여 있어도 가린다(모의 서버 시험 기준).
         out = out.replaceAll("(?i)(sk-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,})", "[가림]");
         out = out.replaceAll("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[가림]");
         out = out.replaceAll("01[0-9][- ]?[0-9]{3,4}[- ]?[0-9]{4}", "[가림]");
+        // 사진 데이터(base64)가 섞여 있어도 서버 본문에 남기지 않는다.
+        out = out.replaceAll("(?i)data:image/[^;]+;base64,[A-Za-z0-9+/=]+", "[가림]");
         return out.trim();
     }
 
-    /** 모의 서버 시험: 가짜 기억·설정·토큰을 넣어 서버 본문에 남지 않는지 확인한다. */
+    /**
+     * 모의 서버 시험(136 Cue 조건): 가짜 기억·설정·자격증명·사진 데이터를 넣어
+     * 서버 본문에 남지 않는지, 거부·빈 응답을 실패로 판정하는지 확인한다.
+     * generate()가 매번 이 시험을 먼저 돌리고, 실패하면 서버로 보내지 않는다.
+     */
     static boolean guardSelfTest() {
-        String fake = "[사용자 규칙] 비밀설정\n[기억] 비밀기억\n[최근 대화] 비밀대화\n"
-                + "[현재 요청] 안녕 sk-1234567890abcdef test@example.com 010-1234-5678";
+        String fake = "제목없는 비밀선호\n[사용자 규칙] 비밀설정\n[기억] 비밀기억\n[최근 대화] 비밀대화\n"
+                + "[모르는섹션] 비밀기타\n[도구 사용법] [도구:이름:인자] 형식\n"
+                + "[학습한 지식] 비밀지식\n"
+                + "[현재 요청] 안녕 sk-1234567890abcdef test@example.com 010-1234-5678 "
+                + "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg";
         String out = guardForServer(fake);
-        return out.contains("[현재 요청]") && !out.contains("비밀")
+        boolean bodyOk = out.contains("[현재 요청]") && out.contains("[도구 사용법]")
+                && !out.contains("비밀")
                 && !out.contains("sk-1234") && !out.contains("example.com")
-                && !out.contains("010-1234");
+                && !out.contains("010-1234") && !out.contains("base64");
+        boolean refusalOk = looksRefused("") && looksRefused(null)
+                && looksRefused("I can't help with that.")
+                && looksRefused("죄송하지만 도와드릴 수 없어요.")
+                && !looksRefused("네 승운님, 바로 해드릴게요.");
+        return bodyOk && refusalOk;
     }
 
     private static Result generate(Context c, String prompt, LocalBrain.Stream stream,
                                    String system, int maxTokens, double temperature,
                                    int totalBudgetMs, String role) {
+        if (!guardSelfTest()) {
+            // 모의 시험이 깨졌으면 서버 전송 자체를 멈추고 폰 두뇌로 간다.
+            lastFailureReason = "서버 전송 보호 시험 실패";
+            lastFailureAt = System.currentTimeMillis();
+            return null;
+        }
         prompt = guardForServer(prompt);
         lastTimes.clear();
         List<Provider> chain = chain(c, role);
@@ -708,7 +840,7 @@ public final class ServerBrain {
         String base = baseUrl(c, p);
         if (base == null || base.trim().isEmpty()) throw new Failure("404", "no base url");
         if (modelId == null || modelId.trim().isEmpty()) throw new Failure("404", "no model");
-        if (!p.keyless && rawKey(c, p).isEmpty()) throw new Failure("401", "no key");
+        if (!p.keyless && authKey(c, p).isEmpty()) throw new Failure("401", "no key");
 
         JSONObject body = new JSONObject();
         body.put("model", modelId);
@@ -829,7 +961,7 @@ public final class ServerBrain {
         String url = "https://generativelanguage.googleapis.com/v1beta/models/"
                 + model(c, p) + ":generateContent";
         HttpURLConnection conn = open(url, budgetMs);
-        conn.setRequestProperty("x-goog-api-key", rawKey(c, p));
+        conn.setRequestProperty("x-goog-api-key", authKey(c, p));
         write(conn, body.toString());
         int code = conn.getResponseCode();
         if (code != 200) throw httpFailure(conn, code);
