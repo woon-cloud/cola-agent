@@ -1273,6 +1273,21 @@ public final class ImageEngine {
                                               float strength,
                                               StepProgress stepProgress,
                                               boolean keepFace) throws Exception {
+        return inpaint(context, source, mask, prompt, negativePrompt, strength,
+                stepProgress, keepFace, "");
+    }
+
+    /**
+     * 133: detailPass는 룩별 2패스(디테일) 프롬프트다. 비어 있으면 2패스를 하지 않고,
+     *   값이 있으면 1패스 뒤에 넥라인 띠 크롭을 한 번 더 그린다(기하·강도·스텝은
+     *   섹시룩 2패스와 같은 448px·16스텝·강도 78%를 그대로 쓴다).
+     */
+    public static Bitmap inpaint(Context context, Bitmap source, Bitmap mask,
+                                              String prompt, String negativePrompt,
+                                              float strength,
+                                              StepProgress stepProgress,
+                                              boolean keepFace,
+                                              String detailPass) throws Exception {
         if (!NativeSd.available()) throw new IllegalStateException(IMG2IMG_UNSUPPORTED_MESSAGE);
         if (!ready(context)) throw new IllegalStateException(
                 "사진 수정 전용 모델이 아직 없어요. 이미지 AI 화면에서 약 1.75GB 모델을 한 번 받아주세요.");
@@ -1352,7 +1367,8 @@ public final class ImageEngine {
                     //      전체 크기 비트맵 하나가 그대로 남아 있던 것이 피크에 그대로 더해졌다.
                     recycleQuietly(cropped);
                     Bitmap pass2 = necklineSecondPass(context, composited, useMask,
-                            prompt, negativePrompt, token, cropSize, steps, keepFace);
+                            prompt, negativePrompt, token, cropSize, steps, keepFace,
+                            detailPass);
                     if (pass2 != null) {
                         Bitmap previous = composited;
                         composited = pass2;
@@ -1616,11 +1632,17 @@ public final class ImageEngine {
                                              Bitmap useMask, String prompt,
                                              String negativePrompt, long token,
                                              int cropSize, int firstSteps,
-                                             boolean keepFace) {
+                                             boolean keepFace, String detailPass) {
         try {
             String lower = prompt == null ? ""
                     : prompt.toLowerCase(java.util.Locale.ROOT);
-            if (!lower.contains("cleavage")) return null;
+            // 133: 2패스는 두 경우에 돈다.
+            //  ① 섹시룩(130 검증): 프롬프트에 cleavage가 있을 때 — 기하·강도·스텝 그대로
+            //  ② 룩별 디테일: ImagePromptTranslator가 만든 detailPass가 있을 때
+            //     (교복 칼라·리본, 수트 라펠·타이, 골지·트위드 짜임처럼 넥라인 띠에서 보이는 것만)
+            boolean cleavagePass = lower.contains("cleavage");
+            String detail = detailPass == null ? "" : detailPass.trim();
+            if (!cleavagePass && detail.isEmpty()) return null;
             // 128: 2패스는 1패스 결과 위에 448 생성을 한 번 더 얹는다(모델은 그대로 들고 있음).
             //      승운님 12-15: "2패스 안 하면 가슴골 작업이 안 된다" — 그래서 안전 단계
             //      (비정상 종료 뒤)·600MB 기준으로는 더 이상 건너뛰지 않는다.
@@ -1717,7 +1739,11 @@ public final class ImageEngine {
             // 127에서 잘 돌던 "black lace dress" 문구를 그대로 둔다(회귀 방지).
             boolean refFabric = p1Fabric.sheer || p1Fabric.trim;
             String pass2Prompt;
-            if (refFabric) {
+            if (!cleavagePass && !detail.isEmpty()) {
+                // 룩별 디테일: ImagePromptTranslator가 주제·의상·넥라인+디테일 문구로
+                // 이미짧게 만든 프롬프트를 그대로 쓴다(여기서 색·재질을 지어내지 않는다).
+                pass2Prompt = detail;
+            } else if (refFabric) {
                 pass2Prompt = ImagePromptTranslator.SEXY_CORE + ", "
                         + ImagePromptTranslator.fabricOutfit(p1Fabric, color, false)
                         + ", bright even lighting, softly lit skin";
@@ -1732,7 +1758,9 @@ public final class ImageEngine {
             // 130: 1패스가 시스루 레이스면 2패스에서 sheer/see-through를
             //      네거티브로 두면 안 된다(중앙만 매끈한 천이 되는 직접 원인).
             //      대신 매끈한 천·이음선을 네거티브로 밀어 1패스 질감에 붙인다.
-            String pass2Negative = ImagePromptTranslator.budgetNegative(
+            String pass2Negative = (!cleavagePass && !detail.isEmpty())
+                    ? (negativePrompt == null ? "" : negativePrompt)
+                    : ImagePromptTranslator.budgetNegative(
                     "high neckline, collar, turtleneck",
                     "flat chest, small bust, modest bust",
                     "separated breasts, wide gap",
@@ -1744,7 +1772,9 @@ public final class ImageEngine {
                     refFabric
                             ? "smooth plain fabric, flat matte cotton, hard seam line" : "",
                     "blurry, deformed, plastic, exposed nipples");
-            String pass2FabricDiag = refFabric
+            String pass2FabricDiag = (!cleavagePass && !detail.isEmpty())
+                    ? "p2디테일=" + (detail.length() > 24 ? detail.substring(0, 24) + "…" : detail)
+                    : refFabric
                     ? (p1Fabric.sheer ? "p2재질=시스루레이스" : "p2재질=레이스테두리")
                     : "p2재질=기본";
             // 128: 샘플링 전에 자바 힙을 한 번 정리하고 남은 메모리를 진단에 남긴다.
