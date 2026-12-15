@@ -4780,6 +4780,14 @@ public final class MainActivity extends Activity {
     }
 
     private String workCardText(long id, org.json.JSONObject card) {
+        return workCardText(id, card, expandedWorkCards.contains(id));
+    }
+
+    /**
+     * 124: 작업 카드 본문. expanding을 인자로 받아, 카드 JSON을 다시 못 읽어 와도
+     * 화살표(▸/▾)가 어긋나지 않게 한다.
+     */
+    private String workCardText(long id, org.json.JSONObject card, boolean expanding) {
         String title = card.optString("title", "작업");
         String status = card.optString("status", "진행 중");
         String detail = card.optString("detail", "");
@@ -4799,7 +4807,7 @@ public final class MainActivity extends Activity {
         }
         String brain = card.optString("brain", "");
         if (!brain.isEmpty()) text.append(" · ").append(brain);
-        boolean expanded = expandedWorkCards.contains(id);
+        boolean expanded = expanding;
         text.append(expanded ? " ▾" : " ▸");
         if (!expanded) {
             String fileName = card.optString("fileName", "");
@@ -4837,6 +4845,14 @@ public final class MainActivity extends Activity {
         }
         String fileName = card.optString("fileName", "");
         if (!fileName.isEmpty()) text.append("\n📄 ").append(fileName);
+        if (expanded && (events == null || events.length() == 0)
+                && (detail.isEmpty() || "작업을 시작했어요.".equals(detail))
+                && summary.isEmpty() && plan.isEmpty()) {
+            // 124: 예전 카드는 남긴 기록이 없어 펼쳐도 빈 화면처럼 보였다.
+            // 무엇이었는지는 최소한 이 한 줄로 남긴다.
+            text.append("\n이 작업은 중간 기록이 남아 있지 않아요. 상태: ").append(shownStatus);
+            if (sec > 0) text.append(" · 걸린 시간 ").append(formatDuration(sec));
+        }
         return text.toString();
     }
 
@@ -4855,10 +4871,19 @@ public final class MainActivity extends Activity {
         body.setTextSize(13);
         body.setLineSpacing(0, 1.18f);
         box.addView(body);
-        box.setOnClickListener(v -> {
-            if (!expandedWorkCards.remove(id)) expandedWorkCards.add(id);
-            body.setText(workCardText(id, WorkCards.read(db, id)));
-        });
+        // 124: 카드를 눌러도 아무것도 안 나온다는 제보. 원인은 펼칠 때 카드 JSON을
+        // DB(최근 500개)에서 다시 읽어, 오래된 카드면 빈 카드로 그려지던 것이다.
+        // 화면에 이미 들고 있는 카드 JSON을 기본으로 쓰고, DB 쪽이 더 새로우면 그것을 쓴다.
+        final org.json.JSONObject stored = card;
+        View.OnClickListener expand = v -> {
+            boolean expanding = !expandedWorkCards.remove(id);
+            if (expanding) expandedWorkCards.add(id);
+            org.json.JSONObject latest = WorkCards.read(db, id);
+            if (latest.optString("title", "").isEmpty()) latest = stored;
+            body.setText(workCardText(id, latest, expanding));
+        };
+        box.setOnClickListener(expand);
+        body.setOnClickListener(expand);
         // 111(승운님): 작업카드도 길게 눌러 지울 수 있게. 기록만 지워지고
         // 진행 중 작업 자체나 결과 파일은 지워지지 않는다.
         View.OnLongClickListener deleteCard = v -> {
