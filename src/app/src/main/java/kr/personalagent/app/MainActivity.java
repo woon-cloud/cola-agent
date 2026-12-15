@@ -2628,6 +2628,14 @@ public final class MainActivity extends Activity {
         if (hadAnalysis && (t.isEmpty() || !hasKorean(t))) {
             t = "답을 제대로 만들지 못했어요. 한 번만 다시 말해주세요.";
         }
+        // 140: 모델이 자기 이름을 감마라고 해도 화면에는 콜라로 나간다.
+        t = t.replaceAll("감마가 맞아요", "콜라가 맞아요")
+                .replaceAll("저는 감마", "저는 콜라")
+                .replaceAll("제가 감마", "제가 콜라")
+                .replaceAll("감마예요", "콜라예요")
+                .replaceAll("감마입니다", "콜라입니다")
+                .replaceAll("감마야~", "콜라야~")
+                .replaceAll("감마야", "콜라야");
         t = t.replaceAll("저는 현재[^.]*?할 수 없습니다\\.?", "그건 아직 어려워요.")
                 .replace("직접 수행할 수 없습니다", "직접 하긴 어려워요")
                 .replace("수행할 수 없습니다", "하기 어려워요")
@@ -3918,6 +3926,13 @@ public final class MainActivity extends Activity {
             }
         }
         String agent = prefs.getString("agent_name", "콜라").trim();
+        // 140: 이름은 모델에 맡기지 않는다. 감마 호출·이름 질문은 로컬 즉답으로 바로잡는다.
+        String compactName = text.replace(" ", "");
+        if (compactName.startsWith("감마") || compactName.contains("감마가맞")
+                || compactName.contains("감마야") || compactName.contains("너감마")
+                || compactName.contains("이름이감마") || compactName.contains("감마라고")) {
+            return "저는 " + agent + "예요, 승운님. Gemma는 두뇌 이름이에요.";
+        }
         if (text.length() <= 24 && (text.contains("내가 누군지") || text.contains("내 이름") || text.contains("나는 누구"))) {
             return "네, 알아요. " + owner + "님이에요. 저는 " + agent + "이고, 이 휴대폰 안에서 " + owner + "님을 위해 일해요.";
         }
