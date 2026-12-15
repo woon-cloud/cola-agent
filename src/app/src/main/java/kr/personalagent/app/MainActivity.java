@@ -673,7 +673,8 @@ public final class MainActivity extends Activity {
         if (keyboard == keyboardVisible) return;
         keyboardVisible = keyboard;
         // 배너는 헤더(136dp) 안에 있어 헤더와 함께 접힌다.
-        View[] chrome = {headerLayout, bottomNav, workBar, workText};
+        // 149: 조치중 표시(workBar/workText)는 키보드가 올라와도 접지 않는다.
+        View[] chrome = {headerLayout, bottomNav};
         for (View view : chrome) {
             if (view == null) continue;
             view.animate().cancel();
@@ -1016,8 +1017,7 @@ public final class MainActivity extends Activity {
         interimStage = 0;
         refreshPresenceChip();
         workStartMs = System.currentTimeMillis();
-        // 키보드가 올라와 있으면 진행바·진행문구도 접어 채팅 공간을 확보한다.
-        int visibility = keyboardVisible ? View.GONE : View.VISIBLE;
+        int visibility = View.VISIBLE; // 149: 키보드 위에서도 조치중 표시 유지
         if (workBar != null) workBar.setVisibility(visibility);
         if (workText != null) workText.setVisibility(visibility);
         updateWorkText();
@@ -2531,8 +2531,10 @@ public final class MainActivity extends Activity {
             workFutures.remove(workId);
         }
         String cleanedRaw = cleanReply(reply == null || reply.trim().isEmpty() ? "끝났어요." : reply);
-        final String cleaned = success && cleanedRaw.equals(db.lastAgentMessage())
-                ? "방금 답과 같은 내용이에요. 다른 방향으로 해볼까요?" : cleanedRaw;
+        // 150 피클: 진단 꼬리 제외 본문 비교. 고정 메타 문구로 답을 바꾸지 않는다.
+        final String cleaned = success && !stripDiagTail(cleanedRaw).isEmpty()
+                && stripDiagTail(cleanedRaw).equals(stripDiagTail(db.lastAgentMessage()))
+                ? cleanedRaw + "\n(같은 답이 또 나왔어요.)" : cleanedRaw;
         java.io.File file = null;
         if (workId > 0 && success && cleaned.length() >= 450) {
             org.json.JSONObject card = WorkCards.read(db, workId);
@@ -2588,14 +2590,61 @@ public final class MainActivity extends Activity {
         return false;
     }
 
+    static String stripDiagTail(String text) {
+        if (text == null) return "";
+        StringBuilder sb = new StringBuilder();
+        for (String line : text.split("\n")) {
+            if (line.contains("초 걸렸어요") || line.trim().equals("(같은 답이 또 나왔어요.)")) continue;
+            if (sb.length() > 0) sb.append("\n");
+            sb.append(line.trim());
+        }
+        return sb.toString().trim();
+    }
+
+    /** 150 피클: 지시문 지문 2개 이상+200자 미만이면 복창으로 본다(폰·서버 공통 기준). */
+    static boolean looksInstructionEcho(String text) {
+        if (text == null || text.trim().length() >= 200) return false;
+        String[] prints = {"개인 비서야", "개인 비서다", "두뇌 이름일 뿐", "이름이 아니다",
+                "자기소개는", "존댓말로만", "반드시 한국어로", "마크다운 기호", "생각 과정",
+                "프롬프트 복창", "비서 목록은", "승운님은 주인", "최근 대화 맥락", "너는 콜라"};
+        int n = 0;
+        for (String p : prints) if (text.contains(p)) n++;
+        return n >= 2;
+    }
+
     private String cleanReply(String text) {
         if (text == null) return "";
         // 145 피클 지적: 프롬프트 복창/owner: 누출 차단. 마커 줄은 통째로 지운다.
         {
             StringBuilder kept = new StringBuilder();
             boolean leaked = false;
+            boolean leakBlock = false;
             for (String line : text.split("\n")) {
                 String tr = line.trim();
+                // 149: [맥락] 지시문·사용자:/콜라: 화자 라벨 복창 차단.
+                if (tr.startsWith("[맥락]") || tr.startsWith("[우편함]")
+                        || tr.startsWith("[최근 대화]") || tr.startsWith("[기억]")
+                        || tr.startsWith("[현재 요청]")) { leaked = true; leakBlock = true; continue; }
+                if (leakBlock) {
+                    if (tr.isEmpty()) { leakBlock = false; continue; }
+                    if (tr.startsWith("콜라:") || tr.startsWith("콜라 :")) {
+                        leakBlock = false;
+                        String rest = tr.substring(tr.indexOf(':') + 1).trim();
+                        if (!rest.isEmpty()) { if (kept.length() > 0) kept.append("\n"); kept.append(rest); }
+                        continue;
+                    }
+                    continue;
+                }
+                if (tr.startsWith("사용자:") || tr.startsWith("사용자 :")
+                        || tr.startsWith("승운님:") || tr.startsWith("owner:")
+                        || tr.contains("짧은 후속 말은 최근 대화")
+                        || tr.contains("무슨 뜻인지 되묻지 마라")
+                        || tr.contains("비서 목록은 서버 비서")) { leaked = true; continue; }
+                if (tr.startsWith("콜라:") || tr.startsWith("콜라 :")) {
+                    String rest = tr.substring(tr.indexOf(':') + 1).trim();
+                    if (rest.isEmpty()) continue;
+                    line = rest; tr = rest;
+                }
                 if (tr.startsWith("[현재 요청]") || tr.startsWith("[도구 사용법]")
                         || tr.startsWith("[답변 규칙]") || tr.startsWith("[기억]")
                         || tr.startsWith("[최근 대화]") || tr.startsWith("[학습한")
@@ -2614,6 +2663,7 @@ public final class MainActivity extends Activity {
             if (leaked && text.length() < 4) return "답을 제대로 만들지 못했어요. 한 번만 다시 말해주세요.";
             if (text.isEmpty()) return text;
         }
+        if (looksInstructionEcho(text)) return "답을 제대로 만들지 못했어요. 한 번만 다시 말해주세요.";
         // 도구 문법은 내부용이다. 사용자에게 그대로 노출하지 않는다.
         String t = text.replaceAll("(?m)^\\s*\\[도구:[^\\]]*\\]\\s*(\\([^)]*\\))?\\s*", "")
                 .replaceAll("\\[도구:[^\\]]*\\]", "");
@@ -2807,6 +2857,10 @@ public final class MainActivity extends Activity {
                 || compactUser.contains("서버는쓰지말") || compactUser.contains("서버사용하지말")
                 || compactUser.contains("서버금지") || compactUser.contains("폰두뇌로")
                 || compactUser.contains("작은두뇌로") || compactUser.contains("큰두뇌로")
+                || compactUser.contains("작은두뇌만") || compactUser.contains("큰두뇌만")
+                || compactUser.contains("작은두뇌써") || compactUser.contains("작은두뇌사용")
+                || compactUser.contains("폰두뇌만") || compactUser.contains("폰만써")
+                || compactUser.contains("폰두뇌써")
                 || compactUser.startsWith("작은두뇌야") || compactUser.startsWith("작은두뇌로해")
                 || compactUser.contains("작은두뇌해봐") || compactUser.contains("폰으로만")
                 || compactUser.contains("카나나로답") || compactUser.contains("폰으로답");
@@ -2978,7 +3032,7 @@ public final class MainActivity extends Activity {
                         ? "폰 두뇌" : lastBrainLabel;
                 StringBuilder detail = new StringBuilder();
                 boolean phoneBrain = brain.contains("작은 두뇌") || brain.contains("큰 두뇌");
-                if (lastServerWaitMs >= 500L) {
+                if (lastServerCalls > 0 && lastServerWaitMs >= 500L) { // 149: 서버 안 쓴 턴에 시도 표시 금지
                     // 147: 최종 두뇌 기준으로 표기한다. 폰 답에 "서버 대기"만 붙으면
                     // 서버를 쓴 것처럼 읽힌다.
                     detail.append(String.format(java.util.Locale.KOREA,
@@ -4265,21 +4319,18 @@ public final class MainActivity extends Activity {
         // 145 피클: 지시문은 system(LocalBrain/ServerBrain)이 담당한다.
         // 유저 턴에는 기억·최근 대화·현재 요청만 넣어 복창을 막는다.
         StringBuilder prompt = new StringBuilder();
-        List<String> memories = relevant(db.searchMemories("", 500), userText, 2, true);
+        List<String> memories = relevant(db.searchMemories("", 500), userText, 1, true);
         if (!memories.isEmpty()) {
             prompt.append("[기억]\n");
             for (String memory : memories) prompt.append("- ").append(clip(memory, 90)).append("\n");
         }
-        List<String> messages = db.recentMessages(6);
+        List<String> messages = db.recentMessages(4); // 150: 6→4, 각 80자
         if (!messages.isEmpty()) {
             prompt.append("[최근 대화]\n");
-            for (String message : messages) prompt.append(clip(message, 140)).append("\n");
+            for (String message : messages) prompt.append(clip(message, 80)).append("\n");
         }
         prompt.append(secretaryMailboxSection(userText));
-        // 147: 짧은 후속 말은 마지막 주제를 이어받는다. 이 섹션은 서버 본문 보호에서 빠진다.
-        prompt.append("[맥락]\n짧은 후속 말은 최근 대화의 마지막 주제를 이어받아 답하라. "
-                + "무슨 뜻인지 되묻지 마라. 비서 목록은 서버 비서 Muse·피클·Cue·클릭이 네 명에 "
-                + "이 휴대폰의 콜라를 더한 다섯이다. 승운님은 비서가 아니라 주인이다.\n");
+        // 150: [맥락] 지시문 섹션 삭제(복창 재료). 교대 턴이 맥락을 맡는다.
         prompt.append("[현재 요청]\n").append(clip(userText, 900));
         return prompt.toString();
     }
@@ -4293,16 +4344,15 @@ public final class MainActivity extends Activity {
         String owner = prefs.getString("owner_name", "박승운").trim(); if(owner.isEmpty() || owner.equals("주인") || owner.equals("주인님")) owner="박승운";
         String preference = prefs.getString("owner_preference", "");
         List<String> memories = relevant(db.searchMemories("", 500), userText, 3, true);
-        List<String> messages = db.recentMessages(8);
+        List<String> messages = db.recentMessages(6);
         boolean capabilityQ = userText.contains("할 수 있") || userText.contains("가능해") || userText.contains("뭐 할 수") || userText.contains("기능");
         boolean blogQ = userText.contains("블로그") || userText.contains("티스토리");
 
         StringBuilder prompt = new StringBuilder();
-        prompt.append("너는 이 휴대폰 주인만을 위해 일하는 개인 에이전트다. 승운님이라고 부르고 존댓말을 기본으로, 사람처럼 자연스럽고 따뜻하게 핵심부터 짧게 답하라. 일반 답변은 3문장 이내, 글 초안·요약처럼 길게 써달라는 요청은 필요한 만큼 길게 써라. 마크다운 기호를 쓰지 마라. 주인님이라고 부르지 마라.\n");
-        prompt.append("너의 호출명: ").append(prefs.getString("agent_name", "콜라"))
+        // 150: 지시문은 system이 맡는다. user 턴 앞부분은 사실 정보만(복창 방지).
+        prompt.append("호출명: ").append(prefs.getString("agent_name", "콜라"))
                 .append(" / 주인 이름: ").append(owner);
         if (!preference.isEmpty()) prompt.append(" / 주인 선호: ").append(clip(preference, 160));
-        prompt.append(" Gemma·Kanana·Qwen은 두뇌 이름일 뿐 네 이름이 아니다. 두뇌·모델 이름은 이름과 섞지 마라. 반드시 한국어로만, 승운님께 존댓말로만 답해라. 반말·영어로 답하지 마라.");
         prompt.append("\n").append(BuiltInKnowledge.CORE_RULES).append("\n");
         prompt.append(BuiltInKnowledge.TOOL_USAGE).append("\n");
         prompt.append("[답변 규칙] 도구 실행 결과가 없으면 실행했다고 거짓말하지 마라. 질문은 한 번에 하나만 하라. 답 끝 후속 제안은 최대 1개만 필요할 때 붙여라. ")
@@ -4344,7 +4394,7 @@ public final class MainActivity extends Activity {
         }
         if (!messages.isEmpty()) {
             prompt.append("[최근 대화]\n");
-            for (String message : messages) prompt.append(clip(message, 220)).append("\n");
+            for (String message : messages) prompt.append(clip(message, 140)).append("\n");
             prompt.append("\n");
         }
         prompt.append(secretaryMailboxSection(userText));
