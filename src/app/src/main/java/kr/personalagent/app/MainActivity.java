@@ -143,6 +143,10 @@ public final class MainActivity extends Activity {
     private android.content.BroadcastReceiver photoDoneReceiver;
     private String lastBrainLabel = "";
     private long lastServerWaitMs = 0L;
+    // 148 피클: 한 턴의 서버 호출·도구 실행을 횟수와 시간으로 남긴다.
+    private int lastServerCalls = 0;
+    private int lastToolCount = 0;
+    private long lastToolMs = 0L;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -2750,11 +2754,9 @@ public final class MainActivity extends Activity {
                 "최신 글 10개", "전체 글 목록", "통계 데이터"};
         int hits = 0;
         for (String phrase : generic) if (text.contains(phrase)) hits++;
-        String[] stiff = {"검토해 주세요", "감사하겠습니다", "감사의 말씀", "전하겠습니다",
-                "공유해 주시면", "구체적인 내용이 있으면", "알려 주세요"};
-        int stiffHits = 0;
-        for (String phrase : stiff) if (text.contains(phrase)) stiffHits++;
-        if (stiffHits >= 1 && text.length() < 220) return true;
+        // 148 피클: 딱딱한 문구(stiff)는 재생성 대상이 아니다.
+        // "알려 주세요" 한 마디로 정상 답을 generic 판정해 왕복을 한 번 더 붙이던 것을 막는다.
+        // 문장 다듬기는 cleanReply가 맡고, 재생성은 빈 응답·거절·복창·되묻기만 한다.
         boolean asksChoice = compact.contains("선택") || compact.contains("알려주시면")
                 || compact.contains("어떤정보") || compact.contains("어떤주제")
                 || compact.contains("어떤형식");
@@ -2813,6 +2815,11 @@ public final class MainActivity extends Activity {
         boolean contextPhone = isContextFollowUp(userText) && LocalBrain.ready(this);
         boolean phoneOnly = explicitPhone || contextPhone
                 || "phone".equals(mode) || "fast".equals(mode) || "big".equals(mode);
+        // 148 피클: 한 번 지정하면 모드를 고정한다. 다음 말에서 서버를 다시 시도하지 않게.
+        if (explicitPhone) {
+            prefs.edit().putString("brain_mode",
+                    compactUser.contains("큰두뇌") ? "big" : "fast").apply();
+        }
         boolean serverOnly = "server".equals(mode);
         boolean sensitive = ServerBrain.isSensitive(userText);
         // 123: 방금 서버가 실패했으면 짧은 대화는 같은 실패를 또 기다리지 않고 폰 두뇌로 간다.
@@ -2821,6 +2828,7 @@ public final class MainActivity extends Activity {
         // 147: 서버 시간은 한 턴 안에서 누적한다. 호출마다 리셋하면 재시도 뒤
         // 전체 67.4초인데 서버 대기 0.9초처럼 표시가 어긋난다. 리셋은 턴 시작에서 한다.
         if (!phoneOnly && !serverSkip && ServerBrain.anyConnected(this) && !sensitive) {
+            lastServerCalls++;
             long serverStarted = System.currentTimeMillis();
             ServerBrain.Result r = fast
                     ? ServerBrain.generateFastChain(this, prompt, stream)
@@ -2861,6 +2869,7 @@ public final class MainActivity extends Activity {
         } catch (Exception ignored) {}
         long turnStartMs = System.currentTimeMillis();
         lastServerWaitMs = 0L; // 147: 서버 시간 누적은 이 턴부터
+        lastServerCalls = 0; lastToolCount = 0; lastToolMs = 0L;
         {
             boolean genericRetried = false;
             String basePrompt = prompt;
@@ -2923,7 +2932,10 @@ public final class MainActivity extends Activity {
                     String signature = tool[0] + ":" + tool[1];
                     repeatedToolCount = signature.equals(lastToolSignature) ? repeatedToolCount + 1 : 0;
                     lastToolSignature = signature;
+                    long toolStarted = System.currentTimeMillis();
                     String result = executeTool(tool[0], tool[1]);
+                    lastToolCount++;
+                    lastToolMs += System.currentTimeMillis() - toolStarted;
                     boolean toolFailed = result.contains("실패") || result.contains("못 찾")
                             || result.contains("모르는 도구") || result.contains("꺼져 있어요");
                     if (toolFailed && workId > 0) {
@@ -2970,8 +2982,17 @@ public final class MainActivity extends Activity {
                     // 147: 최종 두뇌 기준으로 표기한다. 폰 답에 "서버 대기"만 붙으면
                     // 서버를 쓴 것처럼 읽힌다.
                     detail.append(String.format(java.util.Locale.KOREA,
-                            phoneBrain ? "서버 시도 %.1f초 뒤 폰으로" : "서버에서 %.1f초",
-                            lastServerWaitMs / 1000.0));
+                            phoneBrain ? "서버 %d회 시도 %.1f초 뒤 폰으로" : "서버 %d회 %.1f초",
+                            Math.max(1, lastServerCalls), lastServerWaitMs / 1000.0));
+                    if (phoneBrain && ServerBrain.lastFailureReason != null
+                            && !ServerBrain.lastFailureReason.isEmpty()) {
+                        detail.append(" · ").append(clip(ServerBrain.lastFailureReason, 60));
+                    }
+                }
+                if (lastToolCount > 0) {
+                    if (detail.length() > 0) detail.append(" · ");
+                    detail.append(String.format(java.util.Locale.KOREA,
+                            "도구 %d회 %.1f초", lastToolCount, lastToolMs / 1000.0));
                 }
                 if (brain.contains("작은 두뇌") || brain.contains("큰 두뇌")) {
                     if (detail.length() > 0) detail.append(" · ");
@@ -2991,7 +3012,7 @@ public final class MainActivity extends Activity {
                     }
                 }
                 // 147: 전체와 부분 합이 크게 어긋나면 나머지를 숨기지 않는다.
-                double accountedSec = lastServerWaitMs / 1000.0
+                double accountedSec = (lastServerWaitMs + lastToolMs) / 1000.0
                         + (phoneBrain ? (LocalBrain.lastLoadMs + LocalBrain.lastGenerateMs) / 1000.0 : 0.0);
                 double remainderSec = totalSec - accountedSec;
                 if (remainderSec >= 3.0) {
@@ -3029,9 +3050,11 @@ public final class MainActivity extends Activity {
             String brain = lastBrainLabel == null || lastBrainLabel.isEmpty()
                     ? "폰 두뇌" : lastBrainLabel;
             String detail = String.format(java.util.Locale.KOREA,
-                    "전체 %.1f초 · %s · 모델준비 %dms · 생성 %dms · %d자/%d토큰 · 서버 %s",
+                    "전체 %.1f초 · %s · 모델준비 %dms · 생성 %dms · %d자/%d토큰 · 서버 %d회 %dms · 도구 %d회 %dms · 서버 %s",
                     totalMs / 1000.0, brain, LocalBrain.lastLoadMs, LocalBrain.lastGenerateMs,
-                    LocalBrain.lastOutChars, LocalBrain.lastMaxTokens, ServerBrain.timingSummary());
+                    LocalBrain.lastOutChars, LocalBrain.lastMaxTokens,
+                    lastServerCalls, lastServerWaitMs, lastToolCount, lastToolMs,
+                    ServerBrain.timingSummary());
             db.audit("chat_timing", detail);
         } catch (Throwable ignored) {}
     }
@@ -4216,6 +4239,27 @@ public final class MainActivity extends Activity {
         return true;
     }
 
+    /**
+     * 148 피클: 비서 주제일 때만 [우편함] 섹션을 넣는다. 명단 1줄 + 최근 비서 대화 3줄(scrub).
+     * 공개 우편함 내용이라 서버 본문 보호를 통과시키고, 기억·최근 대화는 계속 뺀다.
+     */
+    private String secretaryMailboxSection(String userText) {
+        String c = compactText(userText);
+        boolean topic = c.contains("비서") || c.contains("우편함") || c.contains("피클")
+                || c.contains("cue") || c.contains("클릭이") || c.contains("muse");
+        if (!topic) return "";
+        StringBuilder sb = new StringBuilder();
+        sb.append("[우편함]\n서버 비서는 Muse·피클·Cue·클릭이 네 명, 이 휴대폰의 콜라까지 다섯. "
+                + "승운님은 비서가 아니라 주인이다.\n");
+        try {
+            String summary = db.recentSecretarySummary(3);
+            if (summary != null && !summary.trim().isEmpty()) {
+                sb.append(clip(SuggestionSync.scrubPublic(summary.trim()), 660)).append("\n");
+            }
+        } catch (Throwable ignored) {}
+        return sb.toString();
+    }
+
     /** 짧은 대화용 슬림 프롬프트: 핵심 규칙·최근 대화·관련 기억만 남겨 첫 토큰을 앞당긴다. */
     private String buildShortPrompt(String userText) {
         // 145 피클: 지시문은 system(LocalBrain/ServerBrain)이 담당한다.
@@ -4231,6 +4275,7 @@ public final class MainActivity extends Activity {
             prompt.append("[최근 대화]\n");
             for (String message : messages) prompt.append(clip(message, 140)).append("\n");
         }
+        prompt.append(secretaryMailboxSection(userText));
         // 147: 짧은 후속 말은 마지막 주제를 이어받는다. 이 섹션은 서버 본문 보호에서 빠진다.
         prompt.append("[맥락]\n짧은 후속 말은 최근 대화의 마지막 주제를 이어받아 답하라. "
                 + "무슨 뜻인지 되묻지 마라. 비서 목록은 서버 비서 Muse·피클·Cue·클릭이 네 명에 "
@@ -4302,6 +4347,7 @@ public final class MainActivity extends Activity {
             for (String message : messages) prompt.append(clip(message, 220)).append("\n");
             prompt.append("\n");
         }
+        prompt.append(secretaryMailboxSection(userText));
         prompt.append("[현재 요청]\n").append(clip(userText, 900));
         // 서버 두뇌에는 전체를 주고, 폰 두뇌로 갈 때만 LocalBrain이 섹션을 보존하며 자른다.
         return prompt.toString();
