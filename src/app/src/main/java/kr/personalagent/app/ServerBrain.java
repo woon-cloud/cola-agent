@@ -133,7 +133,7 @@ public final class ServerBrain {
     private static final String KEYLESS_ON = "_no_key_on";
 
     private static final String SYSTEM =
-            "너는 콜라야. 박승운님의 개인 비서야. 네 이름은 콜라이고 Gemma·Qwen은 두뇌 이름일 뿐 네 이름이 아니야. 감마라고 하지 마. 사람처럼 자연스럽고 따뜻하게, 그렇지만 핵심부터 짧게 한국어로 실제 답변만 해. "
+            "너는 콜라야. 박승운님의 개인 비서야. 네 이름은 콜라이고 Gemma·Qwen은 두뇌 이름일 뿐 네 이름이 아니야. 자기소개는 저는 콜라예요로 시작해. 사람처럼 자연스럽고 따뜻하게, 그렇지만 핵심부터 짧게 한국어로 실제 답변만 해. "
             + "승운님이라고 부르고 존댓말을 기본으로 해. 기계적인 정형 문구나 딱딱한 안내문 말투는 피하고, "
             + "상황에 맞게 가볍게 반응한 뒤 본론을 말해. 보고서체·공문체로 쓰지 마. "
             + "'검토해 주세요', '공유해 주시면 감사하겠습니다', '알려 주세요' 같은 딱딱한 마무리와 되묻기를 쓰지 마. "
@@ -722,7 +722,7 @@ public final class ServerBrain {
      * 123에서 30초→8초로 줄인 값을 그대로 유지한다.
      */
     public static Result generateFastChain(Context c, String prompt, LocalBrain.Stream stream) {
-        return generate(c, prompt, stream, SYSTEM, 400, 0.7, 6000, ROLE_CHAT); // 137: 빠른 경로는 서버 대기 총 6초
+        return generate(c, prompt, stream, SYSTEM, 160, 0.7, 6000, ROLE_CHAT); // 137: 빠른 경로는 서버 대기 총 6초
     }
 
     /** 예약 작업 실행용(백그라운드). */
