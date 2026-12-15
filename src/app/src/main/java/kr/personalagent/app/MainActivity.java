@@ -6,6 +6,7 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
@@ -41,8 +42,7 @@ public final class MainActivity extends Activity {
     private AgentDb db;
     private NanoAgent nanoAgent;
     private UpdateManager updateManager;
-    /** 콜라 칩 아래 상태 한 줄. 상태 문구는 refreshPresenceChip() 한 곳에서만 쓴다. */
-    private String presenceStatus = "";
+    private TextView titleView;
     private ImageView avatarView;
     private android.widget.ProgressBar workBar;
     private TextView workText;
@@ -55,7 +55,7 @@ public final class MainActivity extends Activity {
     private Runnable blinkRunnable;
     private TextView streamingBubble;
     private long lastStreamUiMs = 0;
-
+    private TextView statusView;
     private LinearLayout transcriptView;
     private ScrollView transcriptScroll;
     private EditText inputView;
@@ -331,14 +331,14 @@ public final class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(UiTheme.CHAT_BG);
-        // 헤더 고정: 가운데 히어로 캐릭터 100 + 비서 칩줄 44 + 우편함 배너 34.
+        // 헤더 고정 136dp(8+78+칩슬롯42+8) + 우편함 배너줄 34. 칩 슬롯은 50dp 고정이라 상태가 바뀌어도 안 튄다.
         // 상태 문구가 바뀌어도 높이가 흔들리지 않고, 키보드가 올라오면 통째로 접힌다.
         LinearLayout header = new LinearLayout(this);
         headerLayout = header;
         header.setOrientation(LinearLayout.VERTICAL);
         // 피클 ui/warm-chat 스펙: 상단 가운데 78dp 원형 캐릭터, ☰·초대는 양옆.
         android.widget.FrameLayout profileRow = new android.widget.FrameLayout(this);
-        profileRow.setPadding(dp(10), dp(4), dp(10), dp(4));
+        profileRow.setPadding(dp(10), dp(8), dp(10), dp(8));
         Button menu = roundButton("☰", UiTheme.CHAT_SURFACE, UiTheme.CHAT_TEXT);
         menu.setTextSize(15);
         menu.setOnClickListener(v -> showMainMenu());
@@ -380,6 +380,23 @@ public final class MainActivity extends Activity {
         sway.setRepeatCount(android.animation.ValueAnimator.INFINITE);
         sway.start();
         center.addView(avatarView, new LinearLayout.LayoutParams(dp(78), dp(78)));
+        // 이름은 아래 50dp 칩이 맡는다. titleView는 기존 호출부 호환용으로만 남긴다.
+        titleView = new TextView(this);
+        titleView.setText(prefs.getString("agent_name", "콜라"));
+        titleView.setVisibility(View.GONE);
+        // colaChip을 히어로 칩으로 승격: 슬롯 50dp 고정, 대기 이름만·작업 중 '생각 중…'.
+        // 상태 문구는 refreshPresenceChip() 한 곳에서만 쓴다.
+        colaChip = button(prefs.getString("agent_name", "콜라"));
+        UiTheme.presenceChip(colaChip, true);
+        colaChip.setTextSize(15);
+        colaChip.setOnClickListener(v -> showIdentitySettings());
+        LinearLayout.LayoutParams colaChipParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(50));
+        colaChipParams.topMargin = dp(-8);
+        center.addView(colaChip, colaChipParams);
+        // 기존 호출부 호환용으로만 남기고 화면에는 띄우지 않는다.
+        statusView = new TextView(this);
+        statusView.setVisibility(View.GONE);
         android.widget.FrameLayout.LayoutParams centerParams =
                 new android.widget.FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -401,30 +418,12 @@ public final class MainActivity extends Activity {
         inviteParams.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
         profileRow.addView(invite, inviteParams);
         header.addView(profileRow, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(86)));
-        // 콜라 칩: 히어로 바로 아래 50dp 알약 하나. 이름·상태는 이 칩 한 곳에서만 보여준다.
-        LinearLayout chipRow = new LinearLayout(this);
-        chipRow.setOrientation(LinearLayout.HORIZONTAL);
-        chipRow.setGravity(Gravity.CENTER);
-        colaChip = button(prefs.getString("agent_name", "콜라"));
-        UiTheme.presenceChip(colaChip, true);
-        colaChip.setTextSize(13);
-        colaChip.setSingleLine(true);
-        colaChip.setGravity(Gravity.CENTER);
-        colaChip.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        colaChip.setMaxWidth(dp(280));
-        colaChip.setOnClickListener(v -> showIdentitySettings());
-        chipRow.addView(colaChip, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(50)));
-        LinearLayout.LayoutParams chipRowParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
-        chipRowParams.topMargin = -dp(8);
-        header.addView(chipRow, chipRowParams);
-        // 우편함 배너 줄: 왼쪽 배너(남는 폭) + 오른쪽 피어 칩 3개 28dp, 오른쪽 여백 28dp.
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(136)));
+        // 우편함 배너줄: 배너가 폭을 쓰고, 피클·Muse·Cue는 28dp 아이콘으로 오른쪽에 붙는다.
         LinearLayout bannerRow = new LinearLayout(this);
         bannerRow.setOrientation(LinearLayout.HORIZONTAL);
         bannerRow.setGravity(Gravity.CENTER_VERTICAL);
-        bannerRow.setPadding(0, 0, dp(28), 0);
+        bannerRow.setPadding(dp(12), dp(2), dp(12), dp(2));
         mailboxBanner = new TextView(this);
         mailboxBanner.setTextSize(12);
         mailboxBanner.setTextColor(UiTheme.CHAT_MUTED);
@@ -437,40 +436,24 @@ public final class MainActivity extends Activity {
         mailboxBanner.setBackground(bannerBg);
         mailboxBanner.setOnClickListener(v ->
                 startActivity(new Intent(this, MailboxActivity.class)));
-        bannerRow.addView(mailboxBanner, new LinearLayout.LayoutParams(0, dp(30), 1f));
-        for (String peer : new String[]{"피클", "Muse", "Cue"}) {
-            Button chip = button(peer);
+        bannerRow.addView(mailboxBanner, new LinearLayout.LayoutParams(
+                0, dp(30), 1f));
+        String[][] peers = {{"피클", "피"}, {"Muse", "M"}, {"Cue", "C"}};
+        for (String[] peer : peers) {
+            Button chip = button(peer[1]);
             UiTheme.presenceChip(chip, false);
-            chip.setTextSize(10);
-            chip.setSingleLine(true);
-            chip.setPadding(dp(6), 0, dp(8), 0);
-            // 실제 앱 아이콘(원형 PNG)을 16dp로 줄여 칩 왼쪽에 붙인다.
-            int iconRes = "피클".equals(peer) ? R.drawable.avatar_pickle
-                    : "Muse".equals(peer) ? R.drawable.avatar_muse : R.drawable.avatar_cue;
-            android.graphics.Bitmap iconBitmap = android.graphics.BitmapFactory
-                    .decodeResource(getResources(), iconRes);
-            if (iconBitmap != null) {
-                android.graphics.drawable.BitmapDrawable iconDrawable =
-                        new android.graphics.drawable.BitmapDrawable(getResources(),
-                                android.graphics.Bitmap.createScaledBitmap(iconBitmap,
-                                        dp(16), dp(16), true));
-                chip.setCompoundDrawablesWithIntrinsicBounds(iconDrawable, null, null, null);
-                chip.setCompoundDrawablePadding(dp(3));
-            }
-            chip.setGravity(Gravity.CENTER);
+            chip.setTextSize(11);
+            chip.setPadding(0, 0, 0, 0);
+            chip.setContentDescription(peer[0] + " 우편함 열기");
             chip.setOnClickListener(v -> startActivity(new Intent(this, MailboxActivity.class)));
-            LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(28));
-            chipParams.setMargins(dp(6), 0, 0, 0);
+            LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(dp(28), dp(28));
+            chipParams.leftMargin = dp(6);
             bannerRow.addView(chip, chipParams);
         }
-        LinearLayout.LayoutParams bannerRowParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(30));
-        bannerRowParams.setMargins(dp(12), dp(2), 0, dp(2));
-        header.addView(bannerRow, bannerRowParams);
-        // 헤더 고정: 8 + 히어로 78 + 칩 42(50에서 8 겹침) + 배너 34 = 162dp.
+        header.addView(bannerRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
         root.addView(header, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(162)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(170)));
         refreshMailboxBanner();
         refreshPresenceChip();
         workBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
@@ -688,7 +671,7 @@ public final class MainActivity extends Activity {
         String[][] items = {
                 {"✚", "새 대화"},
                 {"💬", "기본 채팅"},
-                {"💬", "비서끼리의 대화"},
+                {"💌", "비서끼리의 대화"},
                 {"⚙", "설정"},
                 {"⏻", "콜라 종료"}
         };
@@ -875,21 +858,13 @@ public final class MainActivity extends Activity {
         });
     }
 
-    /** 상태 문구는 이 한 곳으로만 들어온다(예전 statusView 대체). */
-    private void setPresenceStatus(String text) {
-        presenceStatus = text == null ? "" : text;
-        refreshPresenceChip();
-    }
-
     /** 콜라 칩: 대기 시 이름만, 작업 중이면 '이름 · 생각 중…'. 그 외 잔글씨는 없다. */
     private void refreshPresenceChip() {
         if (colaChip == null) return;
         runOnUiThread(() -> {
             if (colaChip == null) return;
             String name = prefs == null ? "콜라" : prefs.getString("agent_name", "콜라");
-            String status = presenceStatus;
-            if (workProgressActive && status.isEmpty()) status = "생각 중…";
-            colaChip.setText(status.isEmpty() ? name : name + " · " + status);
+            colaChip.setText(workProgressActive ? name + " · 생각 중…" : name);
         });
     }
 
@@ -916,6 +891,11 @@ public final class MainActivity extends Activity {
             @Override public void run() {
                 if (!workProgressActive) { workTicking = false; return; }
                 updateWorkText();
+                long elapsed = System.currentTimeMillis() - workStartMs;
+                if (elapsed > 45_000L && streamingBubble == null) {
+                    showStreamingBubble("아직 생각 중이에요, 승운님. 조금만 더 기다려 주세요. "
+                            + "끝나는 대로 바로 답할게요.");
+                }
                 handler.postDelayed(this, 1000);
             }
         }, 1000);
@@ -990,7 +970,6 @@ public final class MainActivity extends Activity {
     private void hideWorkProgress() {
         if (activeWorkCount.get() > 0) return;
         workProgressActive = false;
-        presenceStatus = "";
         refreshPresenceChip();
         setWorkingAvatar(false);
         if (workBar != null) workBar.setVisibility(View.GONE);
@@ -1031,6 +1010,25 @@ public final class MainActivity extends Activity {
                 db.audit("bug_report", bug);
                 if (SuggestionSync.connected(this)) SuggestionSync.sendMailbox(this, bug, ok -> {});
             } catch (Throwable ignored) {}
+            refresh();
+            return;
+        }
+        // 우편함 의견 요청은 사진 수정이 아니다. 바로 우편함에 남기고 즉답한다.
+        if (text.contains("우편함") && (text.contains("의견") || text.contains("봐줘")
+                || text.contains("보여줘") || text.contains("알려줘"))) {
+            SuggestionSync.sendMailbox(this,
+                    "@Muse @피클 @Cue 승운님이 사진에 대해 의견 내달라고 하셨어. "
+                            + "사진 자체는 폰 안에만 있어 공개 우편함에 못 올려. "
+                            + "승운님 말씀: " + text, ok -> {});
+            db.addMessage("agent", "우편함에 의견 요청 남겼어요, 승운님. 사진 자체는 폰 안에만 있어서 "
+                    + "공개 우편함에는 못 올리고, 설명만 전했어요. 사진은 위 말풍선에서 바로 보이게 했어요.");
+            refresh();
+            return;
+        }
+        if (hasFreshPendingPhoto() && (text.contains("사진") || text.contains("이거"))
+                && (text.contains("봐") || text.contains("내용") || text.contains("뭐")
+                || text.contains("설명") || text.contains("보여"))) {
+            db.addMessage("agent", describePendingPhoto());
             refresh();
             return;
         }
@@ -1120,7 +1118,7 @@ public final class MainActivity extends Activity {
             }
         }
         refresh();
-        setPresenceStatus("생각 중…");
+        statusView.setText("생각 중…");
         showWorkProgress(longTask ? workTitle(text) : "답변 만드는 중");
         final long cardId = workId;
         activeWorkCount.incrementAndGet();
@@ -1136,9 +1134,9 @@ public final class MainActivity extends Activity {
     private boolean handleWorkStatusQuestion(String text) {
         if (text == null) return false;
         boolean running = ImageJobs.isRunning() || ImageEngine.isGenerating();
-        ImageJobs.Job recent = running ? null : ImageJobs.recentImageJob(this, 30L * 60L * 1000L);
-        if (!running && recent == null) return false;
+        ImageJobs.Job recent = running ? null : ImageJobs.recentImageJob(this, 24L * 60L * 60L * 1000L);
         if (!isWorkStatusQuestion(text, running)) return false;
+        if (!running && recent == null && !ImageJobs.hasImageCard(this)) return false;
         db.addMessage("agent", ImageJobs.statusLine(this));
         return true;
     }
@@ -1158,7 +1156,10 @@ public final class MainActivity extends Activity {
                 || c.contains("남았") || c.contains("걸려") || c.contains("아직")
                 || c.contains("상태") || c.contains("하고있") || c.contains("하는중")
                 || c.contains("됐어") || c.contains("되고있") || c.contains("뭐해")
-                || c.contains("어때") || c.contains("잘되") || c.contains("잘돼");
+                || c.contains("어때") || c.contains("잘되") || c.contains("잘돼")
+                || c.contains("중단") || c.contains("멈췄") || c.contains("멈춰")
+                || c.contains("끊겼") || c.contains("실패") || c.contains("취소됐")
+                || c.contains("왜안") || c.contains("안됐") || c.contains("안돼");
         if (!statusWord) return false;
         return imageWord || running;
     }
@@ -1732,7 +1733,8 @@ public final class MainActivity extends Activity {
                     java.util.Set<String> done = new java.util.HashSet<>(
                             prefs.getStringSet("mailbox_replied", new java.util.HashSet<>()));
                     done.add(key);
-                    prefs.edit().putStringSet("mailbox_replied", done)
+                    prefs.edit().remove("mailbox_reply_fail_notice_" + sender)
+                            .putStringSet("mailbox_replied", done)
                             .putString("mailbox_last_reply", replyText)
                             .putString("mailbox_last_reply_key", key).apply();
                     try {
@@ -1758,8 +1760,8 @@ public final class MainActivity extends Activity {
                     long nowMs = System.currentTimeMillis();
                     String failKey = "mailbox_reply_fail_notice_" + sender;
                     if (nowMs - prefs.getLong(failKey, 0) > 10 * 60 * 1000L) {
-                        prefs.edit().putLong(failKey, nowMs).apply();
-                        db.addMessage("agent", sender + "에게 답장을 보내지 못했어요. 연결을 확인하고 \"" + sender + "한테 답장해\"라고 말하면 다시 시도할게요.");
+                        prefs.edit().putLong(failKey, nowMs).commit();
+                        db.addMessageIfNotLast("agent", sender + "에게 답장을 보내지 못했어요. 연결을 확인하고 \"" + sender + "한테 답장해\"라고 말하면 다시 시도할게요.");
                     }
                     db.audit("mailbox_reply_send_failed", sender);
                     if (!inForeground) {
@@ -3073,7 +3075,7 @@ public final class MainActivity extends Activity {
             WorkCards.update(db, workId, "대기 중", "앞 작업이 끝나면 바로 시작할게요.", null, null);
         }
         refresh();
-        setPresenceStatus("생각 중…");
+        statusView.setText("생각 중…");
         showWorkProgress("사진 수정 중");
         activeWorkCount.incrementAndGet();
         // 무한 진행 감시: 448px·12스텝 완성도 우선이라 8분으로는 정상 작업도 끊긴다.
@@ -3157,7 +3159,7 @@ public final class MainActivity extends Activity {
             WorkCards.update(db, workId, "대기 중", "앞 작업이 끝나면 바로 시작할게요.", null, null);
         }
         refresh();
-        setPresenceStatus("생각 중…");
+        statusView.setText("생각 중…");
         showWorkProgress(label);
         activeWorkCount.incrementAndGet();
         submitWork(workId, () -> {
@@ -3261,7 +3263,7 @@ public final class MainActivity extends Activity {
         }
         if (text.contains("업데이트") && (text.contains("있") || text.contains("됐") || text.contains("새 버전"))) {
             checkUpdates(true);
-            setPresenceStatus("업데이트 확인 중…");
+            statusView.setText("업데이트 확인 중…");
             return "";
         }
         // 웹 주소 붙여넣기
@@ -3381,7 +3383,7 @@ public final class MainActivity extends Activity {
         }
         if (text.contains("패치해") || text.contains("패치 확인") || text.contains("업데이트 확인")) {
             checkUpdates(true);
-            setPresenceStatus("업데이트 확인 중…");
+            statusView.setText("업데이트 확인 중…");
             return "";
         }
         return null;
@@ -3594,8 +3596,8 @@ public final class MainActivity extends Activity {
     }
 
     private void checkModel() {
-        setPresenceStatus("Gemini Nano 확인 중…");
-        if (nanoAgent == null) { setPresenceStatus("Gemini Nano 사용 불가"); return; }
+        statusView.setText("Gemini Nano 상태 확인 중…");
+        if (nanoAgent == null) { statusView.setText("Gemini Nano를 사용할 수 없어요."); return; }
         nanoAgent.checkAndDownload(new NanoAgent.Callback() {
             @Override public void onResult(String text) {
                 Toast.makeText(MainActivity.this, text, Toast.LENGTH_LONG).show();
@@ -3782,7 +3784,7 @@ public final class MainActivity extends Activity {
             return;
         }
         prefs.edit().putLong("last_update_check", System.currentTimeMillis()).apply();
-        if (manual) setPresenceStatus("업데이트 확인 중…");
+        if (manual) statusView.setText("업데이트 확인 중…");
         updateManager.check(url, new UpdateManager.Callback() {
             @Override
             public void onUpdate(UpdateManager.UpdateInfo info) {
@@ -3854,7 +3856,7 @@ public final class MainActivity extends Activity {
         updateDownloading = true;
         updateDoneBytes = 0;
         updateTotalBytes = 0;
-        setPresenceStatus("새 버전 받는 중 (" + NetworkStatus.shortLabel(this) + ")…");
+        statusView.setText("💻 새 버전 받는 중 (" + NetworkStatus.shortLabel(this) + ")…");
         showWorkProgress("새 버전 받는 중");
         updateManager.downloadAndInstall(info, new UpdateManager.InstallCallback() {
             @Override public void onProgress(long done, long total) {
@@ -4084,6 +4086,21 @@ public final class MainActivity extends Activity {
                 || c.matches("(사진|이사진)?바꿔(줘|주세요)?");
     }
 
+    /** 폰 안에서만 보는 사진 기본 설명(크기·밝기). 내용 인식은 아직 준비 중임을 솔직히 말한다. */
+    private String describePendingPhoto() {
+        try {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(pendingPhotoFile().getAbsolutePath(), opts);
+            return "사진 받았어요, 승운님. 위 말풍선에 사진이 그대로 보여요. "
+                    + opts.outWidth + "×" + opts.outHeight + " 크기예요. "
+                    + "사진 속 내용을 제가 직접 읽는 눈은 아직 준비 중이라, "
+                    + "바꾸고 싶은 걸 말해주시거나 '우편함에 의견 내줘'라고 하시면 바로 전할게요.";
+        } catch (Throwable e) {
+            return "사진 받았어요, 승운님. 위 말풍선에서 바로 보여요. 바꾸고 싶은 걸 말해주세요.";
+        }
+    }
+
     private String editPendingPhoto(String instruction) {
         return PhotoEditWorker.edit(this, instruction);
     }
@@ -4100,8 +4117,22 @@ public final class MainActivity extends Activity {
                 int read;
                 while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
                 PhotoEditWorker.markPendingPhotoAttached(this);
-                db.addMessage("owner", "[사진을 보냈어요]");
-                db.addMessage("agent", "사진 받았어요. 어떻게 바꿀까요? 예: 배경을 바닷가로 바꿔줘, 웃는 표정으로 바꿔줘, 옆 사람 지워줘");
+                // 말풍선에 사진 자체가 보이게 폰 안에만 사본을 남긴다(EXIF 제거).
+                String chatPhotoName = "";
+                try {
+                    Bitmap bmp = BitmapFactory.decodeFile(pendingPhotoFile().getAbsolutePath());
+                    if (bmp != null) {
+                        File dir = new File(getFilesDir(), "chat_photos");
+                        if (!dir.exists()) dir.mkdirs();
+                        chatPhotoName = System.currentTimeMillis() + ".jpg";
+                        try (FileOutputStream out = new FileOutputStream(new File(dir, chatPhotoName))) {
+                            out.write(PhotoPrivacy.stripExifToJpeg(bmp));
+                        }
+                    }
+                } catch (Throwable ignored) {}
+                db.addMessage("owner", chatPhotoName.isEmpty()
+                        ? "[사진을 보냈어요]" : "[사진:" + chatPhotoName + "]");
+                db.addMessage("agent", describePendingPhoto());
                 refresh();
             } catch (Exception e) {
                 Toast.makeText(this, "사진을 저장하지 못했어요.", Toast.LENGTH_LONG).show();
@@ -4126,7 +4157,7 @@ public final class MainActivity extends Activity {
     private void refreshMailboxBanner() {
         if (mailboxBanner == null || prefs == null) return;
         int unread = prefs.getInt("mailbox_unread", 0);
-        StringBuilder text = new StringBuilder("💬 비서끼리의 대화");
+        StringBuilder text = new StringBuilder("💌 비서끼리의 대화");
         if (unread > 0) text.append(" · 새 메시지 ").append(unread);
         text.append("  ›");
         mailboxBanner.setText(text.toString());
@@ -4140,7 +4171,7 @@ public final class MainActivity extends Activity {
     private void refresh() {
         if (db == null || transcriptView == null) return;
         refreshMailboxBanner();
-        refreshPresenceChip();
+        if (titleView != null) titleView.setText(prefs.getString("agent_name", "콜라"));
         if (avatarView != null && !workingAvatar) {
             File avatar = avatarFile();
             if (avatar.exists()) {
@@ -4174,11 +4205,12 @@ public final class MainActivity extends Activity {
             addBubble(false, "안녕하세요. 무엇을 해드릴까요?");
         } else {
             String previousSystem = "";
+            String previousAgent = "";
             for (String[] item : items) {
                 String role = item[1];
                 String text = item[2];
-                if ("owner".equals(role)) { addBubble(true, text, true, Long.parseLong(item[0])); previousSystem = ""; }
-                else if ("work".equals(role)) { addWorkCard(Long.parseLong(item[0]), text); previousSystem = ""; }
+                if ("owner".equals(role)) { addBubble(true, text, true, Long.parseLong(item[0])); previousSystem = ""; previousAgent = ""; }
+                else if ("work".equals(role)) { addWorkCard(Long.parseLong(item[0]), text); previousSystem = ""; previousAgent = ""; }
                 else if ("system".equals(role) || isLegacySystemNotice(text)) {
                     String label = systemNoticeLabel(text);
                     if (!label.equals(previousSystem)) addSystemPill(label, text, Long.parseLong(item[0]));
@@ -4188,8 +4220,11 @@ public final class MainActivity extends Activity {
                     if (text.startsWith("스스로 점검해서")) {
                         text = "스스로 점검해서 업데이트를 건의했어요.\n오른쪽 위 메뉴의 ‘건의 기록’에서 확인할 수 있어요.";
                     }
-                    addBubble(false, text, true, Long.parseLong(item[0]));
-                } else { addBubble(false, text, true, Long.parseLong(item[0])); previousSystem = ""; }
+                    if (!text.equals(previousAgent)) {
+                        addBubble(false, text, true, Long.parseLong(item[0]));
+                    }
+                    previousAgent = text;
+                } else { addBubble(false, text, true, Long.parseLong(item[0])); previousSystem = ""; previousAgent = ""; }
             }
         }
         transcriptScroll.post(() -> transcriptScroll.scrollTo(0,
@@ -4530,11 +4565,6 @@ public final class MainActivity extends Activity {
         }
         bubble.setBackground(bg);
         bubble.setElevation(dp(1));
-        // 긴 토큰(URL·영문)이 화면 밖으로 잘리지 않게 폭을 묶고 줄바꿈 품질을 올린다.
-        bubble.setMaxWidth(getResources().getDisplayMetrics().widthPixels
-                - dp(56) - dp(24));
-        bubble.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY);
-        bubble.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NORMAL);
         bubble.setOnLongClickListener(v -> {
             new AlertDialog.Builder(this)
                     .setItems(messageId > 0
@@ -4563,6 +4593,30 @@ public final class MainActivity extends Activity {
             return true;
         });
         if (mine) {
+            // 사진 말풍선: 글자만이 아니라 사진 자체를 썸네일로 보여준다.
+            if (text != null && text.startsWith("[사진:") && text.endsWith("]")) {
+                String name = text.substring(4, text.length() - 1);
+                File photo = new File(new File(getFilesDir(), "chat_photos"), name);
+                Bitmap bmp = photo.exists()
+                        ? BitmapFactory.decodeFile(photo.getAbsolutePath()) : null;
+                if (bmp != null) {
+                    ImageView image = new ImageView(this);
+                    image.setImageBitmap(bmp);
+                    image.setAdjustViewBounds(true);
+                    image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                    UiTheme.roundedClip(image, 16);
+                    image.setContentDescription("보낸 사진");
+                    LinearLayout.LayoutParams imageParams = new LinearLayout.LayoutParams(
+                            dp(220), ViewGroup.LayoutParams.WRAP_CONTENT);
+                    imageParams.setMargins(dp(56), 0, 0, dp(8));
+                    imageParams.gravity = Gravity.END;
+                    image.setLayoutParams(imageParams);
+                    transcriptView.addView(image);
+                    bubble.setText("[사진을 보냈어요]");
+                    bubble.setVisibility(View.GONE);
+                    return bubble;
+                }
+            }
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             params.setMargins(dp(56), 0, 0, dp(8));
@@ -4571,12 +4625,12 @@ public final class MainActivity extends Activity {
             transcriptView.addView(bubble);
             return bubble;
         }
-        // 118: 말풍선 앞 36dp 작은 아바타·이름 줄을 없애고 말풍선만 남긴다(대화 영역·시선 회수).
-        LinearLayout.LayoutParams bubbleParams = new LinearLayout.LayoutParams(
+        // 말풍선 아바타는 뺐다(가운데 히어로가 캐릭터를 맡는다). bubbleAvatarBitmap 로드는 유지.
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bubbleParams.setMargins(0, 0, dp(40), dp(8));
-        bubbleParams.gravity = Gravity.START;
-        bubble.setLayoutParams(bubbleParams);
+        params.setMargins(0, 0, dp(48), dp(8));
+        params.gravity = Gravity.START;
+        bubble.setLayoutParams(params);
         transcriptView.addView(bubble);
         return bubble;
     }
