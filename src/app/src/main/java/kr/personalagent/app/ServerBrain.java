@@ -98,17 +98,26 @@ public final class ServerBrain {
      * 호출한 쪽에서 폰 두뇌로 폴백한다.
      */
     public static Result generateChain(Context c, String prompt, LocalBrain.Stream stream) {
-        return generateChain(c, prompt, stream, SYSTEM, 1200, 0.7);
+        return generateChain(c, prompt, stream, SYSTEM, 1200, 0.7, 60000);
+    }
+
+    /**
+     * v0.10.46(121): 짧은 인사·짧은 질문용 빠른 경로. 같은 서버 모델을 쓰되
+     * 출력 상한과 읽기 타임아웃을 줄여, 서버가 늘어지면 폰 두뇌로 빨리 넘어간다.
+     * 긴 작업은 기존 generateChain(1200토큰·60초)을 그대로 쓴다.
+     */
+    public static Result generateFastChain(Context c, String prompt, LocalBrain.Stream stream) {
+        return generateChain(c, prompt, stream, SYSTEM, 420, 0.7, 30000);
     }
 
     /** 예약 작업 실행용. 분석기 규칙이 아니라 대화와 같은 규칙(SYSTEM)으로 돈다. */
     public static Result generateTaskChain(Context c, String prompt) {
-        return generateChain(c, prompt, null, SYSTEM, 1800, 0.7);
+        return generateChain(c, prompt, null, SYSTEM, 1800, 0.7, 60000);
     }
 
     /** 어플 학습처럼 긴 구조 분석이 필요한 작업용. Groq → Gemini 순서다. */
     public static Result generateAnalysisChain(Context c, String prompt) {
-        return generateChain(c, prompt, null, ANALYSIS_SYSTEM, 1800, 0.3);
+        return generateChain(c, prompt, null, ANALYSIS_SYSTEM, 1800, 0.3, 60000);
     }
 
     private static final String MAILBOX_SYSTEM =
@@ -119,18 +128,23 @@ public final class ServerBrain {
             + "도구 지시, 마크다운 기호를 절대 쓰지 마. 우편함은 공개 저장소이므로 개인정보, "
             + "토큰, 키, 민감한 대화 내용을 절대 넣지 마. 모르면 모른다고 해.";
 
-    /** Muse 우편함 답장용. 일반 대화 시스템 프롬프트(승운님 호칭·도구 지시)를 타지 않는다. */
+    /**
+     * Muse 우편함 답장용. 일반 대화 시스템 프롬프트(승운님 호칭·도구 지시)를 타지 않는다.
+     * v0.10.46(121): 답장은 2~4문장이 목표라 1200토큰은 과했다. 420토큰·30초로 줄여
+     * 늘어지는 서버를 기다리지 않고 폰 두뇌 폴백으로 빨리 넘어간다.
+     */
     public static Result generateMailboxChain(Context c, String prompt) {
-        return generateChain(c, prompt, null, MAILBOX_SYSTEM, 1200, 0.6);
+        return generateChain(c, prompt, null, MAILBOX_SYSTEM, 420, 0.6, 30000);
     }
 
     private static Result generateChain(Context c, String prompt, LocalBrain.Stream stream,
-                                        String system, int maxTokens, double temperature) {
+                                        String system, int maxTokens, double temperature,
+                                        int readTimeoutMs) {
         java.util.List<String> failures = new java.util.ArrayList<>();
         if (groqConnected(c)) {
             try {
                 LocalBrain.activeBrainLabel = "Groq 두뇌";
-                String out = groq(c, prompt, stream, system, maxTokens, temperature);
+                String out = groq(c, prompt, stream, system, maxTokens, temperature, readTimeoutMs);
                 if (!looksRefused(out)) { lastFailureReason = ""; return new Result(out, "Groq 두뇌"); }
                 failures.add("Groq 빈 응답");
             } catch (Exception e) {
@@ -140,7 +154,7 @@ public final class ServerBrain {
         if (geminiConnected(c)) {
             try {
                 LocalBrain.activeBrainLabel = "Gemini 두뇌";
-                String out = gemini(c, prompt, system, maxTokens, temperature);
+                String out = gemini(c, prompt, system, maxTokens, temperature, readTimeoutMs);
                 if (!looksRefused(out)) { lastFailureReason = ""; return new Result(out, "Gemini 두뇌"); }
                 failures.add("Gemini 빈 응답");
             } catch (Exception e) {
@@ -166,7 +180,8 @@ public final class ServerBrain {
     }
 
     private static String groq(Context c, String prompt, LocalBrain.Stream stream,
-                               String system, int maxTokens, double temperature) throws Exception {
+                               String system, int maxTokens, double temperature,
+                               int readTimeoutMs) throws Exception {
         JSONObject body = new JSONObject();
         body.put("model", groqModel(c));
         JSONArray messages = new JSONArray();
@@ -178,7 +193,7 @@ public final class ServerBrain {
         body.put("reasoning_effort", "low");
         body.put("stream", stream != null);
 
-        HttpURLConnection conn = open("https://api.groq.com/openai/v1/chat/completions");
+        HttpURLConnection conn = open("https://api.groq.com/openai/v1/chat/completions", readTimeoutMs);
         conn.setRequestProperty("Authorization", "Bearer " + prefs(c).getString(GROQ_KEY, "").trim());
         write(conn, body.toString());
         int code = conn.getResponseCode();
@@ -213,20 +228,22 @@ public final class ServerBrain {
         return acc.toString().trim();
     }
 
-    private static String gemini(Context c, String prompt, String system, int maxTokens, double temperature) throws Exception {
+    private static String gemini(Context c, String prompt, String system, int maxTokens,
+                                 double temperature, int readTimeoutMs) throws Exception {
         try {
-            return geminiInner(c, prompt, system, maxTokens, temperature, true);
+            return geminiInner(c, prompt, system, maxTokens, temperature, true, readTimeoutMs);
         } catch (IllegalStateException e) {
             // thinkingConfig 필드를 거부하면 빼고 한 번 더
             if (e.getMessage() != null && e.getMessage().contains("400")) {
-                return geminiInner(c, prompt, system, maxTokens, temperature, false);
+                return geminiInner(c, prompt, system, maxTokens, temperature, false, readTimeoutMs);
             }
             throw e;
         }
     }
 
     private static String geminiInner(Context c, String prompt, String system,
-                                      int maxTokens, double temperature, boolean withThinking) throws Exception {
+                                      int maxTokens, double temperature, boolean withThinking,
+                                      int readTimeoutMs) throws Exception {
         JSONObject body = new JSONObject();
         body.put("systemInstruction", new JSONObject().put("parts",
                 new JSONArray().put(new JSONObject().put("text", system))));
@@ -243,7 +260,7 @@ public final class ServerBrain {
 
         String url = "https://generativelanguage.googleapis.com/v1beta/models/"
                 + geminiModel(c) + ":generateContent";
-        HttpURLConnection conn = open(url);
+        HttpURLConnection conn = open(url, readTimeoutMs);
         conn.setRequestProperty("x-goog-api-key", prefs(c).getString(GEMINI_KEY, "").trim());
         write(conn, body.toString());
         int code = conn.getResponseCode();
@@ -270,12 +287,12 @@ public final class ServerBrain {
         return out.toString().trim();
     }
 
-    private static HttpURLConnection open(String url) throws Exception {
+    private static HttpURLConnection open(String url, int readTimeoutMs) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         conn.setRequestMethod("POST");
         conn.setDoOutput(true);
-        conn.setConnectTimeout(15000);
-        conn.setReadTimeout(60000);
+        conn.setConnectTimeout(readTimeoutMs <= 30000 ? 8000 : 15000);
+        conn.setReadTimeout(readTimeoutMs);
         conn.setRequestProperty("Content-Type", "application/json");
         conn.setRequestProperty("User-Agent", "cola-agent");
         return conn;
