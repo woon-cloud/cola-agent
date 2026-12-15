@@ -47,7 +47,7 @@ public final class MiniAppsActivity extends Activity {
         getWindow().setStatusBarColor(UiTheme.CHAT_BG);
         getWindow().setNavigationBarColor(UiTheme.CHAT_BG);
         getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+                0);
         UiInsets.apply(root, 0, 0, 0, 0);
 
         ScrollView scroll = new ScrollView(this);
