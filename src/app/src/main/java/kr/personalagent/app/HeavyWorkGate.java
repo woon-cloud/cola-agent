@@ -23,6 +23,11 @@ public final class HeavyWorkGate {
         return GATE.tryAcquire(Math.max(0L, timeoutSeconds), TimeUnit.SECONDS);
     }
 
+    /** 148 피클: 폰 두뇌 대기는 초 단위가 아니라 ms 단위로 끊는다. */
+    public static boolean tryAcquireMs(long timeoutMs) throws InterruptedException {
+        return GATE.tryAcquire(Math.max(0L, timeoutMs), TimeUnit.MILLISECONDS);
+    }
+
     public static void release() {
         // 과다 해제로 permit이 늘어나는 것을 막는다.
         if (GATE.availablePermits() < 2) GATE.release();
