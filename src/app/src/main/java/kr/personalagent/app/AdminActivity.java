@@ -44,7 +44,8 @@ public final class AdminActivity extends Activity {
     private TextView chipBrain;
     private TextView chipCaption;
     private LinearLayout statusGrid;
-    private final TextView[] gridValues = new TextView[3];
+    private static final String[] STATUS_LABELS = {"서버 두뇌", "서버 두뇌 순서", "폰 두뇌"};
+    private final TextView[] gridValues = new TextView[STATUS_LABELS.length];
     private TextView toggleGridText;
 
     // ③ 내 규칙
@@ -52,7 +53,6 @@ public final class AdminActivity extends Activity {
     private LinearLayout approvalRows;
     private final TextView[] approvalValues = new TextView[UserRules.CATEGORIES.length];
     private TextView conditionValue;
-    private TextView modeValue;
 
     // ④ 고급
     private LinearLayout advancedBody;
@@ -177,7 +177,7 @@ public final class AdminActivity extends Activity {
         card.addView(chipCaption);
 
         TextView more = new TextView(this);
-        more.setText("나머지 상태 3개 보기");
+        more.setText("나머지 상태 " + STATUS_LABELS.length + "개 보기");
         more.setTextSize(12.5f);
         more.setTextColor(UiTheme.CHAT_MUTED);
         more.setPadding(dp(16), dp(10), dp(16), dp(12));
@@ -223,14 +223,14 @@ public final class AdminActivity extends Activity {
         if (statusGrid == null) return;
         statusGrid.setVisibility(statusOpen ? View.VISIBLE : View.GONE);
         if (toggleGridText != null) {
-            toggleGridText.setText(statusOpen ? "나머지 상태 접기" : "나머지 상태 3개 보기");
+            toggleGridText.setText(statusOpen ? "나머지 상태 접기" : "나머지 상태 " + STATUS_LABELS.length + "개 보기");
         }
         if (statusOpen) fillStatusGrid();
     }
 
     private void fillStatusGrid() {
         // 138 피클 정리: 아래 조작 행과 겹치는 상태는 빼고 두뇌 상태만 남긴다.
-        String[] labels = new String[]{"서버 두뇌", "서버 두뇌 순서", "폰 두뇌"};
+        String[] labels = STATUS_LABELS;
         String[] values = statusValues();
         if (gridValues[0] == null) {
             statusGrid.removeAllViews();
@@ -289,7 +289,7 @@ public final class AdminActivity extends Activity {
                 () -> startActivity(new Intent(this, VoiceSettingsActivity.class)));
         navRow(card, "이미지 AI", "그림 그리기 · 사진 수정", null,
                 () -> startActivity(new Intent(this, ImageAiActivity.class)));
-        navRow(card, "사진 수정", "직접 칠해서 그 부분만 고치기", null,
+        navRow(card, "사진 수정", "말로 지시해서 그 부분만 고치기", null,
                 () -> startActivity(new Intent(this, PhotoEditActivity.class)));
         navRow(card, "보조 앱", "콜라가 쓸 앱 연결", null,
                 () -> startActivity(new Intent(this, HelperAppsActivity.class)));
@@ -580,6 +580,10 @@ public final class AdminActivity extends Activity {
             AgentDb countDb = new AgentDb(this);
             int count = countDb.countSystemNotices();
             countDb.close();
+            if (count == 0) {
+                Toast.makeText(this, "정리할 시스템 알림 기록이 없어요.", Toast.LENGTH_SHORT).show();
+                return;
+            }
             new AlertDialog.Builder(this)
                     .setTitle("시스템 알림 기록 정리")
                     .setMessage("시스템 알림 기록 " + count + "개를 지울까요? 대화와 기억은 그대로예요.")
@@ -677,7 +681,6 @@ public final class AdminActivity extends Activity {
                     ? "조건 없음" : TextUtils.ellipsize(cond, conditionValue.getPaint(), dp(120),
                     TextUtils.TruncateAt.END).toString());
         }
-        if (modeValue != null) modeValue.setText(UserRules.agentMode(this));
 
         if (brainDownloadValue != null) {
             brainDownloadValue.setText(LocalBrain.ready9(this) ? "준비됨 ✓ 최신"
@@ -1024,38 +1027,6 @@ public final class AdminActivity extends Activity {
                 .show();
     }
 
-    private void showModeSwitcher() {
-        String[] modes = {"일반", "관리자", "성인", "티켓팅", "학습", "업무", "블로그", "사용자 지정"};
-        new AlertDialog.Builder(this)
-                .setTitle("모드 전환")
-                .setItems(modes, (dialog, which) -> {
-                    String mode = modes[which];
-                    if ("성인".equals(mode)) {
-                        new AlertDialog.Builder(this)
-                                .setTitle("성인 모드")
-                                .setMessage("본인이 19세 이상이며, 합법적인 성인 관련 작업에만 사용한다는 것을 확인합니다. "
-                                        + "연령 인증 우회나 불법 콘텐츠에는 사용할 수 없습니다.")
-                                .setPositiveButton("본인 확인하고 전환", (d, w) -> setMode(mode))
-                                .setNegativeButton("취소", null)
-                                .show();
-                    } else {
-                        setMode(mode);
-                    }
-                })
-                .setNegativeButton("취소", null)
-                .show();
-    }
-
-    private void setMode(String mode) {
-        prefs.edit()
-                .putString("agent_mode", mode)
-                .putBoolean("adult_confirmed", "성인".equals(mode))
-                .apply();
-        new AgentDb(this).audit("mode_changed", mode);
-        Toast.makeText(this, mode + " 모드로 전환했어요.", Toast.LENGTH_SHORT).show();
-        refresh();
-    }
-
     private void showAutoConditionsDialog() {
         EditText input = new EditText(this);
         input.setHint("예: 티스토리, 임시저장 (쉼표로 구분, 모두 들어 있을 때만 자동)");
@@ -1070,24 +1041,6 @@ public final class AdminActivity extends Activity {
                     UserRules.setAutoConditions(this, input.getText().toString());
                     Toast.makeText(this, "자동 실행 조건을 저장했어요.", Toast.LENGTH_SHORT).show();
                     refresh();
-                })
-                .setNegativeButton("취소", null)
-                .show();
-    }
-
-    private void showCustomModeDialog() {
-        EditText input = new EditText(this);
-        input.setHint("예: 업무 모드에서는 짧고 정확하게, 블로그 모드에서는 자료수집부터");
-        input.setText(UserRules.customModeInstruction(this));
-        input.setMinLines(3);
-        UiTheme.warmInput(input);
-        new AlertDialog.Builder(this)
-                .setTitle("사용자 모드 지시")
-                .setMessage("콜라가 답변과 작업에서 따를 승운님만의 지시예요. 휴대폰 안에만 저장돼요.")
-                .setView(input)
-                .setPositiveButton("저장", (dialog, which) -> {
-                    UserRules.setCustomModeInstruction(this, input.getText().toString());
-                    Toast.makeText(this, "모드 지시를 저장했어요.", Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton("취소", null)
                 .show();
