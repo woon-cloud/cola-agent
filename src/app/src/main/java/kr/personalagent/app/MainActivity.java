@@ -2586,6 +2586,30 @@ public final class MainActivity extends Activity {
 
     private String cleanReply(String text) {
         if (text == null) return "";
+        // 145 피클 지적: 프롬프트 복창/owner: 누출 차단. 마커 줄은 통째로 지운다.
+        {
+            StringBuilder kept = new StringBuilder();
+            boolean leaked = false;
+            for (String line : text.split("\n")) {
+                String tr = line.trim();
+                if (tr.startsWith("[현재 요청]") || tr.startsWith("[도구 사용법]")
+                        || tr.startsWith("[답변 규칙]") || tr.startsWith("[기억]")
+                        || tr.startsWith("[최근 대화]") || tr.startsWith("[학습한")
+                        || tr.startsWith("[사용자 규칙]") || tr.startsWith("[핵심 규칙]")
+                        || tr.startsWith("[작업]") || tr.startsWith("[다시 답하라]")
+                        || tr.toLowerCase().startsWith("owner:") || tr.toLowerCase().startsWith("system:")
+                        || tr.toLowerCase().startsWith("user:") || tr.toLowerCase().startsWith("assistant:")
+                        || tr.contains("<|im_start|>") || tr.contains("<|im_end|>")
+                        || tr.startsWith("너는 콜라야") || tr.startsWith("너는 이 휴대폰 주인")) {
+                    leaked = true; continue;
+                }
+                if (kept.length() > 0) kept.append("\n");
+                kept.append(line);
+            }
+            text = kept.toString().trim();
+            if (leaked && text.length() < 4) return "답을 제대로 만들지 못했어요. 한 번만 다시 말해주세요.";
+            if (text.isEmpty()) return text;
+        }
         // 도구 문법은 내부용이다. 사용자에게 그대로 노출하지 않는다.
         String t = text.replaceAll("(?m)^\\s*\\[도구:[^\\]]*\\]\\s*(\\([^)]*\\))?\\s*", "")
                 .replaceAll("\\[도구:[^\\]]*\\]", "");
@@ -2635,12 +2659,20 @@ public final class MainActivity extends Activity {
                 .replaceAll("감마가 맞아요", "콜라가 맞아요")
                 .replaceAll("감마야~", "콜라야~");
         // 144 실기기: Kanana가 반말로 답했다. 흔한 반말 표현·어미를 존댓말로 다듬는다.
-        t = t.replace("너도 알다시피", "승운님도 아시다시피")
-                .replace("알다시피", "아시다시피")
-                .replaceAll("(?m)(^|[.!?]\\s*)(알겠어|좋아|그래|맞아|응)([.!?]|$)", "$1네, 승운님$3")
-                .replaceAll("(?m)(해|야|지|거야|잖아|인데|거든|래|자)\\s*$", "해요")
-                .replaceAll("(?m)(해|야|지|거야|잖아|인데|거든|래|자)([.!?])\\s*$", "해요$2")
-                .replace("/no_think", "");
+        // 145 피클: 정규식 어미 수술은 단어 중간을 깬다. 반말 어미 표로 바꾼다.
+        String[][] banmal = {
+                {"너도 알다시피", "승운님도 아시다시피"}, {"알다시피", "아시다시피"},
+                {"뿐이야", "뿐이에요"}, {"모르겠어", "모르겠어요"}, {"알겠어", "알겠습니다"},
+                {"할게", "할게요"}, {"해줄게", "해드릴게요"}, {"좋아", "좋아요"},
+                {"맞아", "맞아요"}, {"그래", "그래요"}, {"이야", "이에요"},
+                {"거야", "거예요"}, {"잖아", "잖아요"}, {"인데", "인데요"},
+                {"거든", "거든요"}, {"할래", "할래요"}, {"해봐", "해보세요"},
+                {"봐봐", "봐보세요"}, {"있어", "있어요"}, {"없어", "없어요"},
+                {"돼", "돼요"}, {"안 돼", "안 돼요"}, {"몰라", "모르겠어요"}};
+        for (String[] pair : banmal) {
+            t = t.replaceAll(java.util.regex.Pattern.quote(pair[0]) + "(?=[.!?\\s]|$)", pair[1]);
+        }
+        t = t.replace("/no_think", "");
         t = t.replaceAll("저는 현재[^.]*?할 수 없습니다\\.?", "그건 아직 어려워요.")
                 .replace("직접 수행할 수 없습니다", "직접 하긴 어려워요")
                 .replace("수행할 수 없습니다", "하기 어려워요")
@@ -2764,7 +2796,13 @@ public final class MainActivity extends Activity {
                                   boolean fast) throws Exception {
         LocalBrain.Stream stream = workId > 0 ? null : partial -> showStreamingBubble(partial);
         String mode = prefs.getString("brain_mode", "auto");
-        boolean phoneOnly = "phone".equals(mode) || "fast".equals(mode) || "big".equals(mode);
+        // 145 피클 지적: "서버 말고 작은두뇌로 답해"처럼 문장 속 지정도 폰 강제.
+        String compactUser = userText == null ? "" : userText.replace(" ", "");
+        boolean explicitPhone = compactUser.contains("서버말고") || compactUser.contains("서버없이")
+                || compactUser.contains("서버는말고") || compactUser.contains("폰두뇌로")
+                || compactUser.contains("작은두뇌로") || compactUser.contains("큰두뇌로")
+                || compactUser.contains("카나나로답") || compactUser.contains("폰으로답");
+        boolean phoneOnly = explicitPhone || "phone".equals(mode) || "fast".equals(mode) || "big".equals(mode);
         boolean serverOnly = "server".equals(mode);
         boolean sensitive = ServerBrain.isSensitive(userText);
         // 123: 방금 서버가 실패했으면 짧은 대화는 같은 실패를 또 기다리지 않고 폰 두뇌로 간다.
@@ -2921,8 +2959,8 @@ public final class MainActivity extends Activity {
                 }
                 if (brain.contains("작은 두뇌") || brain.contains("큰 두뇌")) {
                     if (detail.length() > 0) detail.append(" · ");
-                    if (brain.contains("Gemma") && !LocalBrain.lastGemmaBackend.isEmpty()) {
-                        detail.append(LocalBrain.lastGemmaBackend).append(" · ");
+                    if (!LocalBrain.lastBackend.isEmpty()) {
+                        detail.append(LocalBrain.lastBackend).append(" · ");
                     }
                     if (LocalBrain.lastLoadReused) {
                         detail.append("모델 재사용");
@@ -2948,8 +2986,8 @@ public final class MainActivity extends Activity {
             if (!reply.contains("초 걸렸어요")) {
                 double totalSec = (System.currentTimeMillis() - turnStartMs) / 1000.0;
                 String brain = lastBrainLabel == null || lastBrainLabel.isEmpty() ? "폰 두뇌" : lastBrainLabel;
-                String gpu = brain.contains("Gemma") && !LocalBrain.lastGemmaBackend.isEmpty()
-                        ? " · " + LocalBrain.lastGemmaBackend : "";
+                String gpu = !LocalBrain.lastBackend.isEmpty()
+                        ? " · " + LocalBrain.lastBackend : "";
                 reply = reply + String.format(java.util.Locale.KOREA,
                         "\n— %s · 전체 %.1f초 걸렸어요%s", brain, totalSec, gpu);
             }
@@ -3959,7 +3997,8 @@ public final class MainActivity extends Activity {
                 || compactName.contains("승운님누구"))) {
             return owner + "님은 제 주인이세요. 저는 " + agent + "이고, 이 휴대폰 안에서 " + owner + "님을 위해 일해요.";
         }
-        if (text.length() <= 24 && (text.contains("내가 누군지") || text.contains("내 이름") || text.contains("나는 누구"))) {
+        if (text.length() <= 24 && (text.contains("내가 누군지") || text.contains("내 이름") || text.contains("나는 누구")
+                || text.contains("나 누군지") || text.contains("내가 누구게") || text.contains("나 누구"))) {
             return "네, 알아요. " + owner + "님이에요. 저는 " + agent + "이고, 이 휴대폰 안에서 " + owner + "님을 위해 일해요.";
         }
         if (text.length() <= 24 && (text.contains("너는 누구") || text.contains("네 이름") || text.contains("니 이름"))) {
@@ -4096,24 +4135,18 @@ public final class MainActivity extends Activity {
 
     /** 짧은 대화용 슬림 프롬프트: 핵심 규칙·최근 대화·관련 기억만 남겨 첫 토큰을 앞당긴다. */
     private String buildShortPrompt(String userText) {
-        String owner = prefs.getString("owner_name", "박승운").trim();
-        if (owner.isEmpty() || owner.equals("주인") || owner.equals("주인님")) owner = "박승운";
+        // 145 피클: 지시문은 system(LocalBrain/ServerBrain)이 담당한다.
+        // 유저 턴에는 기억·최근 대화·현재 요청만 넣어 복창을 막는다.
         StringBuilder prompt = new StringBuilder();
-        prompt.append("너는 콜라야. 네 이름은 콜라이고 Gemma·Qwen은 두뇌 이름일 뿐 네 이름이 아니야. 자기소개는 저는 콜라예요로 시작해. ").append(owner)
-                .append("님의 개인 비서야. 승운님이라고 부르고 밝고 친근한 존댓말로 핵심부터 짧게(보통 3문장 이내) 한국어로 답해. ")
-                .append("보고서체·공문체와 '검토해 주세요', '알려 주세요' 같은 딱딱한 마무리·되묻기를 쓰지 마. ")
-                .append("생각 과정·분석을 출력하지 말고 마크다운 기호를 쓰지 마. 모르면 모른다고 해. ")
-                .append("결제·전송·삭제·개인정보 공유는 승인 없이 하지 마.\n");
-        List<String> memories = userText.trim().length() <= 20 ? java.util.Collections.emptyList()
-                : relevant(db.searchMemories("", 500), userText, 2, false);
+        List<String> memories = relevant(db.searchMemories("", 500), userText, 3, true);
         if (!memories.isEmpty()) {
             prompt.append("[기억]\n");
-            for (String memory : memories) prompt.append("- ").append(clip(memory, 100)).append("\n");
+            for (String memory : memories) prompt.append("- ").append(clip(memory, 120)).append("\n");
         }
-        List<String> messages = db.recentMessages(3);
+        List<String> messages = db.recentMessages(6);
         if (!messages.isEmpty()) {
             prompt.append("[최근 대화]\n");
-            for (String message : messages) prompt.append(clip(message, 120)).append("\n");
+            for (String message : messages) prompt.append(clip(message, 220)).append("\n");
         }
         prompt.append("[현재 요청]\n").append(clip(userText, 900));
         return prompt.toString();
