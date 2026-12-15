@@ -13,6 +13,7 @@ final class KleinEngine {
     private static volatile boolean cancel;
     private static volatile boolean loaded;
     private static volatile boolean verified;
+    static volatile String lastLoadError = "";
 
     private static final String RAW = "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/klein/";
     // 파일명, URL, 바이트, sha256
@@ -68,9 +69,36 @@ final class KleinEngine {
 
     static synchronized boolean loadLibrary(Context c) {
         if (loaded) return true;
-        if (!verifyManifest(c)) return false;
-        try { System.load(soFile(c).getAbsolutePath()); loaded = true; return true; }
-        catch (Throwable e) { return false; }
+        if (!ready(c)) { lastLoadError = "파일 크기 불일치 so=" + soFile(c).length(); return false; }
+        if (!verifyManifest(c)) { lastLoadError = "해시 검증 실패"; return false; }
+        // 143 실기기: filesDir에서 직접 로드 실패. codeCache로 복사해 읽기전용+실행권한으로 로드.
+        try {
+            File cache = new File(c.getCodeCacheDir(), "libcola_sd_klein.so");
+            if (!cache.exists() || cache.length() != soFile(c).length()) {
+                File tmp = new File(c.getCodeCacheDir(), "libcola_sd_klein.so.tmp");
+                try (InputStream in = new BufferedInputStream(new FileInputStream(soFile(c)));
+                     OutputStream out = new BufferedOutputStream(new FileOutputStream(tmp))) {
+                    byte[] buf = new byte[1 << 20]; int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                }
+                if (!sha256(tmp).equals(SO_SHA)) { tmp.delete(); lastLoadError = "복사본 해시 불일치"; return false; }
+                if (cache.exists()) cache.delete();
+                if (!tmp.renameTo(cache)) { lastLoadError = "codeCache 이동 실패"; return false; }
+            }
+            cache.setReadable(true, true); cache.setExecutable(true, true); cache.setReadOnly();
+            try { System.load(cache.getAbsolutePath()); }
+            catch (Throwable e1) {
+                // 폴백: 원본 경로도 시도하고 두 오류를 모두 남긴다
+                try { System.load(soFile(c).getAbsolutePath()); }
+                catch (Throwable e2) {
+                    lastLoadError = "codeCache: " + e1 + " / files: " + e2
+                        + " so=" + soFile(c).length() + " cache=" + cache.length()
+                        + " exec=" + cache.canExecute() + " read=" + cache.canRead();
+                    return false;
+                }
+            }
+            loaded = true; lastLoadError = ""; return true;
+        } catch (Throwable e) { lastLoadError = String.valueOf(e); return false; }
     }
 
     static void download(Context c, Progress p) throws Exception {
@@ -103,7 +131,7 @@ final class KleinEngine {
             if (so.exists()) so.delete();
             if (!tmp.renameTo(so)) throw new IOException("엔진 파일 이동 실패");
             so.setReadOnly();
-            if (!loadLibrary(c)) throw new IOException("엔진 로드 실패(기존 엔진은 그대로예요)");
+            if (!loadLibrary(c)) throw new IOException("엔진 로드 실패: " + lastLoadError + " (기존 엔진은 그대로예요)");
         } finally { downloading = false; }
     }
 
