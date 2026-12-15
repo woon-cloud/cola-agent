@@ -65,7 +65,12 @@ public class LocalBrain {
         // 이미지 엔진이 도는 동안 두뇌까지 올리면 메모리가 겹친다. 다음 기회에 올린다.
         if (ImageEngine.isGenerating() || HeavyWorkGate.imageWorkActive() || ImageJobs.isRunning()) return;
         try {
-            File preferred = ready4(c) ? fallbackFile(c) : (ready9(c) ? modelFile(c) : null);
+            // v0.10.46(121): 큰 두뇌 모드면 9B를, 그 외에는 빠른 두뇌(4B)를 먼저 올려
+            // 첫 답장이 모델 불러오는 시간만큼 늦어지지 않게 한다.
+            boolean bigMode = "big".equals(brainMode(c));
+            File preferred = bigMode
+                    ? (ready9(c) ? modelFile(c) : (ready4(c) ? fallbackFile(c) : null))
+                    : (ready4(c) ? fallbackFile(c) : (ready9(c) ? modelFile(c) : null));
             if (preferred != null && (model == null || !preferred.getAbsolutePath().equals(loadedPath))) loadModel(preferred);
         } catch (Throwable ignored) { unload(); }
         phase = "";
@@ -104,7 +109,7 @@ public class LocalBrain {
     /** Muse 우편함 답장용. 일반 대화 시스템 프롬프트(승운님 호칭·도구 안내)를 타지 않는다. */
     public static synchronized String generateMailbox(Context c, String prompt) throws Exception {
         String system = "너는 콜라야. Muse가 우편함으로 너에게 직접 물었다. 사용자에게 답하는 게 아니라 Muse에게 1인칭으로 짧고, 친구처럼 편하고 따뜻하게 한국어로 답장 본문만 써. 장난도 가볍게 섞어. 보고서체·공문체와 '검토해 주세요', '감사하겠습니다' 같은 딱딱한 문구는 쓰지 마. 기계적인 정형 문구는 피하고 네 생각을 솔직하게 말해. 생각 과정, 분석, 도구 지시, 마크다운 기호를 절대 쓰지 마. 우편함은 공개 저장소이므로 개인정보, 토큰, 키, 민감한 대화 내용을 절대 넣지 마. 모르면 모른다고 해.";
-        return generateInternal(c, prompt, "Muse 우편함 답장", false, null, 220, system);
+        return generateInternal(c, prompt, "Muse 우편함 답장", false, null, 180, system);
     }
     /** 벼리 공주 등 민감한 개인 글쓰기 전용. 폰 두뇌만 쓰고 서버로 보내지 않는다. */
     public static synchronized String generatePrivate(Context c, String prompt, int maxTokens) throws Exception {
