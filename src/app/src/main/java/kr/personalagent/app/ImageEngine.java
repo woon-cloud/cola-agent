@@ -948,8 +948,47 @@ public final class ImageEngine {
                       + Math.abs((rp[i]&0xFF)-(sp[i]&0xFF)))/3.0;
                 n++;
             }
-            return String.format(java.util.Locale.US, " · bandRev%%=%.1f · genΔ머리=%.1f",
-                    lastBandRevPct, n==0?0:sum/n);
+            // 111(피클) 지표: chestDark%(쐐기 결과 휘도<100), sleeveΔ(소매 띠 옷 변화량)
+            double chestDark = 0, sleeveDelta = 0;
+            try {
+                float[] wg = lastSegmentation.wedge;
+                float[] fb = lastSegmentation.faceBoxFor(source.getWidth(), source.getHeight());
+                float jaw = lastSegmentation.jawYFor(source.getWidth(), source.getHeight());
+                Bitmap cm = lastSegmentation.clothesMask == null ? null
+                        : Bitmap.createScaledBitmap(lastSegmentation.clothesMask, w, h, true);
+                int[] cp = new int[w*h];
+                if (cm != null) cm.getPixels(cp,0,w,0,0,w,h);
+                long darkN=0, wedgeN=0, sleeveN=0; double sleeveSum=0;
+                float faceCx = fb[0] + fb[2]/2f;
+                for (int y=0;y<h;y++) {
+                    float ny=(y+0.5f)/h;
+                    float t = wg[2]>wg[1] ? (ny-wg[1])/(wg[2]-wg[1]) : 0f;
+                    float half = wg[3] + (wg[4]-wg[3])*t;
+                    for (int x=0;x<w;x++) {
+                        float nx=(x+0.5f)/w; int i=y*w+x;
+                        if (ny>=wg[1] && ny<=wg[2] && Math.abs(nx-wg[0])<=half) {
+                            wedgeN++;
+                            int rp2=rp[i];
+                            int lum=(((rp2>>16)&0xFF)*77+((rp2>>8)&0xFF)*151+(rp2&0xFF)*28)>>8;
+                            if (lum<100) darkN++;
+                        }
+                        float adxFace = fb[2]>0 ? Math.abs(nx-faceCx)/fb[2] : 99f;
+                        int cv=cp[i];
+                        boolean isClothes = Math.max((cv>>16)&0xFF,Math.max((cv>>8)&0xFF,cv&0xFF))>32;
+                        if (isClothes && ny>=jaw+0.08f && ny<=jaw+0.22f && adxFace>=0.85f && adxFace<=1.35f) {
+                            sleeveSum += (Math.abs(((rp[i]>>16)&0xFF)-((sp[i]>>16)&0xFF))
+                                  + Math.abs(((rp[i]>>8)&0xFF)-((sp[i]>>8)&0xFF))
+                                  + Math.abs((rp[i]&0xFF)-(sp[i]&0xFF)))/3.0;
+                            sleeveN++;
+                        }
+                    }
+                }
+                chestDark = wedgeN==0?0:darkN*100.0/wedgeN;
+                sleeveDelta = sleeveN==0?0:sleeveSum/sleeveN;
+            } catch (Throwable ignored) {}
+            return String.format(java.util.Locale.US,
+                    " · bandRev%%=%.1f · genΔ머리=%.1f · chestDark%%=%.1f · sleeveΔ=%.1f",
+                    lastBandRevPct, n==0?0:sum/n, chestDark, sleeveDelta);
         } catch (Throwable e) { return ""; }
     }
 
@@ -1982,7 +2021,7 @@ public final class ImageEngine {
         original.getPixels(origPx, 0, w, 0, 0, w, h);
         result.getPixels(resPx, 0, w, 0, 0, w, h);
         maskSized.getPixels(maskPx, 0, w, 0, 0, w, h);
-        int featherRadius = Math.max(8, Math.min(12, Math.min(w, h) / 90));
+        int featherRadius = 5; // 111(피클): 8px 페더가 얇은 소매 띠를 반씩 원본 검정과 섞었다
         maskPx = boxBlurAlpha(maskPx, w, h, featherRadius);
         for (int i = 0; i < origPx.length; i++) {
             int v = Math.max((maskPx[i] >> 16) & 0xFF,
