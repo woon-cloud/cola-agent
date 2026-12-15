@@ -1,0 +1,1020 @@
+package kr.personalagent.app;
+
+/**
+ * 참고 옷 사진 → 옷 속성(성별 힌트·종류·넥라인·소매·하의·기장·재질·패턴·색) 추출(초안).
+ *
+ * 폰 안에서만 계산한다(외부 전송 없음). 두 단계로 쓴다.
+ *
+ *  A단계(있으면 최우선): AutoSegmentation.Result의 clothesMask·faceBox·jaw를 받는다.
+ *     MediaPipe selfie multiclass가 옷/얼굴/머리 마스크를 이미 만들어 두므로 좌표가 정확하다.
+ *  B단계(폴백): 마스크가 없거나 실패하면 픽셀만으로 배경·피부·옷을 나눈다.
+ *     지금 ExampleClothing.designPhrases가 하는 일을 넓힌 것이고 정확도는 A보다 낮다.
+ *
+ * 핵심 발상은 "목선 곡선"이다. 어깨선 아래에서 열마다 '옷이 처음 나타나는 y'를 모으면
+ * V(가운데만 깊다)·스퀘어(가운데가 평평한 단)·라운드(완만한 곡선)·하이넥(어깨선 바로 아래)·
+ * 튜브톱(가슴 위 전체가 피부)·오프숄더(양쪽 어깨가 피부)가 모양으로 갈린다.
+ * 기존 코드의 띠 평균 방식은 상반신 클로즈업에서 무너졌는데(116), 곡선은 그 경우에도 남는다.
+ *
+ * 주의: 여기 임계값은 합성 도형으로 배관을 확인한 값이다. 실제 사진 보정은
+ * 폰에서 [옷 분석] 진단 카드로 사진별 속성을 찍어 승운님이 보고 고치는 절차가 필요하다.
+ * 개인 사진은 테스트에 쓰지 않는다.
+ */
+public final class OutfitAnalyzer {
+    private OutfitAnalyzer() {}
+
+    // ── 입력 ────────────────────────────────────────────────────────
+    public static final class Input {
+        public int[] px;          // ARGB, 행 우선
+        public int w, h;
+        public byte[] cloth;      // 옵션: 0=아님, 255=옷 (mw*mh)
+        public int mw, mh;
+        public float[] faceBox;   // 옵션: {x, y, w, h} 0~1
+        public float jawY;        // 옵션: 0~1
+
+        public Input(int[] px, int w, int h) { this.px = px; this.w = w; this.h = h; }
+
+        public Input withMask(byte[] cloth, int mw, int mh) {
+            this.cloth = cloth; this.mw = mw; this.mh = mh; return this;
+        }
+
+        public Input withFace(float[] faceBox, float jawY) {
+            this.faceBox = faceBox; this.jawY = jawY; return this;
+        }
+    }
+
+    // ── 출력 ────────────────────────────────────────────────────────
+    public static final class Attrs {
+        public String genderHint = "";      // "F" | "M" | ""
+        public String top = "unknown";      // dress/blouse/shirt/knit/suit/coat/hoodie/pajama/top
+        public String neck = "unknown";     // deep_v/v/square/round/high/tube/halter/off_shoulder/one_shoulder
+        public float neckDepth = 0f;        // 어깨선 대비 파인 깊이(0~1)
+        public String sleeve = "unknown";   // long/short/sleeveless
+        public String bottom = "unknown";   // skirt/pants/none
+        public String length = "unknown";   // mini/midi/maxi/top
+        public String[] materials = new String[0];
+        public String[] patterns = new String[0];
+        public String color = "";
+        public float confNeck = 0f, confSleeve = 0f, confBottom = 0f, confGender = 0f;
+        public String diag = "";
+
+        /** 프롬프트에 붙일 영어 특징. null/빈 문자열이면 아무것도 못 뽑은 것. */
+        public String toEnglish() {
+            StringBuilder sb = new StringBuilder();
+            for (String m : materials) add(sb, m);
+            for (String p : patterns) add(sb, p);
+            if (!"unknown".equals(neck)) add(sb, neckPhrase(neck, neckDepth));
+            if ("long".equals(sleeve)) add(sb, "long sleeves");
+            else if ("sleeveless".equals(sleeve)) add(sb, "sleeveless");
+            else if ("short".equals(sleeve)) add(sb, "short sleeves");
+            if ("skirt".equals(bottom)) add(sb, "skirt");
+            else if ("pants".equals(bottom)) add(sb, "pants");
+            if ("mini".equals(length)) add(sb, "mini length");
+            else if ("maxi".equals(length)) add(sb, "maxi length");
+            if (!"unknown".equals(top)) add(sb, top);
+            return sb.toString();
+        }
+
+        /** 화면 표시용 한국어. */
+        public String toKorean() {
+            StringBuilder sb = new StringBuilder();
+            if (!color.isEmpty()) sb.append(colorKo(color)).append(" ");
+            if (!"unknown".equals(top)) sb.append(topKo(top));
+            if (!"unknown".equals(neck)) sb.append(" · ").append(neckKo(neck));
+            if (!"unknown".equals(sleeve)) sb.append(" · ").append(sleeveKo(sleeve));
+            if (!"unknown".equals(bottom)) sb.append(" · ").append(bottomKo(bottom));
+            if (!"unknown".equals(length)) sb.append(" · ").append(lengthKo(length));
+            for (String m : materials) sb.append(" · ").append(matKo(m));
+            for (String p : patterns) sb.append(" · ").append(patKo(p));
+            if (genderHint.equals("F")) sb.append(" · 여성 추정");
+            if (genderHint.equals("M")) sb.append(" · 남성 추정");
+            return sb.toString().trim();
+        }
+
+        private static void add(StringBuilder sb, String s) {
+            if (s == null || s.trim().isEmpty()) return;
+            if (sb.indexOf(s) >= 0) return;
+            if (sb.length() > 0) sb.append(", ");
+            sb.append(s);
+        }
+    }
+
+    // ── 분석 ────────────────────────────────────────────────────────
+    /**
+     * 진입점. 휴대폰 스크린샷(상하단 UI 여백·상태바·네비바)이면 그 띠를 잘라내고
+     * 가운데 인물/옷 영역만 분석한다. 130 실기기에서 다크모드 블로그 캡처의
+     * 검은 UI를 검은 긴소매 옷으로 읽은 사고를 막는 단계다.
+     */
+    public static Attrs analyze(Input in) {
+        Attrs a = new Attrs();
+        if (in == null || in.px == null || in.w < 32 || in.h < 32) return a;
+        int[] crop = screenCrop(in.px, in.w, in.h);
+        if (crop == null) return analyzeCore(in, a);
+
+        int cx = crop[0], cy = crop[1], cw = crop[2], ch = crop[3];
+        int[] cpx = new int[cw * ch];
+        for (int y = 0; y < ch; y++) {
+            System.arraycopy(in.px, (cy + y) * in.w + cx, cpx, y * cw, cw);
+        }
+        Input cropped = new Input(cpx, cw, ch);
+        if (in.cloth != null && in.mw > 0 && in.mh > 0) {
+            int mx0 = Math.round(cx * in.mw / (float) in.w);
+            int my0 = Math.round(cy * in.mh / (float) in.h);
+            int mx1 = Math.max(mx0 + 1, Math.round((cx + cw) * in.mw / (float) in.w));
+            int my1 = Math.max(my0 + 1, Math.round((cy + ch) * in.mh / (float) in.h));
+            int nmw = mx1 - mx0, nmh = my1 - my0;
+            byte[] m = new byte[nmw * nmh];
+            for (int y = 0; y < nmh; y++) {
+                for (int x = 0; x < nmw; x++) {
+                    m[y * nmw + x] = in.cloth[Math.min(in.mh - 1, my0 + y) * in.mw
+                            + Math.min(in.mw - 1, mx0 + x)];
+                }
+            }
+            cropped.withMask(m, nmw, nmh);
+        }
+        if (in.faceBox != null) {
+            float fx = (in.faceBox[0] * in.w - cx) / (float) cw;
+            float fy = (in.faceBox[1] * in.h - cy) / (float) ch;
+            float fw = in.faceBox[2] * in.w / (float) cw;
+            float fh = in.faceBox[3] * in.h / (float) ch;
+            cropped.withFace(new float[]{fx, fy, fw, fh}, (in.jawY * in.h - cy) / (float) ch);
+        }
+        a = analyzeCore(cropped, a);
+        a.diag = String.format(java.util.Locale.US, "crop=상%d%%·하%d%% · ",
+                Math.round(cy * 100f / in.h), Math.round((in.h - cy - ch) * 100f / in.h))
+                + a.diag;
+        return a;
+    }
+
+    private static Attrs analyzeCore(Input in, Attrs a) {
+        int w = in.w, h = in.h;
+        boolean[] cloth = clothMask(in);
+        boolean[] skin = skinMask(in.px, w, h);
+        boolean[] bg = backgroundMask(in.px, w, h);
+
+        float[] face = in.faceBox != null ? in.faceBox : guessFace(in.px, w, h, skin);
+        if (face == null) return a;
+        float faceBottom = face[1] + face[3];
+
+        // 몸 중심과 어깨선
+        float cx = bodyCenter(cloth, w, h, face);
+        int shoulderY = shoulderY(cloth, skin, w, h, face, cx);
+        float shoulderW = shoulderWidth(cloth, skin, w, h, shoulderY, cx);
+
+        // 넥라인 곡선
+        float[] curve = neckCurve(cloth, w, h, cx, shoulderW, shoulderY);
+        classifyNeck(a, curve, cloth, skin, w, h, cx, shoulderW, shoulderY);
+
+        // 소매·하의·기장
+        a.sleeve = classifySleeve(cloth, w, h, cx, shoulderW, shoulderY);
+        a.confSleeve = 0.6f;
+        String[] bottom = classifyBottom(cloth, skin, w, h, cx, shoulderW);
+        a.bottom = bottom[0];
+        a.confBottom = Float.parseFloat(bottom[1]);
+        a.length = classifyLength(cloth, w, h, cx, shoulderW, shoulderY);
+
+        // 색·재질·패턴은 옷 픽셀에서만
+        int[] rgb = clothColor(in.px, w, h, cloth, bg);
+        a.color = colorName(rgb[0], rgb[1], rgb[2]);
+        a.materials = materials(in.px, w, h, cloth, bg);
+        a.patterns = patterns(in.px, w, h, cloth, bg);
+
+        a.top = guessTop(a);
+        a.genderHint = guessGender(a, in.px, w, h, cloth, skin, face, cx, shoulderW, shoulderY);
+        a.confGender = a.genderHint.isEmpty() ? 0.2f : 0.55f;
+        a.diag = String.format(java.util.Locale.US,
+                "shoulderY=%.2f cx=%.2f shoulderW=%.2f faceW=%.2f neckDepth=%.2f",
+                shoulderY / (float) h, cx, shoulderW / (float) w, face[2],
+                a.neckDepth);
+        return a;
+    }
+
+    /**
+     * 스크린샷 상하단 UI 띠를 찾아 {x, y, w, h}로 돌려준다. 없으면 null.
+ *
+     * 판정(모두 만족해야 자른다 — 사진의 단색 배경을 잘못 자르지 않게):
+     *  1) 그 띠가 가로로 균일하다(행 밝기 표준편차 < 12, 색도 거의 같다)
+     *  2) 띠 안쪽 경계에 또렷한 가로 경계가 있다(행 평균 밝기 차 > 22)
+     *  3) 띠가 아주 어둡다(lum<75) — 다크모드 UI. 밝은 띠는 스튜디오 흰 배경과 구분이 안 돼 자르지 않는다
+     *  4) 띠 높이가 전체의 4~30%
+     *  5) 안쪽 경계가 화면 폭 85%에 걸친 직선이다(사람이 경계를 가로지르면 직선이 끊긴다)
+     */
+    public static int[] screenCrop(int[] px, int w, int h) {
+        if (px == null || w < 32 || h < 32) return null;
+        int top = uniformBand(px, w, h, true);
+        int bottom = uniformBand(px, w, h, false);
+        if (top == 0 && bottom == 0) return null;
+        int y0 = top, y1 = h - bottom;
+        if (y1 - y0 < h * 0.40f) return null;   // 너무 많이 잘리면 스크린샷이 아니다
+        return new int[]{0, y0, w, y1 - y0};
+    }
+
+    private static int uniformBand(int[] px, int w, int h, boolean fromTop) {
+        int maxBand = Math.round(h * 0.30f);
+        int band = 0;
+        int r0 = -1, g0 = -1, b0 = -1;
+        int bandLum = 0;
+        for (int k = 0; k < maxBand; k++) {
+            int y = fromTop ? k : h - 1 - k;
+            double mean = 0;
+            int rSum = 0, gSum = 0, bSum = 0;
+            int near = 0;
+            for (int x = 0; x < w; x++) {
+                int p = px[y * w + x];
+                int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
+                int lum = (r * 77 + g * 151 + b * 28) >> 8;
+                mean += lum;
+                rSum += r; gSum += g; bSum += b;
+                if (band > 0 && Math.abs(lum - bandLum) <= 26) near++;
+            }
+            mean /= w;
+            int rm = rSum / w, gm = gSum / w, bm = bSum / w;
+            // 띠 색 비교는 '띠 색에 가까운 픽셀'만으로 한다(아이콘·글자가 섞여도 색이 흔들리지 않게).
+            if (band > 0) {
+                long nr = 0, ng = 0, nb = 0;
+                int cnt = 0;
+                for (int x = 0; x < w; x++) {
+                    int p = px[y * w + x];
+                    int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
+                    int lum = (r * 77 + g * 151 + b * 28) >> 8;
+                    if (Math.abs(lum - bandLum) > 26) continue;
+                    nr += r; ng += g; nb += b; cnt++;
+                }
+                if (cnt > 0) { rm = (int) (nr / cnt); gm = (int) (ng / cnt); bm = (int) (nb / cnt); }
+            }
+            if (band == 0) {
+                // 밝은 띠는 자르지 않는다: 스튜디오 흰 배경·흰 페이지와 구분이 안 되고,
+                // 밝은 UI 바는 페이지와 같은 색이라 잘라도 이득이 없다. 다크 UI만 자른다.
+                if (mean > 75) return 0;
+                double mean2 = 0;
+                for (int x = 0; x < w; x++) {
+                    int p = px[y * w + x];
+                    int lum = ((((p >> 16) & 0xFF) * 77 + ((p >> 8) & 0xFF) * 151 + (p & 0xFF) * 28) >> 8);
+                    mean2 += lum * lum;
+                }
+                mean2 /= w;
+                if (Math.sqrt(Math.max(0, mean2 - mean * mean)) > 12) return 0;
+                r0 = rm; g0 = gm; b0 = bm; bandLum = (int) mean; band = 1;
+                continue;
+            }
+            // 같은 띠: 대부분이 띠 색이면 계속(상태바 글자·아이콘은 26 밝기 안쪽이어도 허용)
+            double frac = near / (double) w;
+            boolean sameColor = Math.abs(rm - r0) < 18 && Math.abs(gm - g0) < 18 && Math.abs(bm - b0) < 18;
+            if (frac > 0.72 && sameColor) { band++; continue; }
+            // 안쪽 경계가 화면 폭 전체에 걸친 직선이어야 한다(사람이 경계를 가로지르면 끊긴다).
+            int boundary = fromTop ? band : h - band;
+            boolean fullSeam = fullWidthSeam(px, w, h, boundary);
+            int minBand = Math.max(4, Math.round(h * 0.04f));
+            if (band >= minBand && fullSeam) return band;
+            return 0;
+        }
+        return 0;
+    }
+
+    /** boundary 줄 바로 위/아래 행의 밝기 차가 화면 폭 85%에서 20 이상인가. */
+    private static boolean fullWidthSeam(int[] px, int w, int h, int boundary) {
+        if (boundary < 1 || boundary >= h - 1) return false;
+        int cols = 0;
+        for (int x = 0; x < w; x++) {
+            int p1 = px[(boundary - 1) * w + x], p2 = px[boundary * w + x];
+            int l1 = ((((p1 >> 16) & 0xFF) * 77 + ((p1 >> 8) & 0xFF) * 151 + (p1 & 0xFF) * 28) >> 8);
+            int l2 = ((((p2 >> 16) & 0xFF) * 77 + ((p2 >> 8) & 0xFF) * 151 + (p2 & 0xFF) * 28) >> 8);
+            if (Math.abs(l1 - l2) > 20) cols++;
+        }
+        return cols >= w * 0.85;
+    }
+
+    // ── 마스크 ──────────────────────────────────────────────────────
+    private static boolean[] clothMask(Input in) {
+        int w = in.w, h = in.h;
+        boolean[] out = new boolean[w * h];
+        if (in.cloth != null && in.mw > 0 && in.mh > 0) {
+            for (int y = 0; y < h; y++) {
+                int my = Math.min(in.mh - 1, y * in.mh / h);
+                for (int x = 0; x < w; x++) {
+                    int mx = Math.min(in.mw - 1, x * in.mw / w);
+                    out[y * w + x] = (in.cloth[my * in.mw + mx] & 0xFF) > 127;
+                }
+            }
+            return out;
+        }
+        boolean[] skin = skinMask(in.px, w, h);
+        boolean[] bg = backgroundMask(in.px, w, h);
+        for (int i = 0; i < out.length; i++) out[i] = !skin[i] && !bg[i];
+        return out;
+    }
+
+    /**
+     * 피부 판정. 크림·아이보리 옷(r-g≈10)이 피부로 새는 것을 막으려고
+     * 적색-녹색 차(r-g>14)와 적색-청색 차(r-b>32)를 요구한다.
+     * 실제 피부는 보통 r-g 20~50, r-b 45~90이다.
+     */
+    static boolean isSkin(int p) {
+        int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
+        return r > 80 && r > g && g >= b - 4 && (r - b) > 32 && (r - g) > 14 && (r - g) < 95;
+    }
+
+    private static boolean[] skinMask(int[] px, int w, int h) {
+        boolean[] out = new boolean[w * h];
+        for (int i = 0; i < out.length; i++) out[i] = isSkin(px[i]);
+        return out;
+    }
+
+    /**
+     * 배경 = 테두리에서 이어진, 테두리 색과 비슷한 픽셀.
+     * 색만 비교하면 흰 셔츠·아이보리 옷이 밝은 벽과 같은 색으로 판정돼 옷이 통째로 사라진다.
+     * 테두리와 '이어져 있는지'를 보면 옷 안쪽의 밝은 색은 배경이 아니게 된다.
+     */
+    private static boolean[] backgroundMask(int[] px, int w, int h) {
+        long br = 0, bgc = 0, bb = 0;
+        int n = 0;
+        for (int x = 0; x < w; x++) {
+            for (int y : new int[]{0, h - 1}) {
+                int p = px[y * w + x];
+                br += (p >> 16) & 0xFF; bgc += (p >> 8) & 0xFF; bb += p & 0xFF; n++;
+            }
+        }
+        for (int y = 0; y < h; y++) {
+            for (int x : new int[]{0, w - 1}) {
+                int p = px[y * w + x];
+                br += (p >> 16) & 0xFF; bgc += (p >> 8) & 0xFF; bb += p & 0xFF; n++;
+            }
+        }
+        boolean[] out = new boolean[w * h];
+        if (n == 0) return out;
+        final int r0 = (int) (br / n), g0 = (int) (bgc / n), b0 = (int) (bb / n);
+        boolean[] similar = new boolean[w * h];
+        for (int i = 0; i < similar.length; i++) {
+            int p = px[i];
+            int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
+            similar[i] = Math.abs(r - r0) + Math.abs(g - g0) + Math.abs(b - b0) < 70;
+        }
+        int[] stack = new int[w * h];
+        int sp = 0;
+        for (int x = 0; x < w; x++) {
+            for (int y : new int[]{0, h - 1}) {
+                int i = y * w + x;
+                if (similar[i] && !out[i]) { out[i] = true; stack[sp++] = i; }
+            }
+        }
+        for (int y = 0; y < h; y++) {
+            for (int x : new int[]{0, w - 1}) {
+                int i = y * w + x;
+                if (similar[i] && !out[i]) { out[i] = true; stack[sp++] = i; }
+            }
+        }
+        while (sp > 0) {
+            int i = stack[--sp];
+            int x = i % w, y = i / w;
+            for (int k = 0; k < 4; k++) {
+                int nx = x + (k == 0 ? -1 : k == 1 ? 1 : 0);
+                int ny = y + (k == 2 ? -1 : k == 3 ? 1 : 0);
+                if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                int j = ny * w + nx;
+                if (out[j] || !similar[j]) continue;
+                out[j] = true;
+                stack[sp++] = j;
+            }
+        }
+        return out;
+    }
+
+    // ── 얼굴·어깨 ───────────────────────────────────────────────────
+    /**
+     * 얼굴 상자를 못 받았을 때의 추정: 첫 피부 줄에서 아래로 0.16h 구간의
+     * '가운데 피부 띠 폭' 중앙값을 얼굴폭으로 본다. 전체 피부 bbox를 쓰면
+     * 팔·몸통까지 포함돼 얼굴폭이 어깨폭만 해지고 어깨선을 못 찾는다.
+     */
+    private static float[] guessFace(int[] px, int w, int h, boolean[] skin) {
+        int first = -1;
+        for (int y = 0; y < (int) (h * 0.40f) && first < 0; y++) {
+            for (int x = 0; x < w; x++) {
+                if (skin[y * w + x]) { first = y; break; }
+            }
+        }
+        if (first < 0) return null;
+        int cx = w / 2;
+        float bestX = cx;
+        java.util.List<Integer> widths = new java.util.ArrayList<>();
+        int yEnd = Math.min(h - 1, first + Math.round(h * 0.16f));
+        for (int y = first; y <= yEnd; y += 2) {
+            int left = -1, right = -1;
+            for (int x = 0; x < w; x++) {
+                if (!skin[y * w + x]) continue;
+                if (left < 0) left = x;
+                right = x;
+            }
+            if (right <= left) continue;
+            widths.add(right - left + 1);
+            if (bestX == cx) bestX = (left + right) / 2f;
+        }
+        if (widths.isEmpty()) return null;
+        java.util.Collections.sort(widths);
+        float faceW = widths.get(widths.size() / 2);
+        return new float[]{(bestX - faceW / 2f) / w, first / (float) h, faceW / w, 0.16f};
+    }
+
+    private static float bodyCenter(boolean[] cloth, int w, int h, float[] face) {
+        double sum = 0, cnt = 0;
+        for (int y = (int) (h * 0.38f); y < (int) (h * 0.85f); y++) {
+            for (int x = 0; x < w; x++) {
+                if (cloth[y * w + x]) { sum += x; cnt++; }
+            }
+        }
+        if (cnt < 50) return face[0] + face[2] / 2f;
+        return (float) (sum / cnt) / w;
+    }
+
+    /** 얼굴 아래에서 '사람 폭'이 얼굴폭의 1.6배를 넘는 첫 줄을 어깨선으로 본다. */
+    private static int shoulderY(boolean[] cloth, boolean[] skin, int w, int h,
+                                 float[] face, float cx) {
+        int faceBottom = (int) ((face[1] + face[3]) * h);
+        float faceW = Math.max(8f, face[2] * w);
+        for (int y = Math.max(0, faceBottom - (int) (h * 0.02f)); y < (int) (h * 0.75f); y++) {
+            int left = -1, right = -1;
+            for (int x = 0; x < w; x++) {
+                int i = y * w + x;
+                if (!cloth[i] && !skin[i]) continue;
+                if (left < 0) left = x;
+                right = x;
+            }
+            if (left < 0 || right < 0) continue;
+            if (right - left > faceW * 1.6f) return y;
+        }
+        return (int) (h * 0.40f);
+    }
+
+    private static float shoulderWidth(boolean[] cloth, boolean[] skin, int w, int h,
+                                       int shoulderY, float cx) {
+        int left = -1, right = -1;
+        for (int y = shoulderY; y < Math.min(h, shoulderY + h / 20 + 2); y++) {
+            for (int x = 0; x < w; x++) {
+                int i = y * w + x;
+                if (!cloth[i] && !skin[i]) continue;
+                if (left < 0 || x < left) left = x;
+                if (right < 0 || x > right) right = x;
+            }
+        }
+        if (right <= left) return w * 0.5f;
+        return Math.max(10f, right - left);
+    }
+
+    // ── 넥라인 ──────────────────────────────────────────────────────
+    /**
+     * 어깨선 아래에서 열마다 '처음 옷이 나오는 y'를 모은 곡선.
+     * 반환: u=-0.5..0.5(어깨폭 기준) 11칸의 yTop(정규화 0~1). 옷이 안 나오면 1.
+     */
+    private static float[] neckCurve(boolean[] cloth, int w, int h, float cx,
+                                     float shoulderW, int shoulderY) {
+        float[] curve = new float[11];
+        int cxPx = Math.round(cx * w);
+        int halfPx = Math.round(shoulderW * 0.30f);
+        for (int k = 0; k < 11; k++) {
+            float u = (k - 5) / 10f;            // -0.5 ~ 0.5
+            int x = cxPx + Math.round(u * 2f * halfPx);
+            if (x < 0 || x >= w) { curve[k] = 1f; continue; }
+            float found = 1f;
+            int yStart = Math.max(0, shoulderY - 2);
+            int yEnd = Math.min(h - 1, shoulderY + Math.round(h * 0.38f));
+            for (int y = yStart; y <= yEnd; y++) {
+                if (cloth[y * w + x]) { found = (y - shoulderY) / (float) h; break; }
+            }
+            curve[k] = found;
+        }
+        return curve;
+    }
+
+    private static void classifyNeck(Attrs a, float[] curve, boolean[] cloth, boolean[] skin,
+                                     int w, int h, float cx, float shoulderW, int shoulderY) {
+        float center = curve[5];
+        float side = (curve[1] + curve[9]) / 2f;
+        float spread = 0f;
+        for (int k = 3; k <= 7; k++) spread = Math.max(spread, Math.abs(curve[k] - center));
+        a.neckDepth = center > 0.95f ? 1f : clamp01((center - side) / 0.20f);
+
+        float shoulderSkin = shoulderSkinRatio(skin, w, h, cx, shoulderW, shoulderY);
+        // 홀터: 어깨는 드러났는데 목 아래 좁은 띠(끈)만 옷이고, 그 양옆은 피부다.
+        boolean narrowCenterBand = strapWithBareFlanks(cloth, skin, w, h, cx, shoulderW, shoulderY);
+        float armCloth = armBandClothRatio(cloth, w, h, cx, shoulderW, shoulderY);
+
+        if (shoulderSkin > 0.40f) {
+            // 어깨가 드러난 계열: 팔 윗부분에 옷이 있으면 오프숄더, 없으면 튜브톱
+            if (narrowCenterBand) { a.neck = "halter"; a.confNeck = 0.6f; }
+            else if (armCloth > 0.35f) { a.neck = "off_shoulder"; a.confNeck = 0.6f; }
+            else { a.neck = "tube"; a.confNeck = 0.55f; }
+            return;
+        }
+        if (center - side > 0.10f) { a.neck = "deep_v"; a.confNeck = 0.65f; return; }
+        if (center - side > 0.045f) { a.neck = "v"; a.confNeck = 0.6f; return; }
+        if (center < 0.035f) { a.neck = "high"; a.confNeck = 0.6f; return; }
+        if (spread < 0.03f) { a.neck = "square"; a.confNeck = 0.5f; return; }
+        a.neck = "round";
+        a.confNeck = 0.45f;
+    }
+
+    /**
+     * 목 아래 좁은 세로 띠만 옷이고(|dx|<=0.05*어깨폭) 그 양옆(|dx| 0.10~0.20*어깨폭)이 피부인가.
+     * 홀터넥의 서명. 하이넥 셔츠는 양옆도 옷이라 false, 튜브톱은 띠가 없어 false.
+     */
+    private static boolean strapWithBareFlanks(boolean[] cloth, boolean[] skin, int w, int h,
+                                               float cx, float shoulderW, int shoulderY) {
+        int cxPx = Math.round(cx * w);
+        int strapHalf = Math.max(1, Math.round(shoulderW * 0.05f));
+        int flank0 = Math.round(shoulderW * 0.10f), flank1 = Math.round(shoulderW * 0.20f);
+        int y0 = Math.max(0, shoulderY - Math.round(h * 0.02f));
+        int y1 = Math.min(h - 1, shoulderY + Math.round(h * 0.03f));
+        long strap = 0, strapN = 0, flankSkin = 0, flankN = 0;
+        for (int y = y0; y <= y1; y++) {
+            for (int dx = -strapHalf; dx <= strapHalf; dx++) {
+                int x = cxPx + dx;
+                if (x < 0 || x >= w) continue;
+                strapN++;
+                if (cloth[y * w + x]) strap++;
+            }
+            for (int dx = flank0; dx <= flank1; dx++) {
+                for (int sgn = -1; sgn <= 1; sgn += 2) {
+                    int x = cxPx + sgn * dx;
+                    if (x < 0 || x >= w) continue;
+                    flankN++;
+                    if (skin[y * w + x]) flankSkin++;
+                }
+            }
+        }
+        if (strapN == 0 || flankN == 0) return false;
+        return (double) strap / strapN > 0.55 && (double) flankSkin / flankN > 0.45;
+    }
+
+    /** 팔 윗부분(|u| 0.8~1.1)에서 옷이 차지하는 비율. 오프숄더(소매 있음)와 튜브톱 구분용. */
+    private static float armBandClothRatio(boolean[] cloth, int w, int h, float cx,
+                                           float shoulderW, int shoulderY) {
+        int cxPx = Math.round(cx * w);
+        int half = Math.round(shoulderW / 2f);
+        long hit = 0, n = 0;
+        int y0 = Math.min(h - 1, shoulderY + Math.round(h * 0.10f));
+        int y1 = Math.min(h - 1, shoulderY + Math.round(h * 0.26f));
+        for (int y = y0; y <= y1; y += 2) {
+            for (int dx = Math.round(half * 0.80f); dx <= Math.round(half * 1.10f); dx++) {
+                for (int sgn = -1; sgn <= 1; sgn += 2) {
+                    int x = cxPx + sgn * dx;
+                    if (x < 0 || x >= w) continue;
+                    n++;
+                    if (cloth[y * w + x]) hit++;
+                }
+            }
+        }
+        return n == 0 ? 0f : (float) hit / n;
+    }
+
+    private static float shoulderSkinRatio(boolean[] skin, int w, int h, float cx,
+                                          float shoulderW, int shoulderY) {
+        int cxPx = Math.round(cx * w);
+        int half = Math.round(shoulderW / 2f);
+        long hit = 0, n = 0;
+        for (int y = Math.max(0, shoulderY - 2); y < Math.min(h, shoulderY + Math.max(3, h / 60)); y++) {
+            for (int dx = Math.round(half * 0.45f); dx < Math.round(half * 0.95f); dx++) {
+                for (int sgn = -1; sgn <= 1; sgn += 2) {
+                    int x = cxPx + sgn * dx;
+                    if (x < 0 || x >= w) continue;
+                    n++;
+                    if (skin[y * w + x]) hit++;
+                }
+            }
+        }
+        return n == 0 ? 0f : (float) hit / n;
+    }
+
+    // ── 소매 ────────────────────────────────────────────────────────
+    private static String classifySleeve(boolean[] cloth, int w, int h, float cx,
+                                         float shoulderW, int shoulderY) {
+        int cxPx = Math.round(cx * w);
+        int half = Math.round(shoulderW / 2f);
+        long hit = 0, n = 0;
+        int y0 = Math.min(h - 1, shoulderY + Math.round(h * 0.10f));
+        int y1 = Math.min(h - 1, shoulderY + Math.round(h * 0.30f));
+        for (int y = y0; y <= y1; y += 2) {
+            for (int dx = Math.round(half * 0.80f); dx <= Math.round(half * 1.05f); dx++) {
+                for (int sgn = -1; sgn <= 1; sgn += 2) {
+                    int x = cxPx + sgn * dx;
+                    if (x < 0 || x >= w) continue;
+                    n++;
+                    if (cloth[y * w + x]) hit++;
+                }
+            }
+        }
+        if (n == 0) return "unknown";
+        double r = (double) hit / n;
+        if (r > 0.55) return "long";
+        if (r > 0.22) return "short";
+        return "sleeveless";
+    }
+
+    // ── 하의·기장 ───────────────────────────────────────────────────
+    /** {bottom, confidence}. 가운데가 피부인데 양옆이 옷이면 바지(가랑이), 이어지면 치마/원피스. */
+    private static String[] classifyBottom(boolean[] cloth, boolean[] skin, int w, int h,
+                                           float cx, float shoulderW) {
+        int cxPx = Math.round(cx * w);
+        int half = Math.round(shoulderW / 4f);
+        // A: 엉덩이 높이(0.60~0.72) 가운데가 옷인가 → 하의/원피스가 있는가
+        long aCloth = 0, aN = 0;
+        for (int y = (int) (h * 0.60f); y < (int) (h * 0.72f); y += 2) {
+            for (int dx = -Math.max(2, half / 5); dx <= Math.max(2, half / 5); dx++) {
+                int x = cxPx + dx;
+                if (x < 0 || x >= w) continue;
+                aN++;
+                if (cloth[y * w + x]) aCloth++;
+            }
+        }
+        // B: 다리 높이(0.78~0.92) 가운데 피부 + 양옆 옷 → 바지
+        long bCenterCloth = 0, bCenterN = 0, bSideCloth = 0, bSideN = 0;
+        for (int y = (int) (h * 0.78f); y < (int) (h * 0.92f); y += 2) {
+            for (int dx = 0; dx <= Math.max(2, half / 6); dx++) {
+                for (int sgn = -1; sgn <= 1; sgn += 2) {
+                    int x = cxPx + sgn * dx;
+                    if (x < 0 || x >= w) continue;
+                    bCenterN++;
+                    if (cloth[y * w + x]) bCenterCloth++;
+                }
+            }
+            for (int dx = Math.max(3, half / 3); dx <= half; dx++) {
+                for (int sgn = -1; sgn <= 1; sgn += 2) {
+                    int x = cxPx + sgn * dx;
+                    if (x < 0 || x >= w) continue;
+                    bSideN++;
+                    if (cloth[y * w + x]) bSideCloth++;
+                }
+            }
+        }
+        double aRatio = aN == 0 ? 0 : (double) aCloth / aN;
+        double centerNotCloth = bCenterN == 0 ? 0 : 1.0 - ((double) bCenterCloth / bCenterN);
+        double sideCloth = bSideN == 0 ? 0 : (double) bSideCloth / bSideN;
+        if (aRatio < 0.15) return new String[]{"none", "0.4"};
+        // 바지는 다리 사이에 옷이 없다(피부 또는 배경). 치마는 그 높이까지 옷이 이어진다.
+        if (centerNotCloth > 0.35 && sideCloth > 0.30) return new String[]{"pants", "0.6"};
+        return new String[]{"skirt", "0.55"};
+    }
+
+    private static String classifyLength(boolean[] cloth, int w, int h, float cx,
+                                         float shoulderW, int shoulderY) {
+        int cxPx = Math.round(cx * w);
+        int half = Math.round(shoulderW / 6f);
+        int hem = -1;
+        for (int y = h - 1; y > shoulderY; y--) {
+            int hit = 0, n = 0;
+            for (int dx = -half; dx <= half; dx++) {
+                int x = cxPx + dx;
+                if (x < 0 || x >= w) continue;
+                n++;
+                if (cloth[y * w + x]) hit++;
+            }
+            if (n > 0 && hit > n * 0.5) { hem = y; break; }
+        }
+        if (hem < 0) return "unknown";
+        float r = hem / (float) h;
+        if (r < 0.55f) return "top";
+        if (r < 0.72f) return "mini";
+        if (r < 0.88f) return "midi";
+        return "maxi";
+    }
+
+    // ── 색·재질·패턴 ────────────────────────────────────────────────
+    private static int[] clothColor(int[] px, int w, int h, boolean[] cloth, boolean[] bg) {
+        java.util.Map<Integer, long[]> buckets = new java.util.HashMap<>();
+        for (int y = (int) (h * 0.30f); y < (int) (h * 0.85f); y += 2) {
+            for (int x = 0; x < w; x += 2) {
+                int i = y * w + x;
+                if (!cloth[i] || bg[i]) continue;
+                int p = px[i];
+                int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
+                int key = ((r >> 5) << 6) | ((g >> 5) << 3) | (b >> 5);
+                long[] acc = buckets.computeIfAbsent(key, k -> new long[4]);
+                acc[0]++; acc[1] += r; acc[2] += g; acc[3] += b;
+            }
+        }
+        long[] best = null;
+        for (long[] acc : buckets.values()) if (best == null || acc[0] > best[0]) best = acc;
+        if (best == null || best[0] == 0) return new int[]{0, 0, 0};
+        return new int[]{(int) (best[1] / best[0]), (int) (best[2] / best[0]), (int) (best[3] / best[0])};
+    }
+
+    /**
+     * 재질은 밝기·색 분산·주기로만 추정한다(외부 모델 없음).
+     *  knit : 세로 리브 주기(3~12px)가 보인다
+     *  satin: 매끈한 큰 면 + 좁은 하이라이트
+     *  sequin: 작은 하이라이트가 촘촘히
+     *  lace : 어두운 바탕 + 고주파 요철
+     *  tweed: 색 분산이 크고 밝기 중간
+     *  sheer: 옷 안쪽에 피부색이 섞인다
+     */
+    static String[] materials(int[] px, int w, int h, boolean[] cloth, boolean[] bg) {
+        double sum = 0, sum2 = 0, sumChroma = 0;
+        long n = 0, hi = 0, localHigh = 0, localN = 0, skinInside = 0;
+        for (int y = (int) (h * 0.32f); y < (int) (h * 0.85f); y++) {
+            for (int x = 1; x < w - 1; x++) {
+                int i = y * w + x;
+                if (!cloth[i] || bg[i]) continue;
+                int p = px[i];
+                int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
+                int lum = (r * 77 + g * 151 + b * 28) >> 8;
+                sum += lum; sum2 += lum * lum;
+                sumChroma += Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b));
+                n++;
+                if (lum > 205) hi++;
+                if (isSkin(p)) skinInside++;
+                int q1 = px[i - 1], q2 = px[i + 1];
+                int l1 = (((q1 >> 16) & 0xFF) * 77 + ((q1 >> 8) & 0xFF) * 151 + (q1 & 0xFF) * 28) >> 8;
+                int l2 = (((q2 >> 16) & 0xFF) * 77 + ((q2 >> 8) & 0xFF) * 151 + (q2 & 0xFF) * 28) >> 8;
+                localN++;
+                if (lum - (l1 + l2) / 2 > 35) localHigh++;
+            }
+        }
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (n < 200) return new String[0];
+        double mean = sum / n;
+        double var = sum2 / n - mean * mean;
+        double sd = Math.sqrt(Math.max(0, var));
+        double chroma = sumChroma / n;
+        double hiRatio = (double) hi / n;
+        double speckRatio = (double) localHigh / localN;
+        double skinInsideRatio = (double) skinInside / n;
+        double rib = ribScore(px, w, h, cloth, bg);
+
+        if (rib > 0.55) out.add("knit");
+        if (hiRatio > 0.06 && sd < 55 && rib < 0.55) out.add("satin");
+        if (speckRatio > 0.05) add(out, "sequin");
+        if (mean < 120 && sd > 24 && speckRatio > 0.02 && rib < 0.5) add(out, "lace");
+        if (chroma > 42 && sd > 30) add(out, "tweed");
+        if (skinInsideRatio > 0.25 && mean > 60) add(out, "sheer");
+        return out.toArray(new String[0]);
+    }
+
+    /** 세로 리브(골지 니트) 주기 점수. 0~1. */
+    private static double ribScore(int[] px, int w, int h, boolean[] cloth, boolean[] bg) {
+        int y0 = (int) (h * 0.40f), y1 = (int) (h * 0.75f);
+        double[] col = new double[w];
+        int[] cnt = new int[w];
+        for (int y = y0; y < y1; y++) {
+            for (int x = 0; x < w; x++) {
+                int i = y * w + x;
+                if (!cloth[i] || bg[i]) continue;
+                int p = px[i];
+                col[x] += ((((p >> 16) & 0xFF) * 77 + ((p >> 8) & 0xFF) * 151 + (p & 0xFF) * 28) >> 8);
+                cnt[x]++;
+            }
+        }
+        int first = -1, last = -1;
+        for (int x = 0; x < w; x++) {
+            if (cnt[x] > 0) { col[x] /= cnt[x]; if (first < 0) first = x; last = x; }
+        }
+        if (last - first < 20) return 0;
+        double best = 0;
+        for (int lag = 3; lag <= 12; lag++) {
+            double s = 0; int n = 0;
+            for (int x = first; x + lag <= last; x++) {
+                if (cnt[x] == 0 || cnt[x + lag] == 0) continue;
+                s += Math.abs(col[x] - col[x + lag]);
+                n++;
+            }
+            if (n < 10) continue;
+            double mean = 0;
+            for (int x = first; x <= last; x++) if (cnt[x] > 0) mean += col[x];
+            mean /= Math.max(1, n);
+            best = Math.max(best, Math.min(1.0, (s / n) / Math.max(6.0, mean * 0.12)));
+        }
+        return best;
+    }
+
+    static String[] patterns(int[] px, int w, int h, boolean[] cloth, boolean[] bg) {
+        int y0 = (int) (h * 0.32f), y1 = (int) (h * 0.80f);
+        double[] rowMean = new double[h];
+        double[] colMean = new double[w];
+        int[] rowN = new int[h], colN = new int[w];
+        long blobs = 0, n = 0;
+        for (int y = y0; y < y1; y++) {
+            for (int x = 0; x < w; x++) {
+                int i = y * w + x;
+                if (!cloth[i] || bg[i]) continue;
+                int p = px[i];
+                int lum = (((p >> 16) & 0xFF) * 77 + ((p >> 8) & 0xFF) * 151 + (p & 0xFF) * 28) >> 8;
+                rowMean[y] += lum; rowN[y]++;
+                colMean[x] += lum; colN[x]++;
+                n++;
+            }
+        }
+        for (int y = y0; y < y1; y++) if (rowN[y] > 0) rowMean[y] /= rowN[y];
+        for (int x = 0; x < w; x++) if (colN[x] > 0) colMean[x] /= colN[x];
+        double rowVar = 0, colVar = 0;
+        for (int y = y0; y < y1; y++) rowVar += rowMean[y] * rowMean[y];
+        for (int x = 0; x < w; x++) colVar += colMean[x] * colMean[x];
+        rowVar /= Math.max(1, (y1 - y0));
+        colVar /= Math.max(1, w);
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (n < 300) return new String[0];
+        boolean stripeRow = rowVar > colVar * 2.2;
+        boolean stripeCol = colVar > rowVar * 2.2;
+        if (stripeRow || stripeCol) add(out, "striped pattern");
+        if (rowVar > colVar * 1.2 && colVar > rowVar * 0.8 && rowVar > 100) add(out, "plaid pattern");
+        // polka(도트)는 점 덩어리 세기가 아직 없다 → README '남은 일'에 적어 두었다.
+        return out.toArray(new String[0]);
+    }
+
+    // ── 종류·성별 ───────────────────────────────────────────────────
+    private static String guessTop(Attrs a) {
+        boolean suit = "high".equals(a.neck) && "pants".equals(a.bottom) && "long".equals(a.sleeve);
+        if (suit) return "shirt";
+        if ("skirt".equals(a.bottom) || "mini".equals(a.length) || "midi".equals(a.length)
+                || "maxi".equals(a.length)) {
+            if ("off_shoulder".equals(a.neck) && has(a.materials, "knit")) return "knit dress";
+            if ("deep_v".equals(a.neck) || "v".equals(a.neck)) return "dress";
+            if ("high".equals(a.neck) && "long".equals(a.sleeve)) return "dress";
+            return "dress";
+        }
+        if (has(a.materials, "knit")) return "knit top";
+        if ("high".equals(a.neck)) return "shirt";
+        return "top";
+    }
+
+    /**
+     * 성별 힌트는 '약한 제안'이다. 실제 분기는 화면 선택이 우선한다.
+     * F: 치마/원피스, 넥라인 깊이, 긴 머리
+     * M: 넥타이(목 아래 좁은 세로 어두운 띠), 라펠(어깨→가슴 대각선), 어깨폭/얼굴폭 비
+     */
+    private static String guessGender(Attrs a, int[] px, int w, int h, boolean[] cloth,
+                                      boolean[] skin, float[] face, float cx,
+                                      float shoulderW, int shoulderY) {
+        int tie = tieScore(px, w, h, cloth, cx, shoulderY, h);
+        boolean skirtOrDress = "skirt".equals(a.bottom) || "dress".equals(a.top)
+                || "knit dress".equals(a.top);
+        boolean maleish = "pants".equals(a.bottom) && "high".equals(a.neck)
+                && "long".equals(a.sleeve) && a.neckDepth < 0.10f;
+        if (tie > 45 || maleish) return "M";
+        if (skirtOrDress || a.neckDepth > 0.35f) return "F";
+        return "";
+    }
+
+    /**
+     * 넥타이 점수(%): 가운데가 어둡고 바로 옆(±0.03w)이 밝은 셔츠인 줄의 비율.
+     * '가운데가 어둡다'만 보면 검은 원피스·검은 니트가 전부 넥타이가 된다.
+     */
+    private static int tieScore(int[] px, int w, int h, boolean[] cloth, float cx,
+                                int shoulderY, int imgH) {
+        int cxPx = Math.round(cx * w);
+        int halfBand = Math.max(1, Math.round(w * 0.012f));
+        int flankOff = Math.max(3, Math.round(w * 0.030f));
+        int y0 = shoulderY + Math.round(h * 0.03f);
+        int y1 = Math.min(h - 1, shoulderY + Math.round(h * 0.20f));
+        int tieRows = 0, totRows = 0;
+        for (int y = y0; y <= y1; y++) {
+            totRows++;
+            int dark = 0, light = 0;
+            for (int dx = -halfBand; dx <= halfBand; dx++) {
+                int x = cxPx + dx;
+                if (x < 0 || x >= w) continue;
+                int p = px[y * w + x];
+                int lum = (((p >> 16) & 0xFF) * 77 + ((p >> 8) & 0xFF) * 151 + (p & 0xFF) * 28) >> 8;
+                if (lum < 95) dark++;
+            }
+            for (int sgn = -1; sgn <= 1; sgn += 2) {
+                int x = cxPx + sgn * flankOff;
+                if (x < 0 || x >= w) continue;
+                int p = px[y * w + x];
+                int lum = (((p >> 16) & 0xFF) * 77 + ((p >> 8) & 0xFF) * 151 + (p & 0xFF) * 28) >> 8;
+                if (lum > 150) light++;
+            }
+            if (dark >= halfBand && light >= 1) tieRows++;
+        }
+        return totRows == 0 ? 0 : (tieRows * 100 / totRows);
+    }
+
+    // ── 작은 도우미 ─────────────────────────────────────────────────
+    private static boolean has(String[] arr, String v) {
+        for (String s : arr) if (s.equals(v)) return true;
+        return false;
+    }
+
+    private static void add(java.util.List<String> list, String v) {
+        if (!list.contains(v)) list.add(v);
+    }
+
+    private static float clamp01(float v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
+
+    static String neckPhrase(String neck, float depth) {
+        switch (neck) {
+            case "deep_v": return depth > 0.5f ? "deep plunging V-neckline" : "V-neckline";
+            case "v": return "V-neckline";
+            case "square": return "square neckline";
+            case "round": return "round neckline";
+            case "high": return "high neckline";
+            case "tube": return "strapless";
+            case "halter": return "halter neck";
+            case "off_shoulder": return "off-shoulder";
+            case "one_shoulder": return "one-shoulder";
+            default: return "";
+        }
+    }
+
+    static String colorName(int r, int g, int b) {
+        int max = Math.max(r, Math.max(g, b)), min = Math.min(r, Math.min(g, b));
+        if (max < 45) return "black";
+        if (min > 205) return "white";
+        if (max - min < 26) return max > 150 ? "light gray" : "dark gray";
+        if (r >= g && g >= b && r > 195 && g > 175 && b > 140 && (r - b) < 65) return "ivory";
+        if (r >= g && r >= b) {
+            if (g > b + 45 && r - g < 70) return "orange";
+            if (b > g + 25) return "pink";
+            return "red";
+        }
+        if (g >= r && g >= b) return "green";
+        if (b >= r && b >= g) return r > g + 30 ? "purple" : "navy blue";
+        return "colorful";
+    }
+
+    static String colorKo(String en) {
+        switch (en) {
+            case "black": return "검정";
+            case "white": return "흰색";
+            case "light gray": return "밝은 회색";
+            case "dark gray": return "짙은 회색";
+            case "red": return "빨강";
+            case "pink": return "분홍";
+            case "navy blue": return "남색";
+            case "purple": return "보라";
+            case "green": return "초록";
+            case "orange": return "주황";
+            default: return en;
+        }
+    }
+
+    static String neckKo(String v) {
+        switch (v) {
+            case "deep_v": return "깊은 V넥";
+            case "v": return "V넥";
+            case "square": return "스퀘어넥";
+            case "round": return "라운드넥";
+            case "high": return "하이넥/카라";
+            case "tube": return "튜브톱";
+            case "halter": return "홀터넥";
+            case "off_shoulder": return "오프숄더";
+            case "one_shoulder": return "원숄더";
+            default: return v;
+        }
+    }
+
+    static String sleeveKo(String v) {
+        switch (v) {
+            case "long": return "긴소매";
+            case "short": return "반소매";
+            case "sleeveless": return "민소매";
+            default: return v;
+        }
+    }
+
+    static String bottomKo(String v) {
+        switch (v) {
+            case "skirt": return "치마";
+            case "pants": return "바지";
+            case "none": return "상의만";
+            default: return v;
+        }
+    }
+
+    static String lengthKo(String v) {
+        switch (v) {
+            case "mini": return "미니";
+            case "midi": return "미디";
+            case "maxi": return "맥시";
+            case "top": return "상의 길이";
+            default: return v;
+        }
+    }
+
+    static String topKo(String v) {
+        switch (v) {
+            case "dress": return "원피스";
+            case "knit dress": return "니트 원피스";
+            case "knit top": return "니트 상의";
+            case "shirt": return "셔츠";
+            case "top": return "상의";
+            case "suit": return "정장";
+            default: return v;
+        }
+    }
+
+    static String matKo(String v) {
+        switch (v) {
+            case "lace": return "레이스";
+            case "knit": return "니트(골지)";
+            case "satin": return "새틴 광";
+            case "sequin": return "시퀸/글리터";
+            case "tweed": return "트위드";
+            case "sheer": return "시스루";
+            default: return v;
+        }
+    }
+
+    static String patKo(String v) {
+        if (v.contains("stripe")) return "줄무늬";
+        if (v.contains("plaid")) return "체크";
+        if (v.contains("polka")) return "도트";
+        if (v.contains("floral")) return "꽃무늬";
+        return v;
+    }
+}
