@@ -238,8 +238,9 @@ public final class MailboxWorker {
         Set<String> replied = new HashSet<>(prefs.getStringSet("mailbox_replied", new HashSet<>()));
         if (replied.contains(key)
                 || (!owner && "Muse".equals(kind) && replied.contains(mailboxKey(message)))) return true;
-        // 사용자 대화가 도는 동안에는 배경 답장을 미룬다. 다음 확인(5분)에서 다시 시도한다.
-        if (LocalBrain.userTurnActive()) return false;
+        // 사용자 대화가 도는 동안에는 배경 답장을 미룬다. 먼저 15초까지 기다려 보고,
+        // 그래도 대화 중이면 다음 확인에서 다시 시도한다(대화가 우선).
+        if (!awaitUserIdle(15_000L)) return false;
         // 먼저 답장 기록을 선점해 화면 쪽 자동 답장과 겹치지 않게 한다. 실패하면 되돌린다.
         replied.add(key);
         prefs.edit().putStringSet("mailbox_replied", replied).apply();
@@ -273,6 +274,21 @@ public final class MailboxWorker {
         AgentDb db = new AgentDb(app);
         db.audit("mailbox_background_reply", sender);
         db.close();
+        return true;
+    }
+
+    /** 사용자 대화(폰 두뇌)가 비기를 최대 timeoutMs 기다린다. 비면 true. */
+    private static boolean awaitUserIdle(long timeoutMs) {
+        long deadline = System.currentTimeMillis() + Math.max(0L, timeoutMs);
+        while (LocalBrain.userTurnActive()) {
+            if (System.currentTimeMillis() >= deadline) return false;
+            try {
+                Thread.sleep(250L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
         return true;
     }
 
