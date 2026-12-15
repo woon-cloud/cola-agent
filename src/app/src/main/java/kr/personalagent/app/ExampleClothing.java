@@ -77,7 +77,67 @@ public final class ExampleClothing {
             int r = (int) (best[1] / best[0]);
             int g = (int) (best[2] / best[0]);
             int b = (int) (best[3] / best[0]);
-            return colorName(r, g, b) + " outfit like the reference clothing";
+            // 115: 색만 뽑으면 깊은 V넥 같은 디자인이 색에 눌렸다(114).
+            // 디자인 요소를 함께 뽑아 넥라인 문구가 우선 반영되게 한다.
+            String color = colorName(r, g, b);
+            String design = designPhrases(bitmap);
+            return design.isEmpty()
+                    ? color + " outfit like the reference clothing"
+                    : color + " " + design;
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    /**
+     * 참고 사진에서 디자인 요소만 가볍게 추정한다(폰 안 계산, 외부 전송 없음).
+     * 깊은 V넥: 중앙 열 피부 비율이 좌우보다 확연히 높을 때.
+     * 레이스: 옷 영역의 이웃 픽셀 밝기 차이가 클 때(짜임 질감).
+     * 긴 소매: 좌우 띠가 피부 아닌 옷 색으로 차 있을 때.
+     */
+    private static String designPhrases(Bitmap bitmap) {
+        try {
+            int w = bitmap.getWidth(), h = bitmap.getHeight();
+            int step = Math.max(1, Math.min(w, h) / 160);
+            long cSkin = 0, cN = 0, sSkin = 0, sN = 0;
+            long sideCloth = 0, sideN = 0, texN = 0, texHit = 0;
+            for (int y = (int) (h * 0.10f); y < h * 0.55f; y += step) {
+                for (int x = 0; x < w; x += step) {
+                    float nx = (float) x / w;
+                    int px = bitmap.getPixel(x, y);
+                    int r = (px >> 16) & 0xFF, g = (px >> 8) & 0xFF, b = px & 0xFF;
+                    boolean skin = isSkinTone(r, g, b);
+                    if (nx > 0.42f && nx < 0.58f) { cN++; if (skin) cSkin++; }
+                    if ((nx > 0.22f && nx < 0.36f) || (nx > 0.64f && nx < 0.78f)) {
+                        sN++; if (skin) sSkin++;
+                    }
+                    if (nx < 0.18f || nx > 0.82f) {
+                        sideN++; if (!skin) sideCloth++;
+                    }
+                    if (!skin && x + step < w) {
+                        int q = bitmap.getPixel(x + step, y);
+                        int lum1 = (r * 77 + g * 151 + b * 28) >> 8;
+                        int lum2 = (((q >> 16) & 0xFF) * 77 + ((q >> 8) & 0xFF) * 151
+                                + (q & 0xFF) * 28) >> 8;
+                        texN++; if (Math.abs(lum1 - lum2) > 28) texHit++;
+                    }
+                }
+            }
+            StringBuilder out = new StringBuilder();
+            double cRatio = cN == 0 ? 0 : (double) cSkin / cN;
+            double sRatio = sN == 0 ? 0 : (double) sSkin / sN;
+            if (cRatio > 0.22 && cRatio > sRatio + 0.13) {
+                out.append("deep plunging V-neckline, visible cleavage");
+            }
+            if (texN > 0 && (double) texHit / texN > 0.30) {
+                if (out.length() > 0) out.append(", ");
+                out.append("lace");
+            }
+            if (sideN > 0 && (double) sideCloth / sideN > 0.62) {
+                if (out.length() > 0) out.append(", ");
+                out.append("long sleeves");
+            }
+            return out.toString();
         } catch (Throwable e) {
             return "";
         }
