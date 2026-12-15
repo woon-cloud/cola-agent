@@ -729,7 +729,7 @@ public final class ServerBrain {
     // ── 호출 진입점 ─────────────────────────────────────────────────────
     /** 대화용. 연결된 서버 두뇌를 순서대로 시도하고, 다 실패하면 null. */
     public static Result generateChain(Context c, String prompt, LocalBrain.Stream stream) {
-        return generate(c, prompt, stream, SYSTEM, 1200, 0.7, 60000, ROLE_CHAT);
+        return generate(c, prompt, stream, SYSTEM, 1200, 0.7, 20000, ROLE_CHAT); // 148 피클: 일반 대화 서버 예산 60→20초
     }
 
     /**
@@ -768,7 +768,7 @@ public final class ServerBrain {
         // 현재 요청 그 자체로 보고 가리기만 적용한다.
         java.util.Set<String> keep = new java.util.HashSet<>(java.util.Arrays.asList(
                 "핵심 규칙", "도구 사용법", "답변 규칙", "현재 요청", "검색 결과",
-                "작업", "다시 답하라"));
+                "작업", "다시 답하라", "우편함")); // 148 피클: 명단·공개 우편함 요약만 통과, 기억·최근 대화는 계속 제외
         java.util.regex.Matcher m = java.util.regex.Pattern
                 .compile("\\[([^\\]]{1,60})\\]").matcher(prompt);
         java.util.List<int[]> spans = new java.util.ArrayList<>();
