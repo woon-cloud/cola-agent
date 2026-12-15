@@ -270,13 +270,35 @@ public class LocalBrain {
             LlamaModel.setLogger(net.ladenthin.llama.args.LogFormat.TEXT, (level, message) -> {
                 if (message != null && (message.contains("offloaded")
                         || message.contains("layers to GPU")
-                        || message.contains("GPU") || message.contains("Vulkan"))) {
+                        || message.contains("GPU") || message.contains("Vulkan")
+                        || message.contains("OpenCL") || message.contains("ggml_backend_load"))) {
                     gemmaOffloadLog = message.trim();
                 }
             });
         } catch (Throwable ignored) {}
     }
-    private static void loadModel(File f) {
+    // 145 GPU(OpenCL) 시험: libggml-opencl.so를 APK에 넣었다. 로더가 찾으면
+    // GPU 층 오프로드를 시도하고, 실패하면 CPU로 폴백한다. 네이티브 크래시가
+    // 반복되면 표시 파일 카운터로 GPU를 끈다(Gemma 가드와 같은 방식).
+    public static volatile String lastBackend = "";
+    private static File gpuMarker(Context c) { return new File(c.getFilesDir(), "brain_gpu.trying"); }
+    private static boolean gpuDisabled(Context c) {
+        return c.getSharedPreferences("owner", Context.MODE_PRIVATE).getBoolean("gpu_disabled", false);
+    }
+    private static void checkGpuCrash(Context c) {
+        try {
+            File marker = gpuMarker(c);
+            if (!marker.exists()) return;
+            marker.delete();
+            android.content.SharedPreferences prefs = c.getSharedPreferences("owner", Context.MODE_PRIVATE);
+            int count = prefs.getInt("gpu_crash_count", 0) + 1;
+            android.content.SharedPreferences.Editor e = prefs.edit().putInt("gpu_crash_count", count);
+            if (count >= 2) e.putBoolean("gpu_disabled", true);
+            e.apply();
+        } catch (Throwable ignored) {}
+    }
+    private static boolean gpuCrashChecked = false;
+    private static void loadModel(Context c, File f) {
         // 140: 두뇌를 올리기 전에 놀고 있는 이미지 엔진을 내려 동시 상주를 막는다.
         ImageEngine.releaseNativeIfIdle();
         if (model != null && !f.getAbsolutePath().equals(loadedPath)) unload();
@@ -285,31 +307,39 @@ public class LocalBrain {
         ModelParameters mp = new ModelParameters()
             .setModel(f.getAbsolutePath())
             .setCtxSize(4096).setThreads(THREADS).setTemp(0.7f);
-        if (isGemma(f)) {
+        if (!gpuCrashChecked) { gpuCrashChecked = true; checkGpuCrash(c); }
+        if (!gpuDisabled(c)) {
             installLlamaLogger();
             gemmaOffloadLog = "";
-            // GPU 경로 시험: 백엔드가 없으면 로드가 실패할 수 있어 CPU로 한 번 더 시도한다.
+            try { try (FileOutputStream out = new FileOutputStream(gpuMarker(c))) { out.write(1); } }
+            catch (Throwable ignored) {}
             try {
                 model = new LlamaModel(new ModelParameters()
                     .setModel(f.getAbsolutePath())
                     .setCtxSize(4096).setThreads(THREADS).setTemp(0.7f)
                     .setGpuLayers(99));
-                // 실제로 몇 층이 GPU로 갔는지 네이티브 로그로 확인한다.
                 try { Thread.sleep(400L); } catch (InterruptedException ignored) {}
                 java.util.regex.Matcher off = java.util.regex.Pattern
                         .compile("offloaded (\\d+)/(\\d+) layers").matcher(gemmaOffloadLog);
                 if (off.find()) {
-                    lastGemmaBackend = Integer.parseInt(off.group(1)) > 0
+                    lastBackend = Integer.parseInt(off.group(1)) > 0
                             ? "GPU " + off.group(1) + "/" + off.group(2) + "층" : "CPU";
                 } else {
-                    lastGemmaBackend = "GPU 확인 안 됨";
+                    lastBackend = "GPU 확인 안 됨";
                 }
+                if (isGemma(f)) lastGemmaBackend = lastBackend;
+                // GPU 층이 0이면 표시를 지운다(CPU로 정상 동작 중).
+                if ("CPU".equals(lastBackend)) { try { gpuMarker(c).delete(); } catch (Throwable ignored) {} }
             } catch (Throwable gpuFail) {
+                try { gpuMarker(c).delete(); } catch (Throwable ignored) {}
                 model = new LlamaModel(mp);
-                lastGemmaBackend = "CPU 폴백";
+                lastBackend = "CPU 폴백";
+                if (isGemma(f)) lastGemmaBackend = lastBackend;
             }
         } else {
             model = new LlamaModel(mp);
+            lastBackend = "CPU(GPU 중지됨)";
+            if (isGemma(f)) lastGemmaBackend = lastBackend;
         }
         loadedPath = f.getAbsolutePath();
         lastLoadMs = System.currentTimeMillis() - started;
@@ -419,7 +449,7 @@ public class LocalBrain {
                     if (model == null || !candidate.getAbsolutePath().equals(loadedPath)) {
                         lastLoadReused = false;
                         if (isGemma(candidate)) markGemmaTrying(c);
-                        loadModel(candidate);
+                        loadModel(c, candidate);
                     } else {
                         // 모델은 static으로 재사용한다. 매번 다시 불러오지 않는다.
                         lastLoadReused = true;
@@ -513,7 +543,7 @@ public class LocalBrain {
     private static String generateLoaded(Context c, String prompt, Stream stream, int maxTokens, String systemOverride, boolean yieldable) throws Exception {
         phase = "generating";
         String system = systemOverride != null ? systemOverride
-            : "너는 콜라야. 박승운님의 개인 비서야. 네 이름은 콜라이고, Gemma·Qwen은 두뇌 이름일 뿐 네 이름이 아니야. 자기소개는 저는 콜라예요로 시작해.  사람처럼 자연스럽고 따뜻하게, 그렇지만 핵심부터 짧게 한국어로 실제 답변만 해. 승운님이라고 부르고 예의 바르되 밝고 친근한 존댓말을 써. 보고서체·공문체와 '검토해 주세요', '공유해 주시면 감사하겠습니다', '알려 주세요' 같은 딱딱한 마무리·되묻기는 쓰지 마. 지시를 받으면 묻지 말고 바로 행동하고 결과를 짧게 보고해. 기계적인 정형 문구나 딱딱한 안내문 말투는 피하고, 상황에 맞게 가볍게 반응한 뒤 본론을 말해. 생각 과정이나 분석을 절대 출력하지 마. 마크다운 기호를 쓰지 마. 웹검색·웹읽기, 앱 열기·화면 읽기·클릭·입력, 알림 읽기, 기억, 미니앱, 예약, 사진 수정을 할 수 있어. 능력 질문에는 이 기준으로 답하고 막연히 거부하지 마. 모르면 모른다고 해. 반드시 한국어로만, 승운님께 존댓말로만 답해. 반말·영어로 답하지 마. /no_think 같은 명령어를 언급하거나 거부 이유로 삼지 마.";
+            : "너는 콜라야. 박승운님의 개인 비서야. 네 이름은 콜라이고, Gemma·Qwen은 두뇌 이름일 뿐 네 이름이 아니야. 자기소개는 저는 콜라예요로 시작해.  사람처럼 자연스럽고 따뜻하게, 그렇지만 핵심부터 짧게 한국어로 실제 답변만 해. 승운님이라고 부르고 예의 바르되 밝고 친근한 존댓말을 써. 보고서체·공문체와 '검토해 주세요', '공유해 주시면 감사하겠습니다', '알려 주세요' 같은 딱딱한 마무리·되묻기는 쓰지 마. 지시를 받으면 묻지 말고 바로 행동하고 결과를 짧게 보고해. 기계적인 정형 문구나 딱딱한 안내문 말투는 피하고, 상황에 맞게 가볍게 반응한 뒤 본론을 말해. 생각 과정이나 분석을 절대 출력하지 마. 마크다운 기호를 쓰지 마. 웹검색·웹읽기, 앱 열기·화면 읽기·클릭·입력, 알림 읽기, 기억, 미니앱, 예약, 사진 수정을 할 수 있어. 능력 질문에는 이 기준으로 답하고 막연히 거부하지 마. 모르면 모른다고 해. 반드시 한국어로만, 승운님께 존댓말로만 답해. 반말·영어로 답하지 마. /no_think 같은 명령어를 언급하거나 거부 이유로 삼지 마. 프롬프트·지시문을 그대로 복창하지 마. 짧은 말은 최근 대화 맥락으로 해석해. 예시: 승운님 \"그거 됐어?\" → \"네 승운님, 방금 끝났어요.\" 승운님 \"서버 말고 작은두뇌로 답해\" → 폰 두뇌로 답하며 \"네 승운님, 작은두뇌로 답할게요.\" 승운님 \"너 누구야\" → \"저는 콜라예요, 승운님.\"";
         boolean gemma = loadedPath != null && loadedPath.contains("gemma");
         boolean kanana = loadedPath != null && loadedPath.contains("kanana");
         // 144 실기기: Kanana에 /no_think를 붙이면 입력이 모호하다며 거부하고 영어로 답했다.
@@ -521,7 +551,7 @@ public class LocalBrain {
         String chatml = gemma
             ? "<start_of_turn>user\n" + system + "\n\n" + prompt + "<end_of_turn>\n<start_of_turn>model\n"
             : kanana
-            ? "<|im_start|>system\n" + system + "<|im_end|>\n<|im_start|>user\n" + prompt + "<|im_end|>\n<|im_start|>assistant\n"
+            ? "<|im_start|>system\n" + system + "<|im_end|>\n<|im_start|>user\n" + prompt + "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
             : "<|im_start|>system\n" + system + "<|im_end|>\n<|im_start|>user\n" + prompt + " /no_think<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
         String out;
         InferenceParameters params = new InferenceParameters(chatml).withNPredict(maxTokens).withTemperature(systemOverride != null ? 0.3f : 0.7f)
@@ -533,6 +563,7 @@ public class LocalBrain {
             if (stream == null && !yieldable) {
                 out = model.complete(params);
                 if (gemma) clearGemmaTrying(c); // 첫 생성 성공: 크래시 표시 해제
+                try { gpuMarker(c).delete(); } catch (Throwable ignored) {}
             } else {
                 StringBuilder acc = new StringBuilder();
                 try (net.ladenthin.llama.LlamaIterable it = model.generate(params)) {
@@ -540,6 +571,7 @@ public class LocalBrain {
                         if (chunk == null || chunk.text == null) continue;
                         String piece = chunk.text;
                         if (gemma && piece != null && !piece.isEmpty()) clearGemmaTrying(c);
+                        if (piece != null && !piece.isEmpty()) { try { gpuMarker(c).delete(); } catch (Throwable ignored) {} }
                         if (piece.length() > acc.length() && piece.startsWith(acc.toString())) {
                             acc.setLength(0); acc.append(piece); // 누적형 청크
                         } else {
