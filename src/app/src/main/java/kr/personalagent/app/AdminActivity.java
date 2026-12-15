@@ -494,6 +494,17 @@ public final class AdminActivity extends Activity {
                         .setNegativeButton("계속 받기", null).show();
                 return;
             }
+            if (LocalBrain.readyGemma(this) && LocalBrain.gemmaDisabled(this)) {
+                new AlertDialog.Builder(this).setTitle("Gemma 중지됨")
+                        .setMessage("Gemma를 올리다 앱이 두 번 종료돼서 Qwen으로 내려뒀어요. 파일이 손상됐을 수 있어요. 다시 시도하면 Gemma로 바꾸고, 또 종료되면 자동으로 Qwen으로 돌아와요.")
+                        .setPositiveButton("다시 시도", (d, w) -> {
+                            LocalBrain.setGemmaSelected(this, true);
+                            Toast.makeText(this, "빠른 두뇌를 Gemma로 다시 바꿨어요.", Toast.LENGTH_LONG).show();
+                            refresh();
+                        })
+                        .setNegativeButton("Qwen 그대로", null).show();
+                return;
+            }
             if (LocalBrain.readyGemma(this)) {
                 boolean using = LocalBrain.gemmaSelected(this);
                 new AlertDialog.Builder(this).setTitle("빠른 두뇌 선택")
@@ -682,7 +693,10 @@ public final class AdminActivity extends Activity {
                     : LocalBrain.downloading ? "받는 중…" : "약 5.7GB");
         }
         if (gemmaDownloadValue != null) {
-            gemmaDownloadValue.setText(LocalBrain.gemmaSelected(this) ? "사용 중 ✓ Gemma"
+            gemmaDownloadValue.setText(LocalBrain.gemmaDisabled(this) ? "Gemma 중지됨 · 눌러서 다시 시도"
+                    : LocalBrain.gemmaSelected(this)
+                            ? ("qwen4".equals(LocalBrain.lastBrainUsed)
+                                    ? "Gemma 선택됨 · Qwen이 답하는 중" : "사용 중 ✓ Gemma")
                     : LocalBrain.readyGemma(this) ? "준비됨 · 눌러서 선택 (지금 Qwen)"
                     : LocalBrain.downloading ? "받는 중… 눌러서 취소"
                     : LocalBrain.gemmaPartBytes(this) > 0
@@ -721,6 +735,7 @@ public final class AdminActivity extends Activity {
     private void showProviderDialog(ServerBrain.Provider p) {
         if (p.keyless) { showKeylessDialog(p); return; }
         if ("custom".equals(p.id)) { showCustomDialog(p); return; }
+        if ("cloudflare".equals(p.id)) { showCloudflareDialog(p); return; }
         showKeyDialog(p);
     }
 
@@ -734,7 +749,10 @@ public final class AdminActivity extends Activity {
         input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         UiTheme.warmInput(input);
-        String message = p.note + "\n\n키는 이 휴대폰 안에만 저장되고 백업에도 안 들어가요."
+        String preview = ServerBrain.savedPreview(this, p);
+        String message = p.note
+                + (preview.isEmpty() ? "" : "\n\n" + preview)
+                + "\n\n키는 이 휴대폰 안에만 저장되고 백업에도 안 들어가요."
                 + (p.signup == null || p.signup.isEmpty() ? ""
                 : "\n\n키 발급: " + p.signup);
         AlertDialog.Builder builder = new AlertDialog.Builder(this)
@@ -743,16 +761,29 @@ public final class AdminActivity extends Activity {
                 .setView(input)
                 .setPositiveButton("연결", (dialog, which) -> {
                     String value = input.getText().toString().trim();
-                    if (value.isEmpty()) return;
+                    if (value.isEmpty()) {
+                        Toast.makeText(this, "붙여넣은 값이 없어요. "
+                                        + ("cloudflare".equals(p.id)
+                                                ? "계정ID:토큰 형식으로 붙여넣어 주세요."
+                                                : name + " API 키를 붙여넣어 주세요."),
+                                Toast.LENGTH_LONG).show();
+                        return;
+                    }
                     // 136: 실제로 연결로 칠 수 있을 때만 성공으로 말한다.
+                    // 137: 형식 통과와 실제 인증을 나눠, 저장 직후 최소 호출로 확인한다.
                     boolean ok = ServerBrain.saveKey(this, p, value);
-                    Toast.makeText(this, ok
-                                    ? name + " 연결했어요. 이제 두뇌 순서대로 써요."
-                                    : "cloudflare".equals(p.id)
-                                            ? "계정ID와 토큰이 둘 다 필요해요. 계정ID:토큰 형식으로 붙여넣어 주세요."
-                                            : name + " 키 형식을 확인해 주세요.",
-                            Toast.LENGTH_LONG).show();
+                    if (!ok) {
+                        Toast.makeText(this, "cloudflare".equals(p.id)
+                                        ? "계정ID와 토큰이 둘 다 필요해요. 계정ID:토큰 형식으로 붙여넣어 주세요."
+                                        : name + " 키 형식을 확인해 주세요.",
+                                Toast.LENGTH_LONG).show();
+                        refresh();
+                        return;
+                    }
+                    Toast.makeText(this, name + " 저장했어요. 인증 확인 중이에요…",
+                            Toast.LENGTH_SHORT).show();
                     refresh();
+                    verifyProviderAsync(p, name);
                 })
                 .setNegativeButton("취소", null);
         if (linked) {
@@ -763,6 +794,102 @@ public final class AdminActivity extends Activity {
             });
         }
         builder.show();
+    }
+
+    /** 137 승운님 지시: Cloudflare는 계정ID 칸과 토큰 칸을 따로 받는다. */
+    private void showCloudflareDialog(ServerBrain.Provider p) {
+        boolean linked = ServerBrain.connected(this, p);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(4), dp(20), 0);
+        EditText account = new EditText(this);
+        account.setHint("계정ID (Cloudflare 화면의 Account ID, 32자리)");
+        account.setText(ServerBrain.cloudflareAccount(this));
+        account.setSingleLine(true);
+        EditText token = new EditText(this);
+        token.setHint(linked ? "토큰 (비워두면 기존 토큰 유지)" : "토큰 (Workers AI API 토큰)");
+        token.setSingleLine(true);
+        token.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        for (EditText e : new EditText[]{account, token}) {
+            UiTheme.warmInput(e);
+            box.addView(e);
+        }
+        String preview = ServerBrain.savedPreview(this, p);
+        String message = "계정ID 칸에는 이메일이 아니라 Cloudflare 화면의 Account ID를 넣어 주세요. "
+                + "토큰 칸에는 Workers AI API 토큰을 넣어 주세요."
+                + (preview.isEmpty() ? "" : "\n\n" + preview)
+                + "\n\n키는 이 휴대폰 안에만 저장되고 백업에도 안 들어가요."
+                + "\n\n키 발급: " + p.signup;
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle("Cloudflare" + (linked ? " 다시 연결" : " 연결하기"))
+                .setMessage(message)
+                .setView(box)
+                .setPositiveButton("연결", (dialog, which) -> {
+                    String result = ServerBrain.saveCloudflare(this,
+                            account.getText().toString(), token.getText().toString());
+                    switch (result) {
+                        case "ok":
+                            Toast.makeText(this, "Cloudflare 저장했어요. 인증 확인 중이에요…",
+                                    Toast.LENGTH_SHORT).show();
+                            refresh();
+                            verifyProviderAsync(p, "Cloudflare");
+                            break;
+                        case "email":
+                            Toast.makeText(this, "계정ID 칸에 이메일이 들어갔어요. Cloudflare 화면의 Account ID(32자리)를 넣어 주세요.",
+                                    Toast.LENGTH_LONG).show();
+                            refresh();
+                            break;
+                        case "token":
+                            Toast.makeText(this, "토큰이 필요해요. 토큰 칸에 Workers AI API 토큰을 넣어 주세요.",
+                                    Toast.LENGTH_LONG).show();
+                            refresh();
+                            break;
+                        default:
+                            Toast.makeText(this, "계정ID 형식을 확인해 주세요. Cloudflare 화면의 Account ID(32자리)예요.",
+                                    Toast.LENGTH_LONG).show();
+                            refresh();
+                            break;
+                    }
+                })
+                .setNegativeButton("취소", null);
+        if (linked || !ServerBrain.savedPreview(this, p).isEmpty()) {
+            builder.setNeutralButton("연결 해제", (dialog, which) -> {
+                ServerBrain.clearKey(this, p);
+                Toast.makeText(this, "Cloudflare 연결을 해제했어요.", Toast.LENGTH_SHORT).show();
+                refresh();
+            });
+        }
+        builder.show();
+    }
+
+    /** 137: 저장 직후 백그라운드 최소 호출로 인증을 확인해 결과를 알린다. */
+    private void verifyProviderAsync(ServerBrain.Provider p, String name) {
+        new Thread(() -> {
+            String state = ServerBrain.verify(this, p);
+            runOnUiThread(() -> {
+                String msg;
+                switch (state) {
+                    case "ok":
+                        msg = name + " 연결됨 ✓ 확인됐어요. 이제 두뇌 순서대로 써요.";
+                        break;
+                    case "auth":
+                        msg = name + " 저장됨 · 인증 실패예요. 키(토큰)를 확인해 주세요.";
+                        break;
+                    case "config":
+                        msg = name + " 저장됨 · 형식 확인이 필요해요. 주소·모델·계정ID를 봐주세요.";
+                        break;
+                    case "rate":
+                        msg = name + " 저장됐어요. 한도 때문에 인증 확인은 못 했어요.";
+                        break;
+                    default:
+                        msg = name + " 저장됐어요. 네트워크 때문에 인증 확인은 못 했어요.";
+                        break;
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+                refresh();
+            });
+        }).start();
     }
 
     /** 키 없이 쓰는 두뇌. 기본은 꺼져 있고, 켜는 순간 무엇이 나가는지 분명히 적는다. */
@@ -815,10 +942,11 @@ public final class AdminActivity extends Activity {
                     boolean ok = ServerBrain.saveCustom(this, label.getText().toString(),
                             base.getText().toString(), model.getText().toString(),
                             key.getText().toString());
-                    Toast.makeText(this, ok ? "연결했어요. 이제 두뇌 순서대로 써요."
+                    Toast.makeText(this, ok ? "저장했어요. 인증 확인 중이에요…"
                                     : "주소(https://…), 모델 이름, API 키가 모두 필요해요.",
                             Toast.LENGTH_LONG).show();
                     refresh();
+                    if (ok) verifyProviderAsync(p, ServerBrain.displayLabel(this, p));
                 })
                 .setNeutralButton("지우기", (dialog, which) -> {
                     ServerBrain.clearCustom(this);
