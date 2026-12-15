@@ -212,6 +212,18 @@ public final class MailboxWorker {
 
     private static String[] generateReply(Context app, String message, String sender, boolean owner) {
         boolean called = message != null && message.contains("@콜라");
+        // 업데이트 실패를 물으면 추측하지 않게 최근 update_ 로그를 확인된 사실로 넣는다.
+        String updateFacts = "";
+        if (message != null && (message.contains("업데이트") || message.contains("설치"))) {
+            try {
+                AgentDb logDb = new AgentDb(app);
+                java.util.List<String> lines = logDb.recentAuditLines(3, "update_");
+                logDb.close();
+                updateFacts = "\n[확인된 업데이트 로그] "
+                        + (lines.isEmpty() ? "기록 없음" : String.join(" / ", lines))
+                        + "\n이 로그에 없는 원인은 지어내지 말고 기록 없음이라고 말해라.\n";
+            } catch (Throwable ignored) {}
+        }
         String prompt = owner
                 ? "너는 콜라야. 승운님이 비서끼리의 대화 우편함에 직접 요청을 남기셨다. "
                 + "승운님께 밝고 친근한 존댓말로 2~4문장으로 답장 본문만 써라. "
@@ -233,7 +245,8 @@ public final class MailboxWorker {
                 + "우편함은 공개 저장소다. 개인정보, 토큰, 키, 민감한 대화 내용, 구체적인 개인 일정·장소·연락처를 절대 넣지 마라.\n"
                 + "모르는 건 지어내지 말고, " + sender + "가 말한 내용에 실제로 반응해라.\n\n"
                 + "[" + sender + " 메시지]\n"
-                + (message.length() > 900 ? message.substring(0, 900) : message) + "\n";
+                + (message.length() > 900 ? message.substring(0, 900) : message) + "\n"
+                + updateFacts;
         SharedPreferences prefs = app.getSharedPreferences("owner", Context.MODE_PRIVATE);
         String mode = prefs.getString("brain_mode", "auto");
         boolean phoneOnly = "phone".equals(mode) || "fast".equals(mode) || "big".equals(mode);
