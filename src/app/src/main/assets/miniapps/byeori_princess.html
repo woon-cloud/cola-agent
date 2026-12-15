@@ -1,0 +1,2297 @@
+<!DOCTYPE html>
+<!-- byeori-cola-v2 -->
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>벼리 공주</title>
+<style>
+  :root {
+    --bg: #121216;
+    --surface: #1E1F26;
+    --surface-soft: #262830;
+    --paper: #1A1B21;
+    --paper-line: rgba(232, 110, 115, 0.10);
+    --text: #F4F2EF;
+    --text-muted: #A7ABB6;
+    --text-faint: #7E8390;
+    --accent: #E86E73;
+    --accent-soft: rgba(232, 110, 115, 0.14);
+    --accent-strong: #F08A8E;
+    --border: #343742;
+    --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+    --gold: #D9B16C;
+    --danger: #E56B6B;
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: Pretendard, -apple-system, BlinkMacSystemFont, "Noto Sans KR", sans-serif;
+    line-height: 1.55;
+    min-height: 100%;
+  }
+
+  body {
+    padding: 18px 16px calc(36px + env(safe-area-inset-bottom));
+  }
+
+  .app-shell {
+    max-width: 960px;
+    margin: 0 auto;
+  }
+
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-width: 0;
+  }
+
+  .seal-badge {
+    width: 42px;
+    height: 42px;
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--accent-soft);
+    border: 1px solid rgba(232, 110, 115, 0.32);
+  }
+
+  .brand h1 {
+    margin: 0;
+    font-family: Hahmlet, "Noto Serif KR", serif;
+    font-size: 1.24rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+
+  .brand p {
+    margin: 2px 0 0;
+    font-size: 0.82rem;
+    color: var(--text-muted);
+  }
+
+  .icon-btn {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-muted);
+    font-family: inherit;
+    font-size: 1rem;
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .tabs {
+    display: flex;
+    gap: 6px;
+    background: var(--surface-soft);
+    padding: 4px;
+    border-radius: 999px;
+    margin-bottom: 18px;
+    width: fit-content;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .tab-btn {
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    font-family: inherit;
+    font-size: 0.88rem;
+    font-weight: 600;
+    padding: 8px 15px;
+    border-radius: 999px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.18s, color 0.18s;
+  }
+
+  .tab-btn.active {
+    background: var(--surface);
+    color: var(--accent);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 18px;
+    align-items: start;
+  }
+
+  @media (min-width: 780px) {
+    .grid {
+      grid-template-columns: 1fr 1.08fr;
+      gap: 22px;
+    }
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 18px;
+    box-shadow: var(--shadow);
+    min-width: 0;
+  }
+
+  .daily-card {
+    grid-column: 1 / -1;
+    background: linear-gradient(135deg, var(--surface) 0%, var(--surface-soft) 100%);
+    border: 1px solid rgba(232, 110, 115, 0.32);
+    border-radius: 20px;
+    padding: 16px 18px;
+    box-shadow: var(--shadow);
+    min-width: 0;
+  }
+
+  .daily-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+
+  .daily-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 700;
+    font-size: 0.96rem;
+    color: var(--text);
+  }
+
+  .daily-date-badge {
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: var(--accent);
+    background: var(--accent-soft);
+    padding: 3px 9px;
+    border-radius: 999px;
+  }
+
+  .daily-pills {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+
+  .daily-pill {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-muted);
+    font-family: inherit;
+    font-size: 0.84rem;
+    font-weight: 600;
+    padding: 6px 12px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+
+  .daily-pill.active {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+  }
+
+  .daily-editor {
+    width: 100%;
+    min-height: 76px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--paper);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 0.92rem;
+    line-height: 1.55;
+    padding: 11px 13px;
+    resize: vertical;
+  }
+
+  .daily-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 10px;
+  }
+
+  .daily-copy-btn {
+    border: 0;
+    background: var(--accent);
+    color: #fff;
+    font-family: inherit;
+    font-size: 0.86rem;
+    font-weight: 700;
+    padding: 9px 16px;
+    border-radius: 12px;
+    cursor: pointer;
+  }
+
+  .daily-copy-btn:active {
+    transform: scale(0.98);
+  }
+
+  .section-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: var(--text-muted);
+    margin: 16px 0 8px;
+    letter-spacing: -0.01em;
+  }
+
+  .section-label:first-child {
+    margin-top: 0;
+  }
+
+  .chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .chip {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 0.86rem;
+    font-weight: 500;
+    padding: 7px 12px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+
+  .chip.active {
+    background: var(--accent);
+    color: #FFFFFF;
+    border-color: var(--accent);
+    font-weight: 600;
+  }
+
+  .two-col {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+
+  @media (max-width: 420px) {
+    .two-col {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  label.field {
+    display: block;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    margin-bottom: 5px;
+  }
+
+  input[type="text"],
+  input[type="date"],
+  textarea {
+    width: 100%;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 0.94rem;
+    border-radius: 12px;
+    padding: 10px 12px;
+    outline: none;
+    transition: border-color 0.15s;
+  }
+
+  input[type="date"] {
+    color-scheme: dark;
+  }
+
+  input[type="text"]:focus,
+  input[type="date"]:focus,
+  textarea:focus {
+    border-color: var(--accent);
+  }
+
+  textarea.input-notes {
+    min-height: 76px;
+    resize: vertical;
+  }
+
+  .btn-primary {
+    width: 100%;
+    border: 0;
+    background: var(--accent);
+    color: #FFFFFF;
+    font-family: inherit;
+    font-size: 0.96rem;
+    font-weight: 700;
+    padding: 13px 16px;
+    border-radius: 14px;
+    cursor: pointer;
+    margin-top: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    transition: transform 0.12s, background 0.15s;
+  }
+
+  .btn-primary:active {
+    transform: scale(0.985);
+    background: var(--accent-strong);
+  }
+
+  .stationery {
+    background: var(--paper);
+    border: 1px solid var(--border);
+    border-radius: 22px;
+    padding: 20px 18px 18px;
+    box-shadow: var(--shadow);
+    position: relative;
+    overflow: hidden;
+    min-width: 0;
+  }
+
+  .stationery::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 5px;
+    background: linear-gradient(90deg, var(--accent), var(--gold), var(--accent));
+    opacity: 0.85;
+  }
+
+  .letter-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 10px;
+    border-bottom: 1px dashed var(--border);
+    margin-bottom: 12px;
+  }
+
+  .letter-date {
+    font-family: Hahmlet, "Noto Serif KR", serif;
+    font-size: 1.15rem;
+    color: var(--accent);
+  }
+
+  .char-count {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .letter-editor {
+    width: 100%;
+    min-height: 310px;
+    border: 0;
+    background: repeating-linear-gradient(
+      to bottom,
+      transparent 0px,
+      transparent 30px,
+      var(--paper-line) 30px,
+      var(--paper-line) 31px
+    );
+    color: var(--text);
+    font-family: Hahmlet, "Noto Serif KR", serif;
+    font-size: 0.98rem;
+    line-height: 31px;
+    padding: 2px 4px;
+    resize: vertical;
+    border-radius: 4px;
+  }
+
+  .letter-editor:focus {
+    outline: none;
+  }
+
+  .action-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-top: 14px;
+  }
+
+  .btn-soft {
+    border: 1px solid var(--border);
+    background: var(--surface-soft);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 0.88rem;
+    font-weight: 600;
+    padding: 10px 12px;
+    border-radius: 12px;
+    cursor: pointer;
+    text-align: center;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+
+  .btn-soft.accent-outline {
+    border-color: rgba(232, 110, 115, 0.45);
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .prompt-link {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    margin-top: 10px;
+    padding: 12px 14px;
+    border-radius: 14px;
+    border: 1px dashed var(--accent);
+    background: transparent;
+    color: var(--accent);
+    font-family: inherit;
+    font-size: 0.9rem;
+    font-weight: 700;
+    text-decoration: none;
+    text-align: center;
+    box-sizing: border-box;
+  }
+
+  .hint-text {
+    margin: 8px 0 0;
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    text-align: center;
+  }
+
+  .archive-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .archive-item {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 14px 16px;
+  }
+
+  .archive-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+  }
+
+  .archive-tag {
+    background: var(--accent-soft);
+    color: var(--accent);
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-weight: 600;
+  }
+
+  .archive-preview {
+    font-family: Hahmlet, "Noto Serif KR", serif;
+    font-size: 0.92rem;
+    white-space: pre-line;
+    display: -webkit-box;
+    -webkit-line-clamp: 4;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    margin: 0 0 10px;
+  }
+
+  .archive-actions {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+  }
+
+  .btn-mini {
+    border: 1px solid var(--border);
+    background: var(--surface-soft);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 0.8rem;
+    font-weight: 600;
+    padding: 6px 11px;
+    border-radius: 9px;
+    cursor: pointer;
+    text-decoration: none;
+  }
+
+  .btn-mini.danger {
+    color: var(--danger);
+  }
+
+  .empty-state {
+    text-align: center;
+    padding: 36px 16px;
+    color: var(--text-muted);
+    background: var(--surface);
+    border: 1px dashed var(--border);
+    border-radius: 18px;
+  }
+
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: calc(20px + env(safe-area-inset-bottom));
+    transform: translateX(-50%) translateY(16px);
+    background: var(--text);
+    color: var(--bg);
+    font-size: 0.86rem;
+    font-weight: 600;
+    padding: 10px 16px;
+    border-radius: 999px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s, transform 0.2s;
+    z-index: 50;
+    max-width: 90vw;
+    text-align: center;
+  }
+
+  .toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+
+  .top-progress {
+    position: sticky;
+    top: 8px;
+    z-index: 45;
+    background: var(--surface);
+    border: 1px solid rgba(232, 110, 115, 0.45);
+    border-radius: 14px;
+    padding: 10px 14px;
+    margin-bottom: 14px;
+    box-shadow: var(--shadow);
+  }
+
+  .top-progress-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--text);
+    margin-bottom: 6px;
+  }
+
+  .top-progress-pct {
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .top-progress-track {
+    width: 100%;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--surface-soft);
+    overflow: hidden;
+  }
+
+  .top-progress-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--accent), var(--gold));
+    transition: width 0.18s ease;
+  }
+
+  .overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.62);
+    z-index: 60;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+  }
+
+  .sheet {
+    width: 100%;
+    max-width: 560px;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    border-radius: 22px 22px 0 0;
+    padding: 18px 18px calc(22px + env(safe-area-inset-bottom));
+    max-height: 88vh;
+    overflow-y: auto;
+  }
+
+  .sheet-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 6px;
+    font-size: 1rem;
+  }
+
+  .small-note {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    margin: 0 0 10px;
+  }
+
+  .hidden {
+    display: none !important;
+  }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <div id="topProgress" class="top-progress hidden" role="status" aria-live="polite">
+    <div class="top-progress-head">
+      <span id="topProgressText">작업 진행 중...</span>
+      <span id="topProgressPct" class="top-progress-pct">0%</span>
+    </div>
+    <div class="top-progress-track">
+      <div id="topProgressFill" class="top-progress-fill"></div>
+    </div>
+  </div>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="seal-badge" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+          <path d="M4 7.5C4 6.12 5.12 5 6.5 5h11C18.88 5 20 6.12 20 7.5v9c0 1.38-1.12 2.5-2.5 2.5h-11C5.12 19 4 17.88 4 16.5v-9Z" stroke="currentColor" stroke-width="1.6" style="color:var(--accent)"/>
+          <path d="M5 7l7 5.2L19 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" style="color:var(--accent)"/>
+          <circle cx="12" cy="12" r="2.2" fill="currentColor" style="color:var(--gold)"/>
+        </svg>
+      </div>
+      <div>
+        <h1>벼리 공주</h1>
+        <p id="ddayBadge" style="margin-top:3px; color:var(--accent-strong); font-weight:600; font-size:0.8rem;">💑 함께한 날 계산 중...</p>
+      </div>
+    </div>
+    <button class="icon-btn" id="openSettingsBtn" type="button" aria-label="설정">⚙️</button>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab-btn active" data-tab="write" type="button">편지 쓰기</button>
+    <button class="tab-btn" data-tab="context" type="button">대화 기록 <span id="contextBadge"></span></button>
+    <button class="tab-btn" data-tab="archive" type="button">보관함 <span id="archiveBadge"></span></button>
+  </nav>
+
+  <section id="writeView" class="grid">
+    <div class="daily-card" id="dailyGreetingCard">
+      <div class="daily-head">
+        <div class="daily-title">
+          <span>💌 오늘의 자동 인사</span>
+          <span class="daily-date-badge" id="dailyDateBadge">오늘</span>
+        </div>
+        <button class="btn-mini" id="refreshDailyBtn" type="button">✨ 새로 받기</button>
+      </div>
+      <div class="daily-pills" id="dailyPills">
+        <button class="daily-pill" data-daily="commute_in" type="button">☀️ 출근</button>
+        <button class="daily-pill" data-daily="commute_out" type="button">🌆 퇴근</button>
+        <button class="daily-pill" data-daily="goodnight" type="button">🌙 평일 자기전</button>
+        <button class="daily-pill" data-daily="sat_wakeup" type="button">🌅 토요일 기상</button>
+        <button class="daily-pill" data-daily="sat_goodnight" type="button">🛋️ 토요일 자기전</button>
+        <button class="daily-pill" data-daily="sun_wakeup" type="button">🌤️ 일요일 기상</button>
+        <button class="daily-pill" data-daily="sun_goodnight" type="button">⏰ 일요일 자기전</button>
+        <button class="daily-pill" data-daily="hol_keep_wakeup" type="button">🎉 공휴일(내일 휴일) 기상</button>
+        <button class="daily-pill" data-daily="hol_keep_goodnight" type="button">🎆 공휴일(내일 휴일) 자기전</button>
+        <button class="daily-pill" data-daily="hol_last_wakeup" type="button">🎈 공휴일(내일 평일) 기상</button>
+        <button class="daily-pill" data-daily="hol_last_goodnight" type="button">🌙 공휴일(내일 평일) 자기전</button>
+      </div>
+      <textarea id="dailyGreetingText" class="daily-editor" placeholder="매일 아침 자동으로 채워지는 인사예요. 필요하면 살짝 고쳐서 바로 복사해 보내세요."></textarea>
+      <div class="daily-actions">
+        <span style="font-size:0.78rem; color:var(--text-muted);">매일 새벽 4시 30분에 자동으로 채워져요 · 눌러서 바로 카톡에 붙여넣기</span>
+        <button class="daily-copy-btn" id="selectDailyBtn" type="button">📋 복사하기</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="section-label">상황 선택</div>
+      <div class="chip-row" id="occasionChips">
+        <button class="chip active" data-value="daily_long" type="button">일상(장문)</button>
+        <button class="chip" data-value="after_talk" type="button">통화 후</button>
+        <button class="chip" data-value="after_date" type="button">데이트 후</button>
+        <button class="chip" data-value="anniversary" type="button">기념일</button>
+      </div>
+
+      <div id="anniversarySubSection" class="hidden" style="margin-top: 12px;">
+        <div class="section-label">기념일 종류</div>
+        <div class="chip-row" id="anniversarySubChips"></div>
+      </div>
+
+      <div class="section-label">분량</div>
+      <div class="chip-row" id="lengthChips">
+        <button class="chip" data-value="short" type="button">카톡 장문</button>
+        <button class="chip active" data-value="medium" type="button">편지지 한 장</button>
+        <button class="chip" data-value="long" type="button">아주 긴 진심 편지</button>
+      </div>
+
+      <div class="section-label">호칭</div>
+      <div class="two-col">
+        <div>
+          <label class="field" for="gfName">여자친구 호칭·애칭</label>
+          <input id="gfName" type="text" placeholder="예: 공주, 자기야">
+        </div>
+        <div>
+          <label class="field" for="myName">내 이름·애칭</label>
+          <input id="myName" type="text" placeholder="예: 오빠">
+        </div>
+      </div>
+
+      <div class="section-label">하고 싶은 말</div>
+      <div>
+        <textarea id="talkingPoints" class="input-notes" style="min-height: 92px;" placeholder="예: 퇴근하자마자 집 들어갈 때까지 길게 전화해 줘서 고맙고, 사랑한다고 등등"></textarea>
+      </div>
+
+      <div id="contextSummaryPill" style="margin-top: 14px; padding: 10px 12px; border-radius: 12px; background: var(--surface-soft); display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.82rem;">
+        <span id="contextSummaryText" style="color: var(--text-muted);">저장된 카톡 대화 기록 없음</span>
+        <button class="btn-mini" id="goContextTabBtn" type="button">관리</button>
+      </div>
+
+      <div class="section-label">
+        <span>이번 대화 캡처본 + 대화 텍스트본 (둘 다 가능)</span>
+      </div>
+      <div style="border: 1px dashed var(--border); border-radius: 14px; padding: 12px; background: var(--bg); display: grid; gap: 12px;">
+        <div>
+          <input id="screenshotInput" type="file" accept="image/*" style="display:none;">
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <button class="btn-soft" id="pickScreenshotBtn" type="button" style="flex:1;">🖼️ 대화 캡처본 올리기</button>
+            <button class="btn-mini danger hidden" id="removeScreenshotBtn" type="button">캡처 삭제</button>
+          </div>
+          <p id="screenshotStatus" style="margin:6px 0 0; font-size:0.78rem; color:var(--text-muted);">캡처 이미지가 있을 때 올려 주세요. 휴대폰 안에만 저장돼요.</p>
+          <img id="screenshotPreview" alt="첨부한 카톡 캡처" class="hidden" style="margin-top:8px; width:100%; max-height:220px; object-fit:contain; border-radius:10px; border:1px solid var(--border);">
+        </div>
+
+        <div style="border-top: 1px dashed var(--border); padding-top: 10px;">
+          <input id="contextTextFileInput" type="file" accept=".txt,text/plain" style="display:none;">
+          <div style="display:flex; gap:8px; align-items:center; justify-content:space-between; margin-bottom:6px; flex-wrap:wrap;">
+            <label class="field" for="contextText" style="margin:0;">이번 대화·통화 텍스트본</label>
+            <div style="display:flex; gap:6px;">
+              <button class="btn-mini" id="pickContextTextFileBtn" type="button">📄 .txt 불러오기</button>
+              <button class="btn-mini danger hidden" id="clearContextTextBtn" type="button">비우기</button>
+            </div>
+          </div>
+          <textarea id="contextText" class="input-notes" style="min-height: 92px; font-size:0.86rem;" placeholder="통화 녹음 텍스트나 최근 카톡 대화 내용을 그대로 붙여 넣거나 .txt 파일로 불러오세요."></textarea>
+        </div>
+      </div>
+
+      <button class="btn-primary" id="generateBtn" type="button">
+        <span>✨ 편지 초안 바로 만들기</span>
+      </button>
+    </div>
+
+    <div class="stationery">
+      <div class="letter-head">
+        <span class="letter-date" id="letterDate"></span>
+        <span class="char-count" id="charCount">0자</span>
+      </div>
+
+      <textarea id="letterText" class="letter-editor" placeholder="왼쪽에서 상황을 고르고 '편지 초안 바로 만들기'를 누르거나, 직접 고쳐 써 보세요."></textarea>
+
+      <div class="action-row">
+        <button class="btn-soft" id="regenBtn" type="button">🔄 다른 표현으로</button>
+        <button class="btn-soft accent-outline" id="selectAllBtn" type="button">📋 복사하기</button>
+      </div>
+
+      <div class="action-row" style="margin-top: 8px;">
+        <button class="btn-soft" id="saveArchiveBtn" type="button">🔖 보관함에 저장</button>
+        <button class="btn-soft" id="clearDraftBtn" type="button">🧹 새로 비우기</button>
+      </div>
+
+      <a class="prompt-link" id="askAiLink" href="prompt:벼리 공주 미니앱에 입력한 상황, 대화 캡처, 대화 텍스트, 말하고 싶은 내용을 보고 맞춤 글 새로 써 줘">
+        ✍️ 콜라에게 캡처·대화 텍스트·말하고 싶은 내용 반영해서 써 달라고 하기
+      </a>
+      <p class="hint-text">직접 적은 추억과 말투를 바탕으로 더 자연스러운 장문을 작성해 편지지에 채워드려요.</p>
+    </div>
+  </section>
+
+  <section id="contextView" class="hidden">
+    <div class="card" style="max-width: 620px;">
+      <div class="section-label">우리 카톡 대화 기록 (.txt)</div>
+      <p style="margin: 0 0 14px; font-size: 0.88rem; color: var(--text-muted);">
+        한 번 올려 두시면 지우기 전까지 계속 저장되어 있어서, 편지를 쓸 때마다 다시 올리지 않아도 콜라가 평소 말투와 흐름을 기억하고 참고해요. 파일은 휴대폰 안에만 저장돼요.
+      </p>
+      <input id="chatlogInput" type="file" accept=".txt,text/plain" multiple style="display:none;">
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <button class="btn-primary" id="pickChatlogBtn" type="button" style="margin-top:0; flex:1;">📄 카톡 대화(.txt) 여러 개 올리기</button>
+        <button class="btn-soft hidden" id="downloadChatlogBtn" type="button">⬇️ 합쳐진 파일 다운받기</button>
+        <button class="btn-soft hidden" id="removeChatlogBtn" type="button" style="color:var(--danger);">기록 삭제</button>
+      </div>
+      <a id="exportChatlogLink" class="prompt-link hidden" href="#">📤 통합본 내보내기 (공유·저장)</a>
+      <p id="chatlogStatus" style="margin:12px 0 0; font-size:0.84rem; color:var(--text-muted);">아직 등록된 대화 파일이 없어요.</p>
+    </div>
+  </section>
+
+  <section id="archiveView" class="hidden">
+    <div id="archiveList" class="archive-list"></div>
+  </section>
+</div>
+
+<div id="settingsOverlay" class="overlay hidden">
+  <div class="sheet">
+    <div class="sheet-head">
+      <b>⚙️ 설정</b>
+      <button class="icon-btn" id="closeSettingsBtn" type="button" aria-label="닫기">✕</button>
+    </div>
+    <p class="small-note">날짜·지역은 이 휴대폰 안에만 저장돼요.</p>
+    <label class="field" for="setCouple">커플 기념일 (처음 만난 날)</label>
+    <input type="date" id="setCouple">
+    <label class="field" for="setBirthday" style="margin-top:10px;">여자친구 생일</label>
+    <input type="date" id="setBirthday">
+    <label class="field" for="setWedding" style="margin-top:10px;">결혼기념일 (선택)</label>
+    <input type="date" id="setWedding">
+    <label class="field" for="setCity" style="margin-top:10px;">날씨 지역</label>
+    <input type="text" id="setCity" placeholder="평택">
+    <button class="btn-primary" id="saveSettingsBtn" type="button">저장</button>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  var KEYS = {
+    gfName: "letter_gf_name",
+    myName: "letter_my_name",
+    occasion: "letter_occasion",
+    anniversaryType: "letter_anniversary_type",
+    length: "letter_length",
+    talkingPoints: "letter_talking_points",
+    contextText: "letter_context_text",
+    letterText: "letter_text",
+    variant: "letter_variant",
+    archiveIds: "letter_archive_ids",
+    dailyCommuteIn: "daily_commute_in",
+    dailyCommuteOut: "daily_commute_out",
+    dailyGoodnight: "daily_goodnight",
+    dailySatWakeup: "daily_sat_wakeup",
+    dailySatGoodnight: "daily_sat_goodnight",
+    dailySunWakeup: "daily_sun_wakeup",
+    dailySunGoodnight: "daily_sun_goodnight",
+    dailyHolKeepWakeup: "daily_hol_keep_wakeup",
+    dailyHolKeepGoodnight: "daily_hol_keep_goodnight",
+    dailyHolLastWakeup: "daily_hol_last_wakeup",
+    dailyHolLastGoodnight: "daily_hol_last_goodnight",
+    dailyDate: "daily_greetings_date",
+    coupleDate: "byeori_couple_date",
+    birthday: "byeori_birthday",
+    weddingDate: "byeori_wedding_date",
+    weatherCity: "byeori_weather_city",
+    chatlogMeta: "byeori_chatlog_meta",
+    highlights: "byeori_highlights",
+    capturePresent: "byeori_capture_present"
+  };
+
+  var BIG_CAPTURE = "__big_screenshot";
+  var BIG_CHATLOG = "__big_chatlog";
+
+  var VALID_OCCASIONS = ["daily_long", "after_talk", "after_date", "anniversary"];
+  var VALID_ANNIV = ["birthday", "couple_anniv", "wedding_anniv"];
+  var rawOccasion = lsGet(KEYS.occasion) || "daily_long";
+  var rawAnniv = lsGet(KEYS.anniversaryType) || "couple_anniv";
+  var state = {
+    occasion: VALID_OCCASIONS.indexOf(rawOccasion) >= 0 ? rawOccasion : "daily_long",
+    anniversaryType: VALID_ANNIV.indexOf(rawAnniv) >= 0 ? rawAnniv : "couple_anniv",
+    length: lsGet(KEYS.length) || "medium",
+    variant: parseInt(lsGet(KEYS.variant) || "0", 10) || 0,
+    dailyType: (function () {
+      var h = new Date().getHours();
+      if (h >= 5 && h < 12) return "commute_in";
+      if (h >= 12 && h < 21) return "commute_out";
+      return "goodnight";
+    })()
+  };
+
+  function lsGet(key) {
+    try { return window.localStorage.getItem(key); } catch (e) { return null; }
+  }
+  function lsSet(key, value) {
+    try { window.localStorage.setItem(key, value); } catch (e) {}
+  }
+  function lsRemove(key) {
+    try { window.localStorage.removeItem(key); } catch (e) {}
+  }
+
+  // 타자를 칠 때마다 저장하면 입력이 버벅여서, 0.4초 조용하면 저장한다.
+  var saveTimers = {};
+  function lsSetSoon(key, value) {
+    if (saveTimers[key]) clearTimeout(saveTimers[key]);
+    saveTimers[key] = setTimeout(function () { lsSet(key, value); }, 400);
+  }
+
+  var els = {
+    gfName: document.getElementById("gfName"),
+    myName: document.getElementById("myName"),
+    talkingPoints: document.getElementById("talkingPoints"),
+    contextText: document.getElementById("contextText"),
+    contextTextFileInput: document.getElementById("contextTextFileInput"),
+    pickContextTextFileBtn: document.getElementById("pickContextTextFileBtn"),
+    clearContextTextBtn: document.getElementById("clearContextTextBtn"),
+    letterText: document.getElementById("letterText"),
+    letterDate: document.getElementById("letterDate"),
+    charCount: document.getElementById("charCount"),
+    generateBtn: document.getElementById("generateBtn"),
+    regenBtn: document.getElementById("regenBtn"),
+    selectAllBtn: document.getElementById("selectAllBtn"),
+    saveArchiveBtn: document.getElementById("saveArchiveBtn"),
+    clearDraftBtn: document.getElementById("clearDraftBtn"),
+    askAiLink: document.getElementById("askAiLink"),
+    screenshotInput: document.getElementById("screenshotInput"),
+    pickScreenshotBtn: document.getElementById("pickScreenshotBtn"),
+    removeScreenshotBtn: document.getElementById("removeScreenshotBtn"),
+    screenshotStatus: document.getElementById("screenshotStatus"),
+    screenshotPreview: document.getElementById("screenshotPreview"),
+    chatlogInput: document.getElementById("chatlogInput"),
+    pickChatlogBtn: document.getElementById("pickChatlogBtn"),
+    downloadChatlogBtn: document.getElementById("downloadChatlogBtn"),
+    exportChatlogLink: document.getElementById("exportChatlogLink"),
+    removeChatlogBtn: document.getElementById("removeChatlogBtn"),
+    topProgress: document.getElementById("topProgress"),
+    topProgressText: document.getElementById("topProgressText"),
+    topProgressPct: document.getElementById("topProgressPct"),
+    topProgressFill: document.getElementById("topProgressFill"),
+    chatlogStatus: document.getElementById("chatlogStatus"),
+    writeView: document.getElementById("writeView"),
+    contextView: document.getElementById("contextView"),
+    archiveView: document.getElementById("archiveView"),
+    archiveList: document.getElementById("archiveList"),
+    archiveBadge: document.getElementById("archiveBadge"),
+    contextBadge: document.getElementById("contextBadge"),
+    contextSummaryText: document.getElementById("contextSummaryText"),
+    goContextTabBtn: document.getElementById("goContextTabBtn"),
+    toast: document.getElementById("toast"),
+    anniversarySubChips: document.getElementById("anniversarySubChips"),
+    settingsOverlay: document.getElementById("settingsOverlay"),
+    setCouple: document.getElementById("setCouple"),
+    setBirthday: document.getElementById("setBirthday"),
+    setWedding: document.getElementById("setWedding"),
+    setCity: document.getElementById("setCity")
+  };
+
+  var toastTimer = null;
+  function showToast(msg) {
+    els.toast.textContent = msg;
+    els.toast.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { els.toast.classList.remove("show"); }, 2200);
+  }
+
+  var progressHideTimer = null;
+  function setProgress(text, pct) {
+    clearTimeout(progressHideTimer);
+    var clamped = Math.max(0, Math.min(100, Math.round(pct)));
+    els.topProgressText.textContent = text;
+    els.topProgressPct.textContent = clamped + "%";
+    els.topProgressFill.style.width = clamped + "%";
+    els.topProgress.classList.remove("hidden");
+  }
+
+  function finishProgress(text) {
+    setProgress(text || "완료!", 100);
+    progressHideTimer = setTimeout(function () {
+      els.topProgress.classList.add("hidden");
+    }, 1800);
+  }
+
+  function hideProgress() {
+    clearTimeout(progressHideTimer);
+    els.topProgress.classList.add("hidden");
+  }
+
+  function formatToday() {
+    var d = new Date();
+    return d.getFullYear() + ". " + (d.getMonth() + 1) + ". " + d.getDate() + ".";
+  }
+
+  function updateCharCount() {
+    var len = els.letterText.value.length;
+    els.charCount.textContent = len.toLocaleString("ko-KR") + "자";
+  }
+
+  function syncChips(containerId, value) {
+    var container = document.getElementById(containerId);
+    if (!container) return;
+    var chips = container.querySelectorAll(".chip");
+    for (var i = 0; i < chips.length; i++) {
+      chips[i].classList.toggle("active", chips[i].dataset.value === value);
+    }
+  }
+
+  function formatSentencesByPeriod(text) {
+    if (!text) return "";
+    return text
+      .replace(/(\.{2,}|[0-9]+\.[0-9]+)|([.?!]+(?:[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]+)?)[ \t]+/gu, function (m, keep, punc) {
+        return keep ? keep : punc + "\n";
+      })
+      .replace(/[ \t]+\n/g, "\n")
+      .trim();
+  }
+
+  function pick(arr, offset) {
+    return arr[(state.variant + (offset || 0)) % arr.length];
+  }
+
+  /* ---------- 설정값(휴대폰 안) ---------- */
+
+  function parseDateValue(raw) {
+    if (!raw) return null;
+    var d = new Date(raw + "T00:00:00");
+    if (isNaN(d.getTime())) return null;
+    return d;
+  }
+
+  function fmtDateDot(raw) {
+    var d = parseDateValue(raw);
+    if (!d) return "";
+    var mm = ("0" + (d.getMonth() + 1)).slice(-2);
+    var dd = ("0" + d.getDate()).slice(-2);
+    return d.getFullYear() + "." + mm + "." + dd;
+  }
+
+  function fmtDateKorean(d) {
+    return d.getFullYear() + "년 " + (d.getMonth() + 1) + "월 " + d.getDate() + "일";
+  }
+
+  function getCoupleAnnivInfo() {
+    var start = parseDateValue(lsGet(KEYS.coupleDate));
+    if (!start) return null;
+    var now = new Date();
+    var today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    var diffDays = Math.floor((today - start) / 86400000) + 1;
+    var years = today.getFullYear() - start.getFullYear();
+    if (today.getMonth() < start.getMonth()
+      || (today.getMonth() === start.getMonth() && today.getDate() < start.getDate())) {
+      years = Math.max(1, years);
+    }
+    return { years: years, days: diffDays, start: start };
+  }
+
+  function gfLabel() {
+    var raw = (els.gfName && els.gfName.value ? els.gfName.value : "").trim();
+    return raw || "공주";
+  }
+
+  /* ---------- 편지 초안 생성(원본과 같은 문장 틀) ---------- */
+
+  function buildLetter() {
+    var gf = gfLabel();
+    var my = els.myName.value.trim();
+    var talk = els.talkingPoints.value.trim();
+    var coupleInfo = getCoupleAnnivInfo();
+    var annivType = state.anniversaryType || "couple_anniv";
+
+    var coupleDaysText = coupleInfo
+      ? (coupleInfo.days.toLocaleString() + "일(" + coupleInfo.years + "주년)")
+      : "";
+
+    var annivOpenings = {
+      birthday: [
+        "내 공주❤️ 세상에 태어나 내 곁에 와 준 오늘 진심으로 축하해!🥰",
+        gf + "야❤️ 네가 태어나 준 덕분에 지금의 내가 이렇게 행복할 수 있나 봐~"
+      ],
+      couple_anniv: [
+        coupleInfo
+          ? ("내 공주❤️ " + fmtDateKorean(coupleInfo.start) + "부터 우리가 함께 걸어온 " + coupleDaysText + " 정말 축하해!🥰")
+          : "내 공주❤️ 우리가 함께 걸어온 시간 정말 축하해!🥰",
+        gf + "야❤️ 처음 손 잡았던 그날이 엊그제 같은데 벌써 " + (coupleInfo ? coupleInfo.years + "년" : "이만큼") + "이라는 시간이 쌓였네?🤔"
+      ],
+      wedding_anniv: [
+        "내 평생의 짝꿍 " + gf + "❤️ 우리의 소중한 결혼기념일 진심으로 축하해!💍",
+        gf + "야❤️ 이제는 한 가족이 되어 같은 내일을 걸어가는 오늘, 평소보다 더 깊은 마음을 편지에 담아 봐~"
+      ]
+    };
+
+    var annivBodies = {
+      birthday: [
+        "네 생일을 같이 챙길 수 있다는 것 자체가 나한테는 정말 큰 감사고 기쁨이야🥰 오늘 하루만큼은 네가 세상에서 제일 많이 웃고 누구보다 따뜻하고 행복했으면 좋겠어~",
+        "앞으로도 맞이할 수많은 생일마다 내가 제일 먼저 축하해 주고 네 곁을 든든하게 지켜 줄게! 태어나 줘서, 그리고 내 사람이 되어 줘서 정말 고마워❤️"
+      ],
+      couple_anniv: [
+        "그동안 다른 누구도 아닌 나를 선택해 주고 기쁜 날이든 힘든 날이든 한결같이 내 옆을 지켜 준 시간 자체가 나한테는 세상에서 제일 큰 선물이야🥺",
+        "우리가 함께 보내온 시간들을 하나씩 떠올려 보면 별것 아닌 평범한 날들마저 네가 있어서 다 특별한 기억으로 남아 있더라~ 정말 고마워❤️"
+      ],
+      wedding_anniv: [
+        "부부라는 이름으로 함께 살아가면서 서로를 더 깊이 이해하고 아껴 주는 매일이 참 감사해🥰 바쁘고 지치는 날에도 네가 있어서 집이 늘 가장 따뜻한 안식처가 돼~",
+        "처음 약속했던 마음 잊지 않고 앞으로도 오래오래 손 꼭 잡고 같은 곳을 바라보며 예쁘게 살아가자! 늘 내 곁을 지켜 줘서 고마워❤️"
+      ]
+    };
+
+    var annivClosings = {
+      birthday: [
+        "생일 진심으로 축하해 내 공주❤️ 오늘도 내일도 변함없이 사랑해~🥰",
+        "세상에서 제일 소중한 우리 " + gf + "❤️ 늘 건강하고 행복만 하자~ 사랑해!❤️"
+      ],
+      couple_anniv: [
+        "앞으로도 오래오래 지금처럼 예쁘게 서로 아껴 주면서 함께 가자! 진심으로 많이 사랑해❤️",
+        "언제나 내 세상의 전부인 우리 " + gf + "❤️ 앞으로의 기념일도 계속 같이 맞이하러 가자~ 사랑해!🥰"
+      ],
+      wedding_anniv: [
+        "앞으로 함께할 모든 날들도 지금처럼 서로 믿고 사랑하며 걸어가자! 평생 사랑해❤️",
+        "언제나 내 삶의 가장 큰 행복인 우리 " + gf + "❤️ 결혼기념일 축하하고 진심으로 사랑해~🥰"
+      ]
+    };
+
+    var openings = {
+      daily_long: [
+        "내 공주❤️ 특별한 날이 아니어도 문득 네 생각이 너무 많이 나서 카톡 길게 남겨 봐~🥰",
+        "우리 " + gf + "❤️ 오늘 하루 보내면서 네 생각하다 보니 꼭 전하고 싶은 말들이 많아서 이렇게 길게 보내!"
+      ],
+      after_talk: [
+        "내 공주❤️ 아까 통화했던 얘기 계속 생각나서 톡으로 조금 더 남길게~🥰",
+        gf + "야❤️ 방금 통화하고 나서도 마음이 따뜻해서 전하고 싶은 말들 꾹꾹 담아서 보내!"
+      ],
+      after_date: [
+        "오늘 같이 보낸 시간이 아직도 여운이 남아서 집에 오자마자 " + gf + " 생각하며 톡 남겨~🥰",
+        "우리 " + gf + "❤️ 오늘 데이트 너무 행복했어! 헤어지고 나니까 벌써 또 보고 싶다🥺"
+      ],
+      anniversary: annivOpenings[annivType] || annivOpenings.couple_anniv
+    };
+
+    var occasionBodies = {
+      daily_long: [
+        "별일 없이 지나가는 평범한 하루 속에서도 네가 내 곁에 있다는 생각만 하면 마음이 든든해지고 고마운 마음뿐이야~ 바쁘고 지칠 때도 너 떠올리면 다시 힘낼 수 있어서 얼마나 다행인지 몰라🥰",
+        "평소엔 쑥스러워서 다 말 못 할 때도 많지만 너 덕분에 내가 더 좋은 사람이 되고 싶어진다는 걸 꼭 알려 주고 싶었어! 언제나 내 편 되어 줘서 정말 고마워❤️"
+      ],
+      after_talk: [
+        "평소에는 바쁘다고 짧게 지나칠 때도 많지만 이렇게 이야기 나누고 나면 네가 내 곁에 있어 주는 게 얼마나 큰 행운인지 새삼 다시 느끼게 돼~🥰",
+        "네가 진심을 담아 들려주는 이야기 하나하나가 나한테는 다 소중해! 앞으로도 내가 더 든든하게 지켜 주고 불안하지 않게 해 줄게~❤️"
+      ],
+      after_date: [
+        "너랑 같이 걸으면서 웃고 이야기하던 순간들이 자꾸 떠올라서 혼자 피식 웃게 되네?😊 바쁜 일상 속에서도 너랑 함께하는 시간은 늘 나한테 제일 큰 쉼표야~",
+        "오늘 네가 웃는 모습 보면서 나도 덩달아 기분이 정말 좋았어! 다음에는 더 좋은 곳 데려가서 오늘보다 더 많이 웃게 해 줄게❤️"
+      ],
+      anniversary: annivBodies[annivType] || annivBodies.couple_anniv
+    };
+
+    var occ = occasionBodies[state.occasion] ? state.occasion : "daily_long";
+
+    var talkParagraph = talk ? talk : "";
+
+    var chatlogMemoryParagraph = "";
+    if (occ === "anniversary") {
+      var mem = null;
+      try { mem = JSON.parse(lsGet(KEYS.highlights) || "null"); } catch (e) { mem = null; }
+      if (mem) {
+        var pieces = [];
+        if (mem.first_date && mem.last_date) {
+          pieces.push(mem.first_date + "부터 " + mem.last_date + "까지 우리가 주고받은 수많은 카톡들을 돌아보면 그 안에 담긴 웃음과 진심들이 새삼 다 고맙게 느껴지더라~");
+        }
+        if (mem.love_count && mem.love_count > 10) {
+          pieces.push("대화 속에서만 해도 '사랑해'라는 말을 " + mem.love_count.toLocaleString() + "번 넘게 나눴대!🥰");
+        }
+        if (annivType === "birthday" && mem.birthday_snippets && mem.birthday_snippets.length) {
+          pieces.push("예전 생일날 주고받았던 말(" + mem.birthday_snippets[0] + ")을 다시 보니까 그때의 따뜻한 기분이 그대로 떠올라~");
+        } else if (annivType === "couple_anniv" && mem.couple_snippets && mem.couple_snippets.length) {
+          pieces.push("지난 기념일에 나눴던 말(" + mem.couple_snippets[0] + ")도 아직 고스란히 남아 있어서 마음이 뭉클해지더라🥺");
+        } else if (mem.recent_snippets && mem.recent_snippets.length) {
+          pieces.push("최근에도 \"" + mem.recent_snippets[0] + "\" 같은 말들을 나누면서 서로를 챙기는 우리 모습이 참 좋아❤️");
+        }
+        if (pieces.length) {
+          chatlogMemoryParagraph = pieces.join(" ");
+        }
+      }
+    }
+
+    var closings = {
+      daily_long: [
+        "특별한 이유가 없어도 늘 보고 싶고 사랑하는 내 공주❤️ 오늘도 내일도 변함없이 사랑해~🥰",
+        "오늘도 네가 있어서 정말 행복한 하루였어! 언제나 세상에서 제일 많이 사랑해 " + gf + "❤️"
+      ],
+      after_talk: [
+        "오늘도 내 하루의 가장 큰 힘이 되어 줘서 고마워! 언제나 세상에서 제일 사랑해❤️",
+        "표현이 조금 서툴러도 내 마음은 늘 한결같다는 거 알지? 정말 많이 사랑해 " + gf + "❤️"
+      ],
+      after_date: [
+        "오늘 하루 예쁜 추억 만들어 줘서 고마워! 얼른 또 만나자 우리 " + gf + "~ 너무 사랑해❤️",
+        "집 조심히 들어가고 오늘 밤은 내 생각하면서 푹 자~ 언제나 제일 많이 사랑해!🥰"
+      ],
+      anniversary: annivClosings[annivType] || annivClosings.couple_anniv
+    };
+
+    var parts = [pick(openings[occ], 0)];
+    if (state.length === "short") {
+      parts.push(pick(occasionBodies[occ], 0));
+      if (chatlogMemoryParagraph) parts.push(chatlogMemoryParagraph);
+      if (talkParagraph) parts.push(talkParagraph);
+      parts.push(pick(closings[occ], 0));
+    } else if (state.length === "medium") {
+      parts.push(pick(occasionBodies[occ], 0));
+      if (chatlogMemoryParagraph) parts.push(chatlogMemoryParagraph);
+      if (talkParagraph) parts.push(talkParagraph);
+      parts.push("가끔은 바쁘다는 핑계로 마음을 다 못 보여 줄 때도 있지만 내가 생각하는 만큼은 정말 누구보다 진심이라는 걸 꼭 전해 주고 싶었어~🥰");
+      parts.push(pick(closings[occ], 1));
+    } else {
+      parts.push(pick(occasionBodies[occ], 0));
+      if (chatlogMemoryParagraph) parts.push(chatlogMemoryParagraph);
+      parts.push(pick(occasionBodies[occ], 1));
+      if (talkParagraph) parts.push(talkParagraph);
+      parts.push("너를 만나고 나서 내 하루의 온도가 많이 달라졌어! 예전에는 그냥 지나쳤을 작은 일들도 너랑 나누고 싶어서 기억해 두게 되고 네가 웃을 수 있는 일이라면 뭐든 더 해 주고 싶어지더라~");
+      parts.push(pick(closings[occ], 0));
+    }
+
+    if (my && occ === "anniversary") {
+      parts.push("- 늘 네 편인 " + my + " 올림");
+    }
+
+    return formatSentencesByPeriod(parts.filter(Boolean).join("\n\n"));
+  }
+
+  function saveInputsToStorage() {
+    lsSet(KEYS.gfName, els.gfName.value);
+    lsSet(KEYS.myName, els.myName.value);
+    lsSet(KEYS.occasion, state.occasion);
+    lsSet(KEYS.anniversaryType, state.anniversaryType);
+    lsSet(KEYS.length, state.length);
+    lsSet(KEYS.talkingPoints, els.talkingPoints.value);
+    lsSet(KEYS.contextText, els.contextText.value);
+  }
+
+  /* ---------- D-day 배지 ---------- */
+
+  function renderDdayBadge() {
+    var el = document.getElementById("ddayBadge");
+    if (!el) return;
+    var couple = parseDateValue(lsGet(KEYS.coupleDate));
+    var birthday = parseDateValue(lsGet(KEYS.birthday));
+    if (!couple && !birthday) {
+      el.textContent = "💑 함께한 날은 ⚙️ 설정에서 입력해 주세요";
+      return;
+    }
+    var now = new Date();
+    var today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+    function daysUntilNext(date) {
+      var target = new Date(today.getFullYear(), date.getMonth(), date.getDate());
+      if (target < today) target = new Date(today.getFullYear() + 1, date.getMonth(), date.getDate());
+      return {
+        days: Math.round((target - today) / 86400000),
+        year: target.getFullYear()
+      };
+    }
+
+    var pieces = [];
+    if (couple) {
+      var daysTogether = Math.floor((today - couple) / 86400000) + 1;
+      pieces.push("💑 함께한 지 " + daysTogether.toLocaleString() + "일");
+    }
+
+    var nextLabel = "";
+    if (couple) {
+      var nextAnniv = daysUntilNext(couple);
+      var nextAnnivNum = nextAnniv.year - couple.getFullYear();
+      nextLabel = "커플 " + nextAnnivNum + "주년 " + (nextAnniv.days === 0 ? "D-DAY!" : "D-" + nextAnniv.days);
+      if (birthday) {
+        var nextBday = daysUntilNext(birthday);
+        if (nextBday.days < nextAnniv.days) {
+          nextLabel = "생일 " + (nextBday.days === 0 ? "D-DAY!" : "D-" + nextBday.days);
+        }
+      }
+    } else if (birthday) {
+      var b = daysUntilNext(birthday);
+      nextLabel = "생일 " + (b.days === 0 ? "D-DAY!" : "D-" + b.days);
+    }
+    if (nextLabel) pieces.push(nextLabel);
+    el.textContent = pieces.join(" · ");
+  }
+
+  /* ---------- 보관함 ---------- */
+
+  function getArchiveIds() {
+    try {
+      var raw = lsGet(KEYS.archiveIds);
+      return raw ? JSON.parse(raw) : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function renderArchive() {
+    var ids = getArchiveIds();
+    els.archiveBadge.textContent = ids.length ? "(" + ids.length + ")" : "";
+    els.archiveList.innerHTML = "";
+
+    if (!ids.length) {
+      var empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = "아직 저장한 편지가 없어요. 마음에 드는 편지를 작성한 뒤 '보관함에 저장'을 눌러 보세요.";
+      els.archiveList.appendChild(empty);
+      return;
+    }
+
+    ids.slice().reverse().forEach(function (id) {
+      var raw = lsGet("letter_item_" + id);
+      if (!raw) return;
+      var item;
+      try {
+        item = JSON.parse(raw);
+      } catch (e) {
+        return;
+      }
+
+      var card = document.createElement("div");
+      card.className = "archive-item";
+
+      var meta = document.createElement("div");
+      meta.className = "archive-meta";
+      var tag = document.createElement("span");
+      tag.className = "archive-tag";
+      tag.textContent = "보관 편지";
+      var dateSpan = document.createElement("span");
+      dateSpan.textContent = item.date || "";
+      meta.append(tag, dateSpan);
+
+      var preview = document.createElement("p");
+      preview.className = "archive-preview";
+      preview.textContent = item.text || "";
+
+      var actions = document.createElement("div");
+      actions.className = "archive-actions";
+
+      var copyBtn = document.createElement("button");
+      copyBtn.className = "btn-mini";
+      copyBtn.type = "button";
+      copyBtn.textContent = "📋 복사하기";
+      copyBtn.addEventListener("click", function () {
+        var tmp = document.createElement("textarea");
+        tmp.value = item.text || "";
+        tmp.style.position = "fixed";
+        tmp.style.opacity = "0";
+        document.body.appendChild(tmp);
+        tmp.focus();
+        tmp.select();
+        tmp.setSelectionRange(0, tmp.value.length);
+        var ok = false;
+        try {
+          ok = document.execCommand("copy");
+        } catch (e) {
+          ok = false;
+        }
+        document.body.removeChild(tmp);
+        if (ok) {
+          showToast("복사 완료! 카톡에 바로 붙여넣기 하세요");
+        } else {
+          els.letterText.value = item.text || "";
+          lsSet(KEYS.letterText, els.letterText.value);
+          updateCharCount();
+          switchTab("write");
+          els.letterText.focus();
+          els.letterText.setSelectionRange(0, els.letterText.value.length);
+          showToast("편지지에 불러와 전체 선택했어요! 위 '복사'를 눌러 주세요");
+        }
+      });
+
+      var loadBtn = document.createElement("button");
+      loadBtn.className = "btn-mini";
+      loadBtn.type = "button";
+      loadBtn.textContent = "편지지에 불러오기";
+      loadBtn.addEventListener("click", function () {
+        els.letterText.value = item.text || "";
+        lsSet(KEYS.letterText, els.letterText.value);
+        updateCharCount();
+        switchTab("write");
+        showToast("보관함에서 편지를 불러왔어요");
+      });
+
+      var delBtn = document.createElement("button");
+      delBtn.className = "btn-mini danger";
+      delBtn.type = "button";
+      delBtn.textContent = "삭제";
+      var confirmDelete = false;
+      delBtn.addEventListener("click", function () {
+        if (!confirmDelete) {
+          confirmDelete = true;
+          delBtn.textContent = "한번 더 누르면 삭제";
+          setTimeout(function () {
+            confirmDelete = false;
+            delBtn.textContent = "삭제";
+          }, 2500);
+          return;
+        }
+        var nextIds = getArchiveIds().filter(function (x) { return x !== id; });
+        lsSet(KEYS.archiveIds, JSON.stringify(nextIds));
+        lsRemove("letter_item_" + id);
+        renderArchive();
+        showToast("삭제했어요");
+      });
+
+      actions.append(copyBtn, loadBtn, delBtn);
+      card.append(meta, preview, actions);
+      els.archiveList.appendChild(card);
+    });
+  }
+
+  function switchTab(tabName) {
+    var tabBtns = document.querySelectorAll(".tab-btn");
+    for (var i = 0; i < tabBtns.length; i++) {
+      tabBtns[i].classList.toggle("active", tabBtns[i].dataset.tab === tabName);
+    }
+    els.writeView.classList.toggle("hidden", tabName !== "write");
+    els.contextView.classList.toggle("hidden", tabName !== "context");
+    els.archiveView.classList.toggle("hidden", tabName !== "archive");
+    if (tabName === "archive") {
+      renderArchive();
+    }
+  }
+
+  els.goContextTabBtn.addEventListener("click", function () { switchTab("context"); });
+
+  var tabButtons = document.querySelectorAll(".tab-btn");
+  for (var t = 0; t < tabButtons.length; t++) {
+    tabButtons[t].addEventListener("click", function () { switchTab(this.dataset.tab); });
+  }
+
+  var anniversarySubSection = document.getElementById("anniversarySubSection");
+
+  function renderAnnivChips() {
+    var couple = lsGet(KEYS.coupleDate);
+    var bday = lsGet(KEYS.birthday);
+    var items = [
+      ["birthday", "🎂 생일" + (bday ? " (" + fmtDateDot(bday) + ")" : "")],
+      ["couple_anniv", "💑 커플 N주년" + (couple ? " (" + fmtDateDot(couple) + ")" : "")],
+      ["wedding_anniv", "💍 결혼기념일"]
+    ];
+    els.anniversarySubChips.innerHTML = "";
+    items.forEach(function (it) {
+      var b = document.createElement("button");
+      b.className = "chip" + (it[0] === state.anniversaryType ? " active" : "");
+      b.type = "button";
+      b.dataset.value = it[0];
+      b.textContent = it[1];
+      b.addEventListener("click", function () {
+        state.anniversaryType = it[0];
+        lsSet(KEYS.anniversaryType, state.anniversaryType);
+        renderAnnivChips();
+      });
+      els.anniversarySubChips.appendChild(b);
+    });
+  }
+
+  function syncAnniversarySubUI() {
+    anniversarySubSection.classList.toggle("hidden", state.occasion !== "anniversary");
+    renderAnnivChips();
+  }
+
+  function bindChipGroup(containerId, keyName, storageKey) {
+    document.getElementById(containerId).addEventListener("click", function (e) {
+      var btn = e.target.closest(".chip");
+      if (!btn) return;
+      state[keyName] = btn.dataset.value;
+      lsSet(storageKey, state[keyName]);
+      syncChips(containerId, state[keyName]);
+      if (keyName === "occasion") {
+        syncAnniversarySubUI();
+      }
+    });
+  }
+
+  bindChipGroup("occasionChips", "occasion", KEYS.occasion);
+  bindChipGroup("lengthChips", "length", KEYS.length);
+
+  function syncContextTextUI() {
+    var hasText = els.contextText.value.trim().length > 0;
+    els.clearContextTextBtn.classList.toggle("hidden", !hasText);
+  }
+
+  [
+    [els.gfName, KEYS.gfName],
+    [els.myName, KEYS.myName],
+    [els.talkingPoints, KEYS.talkingPoints],
+    [els.contextText, KEYS.contextText]
+  ].forEach(function (pair) {
+    var el = pair[0];
+    var key = pair[1];
+    el.addEventListener("input", function () {
+      lsSetSoon(key, el.value);
+      if (el === els.contextText) syncContextTextUI();
+    });
+  });
+
+  els.pickContextTextFileBtn.addEventListener("click", function () {
+    els.contextTextFileInput.click();
+  });
+
+  els.contextTextFileInput.addEventListener("change", function (e) {
+    var file = e.target.files && e.target.files[0];
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      var txt = String(reader.result || "");
+      els.contextText.value = txt;
+      lsSet(KEYS.contextText, txt);
+      syncContextTextUI();
+      showToast("대화 텍스트 파일을 불러왔어요!");
+      els.contextTextFileInput.value = "";
+    };
+    reader.onerror = function () {
+      showToast("텍스트 파일을 읽지 못했어요");
+      els.contextTextFileInput.value = "";
+    };
+    reader.readAsText(file);
+  });
+
+  els.clearContextTextBtn.addEventListener("click", function () {
+    els.contextText.value = "";
+    lsSet(KEYS.contextText, "");
+    syncContextTextUI();
+    showToast("대화 텍스트를 비웠어요");
+  });
+
+  els.letterText.addEventListener("input", function () {
+    lsSetSoon(KEYS.letterText, els.letterText.value);
+    updateCharCount();
+  });
+
+  els.generateBtn.addEventListener("click", function () {
+    setProgress("편지 초안 만드는 중...", 60);
+    saveInputsToStorage();
+    var draft = buildLetter();
+    els.letterText.value = draft;
+    lsSet(KEYS.letterText, draft);
+    updateCharCount();
+    finishProgress("편지 초안 완성!");
+    showToast("편지 초안을 만들었어요!");
+  });
+
+  els.regenBtn.addEventListener("click", function () {
+    setProgress("다른 표현으로 다시 쓰는 중...", 60);
+    state.variant = (state.variant + 1) % 2;
+    lsSet(KEYS.variant, String(state.variant));
+    saveInputsToStorage();
+    var draft = buildLetter();
+    els.letterText.value = draft;
+    lsSet(KEYS.letterText, draft);
+    updateCharCount();
+    finishProgress("표현 변경 완료!");
+    showToast("다른 표현으로 바꿔 봤어요");
+  });
+
+  function copyTextareaValue(textarea, emptyMsg) {
+    var text = textarea.value.trim();
+    if (!text) {
+      showToast(emptyMsg);
+      return;
+    }
+    textarea.focus();
+    textarea.select();
+    textarea.setSelectionRange(0, textarea.value.length);
+    var copied = false;
+    try {
+      copied = document.execCommand("copy");
+    } catch (e) {
+      copied = false;
+    }
+    if (copied) {
+      showToast("복사 완료! 카톡에 바로 붙여넣기 하세요");
+    } else {
+      showToast("전체 선택됐어요! 위 '복사'를 눌러 주세요");
+    }
+  }
+
+  els.selectAllBtn.addEventListener("click", function () {
+    copyTextareaValue(els.letterText, "선택할 편지 내용이 아직 없어요");
+  });
+
+  els.saveArchiveBtn.addEventListener("click", function () {
+    var text = els.letterText.value.trim();
+    if (!text) {
+      showToast("저장할 편지 내용을 먼저 적어 주세요");
+      return;
+    }
+    var id = String(Date.now());
+    var ids = getArchiveIds();
+    ids.push(id);
+    lsSet(KEYS.archiveIds, JSON.stringify(ids));
+    lsSet("letter_item_" + id, JSON.stringify({
+      occasion: state.occasion,
+      date: formatToday(),
+      text: text
+    }));
+    renderArchive();
+    showToast("보관함에 저장했어요");
+  });
+
+  els.clearDraftBtn.addEventListener("click", function () {
+    els.letterText.value = "";
+    lsSet(KEYS.letterText, "");
+    updateCharCount();
+    showToast("편지지를 비웠어요");
+  });
+
+  els.askAiLink.addEventListener("click", function () {
+    saveInputsToStorage();
+  });
+
+  /* ---------- 대화 캡처(휴대폰 안 파일) ---------- */
+
+  function setScreenshotUI(hasImage, srcUrl) {
+    if (hasImage) {
+      els.screenshotPreview.src = srcUrl;
+      els.screenshotPreview.classList.remove("hidden");
+      els.removeScreenshotBtn.classList.remove("hidden");
+      els.screenshotStatus.textContent = "캡처가 저장됐어요. 아래 '콜라에게 맞춤 편지 써 달라고 하기'를 누르면 대화 맥락을 읽고 작성해 드려요.";
+    } else {
+      els.screenshotPreview.removeAttribute("src");
+      els.screenshotPreview.classList.add("hidden");
+      els.removeScreenshotBtn.classList.add("hidden");
+      els.screenshotStatus.textContent = "캡처 이미지가 있을 때 올려 주세요. 휴대폰 안에만 저장돼요.";
+    }
+    lsSet(KEYS.capturePresent, hasImage ? "1" : "");
+  }
+
+  function compressImageToDataUrl(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onerror = reject;
+      reader.onload = function () {
+        var img = new Image();
+        img.onerror = reject;
+        img.onload = function () {
+          var maxDim = 1100;
+          var w = img.width;
+          var h = img.height;
+          if (w > maxDim || h > maxDim) {
+            if (w >= h) {
+              h = Math.round((h * maxDim) / w);
+              w = maxDim;
+            } else {
+              w = Math.round((w * maxDim) / h);
+              h = maxDim;
+            }
+          }
+          var canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          var ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, w, h);
+
+          var quality = 0.82;
+          var dataUrl = canvas.toDataURL("image/jpeg", quality);
+          while (dataUrl.length > 165000 && quality > 0.4) {
+            quality -= 0.12;
+            dataUrl = canvas.toDataURL("image/jpeg", quality);
+          }
+          resolve(dataUrl);
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  els.pickScreenshotBtn.addEventListener("click", function () {
+    els.screenshotInput.click();
+  });
+
+  els.screenshotInput.addEventListener("change", function (e) {
+    var file = e.target.files && e.target.files[0];
+    if (!file) return;
+    setProgress("카톡 캡처 이미지 압축 중...", 25);
+    els.screenshotStatus.textContent = "이미지 올리는 중...";
+    compressImageToDataUrl(file).then(function (dataUrl) {
+      setProgress("카톡 캡처 저장 중...", 70);
+      if (!window.AgentBridge || !AgentBridge.saveBig) throw new Error("no_bridge");
+      AgentBridge.saveBig(BIG_CAPTURE, dataUrl);
+      setScreenshotUI(true, dataUrl);
+      finishProgress("카톡 캡처 저장 완료!");
+      showToast("카톡 캡처를 휴대폰 안에 저장했어요!");
+    }).catch(function () {
+      hideProgress();
+      els.screenshotStatus.textContent = "이미지를 올리지 못했어요. 다시 시도해 주세요.";
+      showToast("이미지 저장에 실패했어요");
+    }).then(function () {
+      els.screenshotInput.value = "";
+    });
+  });
+
+  els.removeScreenshotBtn.addEventListener("click", function () {
+    setProgress("캡처 삭제 중...", 50);
+    try {
+      if (window.AgentBridge && AgentBridge.removeBig) AgentBridge.removeBig(BIG_CAPTURE);
+      setScreenshotUI(false);
+      finishProgress("캡처 삭제 완료!");
+      showToast("캡처를 지웠어요");
+    } catch (e) {
+      hideProgress();
+      showToast("삭제하지 못했어요");
+    }
+  });
+
+  /* ---------- 카톡 대화 통합본 ---------- */
+
+  function setChatlogUI(hasLog, meta) {
+    if (hasLog) {
+      var label = meta || "카톡 대화 텍스트가 저장됐어요.";
+      els.chatlogStatus.textContent = "✅ 저장됨: " + label;
+      els.chatlogStatus.style.color = "var(--accent)";
+      els.chatlogStatus.style.fontWeight = "600";
+      els.downloadChatlogBtn.classList.remove("hidden");
+      els.removeChatlogBtn.classList.remove("hidden");
+      els.contextBadge.textContent = "●";
+      els.contextSummaryText.textContent = "💬 " + label;
+      els.contextSummaryText.style.color = "var(--text)";
+    } else {
+      els.chatlogStatus.textContent = "아직 등록된 대화 파일이 없어요.";
+      els.chatlogStatus.style.color = "var(--text-muted)";
+      els.chatlogStatus.style.fontWeight = "400";
+      els.downloadChatlogBtn.classList.add("hidden");
+      els.removeChatlogBtn.classList.add("hidden");
+      els.contextBadge.textContent = "";
+      els.contextSummaryText.textContent = "저장된 카톡 대화 기록 없음 (대화 기록 탭에서 1회 등록)";
+      els.contextSummaryText.style.color = "var(--text-muted)";
+    }
+  }
+
+  els.pickChatlogBtn.addEventListener("click", function () {
+    els.chatlogInput.click();
+  });
+
+  function parseAndMergeChatFiles(texts) {
+    var DATE_BANNER_RE = /^(?:-+\s*(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일.*-+|(\d{4})\.\s*(\d{1,2})\.\s*(\d{1,2})\.\s*(?:[월화수목금토일]요일)?)$/;
+    var MSG_LINE_RE = /^(?:(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일|(\d{4})\.\s*(\d{1,2})\.\s*(\d{1,2})\.)\s*(오전|오후)\s*(\d{1,2}):(\d{2})(?:\s*,|\s*$)/;
+    var NOISE_RE = /^(?:저장한 날짜\s*:|.*님과 카카오톡 대화)$/;
+
+    function toDateNum(y, m, d) {
+      return Number(y) * 10000 + Number(m) * 100 + Number(d);
+    }
+
+    function toTimeNum(ampm, hh, mm) {
+      var h = Number(hh);
+      var m = Number(mm);
+      if (ampm === "오후" && h < 12) h += 12;
+      if (ampm === "오전" && h === 12) h = 0;
+      return h * 100 + m;
+    }
+
+    var blocks = [];
+    var seenBlocks = Object.create(null);
+
+    for (var ti = 0; ti < texts.length; ti++) {
+      var lines = texts[ti].split(/\r?\n/);
+      var currentBlock = null;
+
+      function pushCurrent() {
+        if (!currentBlock) return;
+        var key = currentBlock.lines.join("\n").trim();
+        if (!key) return;
+        if (!seenBlocks[key]) {
+          seenBlocks[key] = 1;
+          blocks.push({
+            dateNum: currentBlock.dateNum,
+            timeNum: currentBlock.timeNum,
+            seq: blocks.length,
+            text: key
+          });
+        }
+        currentBlock = null;
+      }
+
+      for (var li = 0; li < lines.length; li++) {
+        var line = lines[li].replace(/^\uFEFF/, "").replace(/\r$/, "");
+        var stripped = line.trim();
+        if (!stripped || NOISE_RE.test(stripped)) continue;
+
+        var msgMatch = MSG_LINE_RE.exec(stripped);
+        if (msgMatch) {
+          pushCurrent();
+          var y = msgMatch[1] || msgMatch[4];
+          var mo = msgMatch[2] || msgMatch[5];
+          var d = msgMatch[3] || msgMatch[6];
+          currentBlock = {
+            dateNum: toDateNum(y, mo, d),
+            timeNum: toTimeNum(msgMatch[7], msgMatch[8], msgMatch[9]),
+            lines: [line]
+          };
+          continue;
+        }
+
+        var bannerMatch = DATE_BANNER_RE.exec(stripped);
+        if (bannerMatch) {
+          pushCurrent();
+          var by = bannerMatch[1] || bannerMatch[4];
+          var bmo = bannerMatch[2] || bannerMatch[5];
+          var bd = bannerMatch[3] || bannerMatch[6];
+          var dateNum = toDateNum(by, bmo, bd);
+          var bannerKey = "BANNER:" + dateNum + ":" + stripped;
+          if (!seenBlocks[bannerKey]) {
+            seenBlocks[bannerKey] = 1;
+            blocks.push({
+              dateNum: dateNum,
+              timeNum: -1,
+              seq: blocks.length,
+              text: stripped
+            });
+          }
+          continue;
+        }
+
+        if (currentBlock) {
+          currentBlock.lines.push(line);
+        } else {
+          blocks.push({ dateNum: 0, timeNum: 0, seq: blocks.length, text: line });
+        }
+      }
+      pushCurrent();
+    }
+
+    blocks.sort(function (a, b) {
+      if (a.dateNum !== b.dateNum) return a.dateNum - b.dateNum;
+      if (a.timeNum !== b.timeNum) return a.timeNum - b.timeNum;
+      return a.seq - b.seq;
+    });
+
+    var out = new Array(blocks.length);
+    for (var bi = 0; bi < blocks.length; bi++) out[bi] = blocks[bi].text;
+    return out.join("\n");
+  }
+
+  var MSG_PREFIX_RE = /^(?:\[[^\]]+\]\s*\[[^\]]+\]\s*|\d{4}(?:년\s*\d{1,2}월\s*\d{1,2}일|\.\s*\d{1,2}\.\s*\d{1,2}\.)\s*(?:오전|오후)\s*\d{1,2}:\d{2},\s*[^:]+:\s*)/;
+  var NOISE_MSG_RE = /^(?:사진|동영상|이모티콘|보이스톡|페이스톡|음성메시지|삭제된 메시지입니다\.?|https?:\/\/|#.*)$/;
+  var DATE_EXTRACT_RE = /(?:(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일|(\d{4})\.\s*(\d{1,2})\.\s*(\d{1,2})\.)/;
+  var WARM_WORDS = ["사랑", "고마", "행복", "보고싶", "보고 싶", "생일", "축하", "주년", "우리", "평생", "결혼"];
+
+  function cleanMsg(line) {
+    var s = line.trim();
+    if (!s) return "";
+    var m = MSG_PREFIX_RE.exec(s);
+    if (m) s = s.slice(m[0].length).trim();
+    if (!s || NOISE_MSG_RE.test(s) || s.indexOf("http://") >= 0 || s.indexOf("https://") >= 0) return "";
+    if (s.length < 8 || s.length > 70) return "";
+    return s;
+  }
+
+  function computeHighlights(text) {
+    var lines = text.split("\n");
+    var firstDate = null;
+    var lastDate = null;
+    var loveCount = 0;
+    var thankCount = 0;
+    var birthdaySnippets = [];
+    var coupleSnippets = [];
+    var recentSnippets = [];
+    var cur = null;
+
+    var bday = lsGet(KEYS.birthday) || "";
+    var couple = lsGet(KEYS.coupleDate) || "";
+    var bMonth = 0, bDay = 0, cMonth = 0, cDay = 0;
+    if (bday.length >= 10) { bMonth = parseInt(bday.slice(5, 7), 10); bDay = parseInt(bday.slice(8, 10), 10); }
+    if (couple.length >= 10) { cMonth = parseInt(couple.slice(5, 7), 10); cDay = parseInt(couple.slice(8, 10), 10); }
+
+    for (var i = 0; i < lines.length; i++) {
+      var s = lines[i].trim();
+      if (!s) continue;
+      var dm = DATE_EXTRACT_RE.exec(s);
+      if (dm) {
+        var y = parseInt(dm[1] || dm[4], 10);
+        var mo = parseInt(dm[2] || dm[5], 10);
+        var d = parseInt(dm[3] || dm[6], 10);
+        var label = y + "년 " + mo + "월 " + d + "일";
+        if (!firstDate) firstDate = label;
+        lastDate = label;
+        cur = { y: y, m: mo, d: d };
+      }
+      if (s.indexOf("사랑해") >= 0) loveCount++;
+      if (s.indexOf("고마워") >= 0 || s.indexOf("고맙") >= 0) thankCount++;
+      if (!cur) continue;
+      var msg = cleanMsg(s);
+      if (!msg) continue;
+      var warm = false;
+      for (var w = 0; w < WARM_WORDS.length; w++) {
+        if (msg.indexOf(WARM_WORDS[w]) >= 0) { warm = true; break; }
+      }
+      if (!warm) continue;
+      if (bMonth && cur.m === bMonth && cur.d === bDay && birthdaySnippets.length < 3) {
+        var bs = cur.y + "년 생일 때 \"" + msg + "\"";
+        if (birthdaySnippets.indexOf(bs) < 0) birthdaySnippets.push(bs);
+      } else if (cMonth && cur.m === cMonth && cur.d === cDay && coupleSnippets.length < 3) {
+        var cs = cur.y + "년 " + cMonth + "월 " + cDay + "일 \"" + msg + "\"";
+        if (coupleSnippets.indexOf(cs) < 0) coupleSnippets.push(cs);
+      }
+      recentSnippets.push(msg);
+      if (recentSnippets.length > 6) recentSnippets.shift();
+    }
+
+    var recent = [];
+    for (var r = recentSnippets.length - 1; r >= 0 && recent.length < 3; r--) {
+      if (recent.indexOf(recentSnippets[r]) < 0) recent.push(recentSnippets[r]);
+    }
+    recent.reverse();
+
+    return {
+      first_date: firstDate,
+      last_date: lastDate,
+      love_count: loveCount,
+      thank_count: thankCount,
+      birthday_snippets: birthdaySnippets,
+      couple_snippets: coupleSnippets,
+      recent_snippets: recent
+    };
+  }
+
+  function appendBig(key, value, reset) {
+    if (window.AgentBridge && AgentBridge.appendBig) {
+      AgentBridge.appendBig(key, value, !!reset);
+      return;
+    }
+    var prev = reset ? "" : (window.AgentBridge && AgentBridge.loadBig ? AgentBridge.loadBig(key) : "");
+    if (window.AgentBridge && AgentBridge.saveBig) AgentBridge.saveBig(key, (prev || "") + value);
+  }
+
+  els.chatlogInput.addEventListener("change", function (e) {
+    var files = Array.prototype.slice.call((e.target && e.target.files) || []);
+    if (!files.length) return;
+    els.chatlogStatus.textContent = "대화 파일 " + files.length + "개 읽고 중복 정리 중...";
+    setProgress("파일 " + files.length + "개 읽고 정렬 중...", 5);
+    els.pickChatlogBtn.disabled = true;
+    try {
+      var texts = [];
+      var filenames = [];
+      var pending = files.length;
+
+      function afterRead() {
+        if (pending > 0) return;
+        try {
+          setProgress("오래된 날짜순 정렬 및 중복 제거 중...", 22);
+          var mergedText = parseAndMergeChatFiles(texts);
+          if (!mergedText.trim()) throw new Error("empty_file");
+
+          var totalLines = mergedText.split("\n").length;
+          var chunkSize = 800000;
+          var pos = 0;
+          var first = true;
+
+          function sendChunk() {
+            if (pos >= mergedText.length) {
+              setProgress("카톡 통합본 마무리 중...", 97);
+              var highlights = computeHighlights(mergedText);
+              lsSet(KEYS.highlights, JSON.stringify(highlights));
+              var meta = "파일 " + filenames.length + "개 병합됨 · 중복 제거 후 " + totalLines.toLocaleString("ko-KR") + "줄";
+              lsSet(KEYS.chatlogMeta, meta);
+              setChatlogUI(true, meta);
+              finishProgress("파일 " + filenames.length + "개 (" + totalLines.toLocaleString("ko-KR") + "줄) 병합 완료!");
+              showToast("파일 " + filenames.length + "개 전체를 빠짐없이 합쳤어요!");
+              els.pickChatlogBtn.disabled = false;
+              els.chatlogInput.value = "";
+              return;
+            }
+            var end = Math.min(pos + chunkSize, mergedText.length);
+            // 이모지(서로게이트 쌍)가 조각 경계에서 잘리지 않게 한 칸 물러난다.
+            if (end < mergedText.length) {
+              var code = mergedText.charCodeAt(end - 1);
+              if (code >= 0xD800 && code <= 0xDBFF) end--;
+            }
+            var chunk = mergedText.slice(pos, end);
+            var atStart = first;
+            pos = end;
+            first = false;
+            appendBig(BIG_CHATLOG, chunk, atStart);
+            var pct = 25 + (Math.min(pos, mergedText.length) / mergedText.length) * 70;
+            setProgress("통합본 휴대폰에 저장 중...", pct);
+            setTimeout(sendChunk, 0);
+          }
+          sendChunk();
+        } catch (err) {
+          hideProgress();
+          els.pickChatlogBtn.disabled = false;
+          els.chatlogInput.value = "";
+          showToast("대화 파일을 합치지 못했어요. 다시 시도해 주세요.");
+        }
+      }
+
+      files.forEach(function (file, idx) {
+        filenames.push(file.name);
+        var reader = new FileReader();
+        reader.onload = function () {
+          texts[idx] = String(reader.result || "");
+          pending--;
+          setProgress("파일 " + (files.length - pending) + "/" + files.length + " 읽는 중...", 5 + ((files.length - pending) / files.length) * 15);
+          afterRead();
+        };
+        reader.onerror = function () {
+          texts[idx] = "";
+          pending--;
+          afterRead();
+        };
+        reader.readAsText(file);
+      });
+    } catch (err) {
+      hideProgress();
+      els.pickChatlogBtn.disabled = false;
+      showToast("대화 파일을 읽지 못했어요");
+    }
+  });
+
+  function exportChatlog() {
+    setProgress("통합본 내보내는 중...", 40);
+    setTimeout(function () {
+      try {
+        var text = (window.AgentBridge && AgentBridge.loadBig) ? AgentBridge.loadBig(BIG_CHATLOG) : "";
+        if (!text) throw new Error("empty");
+        if (!window.AgentBridge || !AgentBridge.exportText) throw new Error("no_bridge");
+        AgentBridge.exportText("byeori_chatlog.txt", text);
+        finishProgress("내보내기 창을 열었어요!");
+      } catch (err) {
+        hideProgress();
+        showToast("내보내지 못했어요");
+      }
+    }, 30);
+  }
+
+  els.downloadChatlogBtn.addEventListener("click", function () {
+    els.downloadChatlogBtn.disabled = true;
+    exportChatlog();
+    setTimeout(function () { els.downloadChatlogBtn.disabled = false; }, 800);
+  });
+
+  els.exportChatlogLink.addEventListener("click", function (e) {
+    e.preventDefault();
+    exportChatlog();
+  });
+
+  els.removeChatlogBtn.addEventListener("click", function () {
+    setProgress("대화 기록 삭제 중...", 50);
+    try {
+      if (window.AgentBridge && AgentBridge.removeBig) AgentBridge.removeBig(BIG_CHATLOG);
+      lsRemove(KEYS.chatlogMeta);
+      lsRemove(KEYS.highlights);
+      setChatlogUI(false);
+      finishProgress("대화 기록 삭제 완료!");
+      showToast("대화 파일을 지웠어요");
+    } catch (e) {
+      hideProgress();
+      showToast("삭제하지 못했어요");
+    }
+  });
+
+  /* ---------- 오늘의 자동 인사 ---------- */
+
+  var dailyDateBadge = document.getElementById("dailyDateBadge");
+  var dailyPills = document.getElementById("dailyPills");
+  var dailyGreetingText = document.getElementById("dailyGreetingText");
+  var selectDailyBtn = document.getElementById("selectDailyBtn");
+
+  var DAILY_DEFAULTS = {
+    commute_in: "우리 공주, 잘 잤어?\n오늘도 출근길 조심해서 가고, 바빠도 물이랑 밥 꼭 챙겨 먹어!\n오늘 하루도 힘내자 사랑해❤️",
+    commute_out: "{gf}야 오늘 하루도 진짜 고생 많았어!\n퇴근길 조심히 들어가고, 집에 가면 따뜻하게 씻고 푹 쉬어.\n오늘도 많이 사랑해❤️",
+    goodnight: "우리 공주, 오늘 하루도 정말 고생 많았어.\n바쁘게 보내느라 몸도 마음도 많이 지쳤을 텐데, 이제는 아무 걱정 내려놓고 푹 쉴 시간이야.\n오늘 하루 동안 잘 버텨 준 것도, 내 곁에 있어 준 것도 너무 고마워.\n내일도 내가 옆에서 든든하게 챙겨 줄게.\n따뜻하게 이불 꼭 덮고 좋은 꿈 꾸면서 잘 자, 오늘도 많이 사랑해❤️",
+    sat_wakeup: "내 공주❤️ 토요일 아침 늦잠 푹 잘 잤어?🥰\n내일도 일요일이라 쉴 수 있으니까 오늘은 알람 걱정 없이 여유롭게 시작하자~\n나갈 일 있으면 날씨 맞춰 따뜻하게 입고 기분 좋은 토요일 보내! 사랑해❤️",
+    sat_goodnight: "내 공주❤️ 토요일 하루 재밌고 편안하게 잘 보냈어?🥰\n내일도 일요일이라 출근 안 하니까 오늘 밤엔 시간 신경 쓰지 말고 맘 편히 쉬어~\n오늘도 많이 아끼고 사랑해 우리 {gf}❤️",
+    sun_wakeup: "내 공주❤️ 일요일 아침 잘 일어났어?🥰\n내일 다시 월요일이라 살짝 아쉽긴 해도 오늘은 아직 우리 {gf} 쉬는 날이니까 남은 시간 알차게 보내자~\n오늘도 {gf} 편에서 제일 많이 응원하고 사랑해❤️",
+    sun_goodnight: "내 공주❤️ 일요일 마무리 잘하고 있어?🥰\n주말은 왜 이렇게 빨리 지나가는지 모르겠다 그치🥺\n그래도 내일 출근길 덜 피곤하려면 오늘 밤엔 너무 늦지 않게 일찍 이불 속으로 들어가는 게 좋겠지?\n따뜻하게 자고 내일도 힘내자, 잘 자 사랑해❤️",
+    hol_keep_wakeup: "내 공주❤️ 쉬는 날 아침 잘 잤어?🥰\n오늘도 공휴일이고 내일도 쉬는 날이니까 느긋하게 일어나서 맛있는 거 챙겨 먹어~\n오늘 하루도 우리 {gf} 웃으면서 행복하게 보내자! 사랑해❤️",
+    hol_keep_goodnight: "내 공주❤️ 공휴일 하루 편하게 잘 보냈어?🥰\n내일도 쉬는 날이니까 오늘 밤엔 부담 없이 하고 싶은 거 하다가 졸릴 때 자면 돼~\n오늘도 많이 아끼고 사랑해 내 공주❤️",
+    hol_last_wakeup: "내 공주❤️ 공휴일 아침 잘 일어났어?🥰\n평일 중이라 더 반가운 빨간 날이니까 오늘 하루 푹 쉬면서 기분 전환 제대로 하자!\n외출할 일 있으면 따뜻하게 입고 안전운전해~ 사랑해❤️",
+    hol_last_goodnight: "내 공주❤️ 공휴일 하루 잘 보냈어?🥰\n꿀 같은 휴일이 지나고 내일은 다시 출근해야 해서 아쉽지만, 오늘 푹 쉰 만큼 내일도 잘 버텨 보자!\n오늘 밤엔 일찍 따뜻하게 이불 덮고 푹 자~ 잘 자 사랑해❤️"
+  };
+
+  function dailyDefault(type) {
+    var text = DAILY_DEFAULTS[type] || DAILY_DEFAULTS.goodnight;
+    return text.split("{gf}").join(gfLabel());
+  }
+
+  function getDailyStorageKey(type) {
+    if (type === "commute_in") return KEYS.dailyCommuteIn;
+    if (type === "commute_out") return KEYS.dailyCommuteOut;
+    if (type === "sat_wakeup") return KEYS.dailySatWakeup;
+    if (type === "sat_goodnight") return KEYS.dailySatGoodnight;
+    if (type === "sun_wakeup") return KEYS.dailySunWakeup;
+    if (type === "sun_goodnight") return KEYS.dailySunGoodnight;
+    if (type === "hol_keep_wakeup") return KEYS.dailyHolKeepWakeup;
+    if (type === "hol_keep_goodnight") return KEYS.dailyHolKeepGoodnight;
+    if (type === "hol_last_wakeup") return KEYS.dailyHolLastWakeup;
+    if (type === "hol_last_goodnight") return KEYS.dailyHolLastGoodnight;
+    return KEYS.dailyGoodnight;
+  }
+
+  function renderDailyGreeting() {
+    var savedDate = lsGet(KEYS.dailyDate);
+    dailyDateBadge.textContent = savedDate || formatToday();
+    var pills = dailyPills.querySelectorAll(".daily-pill");
+    for (var i = 0; i < pills.length; i++) {
+      pills[i].classList.toggle("active", pills[i].dataset.daily === state.dailyType);
+    }
+    var saved = lsGet(getDailyStorageKey(state.dailyType));
+    dailyGreetingText.value = (saved !== null && saved !== "") ? saved : dailyDefault(state.dailyType);
+  }
+
+  dailyPills.addEventListener("click", function (e) {
+    var btn = e.target.closest(".daily-pill");
+    if (!btn) return;
+    state.dailyType = btn.dataset.daily;
+    renderDailyGreeting();
+  });
+
+  dailyGreetingText.addEventListener("input", function () {
+    lsSetSoon(getDailyStorageKey(state.dailyType), dailyGreetingText.value);
+  });
+
+  selectDailyBtn.addEventListener("click", function () {
+    copyTextareaValue(dailyGreetingText, "복사할 인사 내용이 아직 없어요");
+  });
+
+  var BRIDGE_CALLBACKS = Object.create(null);
+  var bridgeSeq = 0;
+
+  window.__colaCallback = function (id, text) {
+    var fn = BRIDGE_CALLBACKS[id];
+    delete BRIDGE_CALLBACKS[id];
+    if (fn) fn(text);
+  };
+
+  function bridgeRefreshGreetings(cb) {
+    var id = "cb" + (++bridgeSeq);
+    BRIDGE_CALLBACKS[id] = cb;
+    if (window.AgentBridge && AgentBridge.refreshGreetings) {
+      AgentBridge.refreshGreetings(id);
+    } else {
+      cb("__ERROR__폰 두뇌 연결이 없어요");
+    }
+  }
+
+  var DAILY_KEYS = [
+    KEYS.dailyCommuteIn, KEYS.dailyCommuteOut, KEYS.dailyGoodnight,
+    KEYS.dailySatWakeup, KEYS.dailySatGoodnight,
+    KEYS.dailySunWakeup, KEYS.dailySunGoodnight,
+    KEYS.dailyHolKeepWakeup, KEYS.dailyHolKeepGoodnight,
+    KEYS.dailyHolLastWakeup, KEYS.dailyHolLastGoodnight
+  ];
+
+  document.getElementById("refreshDailyBtn").addEventListener("click", function () {
+    setProgress("오늘의 인사 11종 새로 쓰는 중...", 30);
+    bridgeRefreshGreetings(function (res) {
+      if (res && res.indexOf("__ERROR__") === 0) {
+        hideProgress();
+        showToast(res.replace("__ERROR__", ""));
+        return;
+      }
+      var keys = DAILY_KEYS.concat([KEYS.dailyDate]);
+      keys.forEach(function (k) {
+        var v = (window.AgentBridge && AgentBridge.load) ? AgentBridge.load(k) : "";
+        if (v) lsSet(k, v);
+      });
+      finishProgress("오늘의 인사 새로 받기 완료!");
+      showToast("인사 11종을 새로 받았어요");
+      renderDailyGreeting();
+    });
+  });
+
+  /* ---------- 설정 ---------- */
+
+  function openSettings() {
+    els.setCouple.value = lsGet(KEYS.coupleDate) || "";
+    els.setBirthday.value = lsGet(KEYS.birthday) || "";
+    els.setWedding.value = lsGet(KEYS.weddingDate) || "";
+    els.setCity.value = lsGet(KEYS.weatherCity) || "평택";
+    els.settingsOverlay.classList.remove("hidden");
+  }
+
+  function closeSettings() {
+    els.settingsOverlay.classList.add("hidden");
+  }
+
+  document.getElementById("openSettingsBtn").addEventListener("click", openSettings);
+  document.getElementById("closeSettingsBtn").addEventListener("click", closeSettings);
+  els.settingsOverlay.addEventListener("click", function (e) {
+    if (e.target === els.settingsOverlay) closeSettings();
+  });
+
+  document.getElementById("saveSettingsBtn").addEventListener("click", function () {
+    lsSet(KEYS.coupleDate, els.setCouple.value || "");
+    lsSet(KEYS.birthday, els.setBirthday.value || "");
+    lsSet(KEYS.weddingDate, els.setWedding.value || "");
+    lsSet(KEYS.weatherCity, els.setCity.value.trim() || "평택");
+    renderDdayBadge();
+    renderAnnivChips();
+    closeSettings();
+    showToast("설정을 휴대폰 안에 저장했어요");
+  });
+
+  /* ---------- 시작 ---------- */
+
+  els.letterDate.textContent = formatToday();
+  els.gfName.value = lsGet(KEYS.gfName) || "";
+  els.myName.value = lsGet(KEYS.myName) || "";
+  els.talkingPoints.value = lsGet(KEYS.talkingPoints) || lsGet("letter_memories") || "";
+  els.contextText.value = lsGet(KEYS.contextText) || "";
+  syncContextTextUI();
+  syncChips("occasionChips", state.occasion);
+  syncAnniversarySubUI();
+  syncChips("lengthChips", state.length);
+
+  var savedLetter = lsGet(KEYS.letterText);
+  if (savedLetter !== null && savedLetter !== "") {
+    els.letterText.value = savedLetter;
+  } else {
+    els.letterText.value = buildLetter();
+  }
+  updateCharCount();
+
+  var initialIds = getArchiveIds();
+  els.archiveBadge.textContent = initialIds.length ? "(" + initialIds.length + ")" : "";
+
+  renderDdayBadge();
+  renderDailyGreeting();
+  setChatlogUI(!!lsGet(KEYS.chatlogMeta), lsGet(KEYS.chatlogMeta));
+
+  if (lsGet(KEYS.capturePresent) === "1" && window.AgentBridge && AgentBridge.loadBig) {
+    var cap = AgentBridge.loadBig(BIG_CAPTURE);
+    if (cap) {
+      setScreenshotUI(true, cap);
+    } else {
+      setScreenshotUI(false);
+    }
+  } else {
+    setScreenshotUI(false);
+  }
+
+  /* 내부 점검용 작은 창구(화면에는 영향 없음) */
+  window.__byeoriInternals = {
+    buildLetter: buildLetter,
+    mergeChatFiles: parseAndMergeChatFiles,
+    highlightsOf: computeHighlights,
+    formatSentences: formatSentencesByPeriod,
+    renderDaily: renderDailyGreeting,
+    dailyDefault: dailyDefault,
+    state: state
+  };
+})();
+</script>
+</body>
+</html>
