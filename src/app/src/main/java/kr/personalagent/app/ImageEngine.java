@@ -180,7 +180,7 @@ public final class ImageEngine {
     private static final int INPAINT_BASE_SIZE = 448;
     private static final int INPAINT_QUALITY_SIZE = 512;
     private static volatile String lastCanvasDecision = "";
-    private static final int INPAINT_BASE_STEPS = 12;
+    private static final int INPAINT_BASE_STEPS = 16;
     /** 진행 콜백이 이 시간 동안 전혀 없으면 멈춤으로 보고 중단한다.
      *  정상 스텝 평균이 40초를 넘을 수 있어 40초 기준은 쓰지 않는다. */
     private static final long STALL_TIMEOUT_SECONDS = 150L;
@@ -949,7 +949,7 @@ public final class ImageEngine {
                 n++;
             }
             // 111(피클) 지표: chestDark%(쐐기 결과 휘도<100), sleeveΔ(소매 띠 옷 변화량)
-            double chestDark = 0, sleeveDelta = 0;
+            double chestDark = 0, sleeveDelta = 0, cleavDip = 0;
             try {
                 float[] wg = lastSegmentation.wedge;
                 float[] fb = lastSegmentation.faceBoxFor(source.getWidth(), source.getHeight());
@@ -958,7 +958,7 @@ public final class ImageEngine {
                         : Bitmap.createScaledBitmap(lastSegmentation.clothesMask, w, h, true);
                 int[] cp = new int[w*h];
                 if (cm != null) cm.getPixels(cp,0,w,0,0,w,h);
-                long darkN=0, wedgeN=0, sleeveN=0; double sleeveSum=0;
+                long darkN=0, wedgeN=0, sleeveN=0, cleavCN=0, cleavSN=0; double sleeveSum=0, cleavCSum=0, cleavSSum=0;
                 float faceCx = fb[0] + fb[2]/2f;
                 for (int y=0;y<h;y++) {
                     float ny=(y+0.5f)/h;
@@ -981,14 +981,22 @@ public final class ImageEngine {
                                   + Math.abs((rp[i]&0xFF)-(sp[i]&0xFF)))/3.0;
                             sleeveN++;
                         }
+                        // 112(피클) cleavDip: 중심 열 휘도 C vs 좌우 S, S/C>=1.15면 골이 모인 것
+                        if (ny>=jaw+0.12f && ny<=jaw+0.22f) {
+                            int rp3=rp[i];
+                            int lum3=(((rp3>>16)&0xFF)*77+((rp3>>8)&0xFF)*151+(rp3&0xFF)*28)>>8;
+                            if (Math.abs(nx-wg[0]) <= 3.0f/Math.max(1,source.getWidth())) { cleavCSum+=lum3; cleavCN++; }
+                            else if (adxFace>=0.10f && adxFace<=0.20f) { cleavSSum+=lum3; cleavSN++; }
+                        }
                     }
                 }
                 chestDark = wedgeN==0?0:darkN*100.0/wedgeN;
                 sleeveDelta = sleeveN==0?0:sleeveSum/sleeveN;
+                cleavDip = (cleavCN==0||cleavSN==0||cleavCSum<=0)?0:(cleavSSum/cleavSN)/(cleavCSum/cleavCN);
             } catch (Throwable ignored) {}
             return String.format(java.util.Locale.US,
-                    " · bandRev%%=%.1f · genΔ머리=%.1f · chestDark%%=%.1f · sleeveΔ=%.1f",
-                    lastBandRevPct, n==0?0:sum/n, chestDark, sleeveDelta);
+                    " · bandRev%%=%.1f · genΔ머리=%.1f · chestDark%%=%.1f · sleeveΔ=%.1f · cleavDip=%.2f",
+                    lastBandRevPct, n==0?0:sum/n, chestDark, sleeveDelta, cleavDip);
         } catch (Throwable e) { return ""; }
     }
 
