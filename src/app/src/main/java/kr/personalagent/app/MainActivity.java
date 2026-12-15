@@ -142,6 +142,7 @@ public final class MainActivity extends Activity {
     private String lastUserText = "";
     private android.content.BroadcastReceiver photoDoneReceiver;
     private String lastBrainLabel = "";
+    private long lastServerWaitMs = 0L;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -1064,7 +1065,7 @@ public final class MainActivity extends Activity {
 
     private long workEstimateSec() {
         if (workLabel == null) return 60;
-        if (workLabel.contains("답변")) return 30;
+        if (workLabel.contains("답변")) return 15; // 표시용 예상일 뿐 완료를 붙잡지 않는다
         if (workLabel.contains("검색")) return 20;
         if (workLabel.contains("읽는") || workLabel.contains("읽기")) return 20;
         if (workLabel.contains("여는") || workLabel.contains("클릭") || workLabel.contains("스크롤")) return 15;
@@ -2756,10 +2757,13 @@ public final class MainActivity extends Activity {
         // 123: 방금 서버가 실패했으면 짧은 대화는 같은 실패를 또 기다리지 않고 폰 두뇌로 간다.
         // (Groq 30초 + Gemini 30초를 매 말마다 세던 것이 "한 마디에 60초"의 한 축이었다.)
         boolean serverSkip = fast && ServerBrain.recentlyFailed(120_000L);
+        lastServerWaitMs = 0L;
         if (!phoneOnly && !serverSkip && ServerBrain.anyConnected(this) && !sensitive) {
+            long serverStarted = System.currentTimeMillis();
             ServerBrain.Result r = fast
                     ? ServerBrain.generateFastChain(this, prompt, stream)
                     : ServerBrain.generateChain(this, prompt, stream);
+            lastServerWaitMs = System.currentTimeMillis() - serverStarted;
             if (r != null) {
                 lastBrainLabel = r.label == null ? "서버 두뇌" : r.label;
                 if (workId > 0) WorkCards.setBrain(db, workId, lastBrainLabel);
@@ -2888,7 +2892,43 @@ public final class MainActivity extends Activity {
             } catch (Throwable e) {
                 finalReply = "두뇌가 잠시 막혔어요. 다시 시도할게요. 한 번만 다시 말해주세요.";
             }
-            LocalBrain.consumeFallbackNotice();
+            if (LocalBrain.consumeFallbackNotice() && finalReply != null
+                    && !finalReply.contains("다른 폰 두뇌로 답했어요")) {
+                finalReply = finalReply + "\n(선택한 두뇌가 막혀 다른 폰 두뇌로 답했어요.)";
+            }
+            // 137: 어떤 두뇌로 몇 초 걸렸는지 답 아래에 남긴다(첫 로드와 재사용 구분).
+            if (finalReply != null && !finalReply.contains("초 걸렸어요")) {
+                double totalSec = (System.currentTimeMillis() - turnStartMs) / 1000.0;
+                String brain = lastBrainLabel == null || lastBrainLabel.isEmpty()
+                        ? "폰 두뇌" : lastBrainLabel;
+                StringBuilder detail = new StringBuilder();
+                if (lastServerWaitMs >= 500L) {
+                    detail.append(String.format(java.util.Locale.KOREA,
+                            "서버 대기 %.1f초", lastServerWaitMs / 1000.0));
+                }
+                if (brain.contains("빠른 두뇌") || brain.contains("큰 두뇌")) {
+                    if (detail.length() > 0) detail.append(" · ");
+                    if (brain.contains("Gemma") && !LocalBrain.lastGemmaBackend.isEmpty()) {
+                        detail.append(LocalBrain.lastGemmaBackend).append(" · ");
+                    }
+                    if (LocalBrain.lastLoadReused) {
+                        detail.append("모델 재사용");
+                    } else if (LocalBrain.lastLoadMs > 0L) {
+                        detail.append(String.format(java.util.Locale.KOREA,
+                                "모델 불러오기 %.1f초", LocalBrain.lastLoadMs / 1000.0));
+                    }
+                    if (LocalBrain.lastGenerateMs > 0L) {
+                        if (detail.length() > 0 && !detail.toString().endsWith("· ")) detail.append(" · ");
+                        detail.append(String.format(java.util.Locale.KOREA,
+                                "생성 %.1f초", LocalBrain.lastGenerateMs / 1000.0));
+                    }
+                }
+                finalReply = finalReply + String.format(java.util.Locale.KOREA,
+                        "\n— %s · 전체 %.1f초 걸렸어요%s", brain, totalSec,
+                        detail.length() > 0 ? " (" + detail + ")" : "");
+                if (workId > 0) WorkCards.setBrain(db, workId,
+                        brain + String.format(java.util.Locale.KOREA, " · %.1f초", totalSec));
+            }
             logChatTiming(turnStartMs, userText);
             String reply = cleanReply(finalReply == null ? "끝났어요." : finalReply);
             finishModelTask(workId, reply, !reply.startsWith("두뇌가 잠시 막혔어요"));
@@ -3881,7 +3921,7 @@ public final class MainActivity extends Activity {
             return "네, 알아요. " + owner + "님이에요. 저는 " + agent + "이고, 이 휴대폰 안에서 " + owner + "님을 위해 일해요.";
         }
         if (text.length() <= 24 && (text.contains("너는 누구") || text.contains("네 이름") || text.contains("니 이름"))) {
-            return "저는 " + agent + "예요. " + owner + "님 곁에서 일하는 개인 비서예요.";
+            return "저는 " + agent + "예요. " + owner + "님 곁에서 일하는 개인 비서예요. Gemma는 지금 쓰는 두뇌 이름일 뿐 제 이름은 " + agent + "예요.";
         }
         String compact = text.replace(" ", "");
         // 두뇌 모드 전환은 명령형일 때만. 질문("폰두뇌로 하면 뭐가 좋아?")은 두뇌로 간다.
@@ -3902,7 +3942,7 @@ public final class MainActivity extends Activity {
         }
         if (compact.matches("(빠른두뇌로|빠른두뇌만)(해줘|해|바꿔줘|바꿔)?")) {
             prefs.edit().putString("brain_mode", "fast").apply();
-            return "좋아요, 빠른 두뇌(4B)만 쓸게요.";
+            return LocalBrain.gemmaSelected(this) ? "좋아요, 빠른 두뇌(Gemma)만 쓸게요." : "좋아요, 빠른 두뇌(4B)만 쓸게요.";
         }
         if (compact.matches("(큰두뇌로|큰두뇌만)(해줘|해|바꿔줘|바꿔)?")) {
             prefs.edit().putString("brain_mode", "big").apply();
@@ -3922,7 +3962,13 @@ public final class MainActivity extends Activity {
                     : "big".equals(mode) ? "큰 두뇌만" : "자동(" + ServerBrain.chainSummary(this) + ")";
             String appVersion = new UpdateManager(this).currentVersionName();
             if (appVersion.isEmpty()) appVersion = "확인 안 됨";
-            String phone = "빠른 두뇌 Qwen3.5-4B는 " + (LocalBrain.ready4(this) ? "준비됐고" : "아직 준비 안 됐고")
+            String fast = LocalBrain.gemmaDisabled(this)
+                    ? "빠른 두뇌 Gemma는 종료가 반복돼 중지됐고 지금은 Qwen3.5-4B로 답해요"
+                    : LocalBrain.gemmaSelected(this)
+                            ? "빠른 두뇌는 Gemma를 선택해 쓰고 있어요"
+                                    + ("qwen4".equals(LocalBrain.lastBrainUsed) ? "(방금은 Qwen이 답했어요)" : "")
+                            : "빠른 두뇌 Qwen3.5-4B는 " + (LocalBrain.ready4(this) ? "준비됐고" : "아직 준비 안 됐고");
+            String phone = fast
                     + ", 큰 두뇌 Qwen3.5-9B는 " + (LocalBrain.ready9(this) ? "준비됐어요." : "아직 준비 안 됐어요.");
             String server = ServerBrain.describe(this);
             return "콜라 앱 버전은 " + appVersion + "이에요. 지금 두뇌 모드는 " + modeLabel + "예요. "
@@ -4011,7 +4057,7 @@ public final class MainActivity extends Activity {
         String owner = prefs.getString("owner_name", "박승운").trim();
         if (owner.isEmpty() || owner.equals("주인") || owner.equals("주인님")) owner = "박승운";
         StringBuilder prompt = new StringBuilder();
-        prompt.append("너는 콜라야. ").append(owner)
+        prompt.append("너는 콜라야. 네 이름은 콜라이고 Gemma·Qwen은 두뇌 이름일 뿐 네 이름이 아니야. 감마라고 하지 마. ").append(owner)
                 .append("님의 개인 비서야. 승운님이라고 부르고 밝고 친근한 존댓말로 핵심부터 짧게(보통 3문장 이내) 한국어로 답해. ")
                 .append("보고서체·공문체와 '검토해 주세요', '알려 주세요' 같은 딱딱한 마무리·되묻기를 쓰지 마. ")
                 .append("생각 과정·분석을 출력하지 말고 마크다운 기호를 쓰지 마. 모르면 모른다고 해. ")
@@ -4019,12 +4065,12 @@ public final class MainActivity extends Activity {
         List<String> memories = relevant(db.searchMemories("", 500), userText, 2, false);
         if (!memories.isEmpty()) {
             prompt.append("[기억]\n");
-            for (String memory : memories) prompt.append("- ").append(clip(memory, 120)).append("\n");
+            for (String memory : memories) prompt.append("- ").append(clip(memory, 100)).append("\n");
         }
-        List<String> messages = db.recentMessages(4);
+        List<String> messages = db.recentMessages(3);
         if (!messages.isEmpty()) {
             prompt.append("[최근 대화]\n");
-            for (String message : messages) prompt.append(clip(message, 160)).append("\n");
+            for (String message : messages) prompt.append(clip(message, 120)).append("\n");
         }
         prompt.append("[현재 요청]\n").append(clip(userText, 900));
         return prompt.toString();
@@ -4048,6 +4094,7 @@ public final class MainActivity extends Activity {
         prompt.append("너의 호출명: ").append(prefs.getString("agent_name", "콜라"))
                 .append(" / 주인 이름: ").append(owner);
         if (!preference.isEmpty()) prompt.append(" / 주인 선호: ").append(clip(preference, 160));
+        prompt.append(" Gemma·Qwen은 두뇌 이름일 뿐 네 이름이 아니다. 감마라고 하지 마라.");
         prompt.append("\n").append(BuiltInKnowledge.CORE_RULES).append("\n");
         prompt.append(BuiltInKnowledge.TOOL_USAGE).append("\n");
         prompt.append("[답변 규칙] 도구 실행 결과가 없으면 실행했다고 거짓말하지 마라. 질문은 한 번에 하나만 하라. 답 끝 후속 제안은 최대 1개만 필요할 때 붙여라. ")
