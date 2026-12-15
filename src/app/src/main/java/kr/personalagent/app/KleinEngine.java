@@ -50,6 +50,18 @@ final class KleinEngine {
         return true;
     }
     static void cancelDownload() { cancel = true; }
+    /** 149: Klein 미준비 이유를 숫자만으로 진단에 남긴다(파일명·크기). */
+    static String readyDiag(Context c) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 4; i < FILES.length; i++) {
+            File f = new File(dir(c), FILES[i][0]);
+            long want = Long.parseLong(FILES[i][2]);
+            if (!f.exists()) sb.append(FILES[i][0]).append(" 없음 ");
+            else if (f.length() != want) sb.append(FILES[i][0]).append(" ")
+                    .append(f.length()/1048576).append("/").append(want/1048576).append("MB ");
+        }
+        return sb.length()==0 ? "파일3개 크기일치" : sb.toString().trim();
+    }
     static File diffusionFile(Context c) { return new File(dir(c), FILES[4][0]); }
     static File llmFile(Context c) { return new File(dir(c), FILES[5][0]); }
     static File vaeFile(Context c) { return new File(dir(c), FILES[6][0]); }

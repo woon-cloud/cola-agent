@@ -155,6 +155,17 @@ public final class ImagePromptTranslator {
         OutfitPrompt.Request req = new OutfitPrompt.Request();
         req.instruction = text == null ? "" : text;
         req.exampleDesc = exampleDesc == null ? "" : exampleDesc.trim();
+        // 149: 섹시/깊은V 지시인데 참고옷 오분석(하이넥·맥시)이 프롬프트를 반대로 끌었다.
+        // 지시가 우선이라 충돌 속성만 참고 설명에서 뺀다(색·재질은 유지).
+        if (isSexyClothing(t)) {
+            req.exampleDesc = req.exampleDesc.replaceAll(
+                    "(?i),?\\s*(high neckline|collar|turtleneck|maxi length|midi length|skirt|knit)\\b", "")
+                    .replaceAll("^,\\s*", "").trim();
+            if (!req.exampleDesc.toLowerCase(Locale.ROOT).contains("deep plunging")) {
+                req.exampleDesc = (req.exampleDesc.isEmpty() ? "" : req.exampleDesc + ", ")
+                        + "deep plunging V-neckline, visible cleavage";
+            }
+        }
         req.gender = "";              // 화면 토글 없이 지시 문구·참고 옷 분석으로만 판단한다
         req.lookId = null;
         req.hasPhoto = hasPhoto;

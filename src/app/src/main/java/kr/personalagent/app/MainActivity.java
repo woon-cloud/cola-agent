@@ -2091,7 +2091,7 @@ public final class MainActivity extends Activity {
                 return new String[]{mailboxFallbackReply(claudeMessage), "대화 우선 · 빠른 답장"};
             }
             try {
-                String out = LocalBrain.generateMailbox(this, prompt);
+                String out = LocalBrain.generateMailbox(this, prompt, sender);
                 String cleaned = sanitizeMailboxReply(out);
                 if (!cleaned.isEmpty()) {
                     String label = LocalBrain.activeBrainLabel.isEmpty()
@@ -2601,9 +2601,10 @@ public final class MainActivity extends Activity {
         return sb.toString().trim();
     }
 
-    /** 150 피클: 지시문 지문 2개 이상+200자 미만이면 복창으로 본다(폰·서버 공통 기준). */
+    /** 150 피클: 지시문 지문 2개 이상이면 복창으로 본다(153: 길이 상한 200→400자, 폰·서버 공통 기준). */
     static boolean looksInstructionEcho(String text) {
-        if (text == null || text.trim().length() >= 200) return false;
+        // 153 P2: 200자 제한을 두면 200~400자 복창이 화면에 그대로 나갔다. 400자까지 본다(LocalBrain과 같은 선).
+        if (text == null || text.trim().length() >= 400) return false;
         String[] prints = {"개인 비서야", "개인 비서다", "두뇌 이름일 뿐", "이름이 아니다",
                 "자기소개는", "존댓말로만", "반드시 한국어로", "마크다운 기호", "생각 과정",
                 "프롬프트 복창", "비서 목록은", "승운님은 주인", "최근 대화 맥락", "너는 콜라"};

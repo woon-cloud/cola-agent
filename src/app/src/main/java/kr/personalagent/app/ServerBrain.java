@@ -779,14 +779,26 @@ public final class ServerBrain {
         java.util.Set<String> keep = new java.util.HashSet<>(java.util.Arrays.asList(
                 "핵심 규칙", "도구 사용법", "답변 규칙", "현재 요청", "검색 결과",
                 "작업", "다시 답하라", "우편함")); // 148 피클: 명단·공개 우편함 요약만 통과, 기억·최근 대화는 계속 제외
+        java.util.Set<String> known = new java.util.HashSet<>(keep);
+        known.addAll(java.util.Arrays.asList("기억", "최근 대화", "학습한 앱 조작 지식", "학습한 지식",
+                "사용자 규칙", "블로그 작업", "맥락"));
+        // 153 P1③: 대괄호를 섹션 헤더로 오인해 요청 본문을 자르지 않는다.
+        //  ⓵ 헤더는 "줄 맨 앞에 있는 대괄호"만 헤더로 본다(문장 중간 [도구:…]·본문 속 대괄호 제외).
+        //  ⓶ [현재 요청] 안에서는 알려진 섹션 이름만 경계로 본다 — 주인이 쓴 [중요]·[긴급]은 본문이다.
         java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("\\[([^\\]]{1,60})\\]").matcher(prompt);
+                .compile("(?m)^[ \\t]*(\\[([^\\]\\n]{1,60})\\])").matcher(prompt);
         java.util.List<int[]> spans = new java.util.ArrayList<>();
         java.util.List<String> names = new java.util.ArrayList<>();
+        boolean inRequest = false;
         while (m.find()) {
-            String name = m.group(1).trim();
+            String name = m.group(2).trim();
             if (name.startsWith("도구:")) continue; // 도구 호출 형식 표기, 섹션이 아님
-            spans.add(new int[]{m.start(), m.end()}); names.add(name);
+            boolean toolResult = name.startsWith("도구 실행 결과");
+            boolean mailboxMessage = name.endsWith(" 메시지"); // 우편함 상대 메시지(공개 글)
+            boolean recognized = toolResult || mailboxMessage || known.contains(name);
+            if (inRequest && !recognized) continue; // 요청 본문 속 대괄호는 그대로 둔다
+            spans.add(new int[]{m.start(1), m.end(1)}); names.add(name);
+            if ("현재 요청".equals(name)) inRequest = true;
         }
         String out;
         if (spans.isEmpty()) {

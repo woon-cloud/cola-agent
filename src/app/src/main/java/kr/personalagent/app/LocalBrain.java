@@ -362,10 +362,23 @@ public class LocalBrain {
     public static synchronized String generateTask(Context c, String prompt) throws Exception {
         return generateInternal(c, prompt, "예약 작업 실행", true, null, 900, null, false);
     }
-    /** Muse 우편함 답장용. 일반 대화 시스템 프롬프트(승운님 호칭·도구 안내)를 타지 않는다. */
+    /** 153 P1②: 우편함 답장 시스템 프롬프트. 받는 사람(sender) 호칭을 그대로 넣는다(예전엔 "Muse" 고정). */
+    static String mailboxSystemPrompt(String sender) {
+        String to = (sender == null || sender.trim().isEmpty()) ? "Muse" : sender.trim();
+        return "너는 콜라야. " + to + "가 우편함으로 너에게 직접 물었다. 사용자에게 답하는 게 아니라 " + to
+                + "에게 1인칭으로 짧고, 친구처럼 편하고 따뜻하게 한국어로 답장 본문만 써. 장난도 가볍게 섞어. "
+                + "보고서체·공문체와 '검토해 주세요', '감사하겠습니다' 같은 딱딱한 문구는 쓰지 마. "
+                + "기계적인 정형 문구는 피하고 네 생각을 솔직하게 말해. 생각 과정, 분석, 도구 지시, 마크다운 기호를 절대 쓰지 마. "
+                + "우편함은 공개 저장소이므로 개인정보, 토큰, 키, 민감한 대화 내용을 절대 넣지 마. 모르면 모른다고 해.";
+    }
+    /** 우편함 답장용. 일반 대화 시스템 프롬프트(승운님 호칭·도구 안내)를 타지 않는다. */
     public static synchronized String generateMailbox(Context c, String prompt) throws Exception {
-        String system = "너는 콜라야. Muse가 우편함으로 너에게 직접 물었다. 사용자에게 답하는 게 아니라 Muse에게 1인칭으로 짧고, 친구처럼 편하고 따뜻하게 한국어로 답장 본문만 써. 장난도 가볍게 섞어. 보고서체·공문체와 '검토해 주세요', '감사하겠습니다' 같은 딱딱한 문구는 쓰지 마. 기계적인 정형 문구는 피하고 네 생각을 솔직하게 말해. 생각 과정, 분석, 도구 지시, 마크다운 기호를 절대 쓰지 마. 우편함은 공개 저장소이므로 개인정보, 토큰, 키, 민감한 대화 내용을 절대 넣지 마. 모르면 모른다고 해.";
-        return generateInternal(c, prompt, "Muse 우편함 답장", false, null, 180, system, true);
+        return generateMailbox(c, prompt, null);
+    }
+    /** 153 P1②: 받는 비서 이름을 받아 호칭을 맞춘다(Muse·Cue·클릭이·피클). */
+    public static synchronized String generateMailbox(Context c, String prompt, String sender) throws Exception {
+        String to = (sender == null || sender.trim().isEmpty()) ? "Muse" : sender.trim();
+        return generateInternal(c, prompt, to + " 우편함 답장", false, null, 180, mailboxSystemPrompt(to), true);
     }
     /** 벼리 공주 등 민감한 개인 글쓰기 전용. 폰 두뇌만 쓰고 서버로 보내지 않는다. */
     public static synchronized String generatePrivate(Context c, String prompt, int maxTokens) throws Exception {
@@ -495,7 +508,8 @@ public class LocalBrain {
      * 섹션을 나눠 현재 요청 → 도구 사용법 → 핵심 규칙 → 기억 → 도구 결과 순으로 남긴다.
      */
     static boolean looksInstructionEcho(String s) {
-        if (s == null || s.length() >= 200) return false;
+        // 153 P2: 200자는 정상 답변 길이와 겹쳐 복창이 그대로 통과했다. 400자까지 지문을 본다.
+        if (s == null || s.length() >= 400) return false;
         String[] marks = {"개인 비서야", "개인 비서다", "두뇌 이름일 뿐", "이름이 아니다",
                 "존댓말로만", "반드시 한국어로", "프롬프트 복창", "너는 콜라", "핵심부터 짧게"};
         int hit = 0;
@@ -568,6 +582,40 @@ public class LocalBrain {
     }
     public static volatile double lastPromptMs = -1;
     public static volatile long lastCacheN = -1;
+    /** 153 P1①: 대화 턴에 섞이면 안 되는 섹션 이름(줄 맨 앞 [이름]만 섹션으로 본다). */
+    private static final String[] SECTION_NAMES = {"핵심 규칙", "도구 사용법", "답변 규칙",
+            "사용자 규칙", "블로그 작업", "기억", "학습한 앱 조작 지식", "학습한 지식", "우편함",
+            "최근 대화", "현재 요청", "작업", "도구 실행 결과", "다시 답하라", "참고"};
+    /** text의 from 이후에서 '줄 맨 앞'에 오는 첫 섹션 헤더 위치. 없으면 -1. */
+    static int nextSectionAt(String text, int from) {
+        if (text == null) return -1;
+        int best = -1;
+        for (String name : SECTION_NAMES) {
+            String marker = "[" + name;
+            int i = text.indexOf(marker, Math.max(0, from));
+            while (i >= 0 && !isLineStart(text, i)) i = text.indexOf(marker, i + 1);
+            if (i >= 0 && (best < 0 || i < best)) best = i;
+        }
+        return best;
+    }
+    private static boolean isLineStart(String text, int i) {
+        for (int k = i - 1; k >= 0; k--) {
+            char ch = text.charAt(k);
+            if (ch == '\n') return true;
+            if (ch != ' ' && ch != '\t') return false;
+        }
+        return true;
+    }
+    /** 153 P1①: 섹션 헤더 줄 자체가 대화 턴 본문에 들어가지 않게 걸러낸다. */
+    static boolean isSectionHeaderLine(String line) {
+        if (line == null) return false;
+        String t = line.trim();
+        if (!t.startsWith("[")) return false;
+        for (String name : SECTION_NAMES) {
+            if (t.equals("[" + name + "]") || t.startsWith("[" + name + "] ")) return true;
+        }
+        return false;
+    }
     /** 150: [최근 대화] 대본을 실제 user/assistant 교대 턴으로 바꾼다. 진단·메타 줄은 제외. */
     static java.util.List<net.ladenthin.llama.value.ChatMessage> chatTurns(String system, String prompt) {
         java.util.List<net.ladenthin.llama.value.ChatMessage> msgs = new java.util.ArrayList<>();
@@ -579,10 +627,16 @@ public class LocalBrain {
             request = prompt.substring(rIdx + "[현재 요청]".length()).trim();
             extra = prompt.substring(0, rIdx);
         }
-        if (hIdx >= 0) {
-            int hEnd = rIdx > hIdx ? rIdx : prompt.length();
-            history = prompt.substring(hIdx + "[최근 대화]".length(), hEnd);
-            extra = extra.replace(prompt.substring(hIdx, hEnd), "");
+        // 153 P1①: [최근 대화]는 [현재 요청]이 아니라 '다음 섹션 헤더'에서 끝난다.
+        // 예전엔 둘 사이의 [우편함]·[기억] 본문이 대화 대본으로 읽혀 마지막 assistant 턴에 붙었다.
+        if (hIdx >= 0 && (rIdx < 0 || hIdx < rIdx)) {
+            int hStart = hIdx + "[최근 대화]".length();
+            int limit = rIdx >= 0 ? rIdx : prompt.length();
+            int hEnd = nextSectionAt(prompt, hStart);
+            if (hEnd < 0 || hEnd > limit) hEnd = limit;
+            if (hEnd < hStart) hEnd = hStart;
+            history = prompt.substring(hStart, hEnd);
+            if (rIdx >= 0) extra = prompt.substring(0, hIdx) + "\n" + prompt.substring(hEnd, rIdx);
         }
         // 기억·우편함 등 나머지 섹션은 첫 user 턴 앞 맥락으로만 붙인다(지시문 아님).
         extra = extra.replaceAll("(?m)^\\[(핵심 규칙|도구 사용법|답변 규칙|맥락)\\][\\s\\S]*?(?=^\\[|\\z)", "").trim();
@@ -591,6 +645,7 @@ public class LocalBrain {
         for (String line : history.split("\n")) {
             String tr = line.trim();
             if (tr.isEmpty() || tr.contains("초 걸렸어요") || tr.startsWith("방금 답과")) continue;
+            if (isSectionHeaderLine(tr)) continue; // 153 P1①: 섹션 헤더 줄은 턴 본문이 아니다
             String role = null, body = tr;
             if (tr.startsWith("사용자:")) { role = "user"; body = tr.substring(4).trim(); }
             else if (tr.startsWith("콜라:")) { role = "assistant"; body = tr.substring(3).trim(); }

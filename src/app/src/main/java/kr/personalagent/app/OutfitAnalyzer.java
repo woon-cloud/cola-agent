@@ -485,7 +485,9 @@ public final class OutfitAnalyzer {
 
     private static void classifyNeck(Attrs a, float[] curve, boolean[] cloth, boolean[] skin,
                                      int w, int h, float cx, float shoulderW, int shoulderY) {
-        float center = curve[5];
+        // 149: 중앙 세로줄(플래킷·스트라이프)이 옷으로 잡히면 깊은 V도 하이넥이 됐다.
+        // 중앙 3열 중 가장 깊이 파인 열을 중심 깊이로 본다.
+        float center = Math.max(curve[5], Math.max(curve[4], curve[6]));
         float side = (curve[1] + curve[9]) / 2f;
         float spread = 0f;
         for (int k = 3; k <= 7; k++) spread = Math.max(spread, Math.abs(curve[k] - center));
@@ -602,7 +604,21 @@ public final class OutfitAnalyzer {
         }
         if (n == 0) return "unknown";
         double r = (double) hit / n;
-        if (r > 0.55) return "long";
+        // 149: 반소매도 어깨 띠는 옷이라 긴소매로 오판됐다. 아래쪽 팔 띠까지 옷일 때만 긴소매.
+        long hit2 = 0, n2 = 0;
+        int y2a = Math.min(h - 1, shoulderY + Math.round(h * 0.30f));
+        int y2b = Math.min(h - 1, shoulderY + Math.round(h * 0.44f));
+        for (int y = y2a; y <= y2b; y += 2) {
+            for (int dx = Math.round(half * 0.85f); dx <= Math.round(half * 1.10f); dx++) {
+                for (int sgn = -1; sgn <= 1; sgn += 2) {
+                    int x = cxPx + sgn * dx;
+                    if (x < 0 || x >= w) continue;
+                    n2++; if (cloth[y * w + x]) hit2++;
+                }
+            }
+        }
+        double r2 = n2 == 0 ? 0 : (double) hit2 / n2;
+        if (r > 0.55 && r2 > 0.45) return "long";
         if (r > 0.22) return "short";
         return "sleeveless";
     }
@@ -649,6 +665,8 @@ public final class OutfitAnalyzer {
         if (aRatio < 0.15) return new String[]{"none", "0.4"};
         // 바지는 다리 사이에 옷이 없다(피부 또는 배경). 치마는 그 높이까지 옷이 이어진다.
         if (centerNotCloth > 0.35 && sideCloth > 0.30) return new String[]{"pants", "0.6"};
+        // 149: 다리 높이까지 옷이 끊김 없이 이어지면 크롭 사진일 수 있어 치마로 단정하지 않는다.
+        if (centerNotCloth < 0.10) return new String[]{"unknown", "0.35"};
         return new String[]{"skirt", "0.55"};
     }
 
@@ -668,6 +686,8 @@ public final class OutfitAnalyzer {
             if (n > 0 && hit > n * 0.5) { hem = y; break; }
         }
         if (hem < 0) return "unknown";
+        // 149: 옷단이 화면 맨 아래까지 이어지면 상반신 크롭이라 기장을 알 수 없다(맥시 오판 방지).
+        if (hem >= h - 3) return "unknown";
         float r = hem / (float) h;
         if (r < 0.55f) return "top";
         if (r < 0.72f) return "mini";
