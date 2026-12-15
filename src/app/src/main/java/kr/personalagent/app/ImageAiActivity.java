@@ -37,6 +37,7 @@ public final class ImageAiActivity extends Activity {
     private Button generateButton;
     private Button saveButton;
     private Button shareButton;
+    private Button copyDiagButton;
     private Bitmap lastBitmap;
     private Bitmap inputBitmap;
     private MaskEditorView inputView;
@@ -115,20 +116,17 @@ public final class ImageAiActivity extends Activity {
                 resultView.setVisibility(android.view.View.VISIBLE);
                 saveButton.setVisibility(android.view.View.VISIBLE);
                 shareButton.setVisibility(android.view.View.VISIBLE);
-                showProgress("지난 이미지 작업 결과예요.\n" + shortLine(last.message));
+                showProgress("지난 이미지 작업 결과예요.\n" + last.message);
                 return;
             }
         }
         if (!ImageJobs.STATUS_DONE.equals(last.status)) {
-            showProgress(shortLine(last.message));
+            showProgress(last.message);
         }
     }
 
-    private String shortLine(String text) {
-        if (text == null) return "";
-        String line = text.trim();
-        return line.length() > 400 ? line.substring(0, 400) + "…" : line;
-    }
+    // 111(피클): shortLine 400자 자르기가 진단 뒷부분을 먹었다. 결과·오류
+    // 카드는 자르지 않는다.
 
     private void bindRunning() {
         busy = true;
@@ -341,6 +339,17 @@ public final class ImageAiActivity extends Activity {
 
         saveButton = addButton(root, "갤러리에 저장", v -> saveToGallery());
         shareButton = addButton(root, "공유하기", v -> share());
+        copyDiagButton = addButton(root, "진단 복사", v -> {
+            android.content.ClipboardManager clipboard =
+                    getSystemService(android.content.ClipboardManager.class);
+            if (clipboard != null && progressText != null) {
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText(
+                        "콜라 진단", progressText.getText()));
+                android.widget.Toast.makeText(this, "진단을 복사했어요.",
+                        android.widget.Toast.LENGTH_SHORT).show();
+            }
+        });
+        copyDiagButton.setVisibility(android.view.View.GONE);
         saveButton.setVisibility(android.view.View.GONE);
         shareButton.setVisibility(android.view.View.GONE);
 
@@ -599,6 +608,12 @@ public final class ImageAiActivity extends Activity {
         if (progressText == null) return;
         progressText.setText(text);
         progressText.setVisibility(android.view.View.VISIBLE);
+        if (copyDiagButton != null) {
+            boolean hasDiag = text != null && (text.contains("clothInMask")
+                    || text.contains("wedgeW") || text.contains("chestDark"));
+            copyDiagButton.setVisibility(hasDiag
+                    ? android.view.View.VISIBLE : android.view.View.GONE);
+        }
         setStatus(text);
     }
 
@@ -686,7 +701,7 @@ public final class ImageAiActivity extends Activity {
                 shareButton.setVisibility(android.view.View.VISIBLE);
             }
         }
-        showProgress(shortLine(finished.message));
+        showProgress(finished.message);
         job = null;
     }
 
