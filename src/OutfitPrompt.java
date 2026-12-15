@@ -89,7 +89,7 @@ public final class OutfitPrompt {
         // 1) 참고 옷 특징을 슬롯에 반영. 149 피클: 룩이 잡히면 참고옷이 프롬프트에
         //    아예 안 닿던 것을 고친다. 지시 부분 어휘(2단계)가 뒤에서 덮으므로 지시가 우선이다.
         if (!example.isEmpty()) {
-            applyExampleToSlots(seg, example);
+            applyExampleToSlots(seg, example, text);
         }
         // 2) 지시의 부분 어휘를 슬롯에 반영
         List<OutfitTaxonomy.Part> parts = OutfitTaxonomy.partsIn(text);
@@ -188,7 +188,10 @@ public final class OutfitPrompt {
     }
 
     // ── 슬롯 반영 ────────────────────────────────────────────────────
-    private static void applyExampleToSlots(Map<String, String> seg, String example) {
+    private static void applyExampleToSlots(Map<String, String> seg, String example, String instruction) {
+        // 151 최종점검: 섹시/깊은V 지시인데 참고옷 오분석(하이넥)이 넥라인을 덮던 버그.
+        boolean sexyCue = instruction != null && (instruction.contains("섹시") || instruction.contains("깊은")
+                || instruction.contains("가슴골") || instruction.toLowerCase(Locale.ROOT).contains("deep v"));
         String ex = example.toLowerCase(Locale.ROOT);
         if (ex.contains("deep plunging")) seg.put("neck", "deep plunging V-neckline, visible cleavage");
         else if (ex.contains("v-neck")) seg.put("neck", "V-neckline");
@@ -196,7 +199,7 @@ public final class OutfitPrompt {
         else if (ex.contains("halter")) seg.put("neck", "halter neck, bare shoulders");
         else if (ex.contains("tube") || ex.contains("strapless")) seg.put("neck", "strapless, bare shoulders");
         else if (ex.contains("square")) seg.put("neck", "square neckline");
-        else if (ex.contains("high neckline") || ex.contains("collar")) seg.put("neck", "high neckline");
+        else if ((ex.contains("high neckline") || ex.contains("collar")) && !sexyCue) seg.put("neck", "high neckline");
         if (ex.contains("long sleeves")) seg.put("garment", append(seg.get("garment"), "long sleeves"));
         else if (ex.contains("sleeveless")) seg.put("garment", stripSleeveWords(seg.get("garment")) + ", sleeveless");
         if (ex.contains("pleated")) seg.put("extra", append(seg.get("extra"), "pleated skirt"));
