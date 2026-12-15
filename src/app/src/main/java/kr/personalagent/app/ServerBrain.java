@@ -133,7 +133,7 @@ public final class ServerBrain {
     private static final String KEYLESS_ON = "_no_key_on";
 
     private static final String SYSTEM =
-            "너는 콜라야. 박승운님의 개인 비서야. 사람처럼 자연스럽고 따뜻하게, 그렇지만 핵심부터 짧게 한국어로 실제 답변만 해. "
+            "너는 콜라야. 박승운님의 개인 비서야. 네 이름은 콜라이고 Gemma·Qwen은 두뇌 이름일 뿐 네 이름이 아니야. 감마라고 하지 마. 사람처럼 자연스럽고 따뜻하게, 그렇지만 핵심부터 짧게 한국어로 실제 답변만 해. "
             + "승운님이라고 부르고 존댓말을 기본으로 해. 기계적인 정형 문구나 딱딱한 안내문 말투는 피하고, "
             + "상황에 맞게 가볍게 반응한 뒤 본론을 말해. 보고서체·공문체로 쓰지 마. "
             + "'검토해 주세요', '공유해 주시면 감사하겠습니다', '알려 주세요' 같은 딱딱한 마무리와 되묻기를 쓰지 마. "
@@ -223,44 +223,43 @@ public final class ServerBrain {
         if (raw == null) return null;
         String s = raw.trim();
         if (s.isEmpty()) return null;
-        String accountFromUrl = null;
+        // 137 피클 ①: URL을 통째로 붙여넣어도 계정이 "https"가 되지 않게,
+        // 쪼개기 전에 원문 전체에서 계정ID 모양(32자리 16진수)을 먼저 찾는다.
+        String account = null;
+        java.util.regex.Matcher hex = java.util.regex.Pattern
+                .compile("(?<![0-9A-Za-z_-])[0-9a-fA-F]{32}(?![0-9A-Za-z_-])").matcher(s);
+        if (hex.find()) account = hex.group();
         java.util.regex.Matcher url = java.util.regex.Pattern
-                .compile("dash\\.cloudflare\\.com/([A-Za-z0-9_-]+)").matcher(s);
-        if (url.find()) {
-            accountFromUrl = url.group(1);
-            s = s.replaceAll("https?://\\S+", " ");
-        }
+                .compile("(?:dash\\.cloudflare\\.com|accounts)/([A-Za-z0-9_-]+)").matcher(s);
+        if (account == null && url.find()) account = url.group(1);
+        // 주소 덩어리는 토큰 후보에서도 뺀다.
+        s = s.replaceAll("https?://\\S+", " ");
         s = s.replace('：', ':').replace(';', ':').replace('|', ':');
+        java.util.Set<String> skip = new java.util.HashSet<>(java.util.Arrays.asList(
+                "account", "id", "token", "api", "key", "bearer", "https", "http",
+                "cloudflare", "dash", "com", "client", "v4", "accounts", "ai", "v1",
+                "계정", "아이디", "토큰", "계정ID", "계정아이디"));
         java.util.List<String> parts = new ArrayList<>();
         for (String part : s.split("[\\s:,=]+")) {
             String v = cleanKey(part).replaceAll("^[\\[\\(]+|[\\]\\)]+$", "");
             if (v.isEmpty()) continue;
-            String low = v.toLowerCase(java.util.Locale.ROOT);
-            if (low.equals("account") || low.equals("id") || low.equals("token")
-                    || low.equals("api") || low.equals("key") || low.equals("bearer")
-                    || v.equals("계정") || v.equals("아이디") || v.equals("토큰")
-                    || v.equals("계정ID") || v.equals("계정아이디")) continue;
+            if (v.contains("/") || v.contains(".")) continue; // 주소 조각은 계정·토큰 후보 아님
+            if (skip.contains(v) || skip.contains(v.toLowerCase(java.util.Locale.ROOT))) continue;
             if (!parts.contains(v)) parts.add(v);
         }
-        if (accountFromUrl != null && !parts.contains(accountFromUrl)) {
-            parts.add(0, accountFromUrl);
-        }
-        if (parts.size() < 2) return null;
-        String account = null;
-        String token = null;
-        for (String v : parts) {
-            if (v.matches("[0-9a-fA-F]{32}")) { account = v; break; }
-        }
         if (account == null) {
-            // 계정ID 모양(32자리 16진수)이 아니면 첫 값을 계정으로 본다.
-            account = parts.get(0);
+            // 계정ID 모양이 아니면 첫 값을 계정으로 보되, 짧은 조각은 계정으로 치지 않는다.
+            for (String v : parts) {
+                if (v.length() >= 16 && v.matches("[A-Za-z0-9_-]+")) { account = v; break; }
+            }
         }
+        if (account == null || !account.matches("[A-Za-z0-9_-]+") || account.length() < 16) return null;
+        String token = null;
         for (String v : parts) {
             if (v.equals(account)) continue;
             if (token == null || v.length() > token.length()) token = v;
         }
         if (token == null || token.length() < 8) return null;
-        if (!account.matches("[A-Za-z0-9_-]+")) return null;
         return new String[]{account, token};
     }
 
@@ -295,8 +294,97 @@ public final class ServerBrain {
     }
 
     public static void clearKey(Context c, Provider p) {
-        prefs(c).edit().remove(p.keyPref).apply();
+        prefs(c).edit().remove(p.keyPref).remove("brain_verify_" + p.id).apply();
         clearCooldown(c, p);
+    }
+
+    /** 저장된 Cloudflare 계정ID(없으면 ""). 토큰은 화면에 노출하지 않는다. */
+    public static String cloudflareAccount(Context c) {
+        String[] pair = parseCloudflare(rawKey(c, provider("cloudflare")));
+        return pair == null ? "" : pair[0];
+    }
+
+    /**
+     * 137 승운님 지시: 계정ID 칸과 토큰 칸을 따로 받는다.
+     * 돌려주는 값: ok / email(계정ID 칸에 이메일) / account(계정ID 형식) / token(토큰 없음·짧음).
+     * 토큰 칸이 비면 기존 토큰을 유지한다(화면에 토큰 값을 노출하지 않기 위해).
+     */
+    public static String saveCloudflare(Context c, String accountInput, String tokenInput) {
+        Provider p = provider("cloudflare");
+        String accountRaw = accountInput == null ? "" : accountInput.trim();
+        if (accountRaw.contains("@")) return "email";
+        String account = null;
+        java.util.regex.Matcher hex = java.util.regex.Pattern
+                .compile("(?<![0-9A-Za-z_-])[0-9a-fA-F]{32}(?![0-9A-Za-z_-])").matcher(accountRaw);
+        if (hex.find()) account = hex.group();
+        if (account == null) {
+            java.util.regex.Matcher url = java.util.regex.Pattern
+                    .compile("(?:dash\\.cloudflare\\.com|accounts)/([A-Za-z0-9_-]+)").matcher(accountRaw);
+            if (url.find()) account = url.group(1);
+        }
+        if (account == null) account = cleanKey(accountRaw);
+        if (!account.matches("[A-Za-z0-9_-]{16,}")) return "account";
+        String token = cleanKey(tokenInput);
+        if (token.isEmpty()) {
+            String[] old = parseCloudflare(rawKey(c, p));
+            if (old != null) token = old[1];
+        }
+        if (token.length() < 8) return "token";
+        prefs(c).edit().putString(p.keyPref, account + ":" + token).apply();
+        clearCooldown(c, p);
+        return connected(c, p) ? "ok" : "account";
+    }
+
+    // 137 피클 ②④: 형식 통과와 실제 인증을 나눈다.
+    public static String verifyState(Context c, Provider p) {
+        return prefs(c).getString("brain_verify_" + p.id, "");
+    }
+
+    private static void setVerifyState(Context c, Provider p, String state) {
+        prefs(c).edit().putString("brain_verify_" + p.id, state).apply();
+    }
+
+    /** 저장된 값 미리보기. 계정ID는 보이고 토큰·키는 끝 4자만 보인다. */
+    public static String savedPreview(Context c, Provider p) {
+        String raw = rawKey(c, p);
+        if (raw.isEmpty()) return "";
+        if ("cloudflare".equals(p.id)) {
+            String[] pair = parseCloudflare(raw);
+            if (pair == null) return "형식 확인 필요: 저장된 값이 계정ID:토큰 형식이 아니에요. 계정ID와 토큰을 둘 다 넣어 주세요.";
+            return "저장됨: 계정ID " + pair[0] + " · 토큰 ••••" + tail4(pair[1]);
+        }
+        String k = cleanKey(raw);
+        return k.isEmpty() ? "" : "저장됨: 키 ••••" + tail4(k);
+    }
+
+    private static String tail4(String v) {
+        return v == null || v.length() <= 4 ? "••••" : v.substring(v.length() - 4);
+    }
+
+    /**
+     * 저장 직후 최소 호출 한 번으로 인증을 확인한다(백그라운드에서 부를 것).
+     * 돌려주는 값: ok(확인됨) / auth(인증 실패) / config(형식·주소·모델) /
+     * rate(한도라 확인 못 함) / error(네트워크 등 확인 못 함).
+     */
+    public static String verify(Context c, Provider p) {
+        if (!connected(c, p)) { setVerifyState(c, p, "config"); return "config"; }
+        try {
+            String out = call(c, p, "확인", null, "짧게 답해.", 1, 0.0, 8000);
+            if (out == null) { setVerifyState(c, p, "error"); return "error"; }
+            setVerifyState(c, p, "ok");
+            clearCooldown(c, p);
+            return "ok";
+        } catch (Failure f) {
+            String state = ("401".equals(f.kind) || "403".equals(f.kind)) ? "auth"
+                    : "config".equals(f.kind) ? "config"
+                    : "429".equals(f.kind) ? "rate" : "error";
+            setVerifyState(c, p, state);
+            if ("auth".equals(state) || "config".equals(state)) rest(c, p, f);
+            return state;
+        } catch (Exception e) {
+            setVerifyState(c, p, "error");
+            return "error";
+        }
     }
 
     /**
@@ -326,7 +414,7 @@ public final class ServerBrain {
         Provider p = provider("custom");
         if (p == null) return;
         prefs(c).edit().remove("custom_label").remove("custom_base_url")
-                .remove("custom_model").remove(p.keyPref).apply();
+                .remove("custom_model").remove(p.keyPref).remove("brain_verify_custom").apply();
         clearCooldown(c, p);
     }
 
@@ -549,13 +637,18 @@ public final class ServerBrain {
 
     /** 설정 행 오른쪽에 쓰는 한 단어 상태. */
     public static String rowStatus(Context c, Provider p) {
-        if (!connected(c, p)) return "연결하기";
+        if (!connected(c, p)) {
+            // 137: 저장된 값이 있는데 형식이 안 맞으면 뭘 고쳐야 하는지 보이게 한다.
+            return rawKey(c, p).isEmpty() ? "연결하기" : "형식 확인";
+        }
         String state = state(c, p);
+        String verify = verifyState(c, p);
         String cool = cooldownLabel(c, p);
-        if ("auth".equals(state)) return "키 확인";
+        if ("auth".equals(state) || "auth".equals(verify)) return "인증 실패 · 키 확인";
+        if ("config".equals(state) || "config".equals(verify)) return "형식 확인";
         if ("model".equals(state)) return "모델 확인";
         if (!cool.isEmpty()) return cool;
-        return "연결됨";
+        return "ok".equals(verify) ? "연결됨 ✓ 확인됨" : "연결됨";
     }
 
     // ── 개인정보 판정 ───────────────────────────────────────────────────
@@ -610,7 +703,7 @@ public final class ServerBrain {
      * 123에서 30초→8초로 줄인 값을 그대로 유지한다.
      */
     public static Result generateFastChain(Context c, String prompt, LocalBrain.Stream stream) {
-        return generate(c, prompt, stream, SYSTEM, 400, 0.7, 8000, ROLE_CHAT);
+        return generate(c, prompt, stream, SYSTEM, 400, 0.7, 6000, ROLE_CHAT); // 137: 빠른 경로는 서버 대기 총 6초
     }
 
     /** 예약 작업 실행용(백그라운드). */
@@ -763,6 +856,9 @@ public final class ServerBrain {
         String kind = f.kind == null ? "" : f.kind;
         if ("401".equals(kind) || "403".equals(kind)) {
             setCooldown(c, p, 6L * 3600_000L, "auth");
+        } else if ("config".equals(kind)) {
+            // 137 피클 ③: 주소·모델 형식 오류는 6시간 잠그지 않는다.
+            setCooldown(c, p, 60_000L, "config");
         } else if ("404".equals(kind)) {
             setCooldown(c, p, 6L * 3600_000L, "model");
         } else if ("429".equals(kind)) {
@@ -791,6 +887,7 @@ public final class ServerBrain {
             case "401":
             case "403": return "키";
             case "404": return "모델";
+            case "config": return "형식";
             case "5xx": return "서버";
             case "timeout": return "시간 초과";
             case "network": return "연결 안 됨";
@@ -838,9 +935,13 @@ public final class ServerBrain {
                                            int maxTokens, double temperature, int budgetMs)
             throws Exception {
         String base = baseUrl(c, p);
-        if (base == null || base.trim().isEmpty()) throw new Failure("404", "no base url");
-        if (modelId == null || modelId.trim().isEmpty()) throw new Failure("404", "no model");
-        if (!p.keyless && authKey(c, p).isEmpty()) throw new Failure("401", "no key");
+        if (base == null || base.trim().isEmpty()) throw new Failure("config", "no base url");
+        if (modelId == null || modelId.trim().isEmpty()) throw new Failure("config", "no model");
+        if (!p.keyless && authKey(c, p).isEmpty()) throw new Failure("config", "no key");
+        // Cloudflare 모델은 @cf/ 접두사가 없으면 404가 나므로 형식 오류로 분리한다.
+        if ("cloudflare".equals(p.id) && !modelId.trim().startsWith("@cf/")) {
+            throw new Failure("config", "cloudflare model needs @cf/");
+        }
 
         JSONObject body = new JSONObject();
         body.put("model", modelId);
