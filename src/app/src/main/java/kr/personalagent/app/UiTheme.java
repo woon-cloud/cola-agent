@@ -32,6 +32,19 @@ public final class UiTheme {
     public static final int WARM_TEXT = Color.rgb(38, 32, 24);
     public static final int SUCCESS = Color.rgb(126, 200, 160);
 
+    // --- 메인 채팅 전용 따뜻한 베이지·크림 팔레트 ---
+    // 다른 화면은 기존 다크 테마를 유지하고, 메인 채팅방만 이 팔레트를 쓴다.
+    public static final int CHAT_BG = Color.rgb(247, 240, 228);        // 베이지 배경
+    public static final int CHAT_SURFACE = Color.rgb(255, 253, 248);   // 크림 카드·상대 말풍선
+    public static final int CHAT_SURFACE_2 = Color.rgb(243, 233, 214); // 한 단계 진한 베이지
+    public static final int CHAT_BORDER = Color.rgb(227, 213, 190);
+    public static final int CHAT_TEXT = Color.rgb(59, 49, 40);         // 따뜻한 먹색
+    public static final int CHAT_MUTED = Color.rgb(138, 122, 102);
+    public static final int CHAT_FAINT = Color.rgb(179, 162, 138);
+    public static final int CHAT_MINE = Color.rgb(246, 220, 170);      // 내 말풍선 앰버 크림
+    public static final int CHAT_ACCENT = Color.rgb(201, 79, 79);      // 부드럽게 낮춘 콜라 레드
+    public static final int CHAT_ACCENT_SOFT = Color.rgb(250, 232, 218);
+
     public static int dp(Context context, int value) {
         return Math.round(value * context.getResources().getDisplayMetrics().density);
     }
@@ -47,6 +60,32 @@ public final class UiTheme {
         GradientDrawable bg = rounded(context, SURFACE, 20);
         bg.setStroke(dp(context, 1), BORDER);
         return bg;
+    }
+
+    /** 메인 채팅 카드: 크림 표면 + 베이지 테두리, 큰 라운드. */
+    public static GradientDrawable warmCard(Context context) {
+        GradientDrawable bg = rounded(context, CHAT_SURFACE, 20);
+        bg.setStroke(dp(context, 1), CHAT_BORDER);
+        return bg;
+    }
+
+    /** 비서 존재감 칩(높이 36dp는 호출 쪽에서 고정). 활성=콜라, 비활성=피클·Muse·Cue. */
+    public static void presenceChip(Button button, boolean active) {
+        Context context = button.getContext();
+        button.setAllCaps(false);
+        button.setTextSize(13);
+        button.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        button.setTextColor(active ? CHAT_ACCENT : CHAT_MUTED);
+        GradientDrawable bg = rounded(context, active ? CHAT_ACCENT_SOFT : CHAT_SURFACE, 999);
+        bg.setStroke(dp(context, 1), active ? CHAT_ACCENT : CHAT_BORDER);
+        button.setBackground(bg);
+        button.setPadding(dp(context, 14), 0, dp(context, 14), 0);
+        button.setMinHeight(0);
+        button.setMinimumHeight(0);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setElevation(0);
+        button.setStateListAnimator(null);
     }
 
     public static GradientDrawable inputBg(Context context) {
