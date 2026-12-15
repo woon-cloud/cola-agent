@@ -8,6 +8,12 @@ public class LocalBrain {
     public static final String MODEL_URL = "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf";
     public static final String GEMMA_URL = "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/main/gemma-4-E4B-it-Q4_K_M.gguf";
     public static final long GEMMA_BYTES = 4977171584L;
+    /** 142 총집합: 작은두뇌 Qwen3.5-2B Q4_K_M. 기존 brain.gguf 자리에 검증 후 교체. */
+    public static final String SMALL_URL = "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q4_K_M.gguf";
+    public static final long SMALL_BYTES = 1280835840L;
+    public static final String SMALL_SHA256 = "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223";
+    public static boolean readySmall(Context c) { File f=fallbackFile(c); return f.exists() && f.length()==SMALL_BYTES; }
+    public static long smallPartBytes(Context c) { File f=new File(c.getFilesDir(),"brain2.gguf.part"); return f.exists()?f.length():0L; }
     private static LlamaModel model;
     public static volatile boolean downloading = false;
     public static File modelFile(Context c) { return new File(c.getFilesDir(), "brain9.gguf"); }
@@ -104,6 +110,14 @@ public class LocalBrain {
         downloadFile(c, MODEL_URL, modelFile(c), "brain9.gguf.part", 5000000000L, p);
     }
     /** 135 받기, 136부터 다 받아도 자동 전환 없이 직접 선택할 때만 쓴다. */
+    /** 142: SHA 검증 통과한 뒤에만 기존 작은두뇌를 교체한다. 실패하면 기존 두뇌 유지. */
+    public static void downloadSmall(Context c, Progress p) throws Exception {
+        if (readySmall(c)) return;
+        downloadFile(c, SMALL_URL, fallbackFile(c), "brain2.gguf.part", SMALL_BYTES, p, SMALL_SHA256);
+        c.getSharedPreferences("owner", Context.MODE_PRIVATE).edit()
+                .putString("fast_brain_choice", "qwen").apply();
+        unloadModel();
+    }
     public static void downloadGemma(Context c, Progress p) throws Exception {
         if (readyGemma(c)) return;
         downloadFile(c, GEMMA_URL, gemmaFile(c), "brain_gemma.gguf.part", GEMMA_BYTES - 1000000L, p);
@@ -111,6 +125,10 @@ public class LocalBrain {
     }
     private static void downloadFile(Context c, String url, File out, String tmpName,
                                      long minBytes, Progress p) throws Exception {
+        downloadFile(c, url, out, tmpName, minBytes, p, null);
+    }
+    private static void downloadFile(Context c, String url, File out, String tmpName,
+                                     long minBytes, Progress p, String sha256) throws Exception {
         if (downloading) return;
         downloading = true;
         downloadCancelled = false;
@@ -146,6 +164,11 @@ public class LocalBrain {
               }
             }
             if (tmp.length() < minBytes) throw new IOException("incomplete " + tmp.length());
+            if (sha256 != null) {
+                if (tmp.length() != minBytes || !KleinEngine.sha256(tmp).equals(sha256)) {
+                    tmp.delete(); throw new IOException("sha256 mismatch, 기존 두뇌 유지");
+                }
+            }
             if (out.exists()) out.delete();
             if (!tmp.renameTo(out)) throw new IOException("rename failed");
         } finally { downloading = false; }
@@ -393,7 +416,7 @@ public class LocalBrain {
                     }
                     String out = generateLoaded(c, prompt, stream, maxTokens, systemOverride, yieldable);
                     lastBrainUsed = isGemma(candidate) ? "gemma"
-                            : candidate.equals(modelFile(c)) ? "qwen9" : "qwen4";
+                            : candidate.equals(modelFile(c)) ? "qwen9" : (readySmall(c) ? "qwen2" : "qwen4");
                     if (i > 0) fallbackNotice = true;
                     return out;
                 } catch (UserPriorityException yielded) {
