@@ -237,10 +237,16 @@ def main():
                 # 144: RPC 서버 백엔드는 쓰지 않는다. APK 업로드 한도 때문에 제외.
                 if file.name == 'libggml-rpc.so':
                     continue
-                # 145: GitHub 업로드 한도(144의 41.0MB는 통과, 42.4MB는 422).
-                # CPU 변형은 S25(ARMv9.2)용 최고 변형과 armv8.0 폴백만 남긴다.
+                # 146: 145에서 변형을 armv9.2_2+armv8.0만 남긴 게 작은두뇌 1분26초의 원인.
+                # ggml android_armv9.2_*는 SME 필수라 S25(SME 없음)에서 탈락하고
+                # dotprod/i8mm 없는 armv8.0으로 떨어진다. S25 최적 armv9.0_1과
+                # armv8.6_1을 복원하고, 대신 GPU(OpenCL) .so를 빼서 용량을 맞춘다.
+                # GPU 시험은 CPU 속도 복원 확인 뒤 별도 토글로 다시 넣는다.
+                if file.name in ('libggml-opencl.so', 'libOpenCL.so'):
+                    continue
                 if file.name.startswith('libggml-cpu-') and file.name not in (
-                        'libggml-cpu-android_armv9.2_2.so', 'libggml-cpu-android_armv8.0_1.so'):
+                        'libggml-cpu-android_armv9.2_2.so', 'libggml-cpu-android_armv9.0_1.so',
+                        'libggml-cpu-android_armv8.6_1.so', 'libggml-cpu-android_armv8.0_1.so'):
                     continue
                 # 휴대폰(arm64) 전용으로 배포해 APK 용량을 줄인다.
                 rel = str(file.relative_to(jni_dir))
