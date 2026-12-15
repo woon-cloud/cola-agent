@@ -190,10 +190,12 @@ public final class ImageEngine {
      *  정상 스텝 평균이 40초를 넘을 수 있어 40초 기준은 쓰지 않는다. */
     private static final long STALL_TIMEOUT_SECONDS = 150L;
     /**
-     * 128: 2패스 직전에 필요한 여유 메모리. 모델(1.75GB)을 들고 있는 상태에서
-     * 448 디코드를 한 번 더 하려면 이 정도는 남아야 한다. 이보다 적으면 1패스 결과를 쓴다.
+     * 128: 2패스는 원칙적으로 항상 돈다(승운님 12-15 "2패스 안 하면 가슴골 이런거
+     * 작업 안 되잖아 / 안 돼.."). 그래서 예전처럼 안전 단계·600MB 기준으로
+     * 건너뛰지 않고, 폰이 정말 극한으로 빠듯할 때만(남은 메모리 180MB 미만이거나
+     * 시스템이 lowMemory를 띄운 상태) 1패스 결과를 쓴다.
      */
-    private static final long PASS2_MIN_MEMORY_BYTES = 600L * 1024 * 1024;
+    private static final long PASS2_EXTREME_MIN_MEMORY_BYTES = 180L * 1024 * 1024;
     // 다음 빌드 기준: T가 저장된 뒤에는 max(2.5×T, 90초)로 조정한다.
 
     /** 저장된 스텝 평균 T초를 448px 기준으로 환산한다. 기록 없으면 0. */
@@ -370,6 +372,25 @@ public final class ImageEngine {
         } catch (Throwable e) {
             return 0L;
         }
+    }
+
+    /**
+     * 임시 비트맵을 GC를 기다리지 않고 즉시 돌려준다.
+     * 안드로이드 8+에서 비트맵 픽셀은 네이티브 힙에 있어, recycle()해야
+     * LMK가 보는 프로세스 메모리가 바로 줄어든다(2패스 직전 피크 절감).
+     */
+    private static void recycleQuietly(Bitmap bitmap) {
+        if (bitmap == null) return;
+        try {
+            if (!bitmap.isRecycled()) bitmap.recycle();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 같은 객체면 두 번 해제하지 않는다(createScaledBitmap은 크기가 같으면 원본을 돌려준다). */
+    private static void recycleIfOther(Bitmap bitmap, Bitmap keep) {
+        if (bitmap == null || bitmap == keep) return;
+        recycleQuietly(bitmap);
     }
 
     /** 메모리 숫자를 "1.4GB"처럼 짧게. */
@@ -1324,9 +1345,17 @@ public final class ImageEngine {
                     // 340px 크롭·강도 0.55·16스텝 2패스를 실제로 연결한다.
                     // (114까지는 함수만 있고 호출이 없었다.)
                     Bitmap composited = compositeMasked(src, cropped, useMask, prompt, keepFace);
+                    // 128: 1패스 생성본(cropped)은 합성에 다 썼으니 2패스 전에 바로 돌려준다.
+                    //      127 실기기에서 2패스 무렵 프로세스가 통째로 잘렸다(14분 43초).
+                    //      전체 크기 비트맵 하나가 그대로 남아 있던 것이 피크에 그대로 더해졌다.
+                    recycleQuietly(cropped);
                     Bitmap pass2 = necklineSecondPass(context, composited, useMask,
                             prompt, negativePrompt, token, cropSize, steps, keepFace);
-                    if (pass2 != null) composited = pass2;
+                    if (pass2 != null) {
+                        Bitmap previous = composited;
+                        composited = pass2;
+                        recycleIfOther(previous, pass2);
+                    }
                     composited = trimBlackBorders(composited);
                     if (stepProgress != null) {
                         stepProgress.on(lastProgressTotal > 0 ? lastProgressTotal : steps,
@@ -1455,22 +1484,59 @@ public final class ImageEngine {
                                          String prompt, String negativePrompt, float strength,
                                          long token, int cropSize, int steps,
                                          boolean secondPass) {
+        // 128: 전체 사진 크기의 마스크에서 크롭 영역만 띄어 낸다. 이 조각은
+        //      inpaintCroppedMask가 다 쓰고 돌려주므로 여기서 바로 해제한다.
+        Bitmap maskRegion;
         try {
-            Bitmap initRegion = Bitmap.createBitmap(src, box[0], box[1], box[2], box[3]);
-            Bitmap maskRegion = Bitmap.createBitmap(mask, box[0], box[1], box[2], box[3]);
-            Bitmap initCrop = Bitmap.createScaledBitmap(
+            maskRegion = Bitmap.createBitmap(mask, box[0], box[1], box[2], box[3]);
+        } catch (Throwable e) {
+            return null;
+        }
+        Bitmap out = inpaintCroppedMask(context, src, maskRegion, box, prompt, negativePrompt,
+                strength, token, cropSize, steps, secondPass);
+        recycleIfOther(maskRegion, mask);
+        return out;
+    }
+
+    /**
+     * 크롭 영역 마스크를 이미 만들어 둔 상태의 크롭 인페인팅이다.
+     * maskRegion은 호출자가 빌려준 것이라 여기서 해제하지 않는다(src와 같은 이유).
+     */
+    private static Bitmap inpaintCroppedMask(Context context, Bitmap src, Bitmap maskRegion,
+                                             int[] box, String prompt, String negativePrompt,
+                                             float strength, long token, int cropSize, int steps,
+                                             boolean secondPass) {
+        Bitmap initRegion = null, initCrop = null;
+        Bitmap maskCrop = null, maskRaw = null;
+        Bitmap generated = null, restored = null;
+        try {
+            initRegion = Bitmap.createBitmap(src, box[0], box[1], box[2], box[3]);
+            initCrop = Bitmap.createScaledBitmap(
                     initRegion, cropSize, cropSize, true);
-            Bitmap maskCrop = Bitmap.createScaledBitmap(
+            maskCrop = Bitmap.createScaledBitmap(
                     maskRegion, cropSize, cropSize, true);
             // 줄일 때 부드러운 필터가 얇은 획을 지울 수 있다. 필터 없이 만든 것과
             // 면적을 비교해 90% 미만으로 줄었으면 필터 없이 다시 만들어 살린다.
-            Bitmap maskRaw = Bitmap.createScaledBitmap(
+            maskRaw = Bitmap.createScaledBitmap(
                     maskRegion, cropSize, cropSize, false);
             if (maskPixels(maskCrop) * 100L < maskPixels(maskRaw) * 90L) {
+                recycleIfOther(maskCrop, maskRaw);
                 maskCrop = maskRaw;
+                maskRaw = null;
             }
             byte[] rgb = bitmapToRgb(initCrop);
             byte[] maskGray = bitmapToGray(maskCrop);
+            // 128: 네이티브에 넘길 rgb·maskGray 바이트가 이미 있으니 크롭 비트맵 넷은
+            //      샘플링(수 분) 동안 들고 있지 않는다. src와 같은 객체(크롭이 사진 전체인
+            //      정사각 사진)면 해제하면 호출자 비트맵이 죽으므로 절대 건드리지 않는다.
+            if (initRegion != src) recycleQuietly(initRegion);
+            initRegion = null;
+            if (initCrop != src) recycleQuietly(initCrop);
+            initCrop = null;
+            if (maskCrop != maskRegion) recycleQuietly(maskCrop);
+            maskCrop = null;
+            if (maskRaw != maskRegion) recycleQuietly(maskRaw);
+            maskRaw = null;
             // 크롭 경로는 마스크 영역을 채우는 일만 하므로 강도 상한을 1.0까지 연다.
             float useStrength = Math.max(0.50f, Math.min(1.0f, strength));
             long handle = ensureNative(context);
@@ -1492,10 +1558,16 @@ public final class ImageEngine {
             if (out == null || out.length != cropSize * cropSize * 3) {
                 return null;
             }
-            Bitmap generated = rgbToBitmap(out, cropSize, cropSize);
-            Bitmap restored = Bitmap.createScaledBitmap(generated, box[2], box[3], true);
+            generated = rgbToBitmap(out, cropSize, cropSize);
+            restored = Bitmap.createScaledBitmap(generated, box[2], box[3], true);
+            recycleIfOther(generated, restored);
+            generated = null;
             Bitmap full = src.copy(Bitmap.Config.ARGB_8888, true);
-            if (full == null) return null;
+            if (full == null) {
+                recycleIfOther(restored, src);
+                restored = null;
+                return null;
+            }
             new android.graphics.Canvas(full).drawBitmap(restored, box[0], box[1], null);
             return full;
         } catch (IllegalStateException e) {
@@ -1506,6 +1578,14 @@ public final class ImageEngine {
                 throw new IllegalStateException(cancelMessage());
             }
             return null;
+        } finally {
+            // 샘플링 중 이미 해제한 것은 null로 두었으니 여기서는 남은 것만 정리된다.
+            if (initRegion != src) recycleQuietly(initRegion);
+            if (initCrop != src) recycleQuietly(initCrop);
+            if (maskCrop != maskRegion) recycleQuietly(maskCrop);
+            if (maskRaw != maskRegion) recycleQuietly(maskRaw);
+            recycleQuietly(generated);
+            recycleQuietly(restored);
         }
     }
 
@@ -1540,15 +1620,14 @@ public final class ImageEngine {
                     : prompt.toLowerCase(java.util.Locale.ROOT);
             if (!lower.contains("cleavage")) return null;
             // 128: 2패스는 1패스 결과 위에 448 생성을 한 번 더 얹는다(모델은 그대로 들고 있음).
-            //      승운님 127 실기기에서 1패스 뒤 이 단계 무렵(14분 43초)에 앱이 통째로 꾸졌다.
-            //      비정상 종료 뒤 안전 단계이거나 남은 메모리가 빠듯하면 1패스 결과를 그대로 쓴다.
-            if (safeLevel(context) >= 1) {
-                lastPass2Diag = " · pass2=건너뜀(안전단계)";
-                return null;
-            }
+            //      승운님 12-15: "2패스 안 하면 가슴골 작업이 안 된다" — 그래서 안전 단계
+            //      (비정상 종료 뒤)·600MB 기준으로는 더 이상 건너뛰지 않는다.
+            //      폰이 정말 극한으로 빠듯할 때만 1패스 결과를 쓴다(그 경우만 이유를 남긴다).
             long pass2Avail = availMemBytes(context);
-            if (pass2Avail > 0L && pass2Avail < PASS2_MIN_MEMORY_BYTES) {
-                lastPass2Diag = " · pass2=건너뜀(가용" + gbText(pass2Avail) + ")";
+            boolean pass2LowMemory = pass2Avail > 0L
+                    && pass2Avail < PASS2_EXTREME_MIN_MEMORY_BYTES;
+            if (pass2LowMemory) {
+                lastPass2Diag = " · pass2=건너뜀(메모리극한" + gbText(pass2Avail) + ")";
                 return null;
             }
             if (!lastAutoSegUsed || lastSegmentation == null
@@ -1583,32 +1662,36 @@ public final class ImageEngine {
             int left = Math.max(0, Math.min(cx - side / 2, w - side));
             int top = Math.max(0, Math.min(cy - side / 2, h - side));
             int[] box = new int[]{left, top, side, side};
-            // 2패스 마스크: 넥라인 띠 사다리꼴. 소매·어깨 바깥은 건드리지 않는다.
-            Bitmap bandMask = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-            android.graphics.Canvas canvas = new android.graphics.Canvas(bandMask);
-            canvas.drawColor(android.graphics.Color.BLACK);
-            android.graphics.Paint white = new android.graphics.Paint(
-                    android.graphics.Paint.ANTI_ALIAS_FLAG);
-            white.setColor(android.graphics.Color.WHITE);
-            android.graphics.Path path = new android.graphics.Path();
-            path.moveTo(w * (wg[0] - halfTop), h * bandTop);
-            path.lineTo(w * (wg[0] + halfTop), h * bandTop);
-            path.lineTo(w * (wg[0] + halfBottom), h * bandBottom);
-            path.lineTo(w * (wg[0] - halfBottom), h * bandBottom);
-            path.close();
-            canvas.drawPath(path, white);
-            int[] wp = new int[w * h];
-            bandMask.getPixels(wp, 0, w, 0, 0, w, h);
+            // 128: 띠 마스크를 사진 전체(w×h)에 그리면 1600×2048에서 ARGB 13MB +
+            //      검사용 int[13MB]가 2패스 샘플링 내내 살아 있었다. 이제 생성에 쓰는
+            //      마스크는 크롭 크기(side²)로 바로 그리고, 전체 크기 마스크는 네이티브가
+            //      끝난 뒤 합성할 때만 만든다(그 사이가 메모리 피크다).
+            //      사다리꼴 좌표는 사진 좌표 그대로 두고 평행이동만 한다 — 예전처럼
+            //      전체 마스크를 그린 뒤 box로 잘라 쓴 것과 픽셀이 같다.
+            float[] bandPts = new float[]{
+                    w * (wg[0] - halfTop), h * bandTop,
+                    w * (wg[0] + halfTop), h * bandTop,
+                    w * (wg[0] + halfBottom), h * bandBottom,
+                    w * (wg[0] - halfBottom), h * bandBottom};
+            Bitmap bandCrop = drawBandMask(side, side, left, top, bandPts);
+            if (bandCrop == null) {
+                lastPass2Diag = " · pass2=실패(1패스 유지)";
+                return null;
+            }
+            int[] wp = new int[side * side];
+            bandCrop.getPixels(wp, 0, side, 0, 0, side, side);
             long hit = 0;
             for (int v : wp) {
                 if (Math.max((v >> 16) & 0xFF,
                         Math.max((v >> 8) & 0xFF, v & 0xFF)) > 32) hit++;
             }
-            if (hit < (long) w * h / 200) {
+            wp = null;
+            if (hit < (long) side * side / 200) {
+                recycleQuietly(bandCrop);
                 lastPass2Diag = " · pass2=건너뜀(마스크작음)";
                 return null;
             }
-            Bitmap mask2 = bandMask;
+            Bitmap mask2 = bandCrop;
             int pass2Steps = 16;
             float pass2Strength = 0.78f;
             // 진행 표시: 1패스 스텝 뒤에 이어 붙인다(실제 스텝은 강도만큼).
@@ -1637,25 +1720,44 @@ public final class ImageEngine {
                     "button-up shirt, buttons, placket",
                     "sheer, see-through",
                     "blurry, deformed, plastic, exposed nipples");
-            Bitmap generated = inpaintCropped(context, composited, mask2, box,
+            // 128: 샘플링 전에 자바 힙을 한 번 정리하고 남은 메모리를 진단에 남긴다.
+            //      (다음 실기기에서 이 숫자가 2패스 생존 여부를 가른다.)
+            System.gc();
+            long pass2AvailAfterGc = availMemBytes(context);
+            Bitmap generated = inpaintCroppedMask(context, composited, mask2, box,
                     pass2Prompt, pass2Negative, pass2Strength, token, pass2Canvas,
                     pass2Steps, true);
+            recycleQuietly(mask2);
+            mask2 = null;
             if (generated == null) {
                 lastPass2Diag = " · pass2=실패(1패스 유지)";
                 return null;
             }
             lastPass2Diag = String.format(java.util.Locale.US,
                     " · pass2=넥라인띠크롭%dpx·캔버스%d·강도%d%%·%d스텝"
-                            + "·반폭0.42faceW·jaw+0.02~0.24·p2negTok≈%d",
+                            + "·반폭0.42faceW·jaw+0.02~0.24·p2negTok≈%d·p2전가용%s",
                     side, pass2Canvas, Math.round(pass2Strength * 100), pass2Steps,
-                    ImagePromptTranslator.estimateTokens(pass2Negative));
+                    ImagePromptTranslator.estimateTokens(pass2Negative),
+                    gbText(pass2AvailAfterGc));
             // 띠 밖은 1패스 합성본 픽셀 그대로, 턱 위는 원본 복원 유지.
             // 피클 14:15: compositeMasked 페더는 5px뿐이라 강도 0.78에서
             // 띠 아래 수평 가장자리에 이음새가 생길 수 있다. 합성용 사본만
             // 아래 가장자리 24px 구간을 알파 램프로 눅인다(인페인팅 마스크는
             // 원본 띠 그대로 써서 생성 강도는 유지한다).
-            Bitmap blendMask = rampBandBottom(mask2, bandBottom, 24);
-            return compositeMasked(composited, generated, blendMask, prompt, keepFace);
+            Bitmap fullBand = drawBandMask(w, h, 0f, 0f, bandPts);
+            Bitmap blendMask = fullBand == null ? null
+                    : rampBandBottom(fullBand, bandBottom, 24);
+            recycleIfOther(fullBand, blendMask);
+            if (blendMask == null) {
+                recycleQuietly(generated);
+                lastPass2Diag = " · pass2=실패(1패스 유지)";
+                return null;
+            }
+            Bitmap result = compositeMasked(composited, generated, blendMask, prompt, keepFace);
+            // 합성까지 마쳤으니 2패스 임시본은 바로 돌려준다.
+            recycleQuietly(blendMask);
+            recycleQuietly(generated);
+            return result;
         } catch (IllegalStateException e) {
             if (generationToken.get() != token) throw e;
             lastPass2Diag = " · pass2=실패(1패스 유지)";
@@ -1665,6 +1767,36 @@ public final class ImageEngine {
                 throw new IllegalStateException(cancelMessage());
             }
             lastPass2Diag = " · pass2=실패(1패스 유지)";
+            return null;
+        }
+    }
+
+    /**
+     * 넥라인 띠 사다리꼴 마스크를 canvasW×canvasH 캔버스에 그린다.
+     * pts는 사진 좌표의 네 점 {x1,y1,x2,y2,x3,y3,x4,y4}이고,
+     * (offsetX, offsetY)만큼 평행이동해 그린다(크롭 영역을 그릴 때 쓴다).
+     * 예전에는 사진 전체 크기로 그린 뒤 box로 잘라 썼는데, 픽셀은 같고
+     * 메모리만 13MB씩 더 썼다(128).
+     */
+    private static Bitmap drawBandMask(int canvasW, int canvasH,
+                                       float offsetX, float offsetY, float[] pts) {
+        if (canvasW <= 0 || canvasH <= 0 || pts == null || pts.length < 8) return null;
+        try {
+            Bitmap mask = Bitmap.createBitmap(canvasW, canvasH, Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas canvas = new android.graphics.Canvas(mask);
+            canvas.drawColor(android.graphics.Color.BLACK);
+            android.graphics.Paint white = new android.graphics.Paint(
+                    android.graphics.Paint.ANTI_ALIAS_FLAG);
+            white.setColor(android.graphics.Color.WHITE);
+            android.graphics.Path path = new android.graphics.Path();
+            path.moveTo(pts[0] - offsetX, pts[1] - offsetY);
+            path.lineTo(pts[2] - offsetX, pts[3] - offsetY);
+            path.lineTo(pts[4] - offsetX, pts[5] - offsetY);
+            path.lineTo(pts[6] - offsetX, pts[7] - offsetY);
+            path.close();
+            canvas.drawPath(path, white);
+            return mask;
+        } catch (Throwable e) {
             return null;
         }
     }
@@ -2295,27 +2427,33 @@ public final class ImageEngine {
 
     /** 마스크 알파(최대 채널)에 분리형 박스 블러를 건다. 경계만 부드럽게 잇는다. */
     private static int[] boxBlurAlpha(int[] px, int w, int h, int radius) {
-        int[] alpha = new int[w * h];
-        for (int i = 0; i < px.length; i++) {
-            alpha[i] = Math.max((px[i] >> 16) & 0xFF,
-                    Math.max((px[i] >> 8) & 0xFF, px[i] & 0xFF));
-        }
+        // 128: 예전엔 alpha·tmp·out 세 배열을 새로 만들었다. 사진 1600×2048이면
+        //      int 배열이 13MB씩이라 합성 한 번에 52MB가 잡혔다(2패스 무렵 종료의 피크).
+        //      호출자가 넘긴 px는 이후 다시 쓰지 않으므로 가로 패스는 tmp에,
+        //      세로 패스 결과는 px에 바로 쓴다(배열 1개·재할당 1번 절약).
         int[] tmp = new int[w * h];
-        // 가로 패스 (슬라이딩 윈도우)
-        for (int y = 0; y < h; y++) {
-            int row = y * w;
-            long sum = 0;
-            for (int x = -radius; x <= radius; x++) {
-                sum += alpha[row + Math.max(0, Math.min(w - 1, x))];
+        {
+            int[] alpha = new int[w * h];
+            for (int i = 0; i < px.length; i++) {
+                alpha[i] = Math.max((px[i] >> 16) & 0xFF,
+                        Math.max((px[i] >> 8) & 0xFF, px[i] & 0xFF));
             }
-            for (int x = 0; x < w; x++) {
-                tmp[row + x] = (int) (sum / (radius * 2 + 1));
-                int outX = Math.max(0, Math.min(w - 1, x - radius));
-                int inX = Math.max(0, Math.min(w - 1, x + radius + 1));
-                sum += alpha[row + inX] - alpha[row + outX];
+            // 가로 패스 (슬라이딩 윈도우)
+            for (int y = 0; y < h; y++) {
+                int row = y * w;
+                long sum = 0;
+                for (int x = -radius; x <= radius; x++) {
+                    sum += alpha[row + Math.max(0, Math.min(w - 1, x))];
+                }
+                for (int x = 0; x < w; x++) {
+                    tmp[row + x] = (int) (sum / (radius * 2 + 1));
+                    int outX = Math.max(0, Math.min(w - 1, x - radius));
+                    int inX = Math.max(0, Math.min(w - 1, x + radius + 1));
+                    sum += alpha[row + inX] - alpha[row + outX];
+                }
             }
         }
-        int[] out = new int[w * h];
+        int[] out = px;
         // 세로 패스
         for (int x = 0; x < w; x++) {
             long sum = 0;
