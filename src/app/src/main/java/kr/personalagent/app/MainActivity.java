@@ -2797,24 +2797,35 @@ public final class MainActivity extends Activity {
         LocalBrain.Stream stream = workId > 0 ? null : partial -> showStreamingBubble(partial);
         String mode = prefs.getString("brain_mode", "auto");
         // 145 피클 지적: "서버 말고 작은두뇌로 답해"처럼 문장 속 지정도 폰 강제.
-        String compactUser = userText == null ? "" : userText.replace(" ", "");
+        String compactUser = compactText(userText);
+        // 147: "작은두뇌야", "서버 쓰지말고" 같은 표현도 폰 강제다.
+        // 예전에는 패턴에 없어 서버를 먼저 시도하고 폴백해서 답 아래 서버 대기가 붙었다.
         boolean explicitPhone = compactUser.contains("서버말고") || compactUser.contains("서버없이")
-                || compactUser.contains("서버는말고") || compactUser.contains("폰두뇌로")
+                || compactUser.contains("서버는말고") || compactUser.contains("서버쓰지말")
+                || compactUser.contains("서버는쓰지말") || compactUser.contains("서버사용하지말")
+                || compactUser.contains("서버금지") || compactUser.contains("폰두뇌로")
                 || compactUser.contains("작은두뇌로") || compactUser.contains("큰두뇌로")
+                || compactUser.startsWith("작은두뇌야") || compactUser.startsWith("작은두뇌로해")
+                || compactUser.contains("작은두뇌해봐") || compactUser.contains("폰으로만")
                 || compactUser.contains("카나나로답") || compactUser.contains("폰으로답");
-        boolean phoneOnly = explicitPhone || "phone".equals(mode) || "fast".equals(mode) || "big".equals(mode);
+        // 147: 맥락 의존 짧은 후속은 최근 대화가 있는 폰 경로로 보낸다.
+        // 서버 본문 보호가 최근 대화를 빼므로 서버 두뇌는 "몇명이냐고"를 해석할 맥락이 없다.
+        boolean contextPhone = isContextFollowUp(userText) && LocalBrain.ready(this);
+        boolean phoneOnly = explicitPhone || contextPhone
+                || "phone".equals(mode) || "fast".equals(mode) || "big".equals(mode);
         boolean serverOnly = "server".equals(mode);
         boolean sensitive = ServerBrain.isSensitive(userText);
         // 123: 방금 서버가 실패했으면 짧은 대화는 같은 실패를 또 기다리지 않고 폰 두뇌로 간다.
         // (Groq 30초 + Gemini 30초를 매 말마다 세던 것이 "한 마디에 60초"의 한 축이었다.)
         boolean serverSkip = false; // 141: 기본 대화는 서버 우선, 폰 두뇌는 민감·오프라인·실패 폴백만
-        lastServerWaitMs = 0L;
+        // 147: 서버 시간은 한 턴 안에서 누적한다. 호출마다 리셋하면 재시도 뒤
+        // 전체 67.4초인데 서버 대기 0.9초처럼 표시가 어긋난다. 리셋은 턴 시작에서 한다.
         if (!phoneOnly && !serverSkip && ServerBrain.anyConnected(this) && !sensitive) {
             long serverStarted = System.currentTimeMillis();
             ServerBrain.Result r = fast
                     ? ServerBrain.generateFastChain(this, prompt, stream)
                     : ServerBrain.generateChain(this, prompt, stream);
-            lastServerWaitMs = System.currentTimeMillis() - serverStarted;
+            lastServerWaitMs += System.currentTimeMillis() - serverStarted;
             if (r != null) {
                 lastBrainLabel = r.label == null ? "서버 두뇌" : r.label;
                 if (workId > 0) WorkCards.setBrain(db, workId, lastBrainLabel);
@@ -2849,6 +2860,7 @@ public final class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svc); else startService(svc);
         } catch (Exception ignored) {}
         long turnStartMs = System.currentTimeMillis();
+        lastServerWaitMs = 0L; // 147: 서버 시간 누적은 이 턴부터
         {
             boolean genericRetried = false;
             String basePrompt = prompt;
@@ -2953,9 +2965,13 @@ public final class MainActivity extends Activity {
                 String brain = lastBrainLabel == null || lastBrainLabel.isEmpty()
                         ? "폰 두뇌" : lastBrainLabel;
                 StringBuilder detail = new StringBuilder();
+                boolean phoneBrain = brain.contains("작은 두뇌") || brain.contains("큰 두뇌");
                 if (lastServerWaitMs >= 500L) {
+                    // 147: 최종 두뇌 기준으로 표기한다. 폰 답에 "서버 대기"만 붙으면
+                    // 서버를 쓴 것처럼 읽힌다.
                     detail.append(String.format(java.util.Locale.KOREA,
-                            "서버 대기 %.1f초", lastServerWaitMs / 1000.0));
+                            phoneBrain ? "서버 시도 %.1f초 뒤 폰으로" : "서버에서 %.1f초",
+                            lastServerWaitMs / 1000.0));
                 }
                 if (brain.contains("작은 두뇌") || brain.contains("큰 두뇌")) {
                     if (detail.length() > 0) detail.append(" · ");
@@ -2973,6 +2989,14 @@ public final class MainActivity extends Activity {
                         detail.append(String.format(java.util.Locale.KOREA,
                                 "생성 %.1f초", LocalBrain.lastGenerateMs / 1000.0));
                     }
+                }
+                // 147: 전체와 부분 합이 크게 어긋나면 나머지를 숨기지 않는다.
+                double accountedSec = lastServerWaitMs / 1000.0
+                        + (phoneBrain ? (LocalBrain.lastLoadMs + LocalBrain.lastGenerateMs) / 1000.0 : 0.0);
+                double remainderSec = totalSec - accountedSec;
+                if (remainderSec >= 3.0) {
+                    if (detail.length() > 0) detail.append(" · ");
+                    detail.append(String.format(java.util.Locale.KOREA, "그 밖 %.1f초", remainderSec));
                 }
                 finalReply = finalReply + String.format(java.util.Locale.KOREA,
                         "\n— %s · 전체 %.1f초 걸렸어요%s", brain, totalSec,
@@ -3883,12 +3907,60 @@ public final class MainActivity extends Activity {
         }));
     }
 
+    /** 147: 최근 대화(현재 발화 제외 취지)가 비서 이야기였는지. */
+    private boolean recentSecretaryContext() {
+        try {
+            String recent = compactText(String.join(" ", db.recentMessages(8)));
+            return recent.contains("비서") || recent.contains("우편함")
+                    || (recent.contains("피클") && (recent.contains("cue") || recent.contains("클릭이")));
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * 147: 비서 목록 즉답. 서버 비서 Muse·피클·Cue·클릭이 네 명 + 폰 안 콜라.
+     * "몇명이냐고" 같은 짧은 후속은 최근 대화가 비서 이야기일 때만 이어받는다.
+     */
+    private String secretaryRosterAnswer(String text) {
+        if (text == null) return null;
+        String c = compactText(text);
+        if (c.isEmpty() || c.length() > 60) return null;
+        boolean correction = c.matches(".*\\d+명이아니라\\d+명.*")
+                || c.contains("네명아니야") || c.contains("4명아니야") || c.contains("네명맞지");
+        boolean rosterQuestion = c.contains("비서") && (c.contains("몇명") || c.contains("몇분")
+                || c.contains("누구") || c.contains("누가") || c.contains("목록") || c.contains("총")
+                || c.contains("있어") || c.contains("있는") || c.contains("이름") || c.contains("뭐뭐"));
+        boolean shortCount = c.length() <= 14
+                && c.matches("(그래서|그러면|그럼|자그러면|총)?몇명(이냐고|이야|이냐|인데|이니|인가)?");
+        if (!rosterQuestion && !(shortCount && recentSecretaryContext())
+                && !(correction && recentSecretaryContext())) return null;
+        String prefix = correction ? "맞아요, 승운님. " : "네, 승운님. ";
+        return prefix + "서버 비서는 네 명이에요. Muse·피클·Cue·클릭이요. "
+                + "여기에 이 휴대폰 안의 저 콜라까지 하면 다섯이에요. "
+                + "승운님은 비서가 아니라 주인이세요.";
+    }
+
+    /** 147: 앞 대화를 봐야 뜻이 통하는 짧은 후속 발화인지. */
+    private boolean isContextFollowUp(String text) {
+        if (text == null) return false;
+        String c = compactText(text);
+        if (c.isEmpty() || c.length() > 24) return false;
+        String[] starters = {"그거", "그건", "그게", "아까", "방금", "그러면", "그럼", "그래서",
+                "몇명", "왜", "뭐야", "어디", "언제", "누구", "어떻게됐", "됐어", "했어"};
+        for (String w : starters) if (c.startsWith(w)) return true;
+        return c.contains("몇명이냐고") || c.contains("라고했잖아") || c.contains("말했잖아");
+    }
+
     /**
      * 로컬 즉시답변은 정말 단순하고 맥락과 무관한 것만 남긴다:
      * 짧은 맞장구, 이름, 두뇌 모드 전환 명령, 두뇌/다운로드 상태 같은 사실 조회.
      * 능력 질문, 블로그, 건의성 문장, 맥락이 필요한 발화는 두뇌(서버 우선)로 간다.
      */
     private String localAnswer(String text) {
+        // 147: 비서 목록·인원 후속 질문은 사실 조회라 두뇌에 맡기지 않는다.
+        String roster = secretaryRosterAnswer(text);
+        if (roster != null) return roster;
         if (needsBrainContext(text)) return null;
         String owner = prefs.getString("owner_name", "박승운").trim(); if(owner.isEmpty() || owner.equals("주인") || owner.equals("주인님")) owner="박승운";
         String shorty = text.trim().replaceAll("[?!.~\\s]+$", "").replace(" ", "");
@@ -4154,11 +4226,15 @@ public final class MainActivity extends Activity {
             prompt.append("[기억]\n");
             for (String memory : memories) prompt.append("- ").append(clip(memory, 90)).append("\n");
         }
-        List<String> messages = db.recentMessages(4);
+        List<String> messages = db.recentMessages(6);
         if (!messages.isEmpty()) {
             prompt.append("[최근 대화]\n");
             for (String message : messages) prompt.append(clip(message, 140)).append("\n");
         }
+        // 147: 짧은 후속 말은 마지막 주제를 이어받는다. 이 섹션은 서버 본문 보호에서 빠진다.
+        prompt.append("[맥락]\n짧은 후속 말은 최근 대화의 마지막 주제를 이어받아 답하라. "
+                + "무슨 뜻인지 되묻지 마라. 비서 목록은 서버 비서 Muse·피클·Cue·클릭이 네 명에 "
+                + "이 휴대폰의 콜라를 더한 다섯이다. 승운님은 비서가 아니라 주인이다.\n");
         prompt.append("[현재 요청]\n").append(clip(userText, 900));
         return prompt.toString();
     }
