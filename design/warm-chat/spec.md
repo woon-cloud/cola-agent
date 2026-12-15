@@ -1,6 +1,6 @@
 # 콜라 채팅방 · 상단 중앙 캐릭터 UI 개편안 (웜 페이퍼)
 
-작성: 피클 · 2026-12-15 12:20 (KST) · **확정 캐릭터 3종 반영 12:55**
+작성: 피클 · 2026-12-15 12:20 (KST) · **확정 캐릭터 3종 반영 12:55** · **대기 칩 부제목 제거 13:02**
 대상: `woon-cloud/cola-agent` (이번 판 = **116**, 배포 최신 114 / v0.10.39 · main `c497245` 기준)
 합의: Muse 12:21 — 구현은 ⓐ(브랜치 `ui/warm-chat`의 스펙·PNG·패치 업로드 → Muse 빌드·검증·배포), **UI 판 번호 116**, 115는 사진 넥라인 2패스 예약, main 코드는 건드리지 않음.
 
@@ -9,13 +9,15 @@
 2. "너처럼은 안돼? **가운데 이미지**?" — 피클 앱처럼 상단 가운데 큰 캐릭터
 3. "**업무중일때의 노트북 모습**도 그렇고" — 작업 중에는 노트북 켠 콜라로 바뀌게
 
+> **13:02 승운님 요청:** "앱 제어켜짐이 꼭 필요학나" → **대기(idle) 상태 칩에는 이름(`콜라`)만** 표시하고, 부가 상태 문구(`앱 제어 켜짐`)는 띄우지 않는다. `statusView`는 **작업 중일 때만 `생각 중…`으로 VISIBLE**, 그 외에는 GONE(자세한 분기·예외는 **5-4**). 목업 `mockup_chat_warm.png`의 제안 패널 두 개도 이름만 뜨게 다시 그렸다(왼쪽 '지금' 패널은 현재 코드 그대로라 예전처럼 `앱 제어 켜짐`이 보인다 — 그게 없애려는 대상이다).
+
 > **확정(12:5x):** 승운님이 캐릭터 시안을 확정하셨다 — 콜라캔 + 까만 세로 타원 눈 두 개, 작업 중엔 노트북. **PNG 3종을 확정본으로 교체했다**(임시본 아님). 코드·레이아웃·상태 로직은 그대로, `res/drawable/` 파일명 3개만 같으면 된다 → 규격은 **4-1b**.
 
 목업: `mockup_chat_warm.png` — 3패널 비교
 | 패널 | 내용 |
 |---|---|
 | 지금 (다크) · 왼쪽 작은 아바타 | 현재 코드 그대로 |
-| 제안 · 대기 (웜 페이퍼) | 상단 가운데 캐릭터(캔) + 이름·상태 칩 |
+| 제안 · 대기 (웜 페이퍼) | 상단 가운데 캐릭터(캔) + **이름 칩 하나(부제목 없음)** |
 | 제안 · 작업 중 (웜 페이퍼 · 노트북) | 같은 자리에서 노트북 켠 캐릭터로 교체, 상태 "생각 중…" |
 | (아래 줄) | 확정 캐릭터 3종 원판 나열 — 대기 / 작업 중 / 깜빡임 |
 
@@ -29,7 +31,7 @@
 |---|---|---|
 | 헤더 | 한 줄: ☰ + **왼쪽 30dp 아바타** + 이름/상태 + 초대 | ☰·초대는 양옆에 두고, **상단 가운데 78dp 원형 캐릭터 + 아래 이름·상태 칩** |
 | 캐릭터 크기 | 30dp(작음) | **78dp** (화면 폭의 20%, 시선 중심) |
-| 상태 표현 | 작은 아이콘 교체(눈에 잘 안 띔) | **대기=캔 / 작업=노트북 켠 캔** + 칩 상태문 "생각 중…" |
+| 상태 표현 | 작은 아이콘 교체(눈에 잘 안 띔) + `앱 제어 켜짐` 상시 표시 | **대기=캔 / 작업=노트북 켠 캔** + 상태문은 **작업 중일 때만** "생각 중…" (대기는 이름만) |
 | 말풍선 아바타 | 매 말풍선 왼쪽 24dp | **없음** (피클 앱과 동일 — 말풍선은 깔끔하게) |
 | 색·말풍선·입력줄·탭 | 웜 페이퍼 | **그대로** (변경 없음) |
 
@@ -90,10 +92,10 @@
 │              ╭───────────╮                   │  흰 원판 78dp, top 8
 │              │   콜라    │                   │  (원형 아바타: ic_cola_hero_*)
 │              ╰───────────╯                   │
-│            ╭───────────────╮                 │  이름 칩, top 78 (원과 8dp 겹침)
-│            │     콜라      │                 │  이름 17sp 볼드 INK
-│            │  생각 중…     │                 │  상태 12sp INK_MUTED
-│            ╰───────────────╯                 │  최소 높이 50dp
+│            ╭───────────────╮                 │  이름 칩, top 70 (원과 8dp 겹침)
+│            │     콜라      │                 │  이름 17sp 볼드 INK — 대기엔 이 한 줄만
+│            │  생각 중…     │                 │  상태 12sp INK_MUTED = 작업 중일 때만
+│            ╰───────────────╯                 │  높이: 대기 36dp / 작업 중 50dp
 ├─────────────────────────────────────────────┤  ← 히어로 블록 총 136dp
 │ ● 비서 대화 새 소식 2건 · 눌러서 열기        │  배너 34dp (위 여백 6dp)
 └─────────────────────────────────────────────┘
@@ -101,11 +103,11 @@
 
 | 요소 | 값 |
 |---|---|
-| 히어로 블록(`header`) | 높이 **136dp** = 위 8 + 원 78 + (칩 50 − 겹침 8) + 아래 8 |
+| 히어로 블록(`header`) | 높이 **136dp 고정** = 위 8 + 원 78 + (칩 50 − 겹침 8) + 아래 8. 대기 때 칩이 36dp로 낮아져도 **헤더 높이는 그대로** 둔다(작업 시작/끝에 배너·대화 영역이 위아래로 튀지 않게). 대기 때 칩 아래 여백이 14dp 더 생기는 건 의도된 여유 |
 | 캐릭터 원판 | **78dp** 정원, `PAPER_CARD` + 1dp `PAPER_BORDER`, `elevation 2dp`, 가운데 정렬 |
 | 캐릭터 이미지 | 원판 안 78dp, 원형 클립(`CENTER_CROP`), 상태에 따라 `ic_cola_hero_idle` / `_working` / `_blink` |
-| 이름 칩 | `WRAP_CONTENT`, 최소 높이 50dp, 반지름 17dp, `PAPER_CARD` + 1dp 테두리, `elevation 2dp`, 패딩 15/5dp |
-| 칩 글자 | 이름 `titleView` 17sp 볼드 `INK` (값은 기존 `prefs "agent_name"` 그대로), 상태 `statusView` 12sp `INK_MUTED`, 최대 폭 250dp·2줄·말줄임 |
+| 이름 칩 | `WRAP_CONTENT`(**`setMinimumHeight` 없음** — 내용 높이를 따라간다), 반지름 17dp, `PAPER_CARD` + 1dp 테두리, `elevation 2dp`, 패딩 15/7dp → 대기 36dp / 작업 중 50dp |
+| 칩 글자 | 이름 `titleView` 17sp 볼드 `INK` (값은 기존 `prefs "agent_name"` 그대로) — **항상 표시**. 상태 `statusView` 12sp `INK_MUTED`, 최대 폭 250dp·2줄·말줄임 — **작업 중에만 VISIBLE, 평소엔 GONE** |
 | ☰ 메뉴 | 38dp 원, `PAPER_SOFT` 배경 + `INK` 글자 17sp, 왼쪽 12dp·위 28dp |
 | 초대 | 50×30 알약, `PAPER_CARD` + 1dp `PAPER_BORDER`, `INK` 12sp, 오른쪽 12dp·위 32dp |
 | 우편함 배너 | 위 여백 6dp, 높이 34dp, 흰 카드 반지름 16dp, 앞에 8dp `ACCENT_WARM` 점 |
@@ -140,10 +142,10 @@
 ### 4-2. 전환 규칙
 | 상태 | 이미지 | 움직임 | 칩 상태문 |
 |---|---|---|---|
-| 대기 | `ic_cola_hero_idle` | 둥실(translationY 0→−4dp, 2,200ms 반복) + 좌우 1.5° 흔들림 | `앱 제어 켜짐` 등 `refresh()` 값 |
+| 대기 | `ic_cola_hero_idle` | 둥실(translationY 0→−4dp, 2,200ms 반복) + 좌우 1.5° 흔들림 | **없음 — 이름만**(단 5-4의 경고·진행 안내는 예외) |
 | 작업 시작 | `ic_cola_hero_working` | 알파 0.25→1 + 0.92→1.04→1 팝(220+140ms) | **`생각 중…`** |
 | 작업 중 | `ic_cola_hero_working` ↔ `_blink` 2.4초 교차 | 타이핑하듯 1.035/0.975 눌림 반복 | `생각 중…` |
-| 작업 끝 | `ic_cola_hero_idle` | 알파·스케일 1로 복귀(200ms) | `refresh()` 값 |
+| 작업 끝 | `ic_cola_hero_idle` | 알파·스케일 1로 복귀(200ms) | **없음 — 이름만**(칩이 50→36dp로 줄어든다) |
 
 - 기존 `setWorkingAvatar()`의 **X축 플립(rotationX −72°, pivot 0.92h)은 78dp에서는 과하다.** 알파 교차 + 작은 팝으로 바꾼다.
 - 대기 깜빡임 자산은 아직 없다. 필요하면 다음 판에 `ic_cola_hero_idle_blink`(눈 감은 캔)를 같은 조건으로 하나 더 만들어 대기 중에도 4~6초마다 깜빡이게 하면 귀엽다(이번 판 필수 아님).
@@ -225,8 +227,7 @@ stage.addView(avWrap, avLp);
 LinearLayout chip = new LinearLayout(this);
 chip.setOrientation(LinearLayout.VERTICAL);
 chip.setGravity(Gravity.CENTER_HORIZONTAL);
-chip.setPadding(dp(15), dp(5), dp(15), dp(5));
-chip.setMinimumHeight(dp(50));                 // 17sp + 12sp 두 줄이 들어가는 최소 높이
+chip.setPadding(dp(15), dp(7), dp(15), dp(7));   // 대기 36dp / 작업 중 50dp — 최소 높이를 주지 않는다
 chip.setBackground(UiTheme.paperCard(this, 17));
 chip.setElevation(dp(2));
 titleView = new TextView(this);
@@ -241,6 +242,7 @@ statusView.setGravity(Gravity.CENTER_HORIZONTAL);
 statusView.setMaxLines(2);
 statusView.setMaxWidth(dp(250));
 statusView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+statusView.setVisibility(View.GONE);           // 대기엔 부제목 없음 — 이름만. 작업 중에만 VISIBLE
 chip.addView(statusView);
 FrameLayout.LayoutParams chipLp = new FrameLayout.LayoutParams(
         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -325,9 +327,45 @@ private void setWorkingAvatar(boolean working) {
 }
 ```
 
-### 5-4. 칩 상태문 — 작업 중에는 "생각 중…"
-- 1024·2977·3061행 `statusView.setText("💻 노트북으로 작업 중…")` → **`"생각 중…"`**. 긴 설명은 이미 `workText`(입력줄 위 진행문구)가 보여 주니 겹치지 않게 짧게.
-- `refresh()` 4085행: `statusView.setText(accessibility + dl)` → **`statusView.setText(workingAvatar ? "생각 중…" : accessibility + dl)`**. 지금은 작업 중에 `refresh()`가 불리면 상태문이 "앱 제어 켜짐"으로 되돌아가 캐릭터(노트북)와 말이 어긋난다.
+### 5-4. 칩 상태문 — **평소엔 없음, 작업 중에만 "생각 중…"** (13:02 승운님 요청)
+
+원칙: `statusView`는 **부제목이 필요할 때만 VISIBLE**이고, 평소 대기 상태에서는 `GONE`.
+
+**(1) 새 헬퍼 하나 추가** — 일시 안내를 띄우는 곳은 전부 이걸로 바꾼다(직접 `setText`하면 GONE 상태라 글자가 안 보인다).
+```java
+/** 일시 안내 — 보이게 하고 글자만 바꾼다. refresh()가 다음 틱에 다시 정리한다. */
+private void setStatus(String s) {
+    if (statusView == null) return;
+    statusView.setText(s);
+    statusView.setVisibility(View.VISIBLE);
+}
+```
+- 1024 · 2977 · 3061행 `statusView.setText("💻 노트북으로 작업 중…")` → **`setStatus("생각 중…")`** (긴 설명은 이미 `workText`가 보여 주니 겹치지 않게 짧게).
+- 3166 · 3286 · 3687 · 3759행 `업데이트 확인 중…` / `새 버전 받는 중…`, 3499 · 3500행 `Gemini Nano …` → 전부 `setStatus(...)`. (오늘도 `refresh()`가 곧이어 "앱 제어 켜짐"으로 덮어쓰던 자리라 수명이 짧은 건 기존과 같다.)
+
+**(2) `refresh()` 4064~4085행 분기 교체.** `"앱 제어 켜짐"`을 상시 표시하던 줄을 지우고, 아래 네 갈래로 바꾼다. **`앱 제어 켜짐`은 어떤 경우에도 표시하지 않는다**; 꺼져 있을 때의 `앱 제어 꺼짐`만 경고로 남긴다(앱 제어가 안 되면 작업이 막히는데, 그걸 평소 화면에서 알 길이 사라지면 안 되니).
+```java
+String dl = "";                      // 기존 다운로드 진행 문구는 앞의 " · " 없이 만든다
+// if (NanoAgent.downloadTotal > 0 …) dl = "모델 " + … + " · 약 " + … + " 남음";
+
+if (workingAvatar) {
+    statusView.setText("생각 중…");
+    statusView.setVisibility(View.VISIBLE);
+} else if (!AgentAccessibilityService.isRunning()) {
+    statusView.setText("앱 제어 꺼짐");          // 경고만 — "켜짐"은 없앤다
+    statusView.setVisibility(View.VISIBLE);
+} else if (!dl.isEmpty()) {
+    statusView.setText(dl);                     // 모델 다운로드 같은 진행 안내
+    statusView.setVisibility(View.VISIBLE);
+} else {
+    statusView.setText("");
+    statusView.setVisibility(View.GONE);        // 기본: 이름만
+}
+```
+- `accessibility` 변수와 `statusView.setText(accessibility + dl)`(4085행)는 삭제. `mode` 변수는 다른 데서도 쓰면 그대로 둔다.
+- 작업 중에 `refresh()`가 불려도 "생각 중…"이 유지되므로 캐릭터(노트북)와 말이 안 어긋난다(12:20 안의 분기 요구를 이 구조가 흡수한다).
+- 전환 애니메이션은 없어도 된다(칩 높이 50↔36dp가 그대로 바뀜). 굳이 부드럽게 하려면 `animate().alpha()` 150ms 정도만 — 이번 판 필수 아님.
+- 시스템 알림·말풍선 쪽 글자는 그대로라 이 변경은 **칩 한 곳**에만 영향한다.
 
 ### 5-5. `res/drawable/` 자산 3개 추가 (**확정본**, 그대로 복사)
 `design/warm-chat/ic_cola_hero_idle.png` · `ic_cola_hero_working.png` · `ic_cola_hero_blink.png` 를 `src/app/src/main/res/drawable/`에 같은 이름으로 복사. 그림을 다시 만들 때는 **규격(4-1b)만 맞춰 같은 파일명으로 교체** — 코드 수정 없음.
@@ -383,6 +421,8 @@ if (Build.VERSION.SDK_INT >= 30) {
 9. 키보드 올라올 때 히어로·탭이 접히고 입력줄이 키보드 위에 붙는지(히어로가 사라지는 게 정상).
 10. 상태바 아이콘이 어두운지(크림 배경에서 흰 아이콘이면 안 보인다).
 11. 대비 점검: `INK_FAINT`(`#B3A692`)는 11sp 이하 작은 글자에 쓰지 않기(크림 위 3.1:1).
+12. **대기 화면 칩에 `앱 제어 켜짐` 같은 부제목이 없고 이름 `콜라` 한 줄만 뜨는지**(스크린샷), 작업을 시키면 그때만 `생각 중…`이 붙고 끝나면 다시 이름만으로 줄어드는지.
+13. 앱 제어(접근성)를 꺼 둔 상태에서 칩에 `앱 제어 꺼짐`이 뜨는지, 켜면 사라지는지(5-4의 경고 예외).
 
 ---
 

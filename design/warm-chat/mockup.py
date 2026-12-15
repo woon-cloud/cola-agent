@@ -11,12 +11,7 @@
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 FONT = "/usr/share/fonts/pickle-hwp/NotoSansCJKkr-Regular.ttf"
-import os
-
-HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = HERE + "/"
-ROOT = os.path.dirname(os.path.dirname(HERE))         # 저장소 루트
-DRAWABLE = ROOT + "/src/app/src/main/res/drawable/"
+OUT = "/workspace/work/cola-ui-warm/"
 S = 2.0               # dp -> px
 W_DP, H_DP = 390, 844
 
@@ -31,7 +26,7 @@ DARK = dict(
     accent="#D8484F", accent_text="#FFFFFF",
     input_bg="#1B1C22",
     hero=None,
-    avatar=DRAWABLE + "ic_launcher.png",
+    avatar="/workspace/work/cola-agent/src/app/src/main/res/drawable/ic_launcher.png",
 )
 WARM_IDLE = dict(
     mode="warm",
@@ -43,12 +38,12 @@ WARM_IDLE = dict(
     pill_bg="#F1E8D8", pill_text="#8C7F6D",
     accent="#D9564A", accent_text="#FFFFFF",
     input_bg="#FFFFFF",
-    hero=OUT + "ic_cola_hero_idle.png",
-    status="앱 제어 켜짐",
-    avatar=OUT + "ic_cola_hero_idle.png",
+    hero="/workspace/work/cola-ui-warm/assets/ic_cola_hero_idle.png",
+    status="",                      # 대기: 부제목 없음 — 이름만
+    avatar="/workspace/work/cola-ui-warm/assets/ic_cola_hero_idle.png",
 )
 WARM_WORK = dict(WARM_IDLE, name="제안 · 작업 중 (웜 페이퍼 · 노트북)",
-                 hero=OUT + "ic_cola_hero_working.png",
+                 hero="/workspace/work/cola-ui-warm/assets/ic_cola_hero_working.png",
                  status="생각 중…")
 
 
@@ -124,19 +119,24 @@ def draw_phone(p):
         av, av_mask = circle_avatar(p["hero"], px(hero_d) - px(1.2))
         img.paste(av, (box[0] + px(0.6), box[1] + px(0.6)), av_mask)
 
-        # 이름·상태 칩
+        # 이름·상태 칩 — 대기는 이름만(높이 36dp), 작업 중에만 "생각 중…"이 붙어 50dp
         fn, fs = font(17, True), font(12)
+        sub = p.get("status", "")
         nw = d.textlength("콜라", font=fn)
-        sw = d.textlength(p["status"], font=fs)
+        sw = d.textlength(sub, font=fs) if sub else 0
         cw = min(max(nw, sw) + px(30), px(280))
-        ch = 50
+        ch = 50 if sub else 36
         ct = hcy + hero_d / 2 - 8                       # 원 아래로 8dp 겹치게
         cbox = [px(hcx - cw / 2 / S * 1), px(ct), px(hcx + cw / 2 / S), px(ct + ch)]
         soft_shadow(img, cbox, 18, spread=px(4), alpha=44)
         d.rounded_rectangle(cbox, radius=px(17), fill=p["card"], outline=p["border"],
                             width=max(1, int(S)))
-        text(d, (px(hcx), px(ct) + px(5)), "콜라", fn, p["text"], bold=True, anchor="ma")
-        text(d, (px(hcx), px(ct) + px(27)), p["status"], fs, p["muted"], anchor="ma")
+        if sub:
+            text(d, (px(hcx), px(ct) + px(5)), "콜라", fn, p["text"], bold=True, anchor="ma")
+            text(d, (px(hcx), px(ct) + px(27)), sub, fs, p["muted"], anchor="ma")
+        else:
+            text(d, (px(hcx), px(ct) + px(ch / 2)), "콜라", fn, p["text"], bold=True,
+                 anchor="mm")
 
         # 좌: 원형 `=` 메뉴 / 우: 초대 알약
         my = hcy - 19
@@ -312,7 +312,7 @@ def hero_strip(canvas, d, y):
     size = px(84)
     x = float(gap)
     for lb, key in labels:
-        im = Image.open(OUT + "ic_cola_hero_%s.png" % key).convert("RGB")
+        im = Image.open(OUT + "assets/ic_cola_hero_%s.png" % key).convert("RGB")
         im = im.resize((size, size), Image.LANCZOS)
         mask = Image.new("L", (size, size), 0)
         ImageDraw.Draw(mask).ellipse([0, 0, size - 1, size - 1], fill=255)
@@ -330,7 +330,7 @@ def main():
     pals = [DARK, WARM_IDLE, WARM_WORK]
     gap, top, cap = px(26), px(46), px(26)
     Wc = panels[0].width * len(panels) + gap * (len(panels) + 1)
-    Hc = top + panels[0].height + px(46) + px(120)
+    Hc = top + panels[0].height + px(46) + px(134)
     canvas = Image.new("RGB", (Wc, Hc), "#F2EFE9")
     d = ImageDraw.Draw(canvas)
     for i, (ph, pal) in enumerate(zip(panels, pals)):
@@ -340,8 +340,11 @@ def main():
         canvas.paste(ph, (x, top))
         d.rounded_rectangle([x, top, x + ph.width - 1, top + ph.height - 1], radius=px(18),
                             outline="#D8CEBE", width=px(2))
-    text(d, (Wc / 2, top + panels[0].height + px(12)),
-         "※ 확정 캐릭터 3종 반영 완료 — 규격(512², 흰 배경, 빨간 캔 폭 0.385, 캔 바닥 y 0.83, 캔 중심 x 0.5)만 같으면 앱 코드는 0줄, PNG만 갈아끼우면 됩니다.",
+    text(d, (Wc / 2, top + panels[0].height + px(6)),
+         "※ 대기 상태 칩은 부제목을 없애고 이름(콜라)만 표시합니다 — '앱 제어 켜짐' 같은 부가 상태 문구는 뜨지 않고, '생각 중…'은 작업 중일 때만 붙어요.",
+         font(11), "#8C7F6D", anchor="ma")
+    text(d, (Wc / 2, top + panels[0].height + px(22)),
+         "※ 왼쪽 '지금' 패널의 '앱 제어 켜짐'은 현재 코드 그대로이고, 오른쪽 두 패널이 제안 화면입니다. 확정 캐릭터 3종 반영 완료 — 규격(512², 흰 배경, 캔 폭 0.385, 캔 바닥 y 0.83, 중심 x 0.5)만 같으면 코드 0줄.",
          font(11), "#8C7F6D", anchor="ma")
     hero_strip(canvas, d, top + panels[0].height + px(46))
     canvas.save(OUT + "mockup_chat_warm.png")
