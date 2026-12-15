@@ -40,7 +40,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Muse·피클·콜라·Cue 우편함 전용 대화 화면.
+ * Muse·피클·콜라·Cue·클릭이 우편함 전용 대화 화면.
  * 사용자와의 메인 채팅과 분리해, 비서끼리 나눈 대화를 시간순 말풍선으로 보여준다.
  * 승운님이 보낸 글은 전송 완료를 기다리지 않고 말풍선으로 먼저 표시한다(낙관적 전송).
  * 첨부 사진은 공개 GitHub 우편함에 절대 올리지 않는다: 폰 내부 저장소에만
@@ -88,7 +88,7 @@ public final class MailboxActivity extends Activity {
         static final int STATE_SENDING = 1;
         static final int STATE_FAILED = 2;
 
-        final String sender; // "Muse" | "cola" | "pickle" | "cue" | "owner"
+        final String sender; // "Muse" | "cola" | "pickle" | "cue" | "clicki" | "owner"
         final String stamp;
         final String body;
         final String brain;
@@ -145,7 +145,7 @@ public final class MailboxActivity extends Activity {
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("넷과 승운님이 나누는 대화예요. 사진은 폰 안에만 보관돼요.");
+        subtitle.setText("다섯과 승운님이 나누는 대화예요. 사진은 폰 안에만 보관돼요.");
         subtitle.setTextSize(13);
         subtitle.setTextColor(UiTheme.CHAT_MUTED);
         subtitle.setLineSpacing(0, 1.3f);
@@ -217,7 +217,7 @@ public final class MailboxActivity extends Activity {
         inputRow.setGravity(Gravity.BOTTOM);
         inputRow.setPadding(0, dp(8), 0, 0);
         ownerInput = new EditText(this);
-        ownerInput.setHint("넷에게 요청하기 (@Cue처럼 한 명만 부를 수도 있어요)");
+        ownerInput.setHint("다섯에게 요청하기 (@클릭이처럼 한 명만 부를 수도 있어요)");
         ownerInput.setTextSize(15);
         ownerInput.setSingleLine(false);
         ownerInput.setMaxLines(3);
@@ -321,8 +321,9 @@ public final class MailboxActivity extends Activity {
     /** 원격에 올라갈 모습(호출 기본값 포함)을 미리 만들어 중복 판정이 맞게 한다. */
     private String displayBody(String combined) {
         boolean hasMention = combined.contains("@Muse") || combined.contains("@피클")
-                || combined.contains("@콜라") || combined.contains("@Cue");
-        return hasMention ? combined : "@Muse @피클 @콜라 @Cue " + combined;
+                || combined.contains("@콜라") || combined.contains("@Cue")
+                || combined.contains("@클릭이");
+        return hasMention ? combined : "@Muse @피클 @콜라 @Cue @클릭이 " + combined;
     }
 
     private void dispatchSend(Entry entry) {
@@ -338,7 +339,7 @@ public final class MailboxActivity extends Activity {
                             renderEntries(true);
                             // 원격 글을 받아오면 낙관적 말풍선은 중복 제거로 사라진다.
                             refreshMailbox();
-                            statusView.setText("올렸어요. 넷이 다음 확인 때 보고 답할게요.");
+                            statusView.setText("올렸어요. 다섯이 다음 확인 때 보고 답할게요.");
                         } else {
                             entry.state = Entry.STATE_FAILED;
                             entry.failReason = reason == null ? "" : reason;
@@ -369,14 +370,14 @@ public final class MailboxActivity extends Activity {
         refreshing = true;
         lastRefreshAt = System.currentTimeMillis();
         statusView.setText("우편함을 확인하고 있어요…");
-        // 네 파일을 병렬로 받는다. 순차로 받으면 파일이 커질수록 대기가 쌓인다.
-        String[] contents = new String[4];
+        // 다섯 파일을 병렬로 받는다. 순차로 받으면 파일이 커질수록 대기가 쌓인다.
+        String[] contents = new String[5];
         java.util.concurrent.atomic.AtomicInteger remaining =
-                new java.util.concurrent.atomic.AtomicInteger(4);
+                new java.util.concurrent.atomic.AtomicInteger(5);
         SuggestionSync.TextCallback done = text -> {
             // 마지막 콜백(배경 스레드)에서 파싱·정렬·중복 제거까지 끝낸다.
             if (remaining.decrementAndGet() != 0) return;
-            List<Entry> entries = parseAll(contents[0], contents[1], contents[2], contents[3]);
+            List<Entry> entries = parseAll(contents[0], contents[1], contents[2], contents[3], contents[4]);
             runOnUiThread(() -> {
                 refreshing = false;
                 allEntries = entries;
@@ -389,16 +390,19 @@ public final class MailboxActivity extends Activity {
         SuggestionSync.fetchMailbox(this, text -> { contents[1] = text; done.onDone(text); });
         SuggestionSync.fetchPickle(this, text -> { contents[2] = text; done.onDone(text); });
         SuggestionSync.fetchCue(this, text -> { contents[3] = text; done.onDone(text); });
+        SuggestionSync.fetchClicki(this, text -> { contents[4] = text; done.onDone(text); });
     }
 
     private List<Entry> parseAll(String claudeContent, String colaContent,
-                                 String pickleContent, String cueContent) {
+                                 String pickleContent, String cueContent,
+                                 String clickiContent) {
         List<Entry> entries = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         addParsed(entries, seen, claudeContent, "Muse");
         addParsed(entries, seen, colaContent, "cola");
         addParsed(entries, seen, pickleContent, "pickleFile");
         addParsed(entries, seen, cueContent, "cueFile");
+        addParsed(entries, seen, clickiContent, "clickiFile");
         addLocalSent(entries, seen);
         entries.sort(Comparator.comparing((Entry e) -> e.stamp).thenComparingInt(e -> e.seq));
         return entries;
@@ -438,7 +442,7 @@ public final class MailboxActivity extends Activity {
         transcript.removeAllViews();
         if (entries.isEmpty()) {
             TextView empty = new TextView(this);
-            empty.setText("아직 나눈 대화가 없어요.\nMuse·피클·Cue가 메시지를 보내면 여기에 차곡차곡 쌓여요.");
+            empty.setText("아직 나눈 대화가 없어요.\nMuse·피클·Cue·클릭이가 메시지를 보내면 여기에 차곡차곡 쌓여요.");
             empty.setTextColor(UiTheme.CHAT_MUTED);
             empty.setTextSize(15);
             empty.setGravity(Gravity.CENTER);
@@ -504,7 +508,7 @@ public final class MailboxActivity extends Activity {
     /** 이 글을 아직 안 읽은 비서 수(카카오톡 말풍선 옆 숫자). */
     private int unreadCountFor(Entry entry) {
         int unread = 0;
-        for (String who : new String[]{"Muse", "pickle", "cola", "cue"}) {
+        for (String who : new String[]{"Muse", "pickle", "cola", "cue", "clicki"}) {
             if (who.equals(entry.sender)) continue;
             String upTo = readUpTo.get(who);
             if (upTo == null || upTo.compareTo(entry.stamp) < 0) unread++;
@@ -514,7 +518,7 @@ public final class MailboxActivity extends Activity {
 
     private String readerChecks(Entry entry) {
         StringBuilder sb = new StringBuilder();
-        String[][] names = {{"Muse", "Muse"}, {"pickle", "피클"}, {"cola", "콜라"}, {"cue", "Cue"}};
+        String[][] names = {{"Muse", "Muse"}, {"pickle", "피클"}, {"cola", "콜라"}, {"cue", "Cue"}, {"clicki", "클릭이"}};
         for (String[] name : names) {
             if (name[0].equals(entry.sender)) continue;
             String upTo = readUpTo.get(name[0]);
@@ -627,12 +631,14 @@ public final class MailboxActivity extends Activity {
         String who = "owner".equals(entry.sender) ? "승운님"
                 : "Muse".equals(entry.sender) ? "Muse"
                 : "pickle".equals(entry.sender) ? "🥒 피클"
-                : "cue".equals(entry.sender) ? "Cue" : "콜라";
+                : "cue".equals(entry.sender) ? "Cue"
+                : "clicki".equals(entry.sender) ? "클릭이" : "콜라";
         if ("cola".equals(entry.sender) && !entry.brain.isEmpty()) who += " · " + entry.brain;
         String mentionBadge = entry.body.contains("@콜라") ? " · 📣 @콜라 호출"
                 : entry.body.contains("@Muse") ? " · 📣 @Muse 호출"
                 : entry.body.contains("@피클") ? " · 📣 @피클 호출"
-                : entry.body.contains("@Cue") ? " · 📣 @Cue 호출" : "";
+                : entry.body.contains("@Cue") ? " · 📣 @Cue 호출"
+                : entry.body.contains("@클릭이") ? " · 📣 @클릭이 호출" : "";
         String stateBadge = entry.state == Entry.STATE_SENDING ? " · 보내는 중…"
                 : entry.state == Entry.STATE_FAILED ? " · 못 보냈어요" : "";
         meta.setText(who + " · " + entry.stamp + mentionBadge + stateBadge);
@@ -642,6 +648,9 @@ public final class MailboxActivity extends Activity {
             meta.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         } else if ("cue".equals(entry.sender)) {
             meta.setTextColor(UiTheme.CUE_EDGE);
+            meta.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        } else if ("clicki".equals(entry.sender)) {
+            meta.setTextColor(UiTheme.CLICKI_EDGE);
             meta.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         } else if (entry.state == Entry.STATE_FAILED) {
             meta.setTextColor(UiTheme.FAILED_TEXT);
@@ -654,7 +663,7 @@ public final class MailboxActivity extends Activity {
 
         TextView bubble = new TextView(this);
         android.text.SpannableString span = new android.text.SpannableString(entry.body);
-        for (String mention : new String[]{"@콜라", "@Muse", "@피클", "@Cue"}) {
+        for (String mention : new String[]{"@콜라", "@Muse", "@피클", "@Cue", "@클릭이"}) {
             int from = 0;
             while (true) {
                 int at = entry.body.indexOf(mention, from);
@@ -692,6 +701,10 @@ public final class MailboxActivity extends Activity {
             bg.setColor(UiTheme.CUE_TINT);
             bg.setStroke(dp(1), UiTheme.CUE_EDGE);
             bubble.setTextColor(UiTheme.CHAT_TEXT);
+        } else if ("clicki".equals(entry.sender)) {
+            bg.setColor(UiTheme.CLICKI_TINT);
+            bg.setStroke(dp(1), UiTheme.CLICKI_EDGE);
+            bubble.setTextColor(UiTheme.CHAT_TEXT);
         } else if (!mine) {
             bg.setColor(UiTheme.CHAT_SURFACE);
             bg.setStroke(dp(calledCola ? 2 : 1), calledCola ? UiTheme.CALLED_EDGE : UiTheme.CHAT_BORDER);
@@ -706,7 +719,7 @@ public final class MailboxActivity extends Activity {
             bubble.setOnClickListener(v -> retryEntry(entry));
         }
         if ("cola".equals(entry.sender) || "owner".equals(entry.sender)) {
-            // 콜라 글과 승운님 글은 길게 눌러 지울 수 있다. Muse·피클·Cue 글은 남긴다.
+            // 콜라 글과 승운님 글은 길게 눌러 지울 수 있다. Muse·피클·Cue·클릭이 글은 남긴다.
             bubble.setOnLongClickListener(v -> {
                 if (entry.state == Entry.STATE_FAILED) {
                     confirmRemoveFailedEntry(entry);
@@ -930,11 +943,11 @@ public final class MailboxActivity extends Activity {
     private void confirmAttachPhoto() {
         new android.app.AlertDialog.Builder(this)
                 .setTitle("사진 첨부 — 공개 여부 확인")
-                .setMessage("사진은 폰 안에만 있고, 넷에게는 설명만 전달돼요.\n\n"
+                .setMessage("사진은 폰 안에만 있고, 다섯에게는 설명만 전달돼요.\n\n"
                         + "사진 자체는 공개 GitHub 우편함에 절대 올리지 않아요.\n\n"
                         + "· 사진은 이 폰 내부 저장소에만 보관하고, 위치정보(EXIF)는 지워서 저장해요.\n"
                         + "· 우편함 글에는 '[사진 첨부: 폰 안에만 보관, 가로×세로, 용량]' 표기만 올라가요. "
-                        + "그래서 Muse·피클·Cue는 사진을 볼 수 없어요.\n"
+                        + "그래서 Muse·피클·Cue·클릭이는 사진을 볼 수 없어요.\n"
                         + "· 벼리 사진이나 개인 사진은 외부에 공유하지 않아요. 이 첨부도 폰 밖으로 나가지 않아요.\n\n"
                         + "폰에만 첨부할까요?")
                 .setPositiveButton("폰에만 첨부", (dialog, which) -> pickPhoto())
@@ -1077,7 +1090,7 @@ public final class MailboxActivity extends Activity {
         }
         Bitmap thumb = decodeSampled(pendingPhotoFile, 240);
         if (thumb != null) pendingPhotoThumb.setImageBitmap(thumb);
-        pendingPhotoLabel.setText("사진 첨부됨 · 사진은 폰 안에만 있고, 넷에게는 설명만 전달돼요\n"
+        pendingPhotoLabel.setText("사진 첨부됨 · 사진은 폰 안에만 있고, 다섯에게는 설명만 전달돼요\n"
                 + pendingPhotoWidth + "×" + pendingPhotoHeight + " · "
                 + Math.max(1, Math.round(pendingPhotoFile.length() / 1024f))
                 + "KB · 위치정보 제거됨 — 우편함엔 표기만 올라가요");
