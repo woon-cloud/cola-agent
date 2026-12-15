@@ -2070,7 +2070,7 @@ public final class MainActivity extends Activity {
             fallbackReason = "폰 두뇌 모드";
         } else if (!ServerBrain.anyConnected(this)) {
             fallbackReason = "서버 키 없음";
-        } else if (!serverOnly && ServerBrain.isSensitive(claudeMessage)) {
+        } else if (ServerBrain.isSensitive(claudeMessage)) {
             fallbackReason = "민감 내용이라 서버 건너뜀";
         } else {
             ServerBrain.Result r = ServerBrain.generateMailboxChain(this, prompt);
@@ -2756,7 +2756,7 @@ public final class MainActivity extends Activity {
         // 123: 방금 서버가 실패했으면 짧은 대화는 같은 실패를 또 기다리지 않고 폰 두뇌로 간다.
         // (Groq 30초 + Gemini 30초를 매 말마다 세던 것이 "한 마디에 60초"의 한 축이었다.)
         boolean serverSkip = fast && ServerBrain.recentlyFailed(120_000L);
-        if (!phoneOnly && !serverSkip && ServerBrain.anyConnected(this) && (serverOnly || !sensitive)) {
+        if (!phoneOnly && !serverSkip && ServerBrain.anyConnected(this) && !sensitive) {
             ServerBrain.Result r = fast
                     ? ServerBrain.generateFastChain(this, prompt, stream)
                     : ServerBrain.generateChain(this, prompt, stream);
