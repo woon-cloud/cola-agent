@@ -503,10 +503,13 @@ public final class AgentForegroundService extends Service {
                 if (gemma) LocalBrain.downloadGemma(this, progress);
                 else LocalBrain.download(this, progress);
                 NotificationHelper.clearProgressSilent(this);
-                NotificationHelper.showResult(this, gemma ? "Gemma 빠른 두뇌 준비 완료" : "새 두뇌 준비 완료", gemma ? "이제 빠른 답은 Gemma로 해요." : "콜라가 새 두뇌로 답해요.");
+                NotificationHelper.showResult(this, gemma ? "Gemma 빠른 두뇌 준비 완료" : "새 두뇌 준비 완료", gemma ? "설정에서 직접 선택할 때만 Gemma로 바뀌어요. 지금은 Qwen 그대로예요." : "콜라가 새 두뇌로 답해요.");
             } catch (Exception e) {
                 NotificationHelper.clearProgressSilent(this);
-                NotificationHelper.showResult(this, "두뇌 다운로드 실패", "연결을 확인하고 다시 받아 주세요.");
+                boolean cancelled = e.getMessage() != null && e.getMessage().contains("cancelled");
+                NotificationHelper.showResult(this, cancelled ? "두뇌 받기 취소" : "두뇌 다운로드 실패",
+                        cancelled ? "받은 만큼은 남아 있어요. 설정에서 다시 누르면 이어받아요."
+                                : "연결을 확인하고 설정에서 다시 누르면 이어받아요.");
             } finally { finishJob(startId); }
         }).start();
     }
