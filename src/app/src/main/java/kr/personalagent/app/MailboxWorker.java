@@ -366,7 +366,7 @@ public final class MailboxWorker {
             fallbackReason = "폰 두뇌 모드";
         } else if (!ServerBrain.anyConnected(app)) {
             fallbackReason = "서버 키 없음";
-        } else if (!serverOnly && ServerBrain.isSensitive(message)) {
+        } else if (ServerBrain.isSensitive(message)) {
             fallbackReason = "민감 내용이라 서버 건너뜀";
         } else {
             ServerBrain.Result r = ServerBrain.generateMailboxChain(app, prompt);
