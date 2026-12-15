@@ -44,6 +44,9 @@ final class ServerImageEdit {
      * EXIF를 제거한 JPEG만 보내고, 민감 지시면 예외로 막는다.
      */
     static Bitmap edit(Context context, Bitmap source, String instruction) throws Exception {
+        // 승운님 지시(2026-12-15): 사진은 무조건 서버로 보내지 않는다.
+        if (true) throw new IllegalStateException(
+                "사진은 서버로 보내지 않아요. 폰에서 수정으로 해주세요.");
         String lower = instruction == null ? "" : instruction.toLowerCase(java.util.Locale.ROOT);
         boolean minor = lower.contains("미성년") || lower.contains("아동") || lower.contains("어린이")
                 || lower.contains("청소년") || lower.contains("child") || lower.contains("minor")
