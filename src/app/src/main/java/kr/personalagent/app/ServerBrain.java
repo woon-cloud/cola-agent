@@ -103,16 +103,6 @@ public final class ServerBrain {
                     "dash.cloudflare.com → AI → Workers AI → REST API",
                     "무료 하루 10,000 Neurons · 계정ID:토큰 형식으로 붙여넣어요",
                     "@cf/meta/llama-3.3-70b-instruct-fp8-fast"),
-            new Provider("cerebras", "Cerebras", "cerebras_api_key", "cerebras_model",
-                    "gpt-oss-120b", "https://api.cerebras.ai/v1", KIND_OPENAI, false,
-                    "cloud.cerebras.ai",
-                    "상시 무료 아님 · 결제수단 등록 시 $5 체험(30일) · 분당 5회",
-                    "qwen-3.8-27b"),
-            new Provider("nvidia", "NVIDIA", "nvidia_api_key", "nvidia_model",
-                    "meta/llama-3.3-70b-instruct", "https://integrate.api.nvidia.com/v1",
-                    KIND_OPENAI, false,
-                    "build.nvidia.com",
-                    "개발자 체험 크레딧 · 분당 약 40회 · 소진되면 쉬어요"),
             new Provider("kilo", "키 없이 바로", "kilo_api_key", "kilo_model",
                     "upstage/solar-mini-4-5-free", "https://ai-gateway.kilo.ai/api/v1",
                     KIND_OPENAI, true, "",
@@ -139,7 +129,7 @@ public final class ServerBrain {
     private static final String PREFS = "secrets";
     private static final String CHAIN = "brain_chain";
     private static final String DEFAULT_CHAIN =
-            "groq,gemini,openrouter,sambanova,cloudflare,cerebras,nvidia,kilo,custom";
+            "groq,gemini,openrouter,sambanova,cloudflare,kilo,custom";
     private static final String KEYLESS_ON = "_no_key_on";
 
     private static final String SYSTEM =
