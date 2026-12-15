@@ -155,7 +155,7 @@ public final class MainActivity extends Activity {
             android.widget.Toast.makeText(this, imageCrashNotice, android.widget.Toast.LENGTH_LONG).show();
         }
         try { BuiltInKnowledge.ensureSeeded(db); } catch (Throwable ignored) {}
-        try { ByeoriPrincess.ensureSeeded(db); } catch (Throwable ignored) {}
+        try { ByeoriPrincess.ensureSeeded(this, db); } catch (Throwable ignored) {}
         try { Scheduler.scheduleMailboxCheck(this); } catch (Throwable ignored) {}
         try { Scheduler.scheduleByeoriGreetings(this); } catch (Throwable ignored) {}
         try { nanoAgent = new NanoAgent(this); } catch (Throwable ignored) { nanoAgent = null; }
