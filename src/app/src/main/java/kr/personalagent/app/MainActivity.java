@@ -112,8 +112,14 @@ public final class MainActivity extends Activity {
             java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
     private final java.util.Set<Long> finishedWorkIds =
             java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
-    private final java.util.concurrent.atomic.AtomicInteger activeWorkCount =
-            new java.util.concurrent.atomic.AtomicInteger(0);
+    // 125: 카운터 정수 대신 작업 토큰 집합. 완료·취소·방송이 경합해도
+    // 종료 전이를 이긴 쪽만 토큰을 지워 남의 몫을 깎지 않는다.
+    private final java.util.Set<Long> activeWorkTokens =
+            java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+    private final Object workStateLock = new Object();
+    private int activeWorkCount() { return activeWorkTokens.size(); }
+    private void beginWorkToken(long id) { if (id != 0) activeWorkTokens.add(id); }
+    private boolean endWorkToken(long id) { return id != 0 && activeWorkTokens.remove(id); }
     private final java.util.Map<Long, TextView> workCardViews = new java.util.HashMap<>();
     private final java.util.Set<Long> expandedWorkCards = new java.util.HashSet<>();
     private final java.util.Set<Integer> expandedBubbles = new java.util.HashSet<>();
@@ -163,9 +169,12 @@ public final class MainActivity extends Activity {
         photoDoneReceiver = new android.content.BroadcastReceiver() {
             @Override public void onReceive(android.content.Context context, Intent intent) {
                 long workId = intent.getLongExtra(AgentForegroundService.EXTRA_WORK_ID, -1L);
-                if (workId > 0 && !cancelledWorkIds.contains(workId)
-                        && finishedWorkIds.add(workId)) {
-                    activeWorkCount.updateAndGet(v -> Math.max(0, v - 1));
+                synchronized (workStateLock) {
+                    if (workId > 0 && activeWorkTokens.contains(workId)
+                            && !cancelledWorkIds.contains(workId)
+                            && finishedWorkIds.add(workId)) {
+                        endWorkToken(workId);
+                    }
                 }
                 hideWorkProgress();
                 refresh();
@@ -366,7 +375,7 @@ public final class MainActivity extends Activity {
     @Override
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        if (level >= TRIM_MEMORY_RUNNING_LOW && activeWorkCount.get() == 0) {
+        if (level >= TRIM_MEMORY_RUNNING_LOW && activeWorkCount() == 0) {
             LocalBrain.unloadModel();
             ImageEngine.release();
         }
@@ -687,7 +696,7 @@ public final class MainActivity extends Activity {
         for (long id : ids) cancelWork(id, false, true);
         AgentForegroundService.cancelPhotoEdit(-1L);
         ImageEngine.forceStopGeneration();
-        activeWorkCount.set(0);
+        // 125: 토큰은 각 작업 종료 전이에서만 지운다.
         hideWorkProgress();
         stopService(new Intent(this, AgentForegroundService.class));
         LocalBrain.unloadModel();
@@ -1103,7 +1112,7 @@ public final class MainActivity extends Activity {
     }
 
     private void hideWorkProgress() {
-        if (activeWorkCount.get() > 0) return;
+        if (activeWorkCount() > 0) return;
         workProgressActive = false;
         interimStage = 0;
         userWorkActive = false;
@@ -1248,7 +1257,7 @@ public final class MainActivity extends Activity {
         // v0.10.46(121): 카드 없는 일반 대화도 음수 id를 받아 무한 생각 중 워치독이 걸린다.
         long workId = -chatWorkSeq.incrementAndGet();
         if (longTask) {
-            String status = activeWorkCount.get() > 0 ? "대기 중" : "진행 중";
+            String status = activeWorkCount() > 0 ? "대기 중" : "진행 중";
             workId = WorkCards.create(db, workTitle(text),
                     status.equals("대기 중") ? "앞 작업이 끝나면 바로 시작할게요." : "작업을 시작했어요.");
             if (status.equals("대기 중")) {
@@ -1259,7 +1268,7 @@ public final class MainActivity extends Activity {
         statusView.setText("생각 중…");
         showWorkProgress(longTask ? workTitle(text) : "답변 만드는 중");
         final long cardId = workId;
-        activeWorkCount.incrementAndGet();
+        beginWorkToken(cardId);
         // 대화는 배경 작업(우편함·예약)과 다른 줄에서 돈다.
         // 예전에는 같은 2줄 풀에 서서 새 우편함 글 답장이 두 줄을 잡으면
         // 짧은 말도 몇 분씩 대기했다(2026-12-15 "답을 안해").
@@ -1485,7 +1494,8 @@ public final class MainActivity extends Activity {
         db.addMessage("agent", "알겠어요, 승운님. 제가 스스로 판단해서 Muse에게 건의할게요.");
         refresh();
         showWorkProgress("스스로 건의 만드는 중");
-        activeWorkCount.incrementAndGet();
+        final long selfToken = -chatWorkSeq.incrementAndGet();
+        beginWorkToken(selfToken);
         agentExecutor.execute(() -> {
             String suggestion = null;
             try {
@@ -1518,7 +1528,7 @@ public final class MainActivity extends Activity {
             db.audit("self_suggestion_created", finalSuggestion);
             if (SuggestionSync.connected(this)) {
                 SuggestionSync.sendMailbox(this, finalSuggestion, ok -> runOnUiThread(() -> {
-                    activeWorkCount.decrementAndGet();
+                    endWorkToken(selfToken);
                     hideWorkProgress();
                     db.addMessage("agent", ok
                             ? "Muse에게 이렇게 건의했어요. " + finalSuggestion
@@ -1527,7 +1537,7 @@ public final class MainActivity extends Activity {
                 }));
             } else {
                 runOnUiThread(() -> {
-                    activeWorkCount.decrementAndGet();
+                    endWorkToken(selfToken);
                     hideWorkProgress();
                     db.addMessage("agent", "건의는 만들었어요. 설정에서 건의 연결을 하면 Muse에게 바로 보낼게요. " + finalSuggestion);
                     refresh();
@@ -1910,7 +1920,8 @@ public final class MainActivity extends Activity {
             refresh();
             return;
         }
-        activeWorkCount.incrementAndGet();
+        final long mailboxToken = -chatWorkSeq.incrementAndGet();
+        beginWorkToken(mailboxToken);
         showBackgroundProgress(sender + "에게 답장 쓰는 중");
         final java.util.concurrent.atomic.AtomicBoolean replyFinished =
                 new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -1919,7 +1930,8 @@ public final class MainActivity extends Activity {
             if (!awaitUserTurnIdle(15_000L) && deferCount < 6) {
                 mailboxReplyInFlight.remove(key);
                 runOnUiThread(() -> {
-                    activeWorkCount.decrementAndGet();
+                    replyFinished.set(true);
+                    endWorkToken(mailboxToken);
                     hideWorkProgress();
                     workCardHandler.postDelayed(() -> queueMailboxReply(target, manual, sender,
                             deferCount + 1), 45_000L);
@@ -1949,7 +1961,7 @@ public final class MainActivity extends Activity {
                     return;
                 }
                 mailboxReplyInFlight.remove(key);
-                activeWorkCount.decrementAndGet();
+                endWorkToken(mailboxToken);
                 hideWorkProgress();
                 if (ok) {
                     java.util.Set<String> done = new java.util.HashSet<>(
@@ -2003,7 +2015,7 @@ public final class MainActivity extends Activity {
         workCardHandler.postDelayed(() -> {
             if (!replyFinished.compareAndSet(false, true)) return;
             mailboxReplyInFlight.remove(key);
-            activeWorkCount.updateAndGet(v -> Math.max(0, v - 1));
+            endWorkToken(mailboxToken);
             runOnUiThread(() -> {
                 hideWorkProgress();
                 db.audit("mailbox_reply_watchdog_timeout", sender);
@@ -2495,8 +2507,10 @@ public final class MainActivity extends Activity {
 
     private void finishModelTask(long workId, String reply, boolean success) {
         if (workId != 0) {
-            if (cancelledWorkIds.contains(workId)) return;
-            if (!finishedWorkIds.add(workId)) return;
+            synchronized (workStateLock) {
+                if (cancelledWorkIds.contains(workId)) return;
+                if (!finishedWorkIds.add(workId)) return;
+            }
             workFutures.remove(workId);
         }
         String cleanedRaw = cleanReply(reply == null || reply.trim().isEmpty() ? "끝났어요." : reply);
@@ -2516,7 +2530,7 @@ public final class MainActivity extends Activity {
                     : (!success ? "자세한 내용은 아래 답변을 봐주세요." : "");
             WorkCards.update(db, workId, status, detail, summary, file);
         }
-        activeWorkCount.updateAndGet(v -> Math.max(0, v - 1));
+        endWorkToken(workId);
         runOnUiThread(() -> {
             hideWorkProgress();
             clearStreamingBubble();
@@ -3396,7 +3410,7 @@ public final class MainActivity extends Activity {
         ImageJobs.cancel(this, -1L);
         AgentForegroundService.cancelPhotoEdit(-1L);
         ImageEngine.forceStopGeneration();
-        activeWorkCount.set(0);
+        // 125: 토큰은 각 작업 종료 전이에서만 지운다.
         hideWorkProgress();
         clearStreamingBubble();
         db.addMessage("agent", "취소했어요.");
@@ -3405,20 +3419,20 @@ public final class MainActivity extends Activity {
     /** 채팅 사진 수정은 포그라운드 서비스에서 돌려 앱을 닫아도 이어지게 한다. */
     private void startPhotoEditService(String instruction) {
         long workId = WorkCards.create(db, "사진 수정 중",
-                activeWorkCount.get() > 0
+                activeWorkCount() > 0
                         ? "앞 작업이 끝나면 바로 시작할게요." : "작업을 시작했어요.");
-        if (activeWorkCount.get() > 0) {
+        if (activeWorkCount() > 0) {
             WorkCards.update(db, workId, "대기 중", "앞 작업이 끝나면 바로 시작할게요.", null, null);
         }
         refresh();
         statusView.setText("생각 중…");
         showWorkProgress("사진 수정 중");
-        activeWorkCount.incrementAndGet();
+        beginWorkToken(workId);
         // 무한 진행 감시: 448px·12스텝 완성도 우선이라 8분으로는 정상 작업도 끊긴다.
         // 샘플링 상한(30분)보다 긴 35분에서만 스스로 멈춘다.
         workCardHandler.postDelayed(() -> {
             String status = WorkCards.read(db, workId).optString("status", "");
-            if (WorkCards.isActive(status)
+            if (activeWorkTokens.contains(workId)
                     && !cancelledWorkIds.contains(workId)
                     && !finishedWorkIds.contains(workId)) {
                 cancelWork(workId, true);
@@ -3466,7 +3480,8 @@ public final class MainActivity extends Activity {
         // 결과는 finishModelTask 가드가 버려 중복 답장·이중 차감을 막는다.
         long watchdogMs = workId < 0 ? 4L * 60L * 1000L : 8L * 60L * 1000L;
         workCardHandler.postDelayed(() -> {
-            if (!future.isDone() && !cancelledWorkIds.contains(workId)
+            if (activeWorkTokens.contains(workId)
+                    && !cancelledWorkIds.contains(workId)
                     && !finishedWorkIds.contains(workId)) {
                 cancelWork(workId, true);
             }
@@ -3480,8 +3495,11 @@ public final class MainActivity extends Activity {
     private void cancelWork(long workId, boolean timeout, boolean silent) {
         // 0은 카드도 스레드도 없는 값. 음수는 카드 없는 대화의 워치독 id라
         // 여기서 막으면 "무한 생각 중" 감시가 아예 돌지 않는다(122 수정).
-        if (workId == 0 || finishedWorkIds.contains(workId)) return;
-        if (!cancelledWorkIds.add(workId)) return;
+        if (workId == 0) return;
+        synchronized (workStateLock) {
+            if (finishedWorkIds.contains(workId)) return;
+            if (!cancelledWorkIds.add(workId)) return;
+        }
         java.util.concurrent.Future<?> future = workFutures.remove(workId);
         if (future != null) future.cancel(true);
         // 사진 작업 취소일 때만 이미지 엔진을 강제 종료한다. 다른 작업 취소가 사진까지 죽이지 않는다.
@@ -3493,7 +3511,7 @@ public final class MainActivity extends Activity {
             WorkCards.update(db, workId, "취소됨",
                     timeout ? "응답이 없어 스스로 멈췄어요." : "승운님이 취소했어요.", "", null);
         }
-        activeWorkCount.updateAndGet(v -> Math.max(0, v - 1));
+        endWorkToken(workId);
         if (silent) return;
         runOnUiThread(() -> {
             hideWorkProgress();
@@ -3508,15 +3526,15 @@ public final class MainActivity extends Activity {
     }
 
     private void runAsyncTool(String label, java.util.function.Supplier<String> job) {
-        long workId = WorkCards.create(db, label, activeWorkCount.get() > 0
+        long workId = WorkCards.create(db, label, activeWorkCount() > 0
                 ? "앞 작업이 끝나면 바로 시작할게요." : "작업을 시작했어요.");
-        if (activeWorkCount.get() > 0) {
+        if (activeWorkCount() > 0) {
             WorkCards.update(db, workId, "대기 중", "앞 작업이 끝나면 바로 시작할게요.", null, null);
         }
         refresh();
         statusView.setText("생각 중…");
         showWorkProgress(label);
-        activeWorkCount.incrementAndGet();
+        beginWorkToken(workId);
         submitWork(workId, () -> {
             WorkCards.markToolExecuted(db, workId, label);
             WorkCards.update(db, workId, "진행 중", label, null, null);
@@ -3785,7 +3803,7 @@ public final class MainActivity extends Activity {
                     return "네, 승운님! 여기 있어요. 말씀하세요.";
                 case "뭐해": case "뭐하니": case "뭐하고있어": case "뭐하는중이야":
                 case "지금뭐해": case "뭐하고있니":
-                    return activeWorkCount.get() > 0
+                    return activeWorkCount() > 0
                             ? "지금 " + workLabel + " 하고 있어요, 승운님. 끝나면 바로 알려드릴게요."
                             : "승운님 곁에서 대기 중이에요. 뭐든 말씀하세요.";
                 case "좋은아침": case "굿모닝": case "아침이야":
