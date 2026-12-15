@@ -705,7 +705,11 @@ public final class MailboxActivity extends Activity {
         line.setGravity(Gravity.BOTTOM);
         TextView bubble = buildBubbleView(entry);
         TextView time = new TextView(this);
-        time.setText(timeOf(entry.stamp));
+        // 승운님 글은 [시각/상태]로: 보내는 중·못 보냈어요를 시각 옆에 붙인다.
+        String timeText = timeOf(entry.stamp);
+        if (entry.state == Entry.STATE_SENDING) timeText = "보내는 중… " + timeText;
+        else if (entry.state == Entry.STATE_FAILED) timeText = "못 보냈어요 " + timeText;
+        time.setText(timeText.trim());
         time.setTextSize(10);
         time.setTextColor(UiTheme.CHAT_FAINT);
         time.setPadding(dp(5), 0, dp(5), dp(3));
