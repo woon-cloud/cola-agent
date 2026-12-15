@@ -100,6 +100,11 @@ public final class ImageEngine {
             double scale = (double) profile[0] / INPAINT_BASE_SIZE;
             // 102 실측: 샘플링 496초·12/12 완주·스텝평균 T=29.6초.
             double sampling = t448 * scale * scale * profile[1];
+            // 116: 넥라인 2패스(캔버스 448·요청 16스텝·강도 0.78이라
+            // 실제 약 12~13스텝)도 예상에 넣는다. 115까지는 빠져 있어
+            // 섹시 의상 수정 예상이 실제보다 짧았다. 가슴골 프롬프트가
+            // 아닌 수정은 이만큼 일찍 끝난다.
+            sampling += t448 * 16 * 0.78;
             return Math.max(240L, Math.round(sampling + 110.0));
         }
         if (xlSelected(context)) return 60;
@@ -963,7 +968,7 @@ public final class ImageEngine {
                 n++;
             }
             // 111(피클) 지표: chestDark%(쐐기 결과 휘도<100), sleeveΔ(소매 띠 옷 변화량)
-            double chestDark = 0, chestLight = 0, sleeveDelta = 0, cleavDip = 0;
+            double chestDark = 0, chestLight = 0, sleeveDelta = 0, cleavDip = 0, vOpen = 0;
             try {
                 float[] wg = lastSegmentation.wedge;
                 float[] fb = lastSegmentation.faceBoxFor(source.getWidth(), source.getHeight());
@@ -972,7 +977,7 @@ public final class ImageEngine {
                         : Bitmap.createScaledBitmap(lastSegmentation.clothesMask, w, h, true);
                 int[] cp = new int[w*h];
                 if (cm != null) cm.getPixels(cp,0,w,0,0,w,h);
-                long darkN=0, lightN=0, wedgeN=0, sleeveN=0, cleavCN=0, cleavSN=0; double sleeveSum=0, cleavCSum=0, cleavSSum=0;
+                long darkN=0, lightN=0, wedgeN=0, sleeveN=0, cleavCN=0, cleavSN=0, vUpN=0, vDownN=0; double sleeveSum=0, cleavCSum=0, cleavSSum=0, vUpSum=0, vDownSum=0;
                 float faceCx = fb[0] + fb[2]/2f;
                 for (int y=0;y<h;y++) {
                     float ny=(y+0.5f)/h;
@@ -997,11 +1002,21 @@ public final class ImageEngine {
                             sleeveN++;
                         }
                         // 112(피클) cleavDip: 중심 열 휘도 C vs 좌우 S, S/C>=1.15면 골이 모인 것
+                        boolean centerCol = Math.abs(nx-wg[0]) <= 3.0f/Math.max(1,source.getWidth());
                         if (ny>=jaw+0.12f && ny<=jaw+0.22f) {
                             int rp3=rp[i];
                             int lum3=(((rp3>>16)&0xFF)*77+((rp3>>8)&0xFF)*151+(rp3&0xFF)*28)>>8;
-                            if (Math.abs(nx-wg[0]) <= 3.0f/Math.max(1,source.getWidth())) { cleavCSum+=lum3; cleavCN++; }
+                            if (centerCol) { cleavCSum+=lum3; cleavCN++; vUpSum+=lum3; vUpN++; }
                             else if (adxFace>=0.10f && adxFace<=0.20f) { cleavSSum+=lum3; cleavSN++; }
+                        }
+                        // 116(피클 14:19) V개방: 중심 열 위쪽(jaw+0.12~0.22)이
+                        // 아래쪽(jaw+0.30~0.38)보다 밝으면 V넥이 열린 것.
+                        // vOpen>=1.2가 합격선. cleavDip만으로는 검은 옷이
+                        // 남아 있어도 골 그림자만으로 합격이 나올 수 있다.
+                        if (centerCol && ny>=jaw+0.30f && ny<=jaw+0.38f) {
+                            int rp4=rp[i];
+                            int lum4=(((rp4>>16)&0xFF)*77+((rp4>>8)&0xFF)*151+(rp4&0xFF)*28)>>8;
+                            vDownSum+=lum4; vDownN++;
                         }
                     }
                 }
@@ -1009,10 +1024,11 @@ public final class ImageEngine {
                 chestLight = wedgeN==0?0:lightN*100.0/wedgeN;
                 sleeveDelta = sleeveN==0?0:sleeveSum/sleeveN;
                 cleavDip = (cleavCN==0||cleavSN==0||cleavCSum<=0)?0:(cleavSSum/cleavSN)/(cleavCSum/cleavCN);
+                vOpen = (vUpN==0||vDownN==0||vDownSum<=0)?0:(vUpSum/vUpN)/(vDownSum/vDownN);
             } catch (Throwable ignored) {}
             return String.format(java.util.Locale.US,
-                    " · bandRev%%=%.1f · genΔ머리=%.1f · chestDark%%=%.1f · chestLight%%=%.1f · sleeveΔ=%.1f · cleavDip=%.2f",
-                    lastBandRevPct, n==0?0:sum/n, chestDark, chestLight, sleeveDelta, cleavDip);
+                    " · bandRev%%=%.1f · genΔ머리=%.1f · chestDark%%=%.1f · chestLight%%=%.1f · sleeveΔ=%.1f · cleavDip=%.2f · vOpen=%.2f",
+                    lastBandRevPct, n==0?0:sum/n, chestDark, chestLight, sleeveDelta, cleavDip, vOpen);
         } catch (Throwable e) { return ""; }
     }
 
@@ -1431,12 +1447,24 @@ public final class ImageEngine {
     }
 
     /**
-     * 114 넥라인 2패스. 1패스 합성본을 입력으로 쐐기(가슴 중앙) 영역만
-     * 좁은 크롭(얼굴폭×1.35, 실측 사진 기준 약 340px)으로 다시 그린다.
-     * 크롭이 좁아 같은 512 캔버스에서 가슴골 경계 해상도가 약 1.5배가 되고,
-     * 입력이 이미 밝은 1패스 결과라 원본 검은 상의 문맥이 약해진다.
-     * 강도 0.55·요청 16스텝(실제 약 9스텝)이라 1패스 형태는 유지하면서
-     * 골의 그림자선만 정의한다. 실패하면 null을 돌려 1패스 결과를 그대로 쓴다.
+     * 넥라인 2패스(114 도입, 115 연결, 116 피클 스펙 반영).
+     * 115 실측: 크롭 342px·강도 55%·16스텝에서 cleavDip 0.84→0.87로
+     * 목표 1.15에 못 미쳤다. 강도가 낮아 1패스 형태를 거의 그대로
+     * 복원했고, 쐐기 마스크(상단 반폭 0.30×얼굴폭 ∩ 1패스 마스크)가
+     * 넥라인 가장자리를 움직일 자리를 주지 않았다.
+     * 116(피클 13:26 검산): 강도 0.55→0.78, 크롭 side=448 고정,
+     * 캔버스도 448 고정이라 진짜 1:1이다(피클 14:15 재검산: side를
+     * clamp(얼굴폭×1.06,352,448)로 줄이면 faceW≈253에서 352가 돼
+     * 448 캔버스에 1.27배 확대되므로 1:1이 아니다. 반폭
+     * 0.42×faceW≈106px는 ±224px 안에 양쪽 다 들어간다).
+     * 1패스 512여도 2패스는 448이라 스텝당 면적비 0.77로 빨라진다.
+     * 마스크는 쐐기
+     * 대신 넥라인 띠(상단 반폭 0.42×얼굴폭, jaw+0.02~jaw+0.24).
+     * 띠 하단 반폭은 0.36×얼굴폭으로 살짝 좁혀 컵 바깥·소매를 덜 건드린다.
+     * 띠를 1패스 마스크와 교집합하지 않는다. 교집합하면 상단이 옛 쐐기
+     * 반폭 0.30에 다시 갇혀 넓힌 의미가 사라진다. 얼굴은 띠 상단이
+     * 턱 아래이고 합성에서 턱 위를 원본 복원하므로 보호된다.
+     * 실패하면 null을 돌려 1패스 결과를 그대로 쓴다.
      * 섹시 의상/속옷 명시 프롬프트(cleavage 포함)이고 분할 쐐기가 있을 때만 돈다.
      */
     private static Bitmap necklineSecondPass(Context context, Bitmap composited,
@@ -1449,84 +1477,110 @@ public final class ImageEngine {
                     : prompt.toLowerCase(java.util.Locale.ROOT);
             if (!lower.contains("cleavage")) return null;
             if (!lastAutoSegUsed || lastSegmentation == null
-                    || lastSegmentation.wedge == null) return null;
+                    || lastSegmentation.wedge == null) {
+                lastPass2Diag = " · pass2=건너뜀(분할없음)";
+                return null;
+            }
             int w = composited.getWidth(), h = composited.getHeight();
-            if (Math.min(w, h) < 256) return null;
+            if (Math.min(w, h) < 256) {
+                lastPass2Diag = " · pass2=건너뜀(사진작음)";
+                return null;
+            }
             float[] wg = lastSegmentation.wedge;
             float[] fb = lastSegmentation.faceBoxFor(w, h);
             float faceWpx = fb[2] * w;
-            if (faceWpx < 80f) return null;
-            int side = Math.round(faceWpx * 1.35f);
-            side = Math.max(256, Math.min(side, Math.min(w, h)));
+            if (faceWpx < 80f) {
+                lastPass2Diag = " · pass2=건너뜀(얼굴작음)";
+                return null;
+            }
+            float jaw = lastSegmentation.jawYFor(w, h);
+            float bandTop = jaw + 0.02f;
+            float bandBottom = Math.min(1f, jaw + 0.24f);
+            float halfTop = 0.42f * fb[2];
+            float halfBottom = 0.36f * fb[2];
+            // 피클 14:15 재검산: side·캔버스 모두 448 고정으로 진짜 1:1.
+            // 사진 자체가 448보다 작으면 side를 사진 크기로 줄이고
+            // 캔버스도 side에 맞춰 확대·축소 없는 1:1을 유지한다.
+            int side = Math.min(448, Math.min(w, h));
+            int pass2Canvas = side;
             int cx = Math.round(wg[0] * w);
-            int cy = Math.round((wg[1] + (wg[2] - wg[1]) * 0.55f) * h);
+            int cy = Math.round((bandTop + bandBottom) / 2f * h);
             int left = Math.max(0, Math.min(cx - side / 2, w - side));
             int top = Math.max(0, Math.min(cy - side / 2, h - side));
             int[] box = new int[]{left, top, side, side};
-            // 2패스 마스크: 쐐기 사다리꼴 ∩ 1패스 마스크. 소매·어깨는 건드리지 않는다.
-            Bitmap wedgeMask = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-            android.graphics.Canvas canvas = new android.graphics.Canvas(wedgeMask);
+            // 2패스 마스크: 넥라인 띠 사다리꼴. 소매·어깨 바깥은 건드리지 않는다.
+            Bitmap bandMask = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas canvas = new android.graphics.Canvas(bandMask);
             canvas.drawColor(android.graphics.Color.BLACK);
             android.graphics.Paint white = new android.graphics.Paint(
                     android.graphics.Paint.ANTI_ALIAS_FLAG);
             white.setColor(android.graphics.Color.WHITE);
             android.graphics.Path path = new android.graphics.Path();
-            path.moveTo(w * (wg[0] - wg[3]), h * wg[1]);
-            path.lineTo(w * (wg[0] + wg[3]), h * wg[1]);
-            path.lineTo(w * (wg[0] + wg[4]), h * wg[2]);
-            path.lineTo(w * (wg[0] - wg[4]), h * wg[2]);
+            path.moveTo(w * (wg[0] - halfTop), h * bandTop);
+            path.lineTo(w * (wg[0] + halfTop), h * bandTop);
+            path.lineTo(w * (wg[0] + halfBottom), h * bandBottom);
+            path.lineTo(w * (wg[0] - halfBottom), h * bandBottom);
             path.close();
             canvas.drawPath(path, white);
-            Bitmap maskSized = (useMask.getWidth() == w && useMask.getHeight() == h)
-                    ? useMask : Bitmap.createScaledBitmap(useMask, w, h, true);
             int[] wp = new int[w * h];
-            int[] mp = new int[w * h];
-            wedgeMask.getPixels(wp, 0, w, 0, 0, w, h);
-            maskSized.getPixels(mp, 0, w, 0, 0, w, h);
+            bandMask.getPixels(wp, 0, w, 0, 0, w, h);
             long hit = 0;
-            for (int i = 0; i < wp.length; i++) {
-                int a = Math.max((wp[i] >> 16) & 0xFF,
-                        Math.max((wp[i] >> 8) & 0xFF, wp[i] & 0xFF));
-                int b = Math.max((mp[i] >> 16) & 0xFF,
-                        Math.max((mp[i] >> 8) & 0xFF, mp[i] & 0xFF));
-                int v = Math.min(a, b);
-                if (v > 32) hit++;
-                wp[i] = 0xFF000000 | (v << 16) | (v << 8) | v;
+            for (int v : wp) {
+                if (Math.max((v >> 16) & 0xFF,
+                        Math.max((v >> 8) & 0xFF, v & 0xFF)) > 32) hit++;
             }
-            if (hit < (long) w * h / 200) return null; // 마스크가 너무 작으면 의미 없음
-            Bitmap mask2 = Bitmap.createBitmap(wp, w, h, Bitmap.Config.ARGB_8888);
+            if (hit < (long) w * h / 200) {
+                lastPass2Diag = " · pass2=건너뜀(마스크작음)";
+                return null;
+            }
+            Bitmap mask2 = bandMask;
             int pass2Steps = 16;
-            float pass2Strength = 0.55f;
+            float pass2Strength = 0.78f;
             // 진행 표시: 1패스 스텝 뒤에 이어 붙인다(실제 스텝은 강도만큼).
             progressStepOffset = firstSteps;
             progressGrandTotal = firstSteps
                     + Math.max(1, Math.round(pass2Steps * pass2Strength));
             lastRunSteps = progressGrandTotal;
-            // 115: 2패스는 좁은 크롭이라 넥라인·가슴골만 앞세운 전용
-            // 프롬프트를 쓴다. 전체 프롬프트를 그대로 쓰면 소매·드레스
-            // 토큰이 골 토큰을 밀어낸다. 색은 1패스 프롬프트에서 가져온다.
+            // 2패스는 좁은 크롭이라 넥라인·가슴골 핵심 문구만 앞세운다.
+            // 색은 1패스 프롬프트에서 가져온다(참고 검은 레이스면 black).
             String color = lower.contains("black") ? "black"
                     : lower.contains("red") ? "red"
                     : lower.contains("pink") ? "pink" : "white";
-            String pass2Prompt = "deep plunging V-neckline, visible cleavage, "
-                    + "breasts pressed together, very large full breasts, "
+            String pass2Prompt = ImagePromptTranslator.SEXY_CORE + ", "
                     + color + " lace dress, tight fitted bodice, "
                     + "bright even lighting, softly lit skin";
-            String pass2Negative = "high neckline, collar, turtleneck, "
-                    + "flat chest, small bust, separated breasts, wide gap, "
-                    + "button-up shirt, blurry, deformed, plastic";
+            // 네거티브도 1패스와 같은 74토큰 예산 가드로 조립한다.
+            // 검은색을 지시한 경우에만 어둠 가드를 뺀다(115 규칙 유지).
+            boolean blackAsked = "black".equals(color);
+            String pass2Negative = ImagePromptTranslator.budgetNegative(
+                    "high neckline, collar, turtleneck",
+                    "flat chest, small bust, modest bust",
+                    "separated breasts, wide gap",
+                    blackAsked ? "" : "black lace",
+                    blackAsked ? "" : "dark shadow on chest",
+                    "muddy gray skin",
+                    "button-up shirt, buttons, placket",
+                    "sheer, see-through",
+                    "blurry, deformed, plastic, exposed nipples");
             Bitmap generated = inpaintCropped(context, composited, mask2, box,
-                    pass2Prompt, pass2Negative, pass2Strength, token, cropSize,
+                    pass2Prompt, pass2Negative, pass2Strength, token, pass2Canvas,
                     pass2Steps, true);
             if (generated == null) {
                 lastPass2Diag = " · pass2=실패(1패스 유지)";
                 return null;
             }
             lastPass2Diag = String.format(java.util.Locale.US,
-                    " · pass2=넥라인크롭%dpx·강도%d%%·%d스텝",
-                    side, Math.round(pass2Strength * 100), pass2Steps);
-            // 쐐기 밖은 1패스 합성본 픽셀 그대로, 턱 위는 원본 복원 유지.
-            return compositeMasked(composited, generated, mask2, prompt, keepFace);
+                    " · pass2=넥라인띠크롭%dpx·캔버스%d·강도%d%%·%d스텝"
+                            + "·반폭0.42faceW·jaw+0.02~0.24·p2negTok≈%d",
+                    side, pass2Canvas, Math.round(pass2Strength * 100), pass2Steps,
+                    ImagePromptTranslator.estimateTokens(pass2Negative));
+            // 띠 밖은 1패스 합성본 픽셀 그대로, 턱 위는 원본 복원 유지.
+            // 피클 14:15: compositeMasked 페더는 5px뿐이라 강도 0.78에서
+            // 띠 아래 수평 가장자리에 이음새가 생길 수 있다. 합성용 사본만
+            // 아래 가장자리 24px 구간을 알파 램프로 눅인다(인페인팅 마스크는
+            // 원본 띠 그대로 써서 생성 강도는 유지한다).
+            Bitmap blendMask = rampBandBottom(mask2, bandBottom, 24);
+            return compositeMasked(composited, generated, blendMask, prompt, keepFace);
         } catch (IllegalStateException e) {
             if (generationToken.get() != token) throw e;
             lastPass2Diag = " · pass2=실패(1패스 유지)";
@@ -1537,6 +1591,42 @@ public final class ImageEngine {
             }
             lastPass2Diag = " · pass2=실패(1패스 유지)";
             return null;
+        }
+    }
+
+    /**
+     * 띠 마스크 사본의 아래 가장자리만 rampPx 구간 선형 알파 램프로 눅인다.
+     * compositeMasked는 마스크 RGB 최댓값을 알파로 쓰므로 회색값으로 줄인다.
+     * 위·옆 가장자리는 건드리지 않는다(넥라인 경계는 또렷해야 한다).
+     * bandBottomNorm은 띠 하단의 정규화 y(0~1)다.
+     */
+    private static Bitmap rampBandBottom(Bitmap mask, float bandBottomNorm, int rampPx) {
+        try {
+            int w = mask.getWidth(), h = mask.getHeight();
+            int bottomY = Math.max(0, Math.min(h, Math.round(bandBottomNorm * h)));
+            int topY = Math.max(0, bottomY - rampPx);
+            if (bottomY - topY < 2) return mask;
+            Bitmap copy = mask.copy(Bitmap.Config.ARGB_8888, true);
+            if (copy == null) return mask;
+            int rows = bottomY - topY;
+            int[] px = new int[w * rows];
+            copy.getPixels(px, 0, w, 0, topY, w, rows);
+            for (int y = 0; y < rows; y++) {
+                // 아래 가장자리로 갈수록 0에 가까워지는 배율.
+                float scale = (rows - 1 - y) / (float) rows;
+                int row = y * w;
+                for (int x = 0; x < w; x++) {
+                    int v = px[row + x];
+                    int r = Math.round(((v >> 16) & 0xFF) * scale);
+                    int g = Math.round(((v >> 8) & 0xFF) * scale);
+                    int b = Math.round((v & 0xFF) * scale);
+                    px[row + x] = 0xFF000000 | (r << 16) | (g << 8) | b;
+                }
+            }
+            copy.setPixels(px, 0, w, 0, topY, w, rows);
+            return copy;
+        } catch (Throwable e) {
+            return mask;
         }
     }
 
