@@ -526,6 +526,38 @@ public final class AdminActivity extends Activity {
                     })
                     .setNegativeButton("취소", null).show();
         });
+        navRowValue(advancedBody, "새 이미지 엔진 받기 (Klein 시험)", () -> {
+            if (KleinEngine.downloading) {
+                new AlertDialog.Builder(this).setTitle("새 이미지 엔진 받는 중")
+                        .setMessage("진행률은 상단바 알림에서 볼 수 있어요. 취소해도 받은 만큼은 남아서 다시 누르면 이어받아요.")
+                        .setPositiveButton("취소하기", (d, w) -> { KleinEngine.cancelDownload();
+                            Toast.makeText(this, "취소했어요. 다시 누르면 이어받아요.", Toast.LENGTH_LONG).show(); })
+                        .setNegativeButton("계속 받기", null).show();
+                return;
+            }
+            if (KleinEngine.ready(this)) {
+                Toast.makeText(this, KleinEngine.loadLibrary(this)
+                        ? "새 이미지 엔진이 준비됐어요. 기존 엔진도 그대로 있어요."
+                        : "파일은 있는데 엔진 로드에 실패했어요. 기존 엔진은 그대로예요.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            long free = getFilesDir().getUsableSpace();
+            long have = KleinEngine.downloadedBytes(this);
+            boolean enough = free > (KleinEngine.TOTAL_BYTES - have) + 500_000_000L;
+            new AlertDialog.Builder(this).setTitle("새 이미지 엔진 받기")
+                    .setMessage(String.format(java.util.Locale.KOREA,
+                            "엔진 약 63MB와 모델 세트 합쳐 약 %.1fGB예요. 지금 남은 공간 약 %.1fGB, 이미 받은 건 약 %.1fGB예요. 이어받기와 해시 검증을 하고, 실패해도 기존 이미지 엔진은 그대로예요.%s",
+                            KleinEngine.TOTAL_BYTES / 1e9, free / 1e9, have / 1e9,
+                            enough ? "" : "\n\n공간이 부족해 지금은 받을 수 없어요."))
+                    .setPositiveButton(enough ? "받기" : "확인", (d, w) -> {
+                        if (!enough) return;
+                        Toast.makeText(this, "새 이미지 엔진 받기 시작했어요. 다른 앱 써도 계속 받아요.", Toast.LENGTH_LONG).show();
+                        android.content.Intent i = new android.content.Intent(this, AgentForegroundService.class);
+                        i.setAction(AgentForegroundService.ACTION_DOWNLOAD_KLEIN);
+                        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
+                    })
+                    .setNegativeButton("취소", null).show();
+        });
         brainButton = null;
         brainModeValue = navRowValue(advancedBody, "두뇌 모드", () -> {
             String[] modeValues = {"auto", "phone", "server", "fast", "big"};
