@@ -1042,7 +1042,9 @@ public final class AdminActivity extends Activity {
         if ("server".equals(mode)) return "서버 두뇌만";
         if ("fast".equals(mode)) return "빠른 두뇌만";
         if ("big".equals(mode)) return "큰 두뇌만";
-        return "자동 (Groq→Gemini→폰)";
+        // 129: 제공자가 늘어 이름을 다 적으면 줄을 넘치므로 개수로 짧게.
+        int linked = ServerBrain.connectedCount(this);
+        return linked == 0 ? "자동 (폰 두뇌)" : "자동 (서버 " + linked + "개 → 폰)";
     }
 
     private int dp(int value) {
