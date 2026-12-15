@@ -216,6 +216,9 @@ def main():
                 # 이미지 엔진은 전용 JNI(libcola_sd.so)로 교체했다. llmedge 네이티브는 넣지 않는다.
                 if 'llmedge' in str(jni_dir):
                     continue
+                # 144: RPC 서버 백엔드는 쓰지 않는다. APK 업로드 한도 때문에 제외.
+                if file.name == 'libggml-rpc.so':
+                    continue
                 # 휴대폰(arm64) 전용으로 배포해 APK 용량을 줄인다.
                 rel = str(file.relative_to(jni_dir))
                 if rel.split('/')[0] != 'arm64-v8a':
