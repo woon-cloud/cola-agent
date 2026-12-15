@@ -269,6 +269,8 @@ def panel_now_top():
     y = p.pill(y, "항상 깨어 있기 켜기")
     if y + 50 < 812:
         p.pill(y, "두뇌 모드: 자동 (Groq→Gemini→폰)")
+        text(p.d, (px(24), px(y + 56)), "↑ 라벨이 알약 밖으로 넘침 — Button에 ellipsize가 없어서(실제 결함)",
+             font(10), "#D8484F")
     return p
 
 
@@ -417,10 +419,12 @@ def main():
 
     # ---- 범례·요약
     fy = header + H_DP + 8
-    text(d, (px(margin), px(fy)), "지금: 알약 31개 · 상태 10줄 · 약 2.8화면(2,350dp)", font(12.5, True),
-         "#A6483F", bold=True)
-    text(d, (px(margin + 232), px(fy)), "제안: 카드 4개 · 행 18개(접힘) · 약 1.7화면(1,440dp)",
-         font(12.5, True), "#4C6B4E", bold=True)
+    f_sum = font(12.5, True)
+    now_txt = "지금: 알약 31개 · 상태 10줄 · 약 2.8화면(2,350dp)"
+    text(d, (px(margin), px(fy)), now_txt, f_sum, "#A6483F", bold=True)
+    nx = margin + d.textlength(now_txt, font=f_sum) / S + 26
+    text(d, (px(nx), px(fy)), "제안: 카드 4개 · 행 18개(접힘) · 약 1.7화면(1,440dp)",
+         f_sum, "#4C6B4E", bold=True)
     sw = [("CHAT_BG #F7F0E4", "#F7F0E4"), ("CHAT_SURFACE #FFFDF8", "#FFFDF8"),
           ("CHAT_BORDER #E3D5BE", "#E3D5BE"), ("스위치 ON 세이지 #7C9A7A", "#7C9A7A"),
           ("조치 필요 웜 레드 #C94F4F", "#C94F4F")]
