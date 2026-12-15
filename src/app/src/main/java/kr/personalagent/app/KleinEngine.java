@@ -26,7 +26,7 @@ final class KleinEngine {
         {"Qwen3-4B-Q4_K_M.gguf", "https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf", "2497281312", "f6f851777709861056efcdad3af01da38b31223a3ba26e61a4f8bf3a2195813a"},
         {"flux2-vae.safetensors", "https://huggingface.co/Comfy-Org/vae-text-encorder-for-flux-klein-4b/resolve/main/split_files/vae/flux2-vae.safetensors", "336211292", "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3"},
     };
-    static final long TOTAL_BYTES = 65757744L + 2460378560L + 2497281312L + 336211292L;
+    static final long TOTAL_BYTES = 2460378560L + 2497281312L + 336211292L; // 144: 엔진 .so는 APK 내장, 모델 3파일만 받는다
     static final String SO_SHA = "f39ec2c9163dad8ff0c7428a60b827331bd4cabd048c1fe02edcbd6724fb2524";
 
     private KleinEngine() {}
@@ -34,7 +34,7 @@ final class KleinEngine {
     static File soFile(Context c) { return new File(dir(c), "libcola_sd_klein.so"); }
     static long downloadedBytes(Context c) {
         long sum = 0;
-        for (String[] f : FILES) {
+        for (int i = 4; i < FILES.length; i++) { String[] f = FILES[i];
             File done = new File(dir(c), f[0]), part = new File(dir(c), f[0] + ".part");
             sum += done.exists() ? Math.min(done.length(), Long.parseLong(f[2]))
                     : (part.exists() ? part.length() : 0);
@@ -42,7 +42,7 @@ final class KleinEngine {
         return sum;
     }
     static boolean ready(Context c) {
-        if (!soFile(c).exists() || soFile(c).length() != 65757744L) return false;
+        // 144: 엔진은 APK 내장 libcola_sd.so(Klein 포함). 모델 3파일만 확인한다.
         for (int i = 4; i < FILES.length; i++) {
             File f = new File(dir(c), FILES[i][0]);
             if (!f.exists() || f.length() != Long.parseLong(FILES[i][2])) return false;
@@ -58,7 +58,6 @@ final class KleinEngine {
         if (verified) return true;
         if (!ready(c)) return false;
         try {
-            if (!sha256(soFile(c)).equals(SO_SHA)) return false;
             for (int i = 4; i < FILES.length; i++) {
                 File f = new File(dir(c), FILES[i][0]);
                 if (f.length() != Long.parseLong(FILES[i][2]) || !sha256(f).equals(FILES[i][3])) return false;
@@ -69,36 +68,17 @@ final class KleinEngine {
 
     static synchronized boolean loadLibrary(Context c) {
         if (loaded) return true;
-        if (!ready(c)) { lastLoadError = "파일 크기 불일치 so=" + soFile(c).length(); return false; }
-        if (!verifyManifest(c)) { lastLoadError = "해시 검증 실패"; return false; }
-        // 143 실기기: filesDir에서 직접 로드 실패. codeCache로 복사해 읽기전용+실행권한으로 로드.
-        try {
-            File cache = new File(c.getCodeCacheDir(), "libcola_sd_klein.so");
-            if (!cache.exists() || cache.length() != soFile(c).length()) {
-                File tmp = new File(c.getCodeCacheDir(), "libcola_sd_klein.so.tmp");
-                try (InputStream in = new BufferedInputStream(new FileInputStream(soFile(c)));
-                     OutputStream out = new BufferedOutputStream(new FileOutputStream(tmp))) {
-                    byte[] buf = new byte[1 << 20]; int n;
-                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-                }
-                if (!sha256(tmp).equals(SO_SHA)) { tmp.delete(); lastLoadError = "복사본 해시 불일치"; return false; }
-                if (cache.exists()) cache.delete();
-                if (!tmp.renameTo(cache)) { lastLoadError = "codeCache 이동 실패"; return false; }
-            }
-            cache.setReadable(true, true); cache.setExecutable(true, true); cache.setReadOnly();
-            try { System.load(cache.getAbsolutePath()); }
-            catch (Throwable e1) {
-                // 폴백: 원본 경로도 시도하고 두 오류를 모두 남긴다
-                try { System.load(soFile(c).getAbsolutePath()); }
-                catch (Throwable e2) {
-                    lastLoadError = "codeCache: " + e1 + " / files: " + e2
-                        + " so=" + soFile(c).length() + " cache=" + cache.length()
-                        + " exec=" + cache.canExecute() + " read=" + cache.canRead();
-                    return false;
-                }
-            }
-            loaded = true; lastLoadError = ""; return true;
-        } catch (Throwable e) { lastLoadError = String.valueOf(e); return false; }
+        if (!ready(c)) { lastLoadError = "모델 파일 없음/크기 불일치"; return false; }
+        if (!verifyManifest(c)) { lastLoadError = "모델 해시 검증 실패"; return false; }
+        // 144: targetSdk 36에서 쓰기 가능 위치(filesDir/codeCache) dlopen이 W^X로 막혀
+        // 142·143 다운로드 .so 로드가 UnsatisfiedLinkError로 실패했다.
+        // Klein 포함 엔진을 APK libcola_sd.so로 내장해 loadLibrary 경로로 통일한다.
+        // 기존 SD 경로도 같은 라이브러리(JNI 심볼 동일+Klein 추가)라 그대로 유지된다.
+        if (!NativeSd.available()) {
+            lastLoadError = "내장 엔진 로드 실패: " + NativeSd.lastLoadError();
+            return false;
+        }
+        loaded = true; lastLoadError = ""; return true;
     }
 
     static void download(Context c, Progress p) throws Exception {
@@ -106,7 +86,7 @@ final class KleinEngine {
         downloading = true; cancel = false;
         try {
             long base = 0;
-            for (String[] f : FILES) {
+            for (int i = 4; i < FILES.length; i++) { String[] f = FILES[i];
                 long size = Long.parseLong(f[2]);
                 File done = new File(dir(c), f[0]);
                 if (done.exists() && done.length() == size && sha256(done).equals(f[3])) {
@@ -116,21 +96,6 @@ final class KleinEngine {
                 downloadOne(c, f, base, p);
                 base += size;
             }
-            // 엔진 조각 합치기 + 해시 검증
-            File so = soFile(c), tmp = new File(dir(c), "libcola_sd_klein.so.tmp");
-            try (OutputStream out = new BufferedOutputStream(new FileOutputStream(tmp))) {
-                byte[] buf = new byte[1 << 20];
-                for (int i = 0; i < 4; i++) {
-                    try (InputStream in = new BufferedInputStream(
-                            new FileInputStream(new File(dir(c), FILES[i][0])))) {
-                        int n; while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-                    }
-                }
-            }
-            if (!sha256(tmp).equals(SO_SHA)) { tmp.delete(); throw new IOException("엔진 해시 불일치"); }
-            if (so.exists()) so.delete();
-            if (!tmp.renameTo(so)) throw new IOException("엔진 파일 이동 실패");
-            so.setReadOnly();
             if (!loadLibrary(c)) throw new IOException("엔진 로드 실패: " + lastLoadError + " (기존 엔진은 그대로예요)");
         } finally { downloading = false; }
     }
