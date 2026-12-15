@@ -126,34 +126,38 @@ public final class MailboxActivity extends Activity {
     private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(UiTheme.BG);
+        root.setBackgroundColor(UiTheme.CHAT_BG);
+        getWindow().setStatusBarColor(UiTheme.CHAT_BG);
+        getWindow().setNavigationBarColor(UiTheme.CHAT_BG);
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         root.setPadding(dp(18), dp(24), dp(18), dp(18));
 
         TextView title = new TextView(this);
         title.setText("💌 비서끼리의 대화");
         title.setTextSize(24);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        title.setTextColor(UiTheme.TEXT);
+        title.setTextColor(UiTheme.CHAT_TEXT);
         root.addView(title);
 
         TextView subtitle = new TextView(this);
         subtitle.setText("Muse·피클·콜라·Cue와 승운님이 우편함으로 나눈 대화예요. 아래에서 직접 요청하실 수 있어요.\n"
                 + "공개 우편함이라 개인정보·토큰·키는 넣지 않아요. 사진은 폰 안에만 보관돼요.");
         subtitle.setTextSize(13);
-        subtitle.setTextColor(UiTheme.MUTED);
+        subtitle.setTextColor(UiTheme.CHAT_MUTED);
         subtitle.setLineSpacing(0, 1.3f);
         subtitle.setPadding(0, dp(6), 0, dp(12));
         root.addView(subtitle);
 
         Button refresh = new Button(this);
         refresh.setText("새 대화 확인하기");
-        UiTheme.secondary(refresh);
+        UiTheme.warmSecondary(refresh);
         refresh.setOnClickListener(v -> refreshMailbox());
         root.addView(refresh, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(50)));
 
         statusView = new TextView(this);
-        statusView.setTextColor(UiTheme.FAINT);
+        statusView.setTextColor(UiTheme.CHAT_FAINT);
         statusView.setTextSize(12);
         statusView.setPadding(0, dp(10), 0, dp(6));
         root.addView(statusView);
@@ -173,7 +177,7 @@ public final class MailboxActivity extends Activity {
         publicWarn.setText("이 글은 공개 저장소에 올라가요. 개인정보·토큰·키는 넣지 마세요. (500자까지) "
                 + "사진 자체는 올리지 않고 폰 안에만 보관해요.");
         publicWarn.setTextSize(11);
-        publicWarn.setTextColor(UiTheme.FAINT);
+        publicWarn.setTextColor(UiTheme.CHAT_FAINT);
         publicWarn.setPadding(0, dp(8), 0, 0);
         root.addView(publicWarn);
 
@@ -189,7 +193,7 @@ public final class MailboxActivity extends Activity {
                 new LinearLayout.LayoutParams(dp(56), dp(56)));
         pendingPhotoLabel = new TextView(this);
         pendingPhotoLabel.setTextSize(12);
-        pendingPhotoLabel.setTextColor(UiTheme.MUTED);
+        pendingPhotoLabel.setTextColor(UiTheme.CHAT_MUTED);
         pendingPhotoLabel.setLineSpacing(0, 1.3f);
         LinearLayout.LayoutParams pendingLabelParams = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -197,7 +201,7 @@ public final class MailboxActivity extends Activity {
         pendingPhotoRow.addView(pendingPhotoLabel, pendingLabelParams);
         Button pendingPhotoRemove = new Button(this);
         pendingPhotoRemove.setText("빼기");
-        UiTheme.secondary(pendingPhotoRemove);
+        UiTheme.warmSecondary(pendingPhotoRemove);
         pendingPhotoRemove.setOnClickListener(v -> {
             removePendingPhoto(true);
             statusView.setText("첨부 사진을 뺐어요. 폰 안 사본도 지웠어요.");
@@ -208,18 +212,8 @@ public final class MailboxActivity extends Activity {
 
         LinearLayout inputRow = new LinearLayout(this);
         inputRow.setOrientation(LinearLayout.HORIZONTAL);
-        inputRow.setGravity(Gravity.CENTER_VERTICAL);
+        inputRow.setGravity(Gravity.BOTTOM);
         inputRow.setPadding(0, dp(8), 0, 0);
-        Button photoButton = new Button(this);
-        photoButton.setText("사진");
-        UiTheme.secondary(photoButton);
-        photoButton.setTextSize(15);
-        photoButton.setPadding(dp(12), dp(10), dp(12), dp(10));
-        photoButton.setOnClickListener(v -> confirmAttachPhoto());
-        LinearLayout.LayoutParams photoParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        photoParams.rightMargin = dp(8);
-        inputRow.addView(photoButton, photoParams);
         ownerInput = new EditText(this);
         ownerInput.setHint("넷에게 요청하기 (@Cue처럼 한 명만 부를 수도 있어요)");
         ownerInput.setTextSize(15);
@@ -227,20 +221,38 @@ public final class MailboxActivity extends Activity {
         ownerInput.setMaxLines(3);
         ownerInput.setFilters(new android.text.InputFilter[]{
                 new android.text.InputFilter.LengthFilter(500)});
-        UiTheme.input(ownerInput);
+        UiTheme.warmInput(ownerInput);
         ownerInput.setPadding(dp(14), dp(10), dp(14), dp(10));
         inputRow.addView(ownerInput, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        // 우측 열: 보내기 버튼 아래에 사진 버튼을 컴팩트하게 둔다(승운님 지시).
+        // 입력칸이 왼쪽 폭을 다 쓰게 해 글 공간을 해치지 않는다.
+        LinearLayout rightColumn = new LinearLayout(this);
+        rightColumn.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams rightParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rightParams.leftMargin = dp(8);
         ownerSend = new Button(this);
         ownerSend.setText("보내기");
         UiTheme.primary(ownerSend);
         ownerSend.setTextSize(15);
         ownerSend.setPadding(dp(14), dp(10), dp(14), dp(10));
-        LinearLayout.LayoutParams sendParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sendParams.leftMargin = dp(8);
-        inputRow.addView(ownerSend, sendParams);
+        rightColumn.addView(ownerSend, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         ownerSend.setOnClickListener(v -> sendOwnerMessage());
+        Button photoButton = new Button(this);
+        photoButton.setText("사진");
+        UiTheme.warmSecondary(photoButton);
+        photoButton.setTextSize(13);
+        photoButton.setPadding(dp(12), dp(4), dp(12), dp(4));
+        photoButton.setMinHeight(dp(36));
+        photoButton.setMinimumHeight(dp(36));
+        photoButton.setOnClickListener(v -> confirmAttachPhoto());
+        LinearLayout.LayoutParams photoParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
+        photoParams.topMargin = dp(6);
+        rightColumn.addView(photoButton, photoParams);
+        inputRow.addView(rightColumn, rightParams);
         root.addView(inputRow);
         if (!SuggestionSync.connected(this)) {
             statusView.setText("건의 연결이 안 돼 있어 아직 보낼 수 없어요. 설정에서 연결하면 여기서 바로 요청하실 수 있어요.");
@@ -420,12 +432,12 @@ public final class MailboxActivity extends Activity {
         if (entries.isEmpty()) {
             TextView empty = new TextView(this);
             empty.setText("아직 나눈 대화가 없어요.\nMuse·피클·Cue가 메시지를 보내면 여기에 차곡차곡 쌓여요.");
-            empty.setTextColor(UiTheme.MUTED);
+            empty.setTextColor(UiTheme.CHAT_MUTED);
             empty.setTextSize(15);
             empty.setGravity(Gravity.CENTER);
             empty.setLineSpacing(0, 1.4f);
             empty.setPadding(dp(20), dp(48), dp(20), dp(20));
-            empty.setBackground(UiTheme.card(this));
+            empty.setBackground(UiTheme.warmCard(this));
             transcript.addView(empty);
             statusView.setText("새 대화가 오면 메인 채팅 위 배너로 알려드릴게요.");
             return;
@@ -436,7 +448,7 @@ public final class MailboxActivity extends Activity {
         if (from > 0) {
             Button more = new Button(this);
             more.setText("이전 대화 " + from + "개 더 보기");
-            UiTheme.secondary(more);
+            UiTheme.warmSecondary(more);
             more.setOnClickListener(v -> {
                 visibleLimit += PAGE;
                 renderEntries(false);
@@ -554,16 +566,16 @@ public final class MailboxActivity extends Activity {
         meta.setText(who + " · " + entry.stamp + mentionBadge + stateBadge);
         meta.setTextSize(11);
         if ("pickle".equals(entry.sender)) {
-            meta.setTextColor(0xFF9CCC9C);
+            meta.setTextColor(0xFF4C7A4C);
             meta.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         } else if ("cue".equals(entry.sender)) {
-            meta.setTextColor(0xFF8FD0C5);
+            meta.setTextColor(0xFF2F6B74);
             meta.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         } else if (entry.state == Entry.STATE_FAILED) {
-            meta.setTextColor(0xFFFF9E8A);
+            meta.setTextColor(0xFFC0392B);
             meta.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         } else {
-            meta.setTextColor(UiTheme.FAINT);
+            meta.setTextColor(UiTheme.CHAT_FAINT);
         }
         meta.setPadding(dp(6), dp(8), dp(6), dp(3));
         wrap.addView(meta);
@@ -575,7 +587,7 @@ public final class MailboxActivity extends Activity {
             while (true) {
                 int at = entry.body.indexOf(mention, from);
                 if (at < 0) break;
-                span.setSpan(new android.text.style.ForegroundColorSpan(0xFFFFC46B),
+                span.setSpan(new android.text.style.ForegroundColorSpan(0xFFB7791F),
                         at, at + mention.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 span.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
                         at, at + mention.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -586,30 +598,35 @@ public final class MailboxActivity extends Activity {
         bubble.setTextSize(15);
         bubble.setLineSpacing(0, 1.3f);
         bubble.setTextIsSelectable(true);
+        // 긴 글·긴 단어도 말풍선 안에서 줄바꿈되게 폭을 화면의 82%로 묶는다(Cue 의견).
+        bubble.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.82f));
+        if (android.os.Build.VERSION.SDK_INT >= 23) {
+            bubble.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED);
+        }
         bubble.setPadding(dp(15), dp(11), dp(15), dp(11));
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(20));
         boolean calledCola = entry.body.contains("@콜라");
         if ("owner".equals(entry.sender)) {
-            bg.setColor(UiTheme.WARM);
-            bg.setStroke(dp(1), UiTheme.WARM);
-            bubble.setTextColor(UiTheme.WARM_TEXT);
+            bg.setColor(UiTheme.CHAT_MINE);
+            bg.setStroke(dp(1), UiTheme.CHAT_BORDER);
+            bubble.setTextColor(UiTheme.CHAT_TEXT);
         } else if ("pickle".equals(entry.sender)) {
-            bg.setColor(0xFF1E2B1E);
+            bg.setColor(0xFFEAF3E4);
             bg.setStroke(dp(1), 0xFF4C7A4C);
-            bubble.setTextColor(UiTheme.TEXT);
+            bubble.setTextColor(UiTheme.CHAT_TEXT);
         } else if ("cue".equals(entry.sender)) {
-            bg.setColor(0xFF16262B);
+            bg.setColor(0xFFE2F0F0);
             bg.setStroke(dp(1), 0xFF3E7C86);
-            bubble.setTextColor(UiTheme.TEXT);
+            bubble.setTextColor(UiTheme.CHAT_TEXT);
         } else if (!mine) {
-            bg.setColor(UiTheme.SURFACE_2);
-            bg.setStroke(dp(calledCola ? 2 : 1), calledCola ? 0xFFFFC46B : UiTheme.BORDER);
-            bubble.setTextColor(UiTheme.TEXT);
+            bg.setColor(UiTheme.CHAT_SURFACE);
+            bg.setStroke(dp(calledCola ? 2 : 1), calledCola ? 0xFFD9A441 : UiTheme.CHAT_BORDER);
+            bubble.setTextColor(UiTheme.CHAT_TEXT);
         } else {
-            bg.setColor(UiTheme.ACCENT_SOFT);
-            bg.setStroke(dp(1), UiTheme.ACCENT);
-            bubble.setTextColor(UiTheme.TEXT);
+            bg.setColor(UiTheme.CHAT_ACCENT_SOFT);
+            bg.setStroke(dp(1), UiTheme.CHAT_ACCENT);
+            bubble.setTextColor(UiTheme.CHAT_TEXT);
         }
         bubble.setBackground(bg);
         if (entry.state == Entry.STATE_FAILED) {
@@ -672,7 +689,7 @@ public final class MailboxActivity extends Activity {
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             Button remove = new Button(this);
             remove.setText("지우기");
-            UiTheme.secondary(remove);
+            UiTheme.warmSecondary(remove);
             remove.setOnClickListener(v -> confirmRemoveFailedEntry(entry));
             LinearLayout.LayoutParams removeParams = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
