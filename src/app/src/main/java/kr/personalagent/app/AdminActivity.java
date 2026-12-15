@@ -484,19 +484,55 @@ public final class AdminActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
         });
         gemmaDownloadValue = navRowValue(advancedBody, "빠른 두뇌 Gemma 받기", () -> {
-            if (LocalBrain.readyGemma(this)) {
-                Toast.makeText(this, "Gemma 빠른 두뇌를 쓰고 있어요.", Toast.LENGTH_SHORT).show();
-                return;
-            }
             if (LocalBrain.downloading) {
-                Toast.makeText(this, "이미 받는 중이에요.", Toast.LENGTH_SHORT).show();
+                new AlertDialog.Builder(this).setTitle("두뇌 받는 중")
+                        .setMessage("진행률은 상단바 알림에서 볼 수 있어요. 취소해도 받은 만큼은 남아서 다시 누르면 이어받아요.")
+                        .setPositiveButton("취소하기", (d, w) -> {
+                            LocalBrain.cancelDownload();
+                            Toast.makeText(this, "취소했어요. 다시 누르면 이어받아요.", Toast.LENGTH_LONG).show();
+                        })
+                        .setNegativeButton("계속 받기", null).show();
                 return;
             }
-            Toast.makeText(this, "Gemma 빠른 두뇌(약 5GB) 다운로드 시작했어요. 다른 앱 써도 계속 받아요.",
-                    Toast.LENGTH_LONG).show();
-            android.content.Intent i = new android.content.Intent(this, AgentForegroundService.class);
-            i.setAction(AgentForegroundService.ACTION_DOWNLOAD_GEMMA);
-            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
+            if (LocalBrain.readyGemma(this)) {
+                boolean using = LocalBrain.gemmaSelected(this);
+                new AlertDialog.Builder(this).setTitle("빠른 두뇌 선택")
+                        .setMessage(using
+                                ? "지금 빠른 두뇌는 Gemma예요. 느리거나 뜨거우면 Qwen으로 되돌릴 수 있어요. Gemma가 실패하면 Qwen으로 폴백해요."
+                                : "Gemma가 준비됐어요. 지금은 Qwen 빠른 두뇌를 쓰고 있어요. 직접 선택할 때만 Gemma로 바뀌고, 실패하면 Qwen으로 폴백해요.")
+                        .setPositiveButton(using ? "Qwen으로 되돌리기" : "Gemma로 바꾸기", (d, w) -> {
+                            LocalBrain.setGemmaSelected(this, !using);
+                            Toast.makeText(this, using ? "빠른 두뇌를 Qwen으로 되돌렸어요."
+                                    : "빠른 두뇌를 Gemma로 바꿨어요. 실패하면 Qwen으로 폴백해요.",
+                                    Toast.LENGTH_LONG).show();
+                            refresh();
+                        })
+                        .setNegativeButton("그대로 두기", null).show();
+                return;
+            }
+            // 136 Cue 조건: 받기 전에 크기와 저장공간을 알리고 확인받는다.
+            long free = getFilesDir().getUsableSpace();
+            double needGb = LocalBrain.GEMMA_BYTES / 1_000_000_000.0;
+            double freeGb = free / 1_000_000_000.0;
+            long part = LocalBrain.gemmaPartBytes(this);
+            boolean enough = free > (LocalBrain.GEMMA_BYTES - part) + 500_000_000L;
+            new AlertDialog.Builder(this).setTitle("Gemma 빠른 두뇌 받기")
+                    .setMessage(String.format(java.util.Locale.KOREA,
+                            "파일 약 %.1fGB, 지금 남은 공간 약 %.1fGB예요. 다 받아도 자동으로 바뀌지 않고, 설정에서 직접 선택할 때만 Gemma를 써요. 선택 전에는 Qwen 그대로예요. 진행률은 상단바에서 보고, 취소·이어받기도 돼요.%s",
+                            needGb, freeGb, enough ? (part > 0
+                                    ? "\n\n이미 " + (part * 100 / LocalBrain.GEMMA_BYTES)
+                                            + "% 받아둔 게 있어 그만큼 이어받아요. 업데이트해도 지워지지 않아요."
+                                    : "")
+                                    : "\n\n공간이 부족해 지금은 받을 수 없어요."))
+                    .setPositiveButton(enough ? "받기" : "확인", (d, w) -> {
+                        if (!enough) return;
+                        Toast.makeText(this, "Gemma 받기 시작했어요. 다른 앱 써도 계속 받아요.",
+                                Toast.LENGTH_LONG).show();
+                        android.content.Intent i = new android.content.Intent(this, AgentForegroundService.class);
+                        i.setAction(AgentForegroundService.ACTION_DOWNLOAD_GEMMA);
+                        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
+                    })
+                    .setNegativeButton("취소", null).show();
         });
         brainButton = null;
         brainModeValue = navRowValue(advancedBody, "두뇌 모드", () -> {
@@ -646,8 +682,12 @@ public final class AdminActivity extends Activity {
                     : LocalBrain.downloading ? "받는 중…" : "약 5.7GB");
         }
         if (gemmaDownloadValue != null) {
-            gemmaDownloadValue.setText(LocalBrain.readyGemma(this) ? "준비됨 ✓ 사용 중"
-                    : LocalBrain.downloading ? "받는 중…" : "약 5.0GB");
+            gemmaDownloadValue.setText(LocalBrain.gemmaSelected(this) ? "사용 중 ✓ Gemma"
+                    : LocalBrain.readyGemma(this) ? "준비됨 · 눌러서 선택 (지금 Qwen)"
+                    : LocalBrain.downloading ? "받는 중… 눌러서 취소"
+                    : LocalBrain.gemmaPartBytes(this) > 0
+                            ? "이어받기 · " + (LocalBrain.gemmaPartBytes(this) * 100 / LocalBrain.GEMMA_BYTES) + "% 받음"
+                            : "약 5.0GB");
         }
         if (brainModeValue != null) {
             brainModeValue.setText(brainModeLabel(prefs.getString("brain_mode", "auto")));
@@ -704,9 +744,14 @@ public final class AdminActivity extends Activity {
                 .setPositiveButton("연결", (dialog, which) -> {
                     String value = input.getText().toString().trim();
                     if (value.isEmpty()) return;
-                    ServerBrain.saveKey(this, p, value);
-                    Toast.makeText(this, name + " 연결했어요. 이제 두뇌 순서대로 써요.",
-                            Toast.LENGTH_SHORT).show();
+                    // 136: 실제로 연결로 칠 수 있을 때만 성공으로 말한다.
+                    boolean ok = ServerBrain.saveKey(this, p, value);
+                    Toast.makeText(this, ok
+                                    ? name + " 연결했어요. 이제 두뇌 순서대로 써요."
+                                    : "cloudflare".equals(p.id)
+                                            ? "계정ID와 토큰이 둘 다 필요해요. 계정ID:토큰 형식으로 붙여넣어 주세요."
+                                            : name + " 키 형식을 확인해 주세요.",
+                            Toast.LENGTH_LONG).show();
                     refresh();
                 })
                 .setNegativeButton("취소", null);
@@ -748,12 +793,13 @@ public final class AdminActivity extends Activity {
         label.setText(ServerBrain.customLabel(this));
         EditText base = new EditText(this);
         base.setHint("주소 (예: https://openrouter.ai/api/v1)");
-        base.setText(prefs.getString("custom_base_url", ""));
+        // 136: 저장 위치(secrets)와 같은 곳에서 읽는다. 예전에는 owner를 읽어 늘 비어 보였다.
+        base.setText(ServerBrain.customBaseUrl(this));
         EditText model = new EditText(this);
         model.setHint("모델 이름 (예: google/gemma-4-31b-it:free)");
-        model.setText(prefs.getString("custom_model", ""));
+        model.setText(ServerBrain.customModel(this));
         EditText key = new EditText(this);
-        key.setHint("API 키");
+        key.setHint(ServerBrain.connected(this, p) ? "API 키 (비워두면 기존 키 유지)" : "API 키");
         key.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         for (EditText e : new EditText[]{label, base, model, key}) {
@@ -766,14 +812,16 @@ public final class AdminActivity extends Activity {
                         + "대화용·우편함용 키를 따로 쓸 수도 있어요(무료 한도가 두 배가 돼요).")
                 .setView(box)
                 .setPositiveButton("저장", (dialog, which) -> {
-                    ServerBrain.saveCustom(this, label.getText().toString(),
+                    boolean ok = ServerBrain.saveCustom(this, label.getText().toString(),
                             base.getText().toString(), model.getText().toString(),
                             key.getText().toString());
-                    Toast.makeText(this, "저장했어요.", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, ok ? "연결했어요. 이제 두뇌 순서대로 써요."
+                                    : "주소(https://…), 모델 이름, API 키가 모두 필요해요.",
+                            Toast.LENGTH_LONG).show();
                     refresh();
                 })
                 .setNeutralButton("지우기", (dialog, which) -> {
-                    ServerBrain.saveCustom(this, "", "", "", "");
+                    ServerBrain.clearCustom(this);
                     Toast.makeText(this, "지웠어요.", Toast.LENGTH_SHORT).show();
                     refresh();
                 })
