@@ -417,9 +417,21 @@ public final class ImageEngine {
      * 정상 기기까지 막히므로, 그때는 낮은 기준만 본다.
      */
     private static long memoryNeedBytes() {
-        long resident;
-        synchronized (STATE_LOCK) { resident = nativeCtx; }
-        return resident != 0L ? 700L * 1024 * 1024 : 1600L * 1024 * 1024;
+        long resident; String path;
+        synchronized (STATE_LOCK) { resident = nativeCtx; path = nativeModelPath; }
+        // 151 피클: nativeCtx가 Klein이면 SD 상주 기준(700MB)으로 낮추면 안 된다.
+        if (resident != 0L && !"klein".equals(path)) return 700L * 1024 * 1024;
+        return 1600L * 1024 * 1024;
+    }
+
+    /** 151 피클 실측: Klein은 CPU 1스텝이 워치독 150초를 넘어 기본 경로에서 뺀다. 시험 토글로만. */
+    public static boolean kleinTrialEnabled(Context context) {
+        return context.getSharedPreferences("owner", Context.MODE_PRIVATE)
+                .getBoolean("klein_trial", false);
+    }
+    public static void setKleinTrialEnabled(Context context, boolean on) {
+        context.getSharedPreferences("owner", Context.MODE_PRIVATE).edit()
+                .putBoolean("klein_trial", on).apply();
     }
 
     /**
@@ -600,8 +612,8 @@ public final class ImageEngine {
     private static String cancelMessage() {
         if ("stall".equals(cancelReason)) {
             return "생성이 멈춘 것 같아 중단했어요. " + stallStep
-                    + "스텝에서 " + STALL_TIMEOUT_SECONDS
-                    + "초 동안 진행이 없었어요.\n" + runDiagnostic();
+                    + "번째 스텝이 " + STALL_TIMEOUT_SECONDS
+                    + "초 안에 끝나지 않았어요.\n" + runDiagnostic();
         }
         if (!"timeout".equals(cancelReason)) {
             return "사용자가 취소했어요.\n" + runDiagnostic();
@@ -749,20 +761,24 @@ public final class ImageEngine {
         if (generating || HeavyWorkGate.imageWorkActive()) return;
         // 143 피클: Klein은 3분 idle까지 유지해 연속 수정 재로드(5.36GB)를 피한다.
         if (kleinResidentCtx != 0L && System.currentTimeMillis() - kleinLastUsedMs < 180000L) return;
-        kleinResidentCtx = 0L;
         closeNativeInternal();
     }
 
     private static void closeNativeInternal() {
-        long handle;
+        long handle; long kleinHandle;
         synchronized (STATE_LOCK) {
             handle = nativeCtx;
+            kleinHandle = kleinResidentCtx;
             nativeCtx = 0L;
+            kleinResidentCtx = 0L;
             nativeModelPath = null;
         }
+        // 151 피클 P0: SD·Klein 컨텍스트가 동시에 살아 있으면 둘 다 닫는다(누수 방지).
         if (handle != 0L) {
-            if (handle == kleinResidentCtx) kleinResidentCtx = 0L;
             try { NativeSd.nativeDestroy(handle); } catch (Throwable ignored) {}
+        }
+        if (kleinHandle != 0L && kleinHandle != handle) {
+            try { NativeSd.nativeDestroy(kleinHandle); } catch (Throwable ignored) {}
         }
     }
 
@@ -1348,7 +1364,7 @@ public final class ImageEngine {
         // 마스크 밖은 원본 합성으로 얼굴·배경을 보존한다. 실패하면 기존 SD로 폴백.
         // 149: 폴백 이유를 SD 진단이 덮어써 사라지던 버그 수정. kleinNote로 보존한다.
         String kleinNote = "";
-        if (KleinEngine.ready(context)) {
+        if (KleinEngine.ready(context) && kleinTrialEnabled(context)) {
             try {
                 return kleinEdit(context, src, useMask, prompt, keepFace, stepProgress);
             } catch (Exception e) {
@@ -1358,6 +1374,8 @@ public final class ImageEngine {
                 closeNativeInternal(); System.gc();
                 if (!ready(context)) throw e;
             }
+        } else if (KleinEngine.ready(context)) {
+            kleinNote = "Klein 시험 꺼짐(기본 SD): 1스텝 150초 초과 실측 · ";
         } else {
             kleinNote = "Klein 미준비로 SD 사용: " + KleinEngine.readyDiag(context) + " · ";
         }
