@@ -21,6 +21,10 @@ bool setOk(sd_status_t status) { return status == SD_STATUS_OK; }
 // 진행률 콜백이 기록하는 현재 샘플링 스텝. Java가 폴링해 화면에 보여준다.
 std::atomic<int> progressStep{0};
 std::atomic<int> progressTotal{0};
+// 진단용 실제 옵션 적용 결과. 하드코딩 문자열로 성공한 척하지 않는다.
+std::atomic<bool> batchedCfgOk{false};
+std::atomic<bool> convDirectOk{false};
+std::atomic<bool> vaeTilingOn{false};
 
 void onProgress(const sd_generation_progress_t* progress, void*) {
     if (!progress || !progress->stage) return;
@@ -39,12 +43,15 @@ static sd_ctx_t* createCtx(const char* path, jint threads, bool cpuOnly) {
     sd_ctx_t* ctx = nullptr;
     bool ok = opt != nullptr &&
               setOk(sd_opt_set_string(opt, "model_path", path)) &&
-              setOk(sd_opt_set_int(opt, "n_threads", threads > 0 ? threads : 4)) &&
-              // 피클 조언: CFG 두 갈래를 한 번에 돌리고(batched_cfg),
-              // conv를 직접 경로로(diffusion/vae conv_direct) 속도를 노린다.
-              setOk(sd_opt_set_bool(opt, "batched_cfg", true)) &&
-              setOk(sd_opt_set_bool(opt, "diffusion_conv_direct", true)) &&
-              setOk(sd_opt_set_bool(opt, "vae_conv_direct", true));
+              setOk(sd_opt_set_int(opt, "n_threads", threads > 0 ? threads : 4));
+    if (ok) {
+        // 속도 옵션은 ok 체인 밖에 둔다. 한 옵션이 거부돼도 생성 자체는
+        // 계속하고, 실제 반환값을 진단에 그대로 남긴다.
+        batchedCfgOk.store(setOk(sd_opt_set_bool(opt, "batched_cfg", true)));
+        bool diffusionConv = setOk(sd_opt_set_bool(opt, "diffusion_conv_direct", true));
+        bool vaeConv = setOk(sd_opt_set_bool(opt, "vae_conv_direct", true));
+        convDirectOk.store(diffusionConv && vaeConv);
+    }
     if (ok && cpuOnly) {
         // 안전 모드: GPU(Vulkan)를 끄고 CPU만 쓴다.
         ok = setOk(sd_opt_set_string(opt, "backend", "*=cpu")) &&
@@ -135,7 +142,7 @@ static jbyteArray img2imgImpl(JNIEnv* env, jlong ctxHandle,
               setOk(sd_opt_set_int(opt, "sample.steps", steps > 0 ? steps : 1)) &&
               setOk(sd_opt_set_float(opt, "sample.guidance.txt_cfg", cfg)) &&
               setOk(sd_opt_set_float(opt, "strength", strength)) &&
-              setOk(sd_opt_set_bool(opt, "vae_tiling.enabled", true)) &&
+              setOk(sd_opt_set_bool(opt, "vae_tiling.enabled", false)) &&
               setOk(sd_opt_set_tensor(opt, "init_image", initImage));
     if (ok && negativeChars && negativeChars[0] != '\0') {
         ok = setOk(sd_opt_set_string(opt, "negative_prompt", negativeChars));
@@ -209,7 +216,7 @@ Java_kr_personalagent_app_NativeSd_nativeTxt2Img(JNIEnv* env, jclass, jlong ctxH
               setOk(sd_opt_set_int(opt, "seed", seed)) &&
               setOk(sd_opt_set_int(opt, "sample.steps", steps > 0 ? steps : 1)) &&
               setOk(sd_opt_set_float(opt, "sample.guidance.txt_cfg", cfg)) &&
-              setOk(sd_opt_set_bool(opt, "vae_tiling.enabled", true));
+              setOk(sd_opt_set_bool(opt, "vae_tiling.enabled", false));
     if (ok) ok = setOk(sd_generate_image(ctx, opt, &result));
     if (opt) sd_opt_free(opt);
     env->ReleaseStringUTFChars(prompt, promptChars);
@@ -250,6 +257,14 @@ Java_kr_personalagent_app_NativeSd_nativeProgressStep(JNIEnv*, jclass) {
 JNIEXPORT jint JNICALL
 Java_kr_personalagent_app_NativeSd_nativeProgressTotal(JNIEnv*, jclass) {
     return progressTotal.load();
+}
+
+JNIEXPORT jstring JNICALL
+Java_kr_personalagent_app_NativeSd_nativeOptionStatus(JNIEnv* env, jclass) {
+    std::string status = std::string("batched=") + (batchedCfgOk.load() ? "ok" : "fail")
+            + " conv=" + (convDirectOk.load() ? "ok" : "fail")
+            + " vae_tile=" + (vaeTilingOn.load() ? "on" : "off");
+    return env->NewStringUTF(status.c_str());
 }
 
 JNIEXPORT jstring JNICALL
