@@ -46,7 +46,25 @@ def download_missing():
     DEPS_FILE.write_text('\n'.join(str(d) for d in deps) + '\n')
     return deps
 
+def native_gate():
+    # 145 피클 게이트: libcola_sd.so 의존/미해결 OpenMP 심볼 검사. 실패 시 빌드 중단.
+    so = ROOT / 'app/src/main/jniLibs/arm64-v8a/libcola_sd.so'
+    if not so.exists():
+        raise SystemExit('native gate: libcola_sd.so missing')
+    dyn = subprocess.run(['readelf','-d',str(so)], capture_output=True, text=True).stdout
+    needed = re.findall(r'\(NEEDED\)[^\[]*\[([^\]]+)\]', dyn)
+    allowed = {'liblog.so','libandroid.so','libm.so','libdl.so','libc.so'}
+    extra = [n for n in needed if n not in allowed]
+    if extra:
+        raise SystemExit(f'native gate FAIL: unexpected DT_NEEDED {extra}')
+    syms = subprocess.run(['nm','-D','--undefined-only',str(so)], capture_output=True, text=True).stdout
+    bad = [l for l in syms.splitlines() if '__kmpc' in l or ' omp_' in l or 'GOMP' in l]
+    if bad:
+        raise SystemExit('native gate FAIL: unresolved OpenMP symbols ' + '; '.join(bad[:5]))
+    print(f'native gate OK: DT_NEEDED={needed} undefined OpenMP=0 size={so.stat().st_size}')
+
 def main():
+    native_gate()
     deps = download_missing()
     if BUILD.exists():
         shutil.rmtree(BUILD)
@@ -204,7 +222,7 @@ def main():
     run([d8, '--lib', ANDROID_JAR, '--min-api', '26', '--output', BUILD / 'dex'] + dex_inputs)
 
     # Add dex/assets/jni to APK
-    with zipfile.ZipFile(unsigned, 'a', compression=zipfile.ZIP_DEFLATED) as apk:
+    with zipfile.ZipFile(unsigned, 'a', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as apk:
         for dex in sorted((BUILD / 'dex').glob('*.dex')):
             apk.write(dex, dex.name)
         for assets_dir in assets:
@@ -219,11 +237,15 @@ def main():
                 # 144: RPC 서버 백엔드는 쓰지 않는다. APK 업로드 한도 때문에 제외.
                 if file.name == 'libggml-rpc.so':
                     continue
+                # 145: GitHub 업로드 한도(144의 41.0MB는 통과, 42.4MB는 422).
+                # CPU 변형은 S25(ARMv9.2)용 최고 변형과 armv8.0 폴백만 남긴다.
+                if file.name.startswith('libggml-cpu-') and file.name not in (
+                        'libggml-cpu-android_armv9.2_2.so', 'libggml-cpu-android_armv8.0_1.so'):
+                    continue
                 # 휴대폰(arm64) 전용으로 배포해 APK 용량을 줄인다.
                 rel = str(file.relative_to(jni_dir))
                 if rel.split('/')[0] != 'arm64-v8a':
                     continue
-                # llama CPU 변형은 전부 넣는다. 변형을 줄이면 기기에서 두뇌 로드가 깨질 수 있다.
                 # 네이티브 라이브러리는 원본 그대로 넣는다. strip은 v0.10.10에서
                 # 도입된 뒤 실행 크래시가 보고돼 제거했다 (v0.10.9 방식 복원).
                 apk.write(file, 'lib/' + str(file.relative_to(jni_dir)))
