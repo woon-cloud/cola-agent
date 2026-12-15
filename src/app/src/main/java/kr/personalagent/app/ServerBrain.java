@@ -967,7 +967,7 @@ public final class ServerBrain {
         } catch (Failure f) {
             // 무료 모델은 예고 없이 내려간다(404). 예비 모델이 있으면 같은 예산 안에서 한 번 더.
             String alt = p.altModel;
-            boolean fitsBudget = budgetMs >= 5000;
+            boolean fitsBudget = budgetMs >= 3000;
             // 150: 빈 응답(reasoning-only)도 비추론 대체 모델로 1회 재시도
             if (!("404".equals(f.kind) || "empty".equals(f.kind)) || alt == null || alt.isEmpty() || !fitsBudget) throw f;
             return openAiCompatible(c, p, alt, prompt, stream, system, maxTokens,
@@ -1051,7 +1051,9 @@ public final class ServerBrain {
                 } catch (Exception ignored) {}
             }
         }
-        return acc.toString().trim();
+        String streamed = acc.toString().trim();
+        if (streamed.isEmpty()) throw new Failure("empty", "stream content 0");
+        return streamed;
     }
 
     /** 오류 응답을 '종류'로 바꾼다. 본문은 한도 문구 판별에만 쓰고 밖으로 내보내지 않는다. */
@@ -1088,7 +1090,7 @@ public final class ServerBrain {
             return geminiInner(c, p, prompt, system, maxTokens, temperature, true, budgetMs);
         } catch (Failure e) {
             // thinkingConfig 필드를 거부하면 빼고 한 번 더
-            if ("400".equals(e.kind)) {
+            if ("http400".equals(e.kind) || "400".equals(e.kind)) {
                 return geminiInner(c, p, prompt, system, maxTokens, temperature, false, budgetMs);
             }
             throw e;
