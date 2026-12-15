@@ -46,11 +46,24 @@ public final class ImagePromptTranslator {
     // 111 문구(white/ivory lace·visible cleavage·natural drape)를 복원하고
     // 크기·모임만 very large full breasts+breasts pressed together로 얹는다.
     // 네거티브는 budgetNegative로 76토큰 예산 안에서만 조립한다.
+    /**
+     * 116: 섹시 의상 핵심 문구. 참고 사진 추정(example=black_long_sleeves처럼
+     * 깊은 V를 놓치는 경우)과 무관하게, 섹시 의상 지시거나 참고 사진이
+     * 깊은 V로 판정되면 이 문구가 프롬프트 맨 앞에 항상 들어간다.
+     * 목표 모양: 과장된 거대 볼륨이 아니라 한국 C컵 수준의 자연스럽고
+     * 큰 볼륨, 둥글고 부드러운 자연 곡선, 중앙으로 모인 가슴골.
+     * 그래서 huge/very large 같은 과장 표현은 쓰지 않고 large full로 둔다.
+     * 실존 인물 이름은 넣지 않는다.
+     */
+    public static final String SEXY_CORE =
+            "deep plunging V-neckline, visible cleavage gathered at center, "
+                    + "large full breasts, round soft natural curves, "
+                    + "breasts pressed together";
     public static final String[] STYLE_PROMPTS = {
-            "deep plunging V-neckline, visible cleavage, very large full breasts, breasts pressed together, white lace long-sleeve dress, tight fitted bodice, defined underbust, bright even lighting, softly lit skin, opaque white fabric",
-            "deep plunging V-neckline, visible cleavage, very large full breasts, breasts pressed together, white off-shoulder fitted ribbed knit dress, tight fitted bodice, defined underbust, bright even lighting, softly lit skin, opaque white fabric",
-            "deep plunging V-neckline, visible cleavage, very large full breasts, breasts pressed together, pink halter-neck dress, tight fitted bodice, defined underbust, bright even lighting, softly lit skin, opaque fabric",
-            "deep plunging V-neckline, visible cleavage, very large full breasts, breasts pressed together, red club dress, tight fitted bodice, defined underbust, bright even lighting, softly lit skin, opaque fabric"};
+            SEXY_CORE + ", white lace long-sleeve dress, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin, opaque white fabric",
+            SEXY_CORE + ", white off-shoulder fitted ribbed knit dress, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin, opaque white fabric",
+            SEXY_CORE + ", pink halter-neck dress, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin, opaque fabric",
+            SEXY_CORE + ", red club dress, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin, opaque fabric"};
 
     public static Result translate(Context context, String instruction, boolean hasPhoto) {
         return translate(context, instruction, hasPhoto, null);
@@ -95,8 +108,11 @@ public final class ImagePromptTranslator {
                 source = "기본 변환";
             }
         }
-        english = sanitizeClothingPrompt(english, text, hasPhoto, stylePrompt);
-        return new Result(withQuality(english, text, hasPhoto), negativePrompt(text, hasPhoto, exampleDesc), source);
+        boolean exampleDeepV = exampleDesc != null
+                && exampleDesc.toLowerCase(Locale.ROOT).contains("deep plunging");
+        english = sanitizeClothingPrompt(english, text, hasPhoto, stylePrompt, exampleDeepV);
+        return new Result(withQuality(english, text, hasPhoto, exampleDeepV),
+                negativePrompt(text, hasPhoto, exampleDesc), source);
     }
 
     private static String translateWithPhoneBrain(Context context, String text, boolean hasPhoto) {
@@ -204,30 +220,30 @@ public final class ImagePromptTranslator {
                 {"밝게", "brighter, well lit"},
                 {"어둡게", "darker, moody light"},
                 {"선명하게", "sharp focus, crisp details"},
-                {"가슴이 작아", "very large full breasts, breasts pressed together, tight fitted bodice"},
-                {"가슴 작", "very large full breasts, breasts pressed together, tight fitted bodice"},
-                {"가슴이 더 부각되게", "very large full breasts, breasts pressed together, tight fitted bodice, figure-hugging dress"},
-                {"가슴 부각", "very large full breasts, breasts pressed together, tight fitted bodice"},
+                {"가슴이 작아", "large full breasts, round soft natural curves, breasts pressed together, narrow waist, tight fitted bodice"},
+                {"가슴 작", "large full breasts, round soft natural curves, breasts pressed together, narrow waist, tight fitted bodice"},
+                {"가슴이 더 부각되게", "large full breasts, round soft natural curves, breasts pressed together, narrow waist, tight fitted bodice, figure-hugging dress"},
+                {"가슴 부각", "large full breasts, round soft natural curves, breasts pressed together, narrow waist, tight fitted bodice"},
                 {"가슴골", "visible cleavage, breasts pressed together"},
-                {"가슴 크게", "very large full breasts, breasts pressed together, tight fitted bodice"},
+                {"가슴 크게", "large full breasts, round soft natural curves, breasts pressed together, narrow waist, tight fitted bodice"},
                 {"가슴", "bust"},
                 {"몸매가 드러나게", "figure-hugging outfit showing body curves"},
                 {"몸매", "body curves"},
-                {"상의 섹시한걸로", "deep plunging V-neckline, visible cleavage, very large full breasts, breasts pressed together, white lace long-sleeve dress, tight fitted bodice, defined underbust, bright even lighting, softly lit skin, opaque white fabric"},
-                {"오프숄더", "deep plunging V-neckline, visible cleavage, very large full breasts, breasts pressed together, white off-shoulder lace dress, tight fitted bodice, defined underbust, bright even lighting, softly lit skin, opaque white fabric"},
+                {"상의 섹시한걸로", SEXY_CORE + ", white lace long-sleeve dress, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin, opaque white fabric"},
+                {"오프숄더", SEXY_CORE + ", white off-shoulder lace dress, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin, opaque white fabric"},
                 {"니트", "wearing a plain knit sweater top, smooth knit fabric"},
                 {"검은 옷", "wearing plain solid black clothes, simple fabric"},
                 {"흰 옷", "wearing plain solid white clothes, simple fabric"},
-                {"섹시한 옷", "deep plunging V-neckline, visible cleavage, very large full breasts, breasts pressed together, white lace long-sleeve dress, tight fitted bodice, defined underbust, bright even lighting, softly lit skin, opaque white fabric"},
-                {"섹시하게", "deep plunging V-neckline, visible cleavage, very large full breasts, breasts pressed together, white lace long-sleeve dress, tight fitted bodice, defined underbust, bright even lighting, softly lit skin, opaque white fabric"},
-                {"섹시", "deep plunging V-neckline, visible cleavage, very large full breasts, breasts pressed together, white lace long-sleeve dress, tight fitted bodice, defined underbust, bright even lighting, softly lit skin, opaque white fabric"},
+                {"섹시한 옷", SEXY_CORE + ", white lace long-sleeve dress, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin, opaque white fabric"},
+                {"섹시하게", SEXY_CORE + ", white lace long-sleeve dress, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin, opaque white fabric"},
+                {"섹시", SEXY_CORE + ", white lace long-sleeve dress, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin, opaque white fabric"},
                 {"의상", "different outfit"},
                 {"노출", "more revealing outfit"},
                 {"비키니", "wearing a bikini"},
                 {"수영복", "wearing swimwear"},
-                {"속옷", "deep plunging neckline, visible cleavage, very large full breasts, breasts pressed together, wearing white lace lingerie, tight fitted bodice, defined underbust, bright even lighting, softly lit skin"},
-                {"란제리", "deep plunging neckline, visible cleavage, very large full breasts, breasts pressed together, wearing white lace lingerie, tight fitted bodice, defined underbust, bright even lighting, softly lit skin"},
-                {"브라", "wearing a white lace bra top, visible cleavage, very large full breasts, breasts pressed together"},
+                {"속옷", SEXY_CORE + ", wearing white lace lingerie, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin"},
+                {"란제리", SEXY_CORE + ", wearing white lace lingerie, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin"},
+                {"브라", "wearing a white lace bra top, visible cleavage gathered at center, large full breasts, round soft natural curves, breasts pressed together"},
                 {"성인", "adult"},
         };
         StringBuilder found = new StringBuilder();
@@ -277,13 +293,20 @@ public final class ImagePromptTranslator {
                 "가슴", "볼륨", "크게", "bust"});
     }
 
-    private static String sanitizeClothingPrompt(String english, String original, boolean hasPhoto, String stylePrompt) {
+    private static String sanitizeClothingPrompt(String english, String original,
+                                                 boolean hasPhoto, String stylePrompt,
+                                                 boolean exampleDeepV) {
         if (!hasPhoto) return english;
         // 107(승운님 선택): 속옷으로 해달라고 명시하면 그때만 속옷 프롬프트로 간다.
         // 의상 지시면 아래 분기에서 속옷 방지 네거티브가 붙는다.
         if (isExplicitLingerie(original)) return explicitLingerieOutfit(original);
         if (!isClothingChange(original) || isExplicitAdult(original)) return english;
-        if (isSexyClothing(original)) {
+        // 116: 참고 옷이 깊은 V로 판정됐으면 "이 옷 입혀줘"처럼 섹시 단어가
+        // 없어도 핵심 문구(SEXY_CORE)가 항상 들어간다. 단정하게 해달라는
+        // 지시가 명시되면 그쪽을 따른다.
+        boolean modestAsked = containsAny(original,
+                new String[]{"단정", "얌전", "modest", "high neckline"});
+        if (isSexyClothing(original) || (exampleDeepV && !modestAsked)) {
             // 두뇌가 "A sexy woman in a elegant outfit"처럼 흐리게 번역하면 저스텝 모델에서는
             // 옷이 거의 안 바뀌었다. 색을 안 정했으면 눈에 확실히 띄는 옷을 콕 집어 준다.
             return explicitSexyOutfit(original, stylePrompt);
@@ -314,16 +337,16 @@ public final class ImagePromptTranslator {
         else if (containsAny(original, new String[]{"분홍", "핑크", "pink"})) color = "pink";
         // ⑥ 색 미지정 시 밝은 색(white) 기본, 12~14토큰 유지.
         if (containsAny(original, new String[]{"오프숄더", "오프 숄더", "off-shoulder", "off shoulder"})) {
-            return "deep plunging V-neckline, visible cleavage, very large full breasts, breasts pressed together, "
+            return SEXY_CORE + ", "
                     + (color == null ? "white" : color)
-                    + " off-shoulder lace dress, tight fitted bodice, defined underbust, bright even lighting, softly lit skin, opaque fabric";
+                    + " off-shoulder lace dress, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin, opaque fabric";
         }
         // 107: 속옷을 연상시키는 단어들은 모델을 속옷으로 끌고 가고 가슴이
         // 작고 부자연스럽게 나왔다(106 실기기). 의상 명사(dress)를 앞에 두고
         // 볼륨은 사이즈 표기 없이 자연스러운 비율로 표현한다.
-        return "deep plunging V-neckline, visible cleavage, very large full breasts, breasts pressed together, "
+        return SEXY_CORE + ", "
                 + (color == null ? "white" : color)
-                + " lace long-sleeve dress, tight fitted bodice, defined underbust, bright even lighting, softly lit skin, opaque fabric";
+                + " lace long-sleeve dress, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin, opaque fabric";
     }
 
     private static boolean isLingerieTerm(String word) {
@@ -362,8 +385,8 @@ public final class ImagePromptTranslator {
         else if (containsAny(original, new String[]{"검정", "검은", "블랙", "black"})) color = "black";
         else if (containsAny(original, new String[]{"분홍", "핑크", "pink"})) color = "pink";
         else if (containsAny(original, new String[]{"파란", "파랑", "블루", "blue"})) color = "navy blue";
-        return "deep plunging neckline, visible cleavage, very large full breasts, breasts pressed together, "
-                + color + " lace lingerie, tight fitted bodice, defined underbust, bright even lighting, softly lit skin";
+        return SEXY_CORE + ", "
+                + color + " lace lingerie, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin";
     }
 
     private static boolean isExplicitAdult(String text) {
@@ -375,7 +398,7 @@ public final class ImagePromptTranslator {
     private static boolean isClothingChange(String text) {
         return containsAny(text, new String[]{"옷", "상의", "하의", "의상", "차림", "드레스", "원피스",
                 "셔츠", "자켓", "재킷", "코트", "섹시", "가슴", "가슴골", "넥라인", "오프숄더",
-                "속옷", "브라", "란제리",
+                "속옷", "브라", "란제리", "입혀", "입어", "참고 옷", "같은 옷", "이 옷",
                 "outfit", "clothes", "top", "dress", "sexy", "cleavage", "neckline", "off-shoulder"});
     }
 
@@ -393,7 +416,7 @@ public final class ImagePromptTranslator {
      * 114(피클): 네거티브를 우선순위 순서로 조립해 76토큰 예산 안에서만 붙인다.
      * 순서가 곧 우선순위다. 예산을 넘으면 뒤쪽(덜 중요한 것)부터 빠진다.
      */
-    private static String budgetNegative(String... phrases) {
+    public static String budgetNegative(String... phrases) {
         StringBuilder out = new StringBuilder();
         for (String phrase : phrases) {
             if (phrase == null || phrase.trim().isEmpty()) continue;
@@ -428,7 +451,9 @@ public final class ImagePromptTranslator {
                     "separated breasts", "wide gap",
                     "plastic", "exposed nipples");
         }
-        if (isSexyClothing(original) && isClothingChange(original)
+        boolean exampleDeepV = exampleDesc != null
+                && exampleDesc.toLowerCase(Locale.ROOT).contains("deep plunging");
+        if ((isSexyClothing(original) || exampleDeepV) && isClothingChange(original)
                 && !isExplicitAdult(original)) {
             // 114(피클 확정안 74토큰): black lace를 맨 앞에 둔다. 이번 실패가
             // 검은 레이스였기 때문이다. exaggerated proportions는 볼륨까지
@@ -462,25 +487,53 @@ public final class ImagePromptTranslator {
         String ex = exampleDesc.trim().toLowerCase(Locale.ROOT);
         String color = ex.split("[ ,]")[0];
         String out = prompt;
-        boolean cleavagePrompt = out.toLowerCase(Locale.ROOT).contains("cleavage");
-        if (cleavagePrompt && ex.contains("deep plunging")
-                && !out.toLowerCase(Locale.ROOT).contains("deep plunging")) {
-            out = "deep plunging V-neckline, visible cleavage, " + out;
+        // 116: 예전에는 프롬프트에 cleavage가 이미 있을 때만 깊은 V를
+        // 붙여서, 참고 판정이 맞아도 일반 옷 프롬프트면 넥라인이 안 들어갔다.
+        // 참고가 깊은 V면 핵심 문구 전체를 맨 앞에 보장한다.
+        if (ex.contains("deep plunging")) {
+            out = ensureSexyCore(out);
         }
         if (!color.isEmpty() && !color.equals("white") && !color.equals("colorful")) {
             out = out.replaceAll("(?i)\\bivory\\b", color)
                      .replaceAll("(?i)\\bwhite\\b", color);
         }
-        if (ex.contains("lace") && !out.toLowerCase(Locale.ROOT).contains("lace")) {
+        if (ex.contains("lace") && !out.toLowerCase(Locale.ROOT).contains("lace")
+                && estimateTokens(out) <= 68) {
             out = out + ", lace fabric";
         }
-        if (ex.contains("long sleeves") && !out.toLowerCase(Locale.ROOT).contains("sleeve")) {
+        if (ex.contains("long sleeves") && !out.toLowerCase(Locale.ROOT).contains("sleeve")
+                && estimateTokens(out) <= 68) {
             out = out + ", long sleeves";
         }
         return out;
     }
 
-    private static String withQuality(String english, String original, boolean hasPhoto) {
+    /**
+     * 프롬프트 맨 앞에 SEXY_CORE가 온전히 있게 보장한다. 부분 문구만 있으면
+     * 그 조각들을 걷어내고 핵심 문구를 한 번만 앞에 붙인다(중복 토큰 방지).
+     */
+    public static String ensureSexyCore(String prompt) {
+        if (prompt == null || prompt.trim().isEmpty()) return SEXY_CORE;
+        String lower = prompt.toLowerCase(Locale.ROOT);
+        if (lower.contains("deep plunging") && lower.contains("gathered at center")
+                && lower.contains("pressed together")
+                && lower.contains("round soft natural curves")) {
+            return prompt;
+        }
+        String cleaned = prompt
+                .replaceAll("(?i)deep plunging V-neckline,?\\s*", "")
+                .replaceAll("(?i)visible cleavage( gathered at center)?,?\\s*", "")
+                .replaceAll("(?i)(very )?large full breasts,?\\s*", "")
+                .replaceAll("(?i)round soft natural curves,?\\s*", "")
+                .replaceAll("(?i)breasts pressed together,?\\s*", "")
+                .replaceAll("(?i)different outfit,?\\s*", "")
+                .replaceAll("^[,\\s]+", "")
+                .trim();
+        return cleaned.isEmpty() ? SEXY_CORE : SEXY_CORE + ", " + cleaned;
+    }
+
+    private static String withQuality(String english, String original, boolean hasPhoto,
+                                      boolean exampleDeepV) {
         String s = english.trim().replaceAll("[,\s]+$", "");
         String lower = s.toLowerCase(Locale.ROOT);
         boolean stylized = lower.contains("anime") || lower.contains("illustration")
@@ -492,7 +545,7 @@ public final class ImagePromptTranslator {
         if (hasPhoto) {
             // ⑥ 섹시 의상은 12~14토큰 프롬프트 그대로 쓴다. 품질 문구를
             // 뒤에 붙이면 토큰이 늘어 의상 키워드가 밀린다.
-            if ((isSexyClothing(original) && isClothingChange(original))
+            if (((isSexyClothing(original) || exampleDeepV) && isClothingChange(original))
                     || isExplicitLingerie(original)) {
                 return s;
             }
