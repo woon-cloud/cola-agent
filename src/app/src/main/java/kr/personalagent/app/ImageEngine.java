@@ -309,6 +309,8 @@ public final class ImageEngine {
     private static volatile int progressStepOffset = 0;
     private static volatile int progressGrandTotal = -1;
     private static volatile String lastPass2Diag = "";
+    /** 115 진단용: 이번 작업의 참고 옷 사진 설명(색·디자인). 사진 자체 아님. */
+    public static volatile String lastExampleDesc = "";
     /** 전용 이미지 JNI 컨텍스트 핸들. 0이면 없음. */
     private static long nativeCtx = 0L;
     private static String nativeModelPath = null;
@@ -1020,16 +1022,8 @@ public final class ImageEngine {
      * 참고 사진 색 프리픽스(exampleDesc)가 프롬프트 앞에 붙었는지도 남긴다.
      */
     private static String tokenDiag(String prompt, String negativePrompt) {
-        String example = "없음";
-        if (prompt != null) {
-            String lower = prompt.toLowerCase(java.util.Locale.ROOT);
-            int at = lower.indexOf("outfit like the reference clothing");
-            if (at > 0) {
-                String before = lower.substring(0, at).trim();
-                int sp = before.lastIndexOf(' ');
-                example = sp >= 0 ? before.substring(sp + 1) : before;
-            }
-        }
+        String example = (lastExampleDesc == null || lastExampleDesc.trim().isEmpty())
+                ? "없음" : lastExampleDesc.trim().replace(' ', '_');
         return String.format(java.util.Locale.US,
                 " · promptTok≈%d · negTok≈%d · example=%s",
                 ImagePromptTranslator.estimateTokens(prompt),
@@ -1246,15 +1240,21 @@ public final class ImageEngine {
                     lastProgressStep = steps;
                     lastProgressTotal = steps;
                     lastDiagnostic = runDiagnostic();
-                    if (stepProgress != null) stepProgress.on(steps, steps);
                     // 마스크 밖은 compositeMasked가 원본 픽셀 100%로 되돌린다.
-                    // 114(피클): 넥라인 2패스는 넣지 않는다. 112 실패는 네거티브
-                    // 토큰 절단이 원인이라, 프롬프트·네거티브만 바꿔 원인을 가른다.
-                    // 2패스는 114 cleavDip<1.15일 때 115 스펙으로 판단한다.
-                    Bitmap composited = trimBlackBorders(
-                            compositeMasked(src, cropped, useMask, prompt, keepFace));
+                    // 115: 114 cleavDip=0.84(<1.15)라 사전 합의대로 넥라인
+                    // 340px 크롭·강도 0.55·16스텝 2패스를 실제로 연결한다.
+                    // (114까지는 함수만 있고 호출이 없었다.)
+                    Bitmap composited = compositeMasked(src, cropped, useMask, prompt, keepFace);
+                    Bitmap pass2 = necklineSecondPass(context, composited, useMask,
+                            prompt, negativePrompt, token, cropSize, steps, keepFace);
+                    if (pass2 != null) composited = pass2;
+                    composited = trimBlackBorders(composited);
+                    if (stepProgress != null) {
+                        stepProgress.on(lastProgressTotal > 0 ? lastProgressTotal : steps,
+                                lastProgressTotal > 0 ? lastProgressTotal : steps);
+                    }
                     diagnosticContext = diagnosticContext + tokenDiag(prompt, negativePrompt)
-                            + genDeltaHair(src, composited);
+                            + lastPass2Diag + genDeltaHair(src, composited);
                     lastDiagnostic = runDiagnostic();
                     return composited;
                 }
@@ -1502,8 +1502,21 @@ public final class ImageEngine {
             progressGrandTotal = firstSteps
                     + Math.max(1, Math.round(pass2Steps * pass2Strength));
             lastRunSteps = progressGrandTotal;
+            // 115: 2패스는 좁은 크롭이라 넥라인·가슴골만 앞세운 전용
+            // 프롬프트를 쓴다. 전체 프롬프트를 그대로 쓰면 소매·드레스
+            // 토큰이 골 토큰을 밀어낸다. 색은 1패스 프롬프트에서 가져온다.
+            String color = lower.contains("black") ? "black"
+                    : lower.contains("red") ? "red"
+                    : lower.contains("pink") ? "pink" : "white";
+            String pass2Prompt = "deep plunging V-neckline, visible cleavage, "
+                    + "breasts pressed together, very large full breasts, "
+                    + color + " lace dress, tight fitted bodice, "
+                    + "bright even lighting, softly lit skin";
+            String pass2Negative = "high neckline, collar, turtleneck, "
+                    + "flat chest, small bust, separated breasts, wide gap, "
+                    + "button-up shirt, blurry, deformed, plastic";
             Bitmap generated = inpaintCropped(context, composited, mask2, box,
-                    prompt, negativePrompt, pass2Strength, token, cropSize,
+                    pass2Prompt, pass2Negative, pass2Strength, token, cropSize,
                     pass2Steps, true);
             if (generated == null) {
                 lastPass2Diag = " · pass2=실패(1패스 유지)";
