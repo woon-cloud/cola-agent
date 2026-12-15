@@ -105,17 +105,27 @@ public final class UpdateManager {
 
     public void downloadAndInstall(UpdateInfo info, InstallCallback callback) {
         Executors.newSingleThreadExecutor().execute(() -> {
+            String stage = "folder";
+            File apkFile = null;
             try {
                 File dir = new File(context.getCacheDir(), "updates");
                 if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("업데이트 폴더를 만들 수 없어요.");
                 if (info.sha256 == null || info.sha256.trim().length() != 64) {
                     throw new SecurityException("업데이트 해시 정보가 없어 설치를 중단했어요.");
                 }
+                stage = "space";
                 long free = dir.getUsableSpace();
-                if (free > 0 && free < 120L * 1024 * 1024) {
+                // 다운로드 1회분 + 설치 세션 복사본 + 여유. 지난 판 캐시는 먼저 정리한다.
+                File[] stale = dir.listFiles();
+                if (stale != null) for (File old : stale) {
+                    if (!old.getName().equals("personal-agent-" + info.versionCode + ".apk")) old.delete();
+                }
+                if (free > 0 && free < 170L * 1024 * 1024) {
                     throw new IllegalStateException("저장공간이 부족해 업데이트를 받을 수 없어요.");
                 }
                 File apk = new File(dir, "personal-agent-" + info.versionCode + ".apk");
+                apkFile = apk;
+                stage = "download";
                 Exception last = null;
                 for (int attempt = 0; attempt < 3; attempt++) {
                     try { download(info.apkUrl, apk, callback); last = null; break; }
@@ -125,17 +135,26 @@ public final class UpdateManager {
                     }
                 }
                 if (last != null) throw last;
+                stage = "hash";
                 String actual = sha256(apk);
                 if (!actual.equalsIgnoreCase(info.sha256.trim())) {
                     apk.delete();
                     throw new SecurityException("APK 해시가 일치하지 않아 설치를 중단했어요.");
                 }
+                stage = "verify";
                 verifyApk(apk, info.versionCode);
+                stage = "session";
                 install(apk);
                 mainHandler.post(() -> callback.onStarted(
                         "새 버전을 검증했어요. 설치 확인 화면이 뜨면 승인해 주세요."));
             } catch (Exception e) {
-                mainHandler.post(() -> callback.onError("업데이트 설치에 실패했어요. 다시 시도해 주세요."));
+                // 실패한 APK를 남기면 다음 시도가 416으로 영구 실패한다. 반드시 지운다.
+                if (apkFile != null) apkFile.delete();
+                String reason = e.getMessage() == null || e.getMessage().isEmpty()
+                        ? e.getClass().getSimpleName() : e.getMessage();
+                String detail = "업데이트 설치에 실패했어요 (" + stage + ": " + reason
+                        + "). 다시 시도해 주세요.";
+                mainHandler.post(() -> callback.onError(detail));
             }
         });
     }
@@ -166,6 +185,17 @@ public final class UpdateManager {
         connection.setInstanceFollowRedirects(true);
         if (existing > 0) connection.setRequestProperty("Range", "bytes=" + existing + "-");
         int code = connection.getResponseCode();
+        if (code == 416 && existing > 0) {
+            // 캐시에 완주한 파일이 남아 Range가 파일 끝을 가리킨 경우. 지우고 0부터 받는다.
+            connection.disconnect();
+            destination.delete();
+            download(urlText, destination, callback);
+            return;
+        }
+        if (code != 200 && code != 206) {
+            connection.disconnect();
+            throw new IllegalStateException("다운로드 HTTP " + code);
+        }
         boolean append = existing > 0 && code == 206;
         if (!append) existing = 0L;
         try (InputStream input = connection.getInputStream();
