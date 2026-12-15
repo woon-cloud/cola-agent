@@ -340,6 +340,8 @@ public final class ImageEngine {
     /** 전용 이미지 JNI 컨텍스트 핸들. 0이면 없음. */
     private static long nativeCtx = 0L;
     private static String nativeModelPath = null;
+    private static long kleinResidentCtx = 0L;
+    private static volatile long kleinLastUsedMs = 0L;
     /** 진단용: 마지막 모델 로드 시간(ms)과 재사용 여부. -1이면 아직 로드 전. */
     private static volatile long lastModelLoadMs = -1L;
     private static volatile boolean lastModelReused = false;
@@ -745,6 +747,9 @@ public final class ImageEngine {
      *  Gemma와 이미지 모델이 동시에 메모리에 남지 않게 한다. */
     public static void releaseNativeIfIdle() {
         if (generating || HeavyWorkGate.imageWorkActive()) return;
+        // 143 피클: Klein은 3분 idle까지 유지해 연속 수정 재로드(5.36GB)를 피한다.
+        if (kleinResidentCtx != 0L && System.currentTimeMillis() - kleinLastUsedMs < 180000L) return;
+        kleinResidentCtx = 0L;
         closeNativeInternal();
     }
 
@@ -756,6 +761,7 @@ public final class ImageEngine {
             nativeModelPath = null;
         }
         if (handle != 0L) {
+            if (handle == kleinResidentCtx) kleinResidentCtx = 0L;
             try { NativeSd.nativeDestroy(handle); } catch (Throwable ignored) {}
         }
     }
@@ -1300,7 +1306,7 @@ public final class ImageEngine {
                                               String detailPass) throws Exception {
         if (!NativeSd.available() && !KleinEngine.ready(context)) throw new IllegalStateException(IMG2IMG_UNSUPPORTED_MESSAGE);
         if (!ready(context) && !KleinEngine.ready(context)) throw new IllegalStateException(
-                "사진 수정 전용 모델이 아직 없어요. 이미지 AI 화면에서 약 1.75GB 모델을 한 번 받아주세요.");
+                "사진 수정 전용 모델이 아직 없어요. 이미지 AI 화면에서 Klein 약 5.36GB(또는 SD 약 1.75GB) 모델을 한 번 받아주세요.");
         // 원본 사진에 검은 띠가 박혀 있으면 잘라낸다. 합성이 원본 픽셀을
         // 보존하므로 띠를 안 자르면 결과에도 검은 띠가 그대로 남는다.
         int[] crop = blackBorderCrop(source);
@@ -2806,72 +2812,117 @@ public final class ImageEngine {
     }
 
 
-    /** 142: FLUX.2 Klein 참조 편집. 512px·4스텝·CFG1, 마스크 밖 원본 합성. */
+    /** 143 피클: Klein 마스크 bbox 크롭·768~1024·게이트 6.6GB·idle 유지. */
     private static Bitmap kleinEdit(Context context, Bitmap src, Bitmap useMask,
                                     String prompt, boolean keepFace,
                                     StepProgress stepProgress) throws Exception {
         acquireEngine();
         long token = 0L;
-        long kleinCtx = 0L;
         try {
             token = beginGeneration(context, "klein");
             startProgressPoller(stepProgress, token);
-            long avail = availMemBytes(context);
-            if (avail > 0 && avail < 3000L * 1024 * 1024) {
-                throw new IllegalStateException("Klein 메모리 부족(가용 " + gbText(avail) + ")");
-            }
-            if (!KleinEngine.loadLibrary(context)) {
-                throw new IllegalStateException("Klein manifest 검증/로드 실패");
-            }
-            closeNativeInternal(); // SD 컨텍스트와 동시에 올리지 않는다
+            if (!KleinEngine.loadLibrary(context)) throw new IllegalStateException("Klein manifest 검증/로드 실패");
+            boolean resident = kleinResidentCtx != 0L;
+            if (!resident) closeNativeInternal();
             LocalBrain.unloadModel();
+            System.gc();
+            long avail = availMemBytes(context); // unload 뒤 재측정
+            long need = resident ? 1200L*1024*1024 : 6600L*1024*1024;
+            if (avail > 0 && avail < need) throw new IllegalStateException("Klein 메모리 부족(가용 " + gbText(avail) + ", 필요 " + gbText(need) + ")");
             long loadStart = System.currentTimeMillis();
-            kleinCtx = NativeSd.nativeCreateKlein(
+            long kleinCtx = resident ? kleinResidentCtx : NativeSd.nativeCreateKlein(
                     KleinEngine.diffusionFile(context).getAbsolutePath(),
                     KleinEngine.llmFile(context).getAbsolutePath(),
                     KleinEngine.vaeFile(context).getAbsolutePath(), NATIVE_THREADS);
             long loadMs = System.currentTimeMillis() - loadStart;
             if (kleinCtx == 0L) throw new IllegalStateException("Klein 컨텍스트 생성 실패 " + NativeSd.nativeLastError());
+            kleinResidentCtx = kleinCtx;
             synchronized (STATE_LOCK) { nativeCtx = kleinCtx; nativeModelPath = "klein"; }
-            int size = 512, steps = 4;
+            int size = avail >= 7600L*1024*1024 ? 1024 : 768, steps = 4;
             lastRunSize = size; lastRunSteps = steps;
             if (stepProgress != null) stepProgress.on(0, steps);
-            Letterbox box = letterbox(src, size);
+            int[] cropBox = inpaintCropBox(useMask, src, size);
+            Bitmap region = cropBox != null ? Bitmap.createBitmap(src, cropBox[0], cropBox[1], cropBox[2], cropBox[3]) : src;
+            Letterbox box = letterbox(region, size);
             byte[] rgb = bitmapToRgb(box.canvas);
             String editPrompt = "Edit this photo: " + (prompt == null ? "" : prompt)
                     + ". Keep the same person, face, hair, pose, hands, props and background unchanged. "
                     + "Only change the clothing area as described. Photorealistic, natural skin, no text.";
-            diagnosticContext = "Klein 4B Q4 · 512px·4스텝·CFG1 · 로드 " + Math.round(loadMs/1000.0)
-                    + "초 · 시작가용 " + gbText(startAvailMemBytes) + maskDiag(src, useMask, null);
-            checkToken(token);
-            markSamplingStart(token);
+            diagnosticContext = "Klein 4B Q4 · " + size + "px·4스텝·CFG1 · " + (cropBox != null ? "마스크크롭" : "전체프레임폴백")
+                    + " · 로드 " + Math.round(loadMs/1000.0) + "초" + (resident ? "(재사용)" : "")
+                    + " · unload후가용 " + gbText(avail) + maskDiag(src, useMask, cropBox);
+            checkToken(token); markSamplingStart(token);
             long sampleStart = System.currentTimeMillis();
-            byte[] out = NativeSd.nativeRefEdit(kleinCtx, editPrompt, rgb, size, size, steps,
-                    System.currentTimeMillis() % 100000000L);
+            byte[] out = NativeSd.nativeRefEdit(kleinCtx, editPrompt, rgb, size, size, steps, System.currentTimeMillis() % 100000000L);
             long sampleMs = System.currentTimeMillis() - sampleStart;
             checkToken(token);
-            if (out == null || out.length != size * size * 3) {
-                throw new IllegalStateException("Klein 생성 실패 " + NativeSd.nativeLastError());
-            }
+            if (out == null || out.length != size * size * 3) throw new IllegalStateException("Klein 생성 실패 " + NativeSd.nativeLastError());
             lastProgressStep = steps; lastProgressTotal = steps;
             if (stepProgress != null) stepProgress.on(steps, steps);
             Bitmap generated = rgbToBitmap(out, size, size);
-            Bitmap restored = unletterbox(generated, box, src);
+            Bitmap restoredRegion = unletterbox(generated, box, region);
+            Bitmap restored = src;
+            if (cropBox != null) {
+                Bitmap full = src.copy(Bitmap.Config.ARGB_8888, true);
+                android.graphics.Canvas cv = new android.graphics.Canvas(full);
+                Bitmap scaled = Bitmap.createScaledBitmap(restoredRegion, cropBox[2], cropBox[3], true);
+                cv.drawBitmap(scaled, cropBox[0], cropBox[1], null);
+                restored = full;
+            }
+            restored = matchBorderColor(src, restored, useMask);
             lastGenDelta = genDelta(src, restored, useMask);
-            Bitmap composited = trimBlackBorders(compositeMasked(src, restored, useMask, prompt, keepFace));
+            float scale = Math.max(src.getWidth(), src.getHeight()) / (float) size;
+            int feather = Math.max(5, Math.round(5 * scale));
+            Bitmap composited = trimBlackBorders(compositeMasked(src, restored, useMask, prompt, keepFace, feather));
             diagnosticContext = diagnosticContext + " · 샘플링 " + Math.round(sampleMs/1000.0)
                     + "초 · 스텝평균 " + String.format(java.util.Locale.US, "%.1f초", sampleMs/4000.0)
+                    + " · 페더 " + feather + "px · 마스크밖차이 " + outsideDiffPct(src, composited, useMask) + "%"
                     + lastGenDelta + genDeltaHair(src, composited);
             lastDiagnostic = runDiagnostic();
+            kleinLastUsedMs = System.currentTimeMillis();
             return composited;
         } finally {
-            if (kleinCtx != 0L) {
-                synchronized (STATE_LOCK) { if (nativeCtx == kleinCtx) { nativeCtx = 0L; nativeModelPath = null; } }
-                try { NativeSd.nativeDestroy(kleinCtx); } catch (Throwable ignored) {}
-            }
             if (token != 0L) endGeneration(context, token);
             releaseEngine();
         }
+    }
+
+    /** 143: 경계 띠(마스크 1~254) 평균 색 차이만큼 생성본을 이동해 VAE 색 이동을 눅인다. */
+    private static Bitmap matchBorderColor(Bitmap orig, Bitmap gen, Bitmap mask) {
+        try {
+            int w = orig.getWidth(), h = orig.getHeight();
+            Bitmap g = (gen.getWidth()==w && gen.getHeight()==h) ? gen : Bitmap.createScaledBitmap(gen,w,h,true);
+            Bitmap m = (mask.getWidth()==w && mask.getHeight()==h) ? mask : Bitmap.createScaledBitmap(mask,w,h,true);
+            int[] o=new int[w*h], r=new int[w*h], mk=new int[w*h];
+            orig.getPixels(o,0,w,0,0,w,h); g.getPixels(r,0,w,0,0,w,h); m.getPixels(mk,0,w,0,0,w,h);
+            long[] so=new long[3], sr=new long[3]; long n=0;
+            for (int i=0;i<o.length;i++){ int v=Math.max((mk[i]>>16)&0xFF,Math.max((mk[i]>>8)&0xFF,mk[i]&0xFF));
+                if (v>0 && v<255){ n++; for(int c=0;c<3;c++){ so[c]+=(o[i]>>(16-8*c))&0xFF; sr[c]+=(r[i]>>(16-8*c))&0xFF; } } }
+            if (n<50) return g;
+            int[] shift=new int[3];
+            for(int c=0;c<3;c++) shift[c]=(int)Math.max(-16,Math.min(16,Math.round((so[c]-sr[c])/(double)n)));
+            if (shift[0]==0&&shift[1]==0&&shift[2]==0) return g;
+            for (int i=0;i<r.length;i++){ int v=Math.max((mk[i]>>16)&0xFF,Math.max((mk[i]>>8)&0xFF,mk[i]&0xFF)); if(v==0) continue;
+                int rr=Math.max(0,Math.min(255,((r[i]>>16)&0xFF)+shift[0]));
+                int gg=Math.max(0,Math.min(255,((r[i]>>8)&0xFF)+shift[1]));
+                int bb=Math.max(0,Math.min(255,(r[i]&0xFF)+shift[2]));
+                r[i]=0xFF000000|(rr<<16)|(gg<<8)|bb; }
+            return Bitmap.createBitmap(r,w,h,Bitmap.Config.ARGB_8888);
+        } catch (Throwable e) { return gen; }
+    }
+
+    /** 143 회귀: 마스크 밖 픽셀이 원본과 다른 비율(%). 0이어야 한다. */
+    private static String outsideDiffPct(Bitmap orig, Bitmap out, Bitmap mask) {
+        try {
+            int w=Math.min(orig.getWidth(),out.getWidth()), h=Math.min(orig.getHeight(),out.getHeight());
+            Bitmap o=Bitmap.createScaledBitmap(orig,w,h,true), r=Bitmap.createScaledBitmap(out,w,h,true), m=Bitmap.createScaledBitmap(mask,w,h,true);
+            int[] op=new int[w*h], rp=new int[w*h], mp=new int[w*h];
+            o.getPixels(op,0,w,0,0,w,h); r.getPixels(rp,0,w,0,0,w,h); m.getPixels(mp,0,w,0,0,w,h);
+            long n=0,d=0;
+            for(int i=0;i<op.length;i++){ int v=Math.max((mp[i]>>16)&0xFF,Math.max((mp[i]>>8)&0xFF,mp[i]&0xFF));
+                if(v==0){ n++; if(op[i]!=rp[i]) d++; } }
+            return n==0?"?":String.format(java.util.Locale.US,"%.2f",100.0*d/n);
+        } catch(Throwable e){ return "?"; }
     }
 
     /** 엔진을 닫는다. 생성 중이면 취소만 보내고 close는 생성 스레드 finally에서 한다. */
