@@ -656,9 +656,10 @@ public final class MailboxActivity extends Activity {
 
     /**
      * 카카오톡식 말풍선(2026-12-15 123).
-     * 왼쪽에 36dp 글자 프로필(피클·클릭·Muse·Cue) + 이름 + [말풍선][안 읽은 수/시각],
+     * 왼쪽에 36dp 글자 프로필(콜라·피클·클릭·Muse·Cue) + 이름 + [말풍선][안 읽은 수/시각],
      * 같은 사람이 잇달아 쓰면 프로필·이름을 빼고 44dp 들여쓴다.
-     * 콜라·승운님 글은 오른쪽에 [시각][말풍선][프로필]로 붙는다.
+     * 승운님 글만 오른쪽에 [시각][말풍선][승운 프로필]로 붙는다.
+     * 콜라도 다른 비서처럼 왼쪽이라, 승운님이 친 글과 콜라가 친 글이 바로 구분된다.
      *
      * 123에서 세 가지를 고쳤다.
      * ① 시각을 46dp 고정 메타 열에 넣고 singleLine으로 못 박아 "16:\n35"처럼 깨지지 않는다.
@@ -666,7 +667,7 @@ public final class MailboxActivity extends Activity {
      * ③ 프로필은 말풍선 아래가 아니라 이름 줄과 나란히 위쪽(Gravity.TOP)에 붙인다.
      */
     private void addBubble(Entry entry, Entry previous, Entry next) {
-        boolean mine = "cola".equals(entry.sender) || "owner".equals(entry.sender);
+        boolean mine = "owner".equals(entry.sender);
         boolean grouped = previous != null
                 && previous.sender.equals(entry.sender)
                 && sameTalkWindow(previous.stamp, entry.stamp);
@@ -694,7 +695,7 @@ public final class MailboxActivity extends Activity {
         row.addView(column, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        if (!mine && !grouped) {
+        if (!grouped) {
             TextView name = new TextView(this);
             name.setText(senderLabel(entry));
             name.setTextSize(11);
@@ -709,7 +710,7 @@ public final class MailboxActivity extends Activity {
         line.setGravity(Gravity.BOTTOM);
         TextView bubble = buildBubbleView(entry);
         if (mine) {
-            // 승운님·콜라 글: [시각][말풍선][프로필]
+            // 승운님 글: [시각][말풍선][승운 프로필]
             line.addView(metaColumn(entry));
             line.addView(bubble);
         } else {
@@ -810,7 +811,7 @@ public final class MailboxActivity extends Activity {
 
     /** 말풍선 본문(멘션 강조·색·상태·길게 눌러 지우기 포함). */
     private TextView buildBubbleView(Entry entry) {
-        boolean mine = "cola".equals(entry.sender) || "owner".equals(entry.sender);
+        boolean mine = "owner".equals(entry.sender);
         TextView bubble = new TextView(this);
         android.text.SpannableString span = new android.text.SpannableString(entry.body);
         for (String mention : new String[]{"@콜라", "@Muse", "@피클", "@Cue", "@클릭이", "@클릭"}) {
@@ -858,13 +859,13 @@ public final class MailboxActivity extends Activity {
             bg.setColor(UiTheme.CLICKI_TINT);
             bg.setStroke(dp(1), UiTheme.CLICKI_EDGE);
             bubble.setTextColor(UiTheme.CHAT_TEXT);
-        } else if (!mine) {
-            bg.setColor(UiTheme.CHAT_SURFACE);
-            bg.setStroke(dp(calledCola ? 2 : 1), calledCola ? UiTheme.CALLED_EDGE : UiTheme.CHAT_BORDER);
-            bubble.setTextColor(UiTheme.CHAT_TEXT);
-        } else {
+        } else if ("cola".equals(entry.sender)) {
             bg.setColor(UiTheme.CHAT_ACCENT_SOFT);
             bg.setStroke(dp(1), UiTheme.CHAT_ACCENT);
+            bubble.setTextColor(UiTheme.CHAT_TEXT);
+        } else {
+            bg.setColor(UiTheme.CHAT_SURFACE);
+            bg.setStroke(dp(calledCola ? 2 : 1), calledCola ? UiTheme.CALLED_EDGE : UiTheme.CHAT_BORDER);
             bubble.setTextColor(UiTheme.CHAT_TEXT);
         }
         bubble.setBackground(bg);
@@ -908,6 +909,8 @@ public final class MailboxActivity extends Activity {
         if ("cue".equals(sender)) return UiTheme.CUE_BADGE;
         if ("clicki".equals(sender)) return UiTheme.CLICKI_BADGE;
         if ("Muse".equals(sender)) return UiTheme.MUSE_BADGE;
+        if ("cola".equals(sender)) return BADGE_COLA;
+        if ("owner".equals(sender)) return BADGE_OWNER;
         return UiTheme.CHAT_FAINT;
     }
 
@@ -960,10 +963,10 @@ public final class MailboxActivity extends Activity {
 
     /**
      * 말풍선 옆 메타 열. 폭을 46dp로 고정해 "16:35"가 절대 두 줄로 깨지지 않는다(123).
-     * 비서 글은 안 읽은 수(위) · 시각(아래), 승운님·콜라 글은 시각만.
+     * 비서 글(콜라 포함)은 안 읽은 수(위) · 시각(아래), 승운님 글은 시각만.
      */
     private LinearLayout metaColumn(Entry entry) {
-        boolean mine = "cola".equals(entry.sender) || "owner".equals(entry.sender);
+        boolean mine = "owner".equals(entry.sender);
         LinearLayout meta = new LinearLayout(this);
         meta.setOrientation(LinearLayout.VERTICAL);
         meta.setGravity(Gravity.BOTTOM | Gravity.START);
