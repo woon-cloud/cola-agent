@@ -59,6 +59,7 @@ public final class AdminActivity extends Activity {
     private TextView advancedToggle;
     private TextView brainDownloadValue;
     private TextView gemmaDownloadValue;
+    private TextView smallDownloadValue;
     private TextView brainModeValue;
     // 129: 서버 두뇌를 제공자 목록으로 그린다(예전 groqValue·geminiValue 두 줄 대신).
     private final java.util.Map<String, TextView> providerRows = new java.util.HashMap<>();
@@ -526,6 +527,33 @@ public final class AdminActivity extends Activity {
                     })
                     .setNegativeButton("취소", null).show();
         });
+        smallDownloadValue = navRowValue(advancedBody, "작은 두뇌 Qwen3.5-2B 받기", () -> {
+            if (LocalBrain.readySmall(this)) {
+                Toast.makeText(this, "작은 두뇌는 이미 Qwen3.5-2B예요. 큰 두뇌 9B는 그대로예요.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (LocalBrain.downloading) {
+                new AlertDialog.Builder(this).setTitle("두뇌 받는 중")
+                        .setMessage("진행률은 상단바에서 볼 수 있어요. 취소해도 이어받을 수 있어요.")
+                        .setPositiveButton("취소하기", (d, w) -> LocalBrain.cancelDownload())
+                        .setNegativeButton("계속 받기", null).show();
+                return;
+            }
+            long free = getFilesDir().getUsableSpace();
+            long part = LocalBrain.smallPartBytes(this);
+            boolean enough = free > (LocalBrain.SMALL_BYTES - part) + 500_000_000L;
+            new AlertDialog.Builder(this).setTitle("작은 두뇌 바꾸기")
+                    .setMessage(String.format(java.util.Locale.KOREA,
+                            "Qwen3.5-2B 약 1.3GB를 받아 해시 검증 후 빠른 두뇌를 교체해요. 지금 남은 공간 약 %.1fGB예요. 실패하면 기존 두뇌 그대로고, 큰 두뇌 9B와 기본대화 서버우선은 그대로예요.%s",
+                            free / 1e9, enough ? "" : "\n\n공간이 부족해요."))
+                    .setPositiveButton(enough ? "받기" : "확인", (d, w) -> {
+                        if (!enough) return;
+                        android.content.Intent i = new android.content.Intent(this, AgentForegroundService.class);
+                        i.setAction(AgentForegroundService.ACTION_DOWNLOAD_SMALL);
+                        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
+                    })
+                    .setNegativeButton("취소", null).show();
+        });
         navRowValue(advancedBody, "새 이미지 엔진 받기 (Klein 시험)", () -> {
             if (KleinEngine.downloading) {
                 new AlertDialog.Builder(this).setTitle("새 이미지 엔진 받는 중")
@@ -721,13 +749,20 @@ public final class AdminActivity extends Activity {
         if (gemmaDownloadValue != null) {
             gemmaDownloadValue.setText(LocalBrain.gemmaDisabled(this) ? "Gemma 중지됨 · 눌러서 다시 시도"
                     : LocalBrain.gemmaSelected(this)
-                            ? ("qwen4".equals(LocalBrain.lastBrainUsed)
+                            ? (("qwen4".equals(LocalBrain.lastBrainUsed) || "qwen2".equals(LocalBrain.lastBrainUsed))
                                     ? "Gemma 선택됨 · Qwen이 답하는 중" : "사용 중 ✓ Gemma")
                     : LocalBrain.readyGemma(this) ? "준비됨 · 눌러서 선택 (지금 Qwen)"
                     : LocalBrain.downloading ? "받는 중… 눌러서 취소"
                     : LocalBrain.gemmaPartBytes(this) > 0
                             ? "이어받기 · " + (LocalBrain.gemmaPartBytes(this) * 100 / LocalBrain.GEMMA_BYTES) + "% 받음"
                             : "약 5.0GB");
+        }
+        if (smallDownloadValue != null) {
+            smallDownloadValue.setText(LocalBrain.readySmall(this) ? "사용 중 ✓ Qwen3.5-2B"
+                    : LocalBrain.downloading ? "받는 중… 눌러서 취소"
+                    : LocalBrain.smallPartBytes(this) > 0
+                            ? "이어받기 · " + (LocalBrain.smallPartBytes(this) * 100 / LocalBrain.SMALL_BYTES) + "% 받음"
+                            : "약 1.3GB · 가벼운 빠른 두뇌");
         }
         if (brainModeValue != null) {
             brainModeValue.setText(brainModeLabel(prefs.getString("brain_mode", "auto")));
