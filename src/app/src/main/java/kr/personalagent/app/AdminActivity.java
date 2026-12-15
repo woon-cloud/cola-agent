@@ -269,7 +269,7 @@ public final class AdminActivity extends Activity {
         return new String[]{
                 ServerBrain.statusSummary(this),
                 ServerBrain.chainSummary(this),
-                LocalBrain.ready9(this) ? "큰 두뇌 준비됨" : LocalBrain.readyFast(this) ? "빠른 두뇌 " + LocalBrain.fastBrainName(this) + " 준비됨" : "준비 안 됨"};
+                LocalBrain.ready9(this) ? "큰 두뇌 준비됨" : LocalBrain.readyFast(this) ? "작은 두뇌 " + LocalBrain.fastBrainName(this) + " 준비됨" : "준비 안 됨"};
     }
 
     // ── ② 기능 바로가기 ─────────────────────────────────────────────────
@@ -465,68 +465,7 @@ public final class AdminActivity extends Activity {
             i.setAction(AgentForegroundService.ACTION_DOWNLOAD_BRAIN);
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
         });
-        gemmaDownloadValue = navRowValue(advancedBody, "빠른 두뇌 Gemma 받기", () -> {
-            if (LocalBrain.downloading) {
-                new AlertDialog.Builder(this).setTitle("두뇌 받는 중")
-                        .setMessage("진행률은 상단바 알림에서 볼 수 있어요. 취소해도 받은 만큼은 남아서 다시 누르면 이어받아요.")
-                        .setPositiveButton("취소하기", (d, w) -> {
-                            LocalBrain.cancelDownload();
-                            Toast.makeText(this, "취소했어요. 다시 누르면 이어받아요.", Toast.LENGTH_LONG).show();
-                        })
-                        .setNegativeButton("계속 받기", null).show();
-                return;
-            }
-            if (LocalBrain.readyGemma(this) && LocalBrain.gemmaDisabled(this)) {
-                new AlertDialog.Builder(this).setTitle("Gemma 중지됨")
-                        .setMessage("Gemma를 올리다 앱이 두 번 종료돼서 Qwen으로 내려뒀어요. 파일이 손상됐을 수 있어요. 다시 시도하면 Gemma로 바꾸고, 또 종료되면 자동으로 Qwen으로 돌아와요.")
-                        .setPositiveButton("다시 시도", (d, w) -> {
-                            LocalBrain.setGemmaSelected(this, true);
-                            Toast.makeText(this, "빠른 두뇌를 Gemma로 다시 바꿨어요.", Toast.LENGTH_LONG).show();
-                            refresh();
-                        })
-                        .setNegativeButton("Qwen 그대로", null).show();
-                return;
-            }
-            if (LocalBrain.readyGemma(this)) {
-                boolean using = LocalBrain.gemmaSelected(this);
-                new AlertDialog.Builder(this).setTitle("빠른 두뇌 선택")
-                        .setMessage(using
-                                ? "지금 빠른 두뇌는 Gemma예요. 느리거나 뜨거우면 Qwen으로 되돌릴 수 있어요. Gemma가 실패하면 Qwen으로 폴백해요."
-                                : "Gemma가 준비됐어요. 지금은 Qwen 빠른 두뇌를 쓰고 있어요. 직접 선택할 때만 Gemma로 바뀌고, 실패하면 Qwen으로 폴백해요.")
-                        .setPositiveButton(using ? "Qwen으로 되돌리기" : "Gemma로 바꾸기", (d, w) -> {
-                            LocalBrain.setGemmaSelected(this, !using);
-                            Toast.makeText(this, using ? "빠른 두뇌를 Qwen으로 되돌렸어요."
-                                    : "빠른 두뇌를 Gemma로 바꿨어요. 실패하면 Qwen으로 폴백해요.",
-                                    Toast.LENGTH_LONG).show();
-                            refresh();
-                        })
-                        .setNegativeButton("그대로 두기", null).show();
-                return;
-            }
-            // 136 Cue 조건: 받기 전에 크기와 저장공간을 알리고 확인받는다.
-            long free = getFilesDir().getUsableSpace();
-            double needGb = LocalBrain.GEMMA_BYTES / 1_000_000_000.0;
-            double freeGb = free / 1_000_000_000.0;
-            long part = LocalBrain.gemmaPartBytes(this);
-            boolean enough = free > (LocalBrain.GEMMA_BYTES - part) + 500_000_000L;
-            new AlertDialog.Builder(this).setTitle("Gemma 빠른 두뇌 받기")
-                    .setMessage(String.format(java.util.Locale.KOREA,
-                            "파일 약 %.1fGB, 지금 남은 공간 약 %.1fGB예요. 다 받아도 자동으로 바뀌지 않고, 설정에서 직접 선택할 때만 Gemma를 써요. 선택 전에는 Qwen 그대로예요. 진행률은 상단바에서 보고, 취소·이어받기도 돼요.%s",
-                            needGb, freeGb, enough ? (part > 0
-                                    ? "\n\n이미 " + (part * 100 / LocalBrain.GEMMA_BYTES)
-                                            + "% 받아둔 게 있어 그만큼 이어받아요. 업데이트해도 지워지지 않아요."
-                                    : "")
-                                    : "\n\n공간이 부족해 지금은 받을 수 없어요."))
-                    .setPositiveButton(enough ? "받기" : "확인", (d, w) -> {
-                        if (!enough) return;
-                        Toast.makeText(this, "Gemma 받기 시작했어요. 다른 앱 써도 계속 받아요.",
-                                Toast.LENGTH_LONG).show();
-                        android.content.Intent i = new android.content.Intent(this, AgentForegroundService.class);
-                        i.setAction(AgentForegroundService.ACTION_DOWNLOAD_GEMMA);
-                        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
-                    })
-                    .setNegativeButton("취소", null).show();
-        });
+        // 144: Gemma 줄 제거 — 작은두뇌는 Kanana 하나로 통일한다.
         smallDownloadValue = navRowValue(advancedBody, "작은 두뇌 Kanana-2-3B 받기", () -> {
             if (LocalBrain.readyKanana(this)) {
                 Toast.makeText(this, "작은 두뇌는 이미 Kanana-2-3B예요. Qwen 폴백과 큰 두뇌 9B는 그대로예요. Powered by Kanana", Toast.LENGTH_LONG).show();
@@ -565,7 +504,7 @@ public final class AdminActivity extends Activity {
             }
             if (KleinEngine.ready(this)) {
                 Toast.makeText(this, KleinEngine.loadLibrary(this)
-                        ? "새 이미지 엔진이 준비됐어요. 기존 엔진도 그대로 있어요."
+                        ? "새 이미지 엔진이 준비됐어요."
                         : "파일은 있는데 엔진 로드에 실패했어요: " + KleinEngine.lastLoadError + " 기존 엔진은 그대로예요.", Toast.LENGTH_LONG).show();
                 return;
             }
@@ -574,7 +513,7 @@ public final class AdminActivity extends Activity {
             boolean enough = free > (KleinEngine.TOTAL_BYTES - have) + 500_000_000L;
             new AlertDialog.Builder(this).setTitle("새 이미지 엔진 받기")
                     .setMessage(String.format(java.util.Locale.KOREA,
-                            "엔진 약 63MB와 모델 세트 합쳐 약 %.1fGB예요. 지금 남은 공간 약 %.1fGB, 이미 받은 건 약 %.1fGB예요. 이어받기와 해시 검증을 하고, 실패해도 기존 이미지 엔진은 그대로예요.%s",
+                            "모델 세트 약 %.1fGB예요(엔진은 앱에 들어 있어요). 지금 남은 공간 약 %.1fGB, 이미 받은 건 약 %.1fGB예요. 이어받기와 해시 검증을 하고, 실패해도 기존 이미지 엔진은 그대로예요.%s",
                             KleinEngine.TOTAL_BYTES / 1e9, free / 1e9, have / 1e9,
                             enough ? "" : "\n\n공간이 부족해 지금은 받을 수 없어요."))
                     .setPositiveButton(enough ? "받기" : "확인", (d, w) -> {
@@ -745,17 +684,6 @@ public final class AdminActivity extends Activity {
         if (brainDownloadValue != null) {
             brainDownloadValue.setText(LocalBrain.ready9(this) ? "준비됨 ✓ 최신"
                     : LocalBrain.downloading ? "받는 중…" : "약 5.7GB");
-        }
-        if (gemmaDownloadValue != null) {
-            gemmaDownloadValue.setText(LocalBrain.gemmaDisabled(this) ? "Gemma 중지됨 · 눌러서 다시 시도"
-                    : LocalBrain.gemmaSelected(this)
-                            ? (("qwen4".equals(LocalBrain.lastBrainUsed) || "qwen2".equals(LocalBrain.lastBrainUsed))
-                                    ? "Gemma 선택됨 · Qwen이 답하는 중" : "사용 중 ✓ Gemma")
-                    : LocalBrain.readyGemma(this) ? "준비됨 · 눌러서 선택 (지금 Qwen)"
-                    : LocalBrain.downloading ? "받는 중… 눌러서 취소"
-                    : LocalBrain.gemmaPartBytes(this) > 0
-                            ? "이어받기 · " + (LocalBrain.gemmaPartBytes(this) * 100 / LocalBrain.GEMMA_BYTES) + "% 받음"
-                            : "약 5.0GB");
         }
         if (smallDownloadValue != null) {
             smallDownloadValue.setText(LocalBrain.readyKanana(this) ? "사용 중 ✓ Kanana-2-3B"
@@ -1322,7 +1250,7 @@ public final class AdminActivity extends Activity {
     private String brainModeLabel(String mode) {
         if ("phone".equals(mode)) return "폰 두뇌만";
         if ("server".equals(mode)) return "서버 두뇌만";
-        if ("fast".equals(mode)) return "빠른 두뇌만";
+        if ("fast".equals(mode)) return "작은 두뇌만";
         if ("big".equals(mode)) return "큰 두뇌만";
         // 129: 제공자가 늘어 이름을 다 적으면 줄을 넘치므로 개수로 짧게.
         int linked = ServerBrain.connectedCount(this);
