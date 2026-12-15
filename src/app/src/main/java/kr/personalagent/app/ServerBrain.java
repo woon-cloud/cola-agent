@@ -722,7 +722,7 @@ public final class ServerBrain {
      * 123에서 30초→8초로 줄인 값을 그대로 유지한다.
      */
     public static Result generateFastChain(Context c, String prompt, LocalBrain.Stream stream) {
-        return generate(c, prompt, stream, SYSTEM, 160, 0.7, 6000, ROLE_CHAT); // 137: 빠른 경로는 서버 대기 총 6초
+        return generate(c, prompt, stream, SYSTEM, 160, 0.7, 12000, ROLE_CHAT); // 137: 빠른 경로는 서버 대기 총 12초(143 피클)
     }
 
     /** 예약 작업 실행용(백그라운드). */
