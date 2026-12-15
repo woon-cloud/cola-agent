@@ -168,7 +168,20 @@ public final class AgentDb extends SQLiteOpenHelper {
                 "messages", new String[]{"role", "body"}, "role NOT IN ('work','system')", null, null, null,
                 "id DESC", String.valueOf(limit))) {
             while (cursor.moveToNext()) {
-                result.add(0, cursor.getString(0) + ": " + cursor.getString(1));
+                // 145 피클: owner:/agent: 라벨을 모델이 흉내 내지 않게 한국어로 바꾼다.
+                String role = cursor.getString(0);
+                String label = "owner".equals(role) ? "사용자" : "agent".equals(role) ? "콜라" : role;
+                String body = cursor.getString(1);
+                if (body == null || body.trim().isEmpty()) continue;
+                // 진단 줄(초 걸렸어요)을 프롬프트에 넣으면 모델이 베낀다. 컷한다.
+                StringBuilder clean = new StringBuilder();
+                for (String line : body.split("\n")) {
+                    if (line.contains("초 걸렸어요")) continue;
+                    if (clean.length() > 0) clean.append(" ");
+                    clean.append(line.trim());
+                }
+                if (clean.length() == 0) continue;
+                result.add(0, label + ": " + clean);
             }
         }
         return result;
