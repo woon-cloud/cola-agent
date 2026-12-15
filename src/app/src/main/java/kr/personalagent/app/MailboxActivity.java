@@ -491,7 +491,8 @@ public final class MailboxActivity extends Activity {
             transcript.addView(more, moreParams);
         }
         for (int i = from; i < entries.size(); i++) {
-            addBubble(entries.get(i), i > 0 ? entries.get(i - 1) : null);
+            addBubble(entries.get(i), i > 0 ? entries.get(i - 1) : null,
+                    i + 1 < entries.size() ? entries.get(i + 1) : null);
         }
         String lastRead = prefs.getString("mailbox_last_read_stamp", "");
         int unread = 0;
@@ -539,19 +540,27 @@ public final class MailboxActivity extends Activity {
         return unread;
     }
 
-    private String readerChecks(Entry entry) {
-        StringBuilder sb = new StringBuilder();
+    /**
+     * 읽은 비서 / 안 읽은 비서를 이름으로. 우편함 [읽음] 줄(readUpTo) 계산을 그대로 쓴다.
+     * 전원 읽었으면 "모두 읽음".
+     */
+    private String readSummary(Entry entry) {
+        StringBuilder read = new StringBuilder();
+        StringBuilder unread = new StringBuilder();
         String[][] names = {{"Muse", "Muse"}, {"pickle", "피클"}, {"cola", "콜라"},
                 {"cue", "Cue"}, {"clicki", "클릭이"}};
         for (String[] name : names) {
             if (name[0].equals(entry.sender)) continue;
             String upTo = readUpTo.get(name[0]);
-            if (upTo != null && upTo.compareTo(entry.stamp) >= 0) {
-                if (sb.length() > 0) sb.append("  ");
-                sb.append("✅ ").append(name[1]);
-            }
+            boolean did = upTo != null && upTo.compareTo(entry.stamp) >= 0;
+            StringBuilder target = did ? read : unread;
+            if (target.length() > 0) target.append("·");
+            target.append(name[1]);
         }
-        return sb.toString();
+        if (read.length() == 0 && unread.length() == 0) return "";
+        if (unread.length() == 0) return "모두 읽음";
+        if (read.length() == 0) return "안 읽음: " + unread;
+        return "읽음: " + read + " · 안 읽음: " + unread;
     }
 
     /**
@@ -646,25 +655,24 @@ public final class MailboxActivity extends Activity {
     }
 
     /**
-     * 카카오톡식 말풍선(2026-12-15 120).
-     * 왼쪽에 36dp 실제 앱 아이콘 프로필 + 이름 + [말풍선][시각 HH:mm],
+     * 카카오톡식 말풍선(2026-12-15 123).
+     * 왼쪽에 36dp 글자 프로필(피클·클릭·Muse·Cue) + 이름 + [말풍선][안 읽은 수/시각],
      * 같은 사람이 잇달아 쓰면 프로필·이름을 빼고 44dp 들여쓴다.
-     * 콜라·승운님 글은 오른쪽에 [시각/상태][말풍선]으로 붙는다.
+     * 콜라·승운님 글은 오른쪽에 [시각][말풍선][프로필]로 붙는다.
+     *
+     * 123에서 세 가지를 고쳤다.
+     * ① 시각을 46dp 고정 메타 열에 넣고 singleLine으로 못 박아 "16:\n35"처럼 깨지지 않는다.
+     * ② 말풍선 아래에 읽은 비서·안 읽은 비서 이름을 그대로 보여준다(숫자만으로는 몰랐다).
+     * ③ 프로필은 말풍선 아래가 아니라 이름 줄과 나란히 위쪽(Gravity.TOP)에 붙인다.
      */
-    /**
-     * 카카오톡식 말풍선(2026-12-15 120).
-     * 왼쪽에 36dp 실제 앱 아이콘 프로필 + 이름 + [말풍선][시각 HH:mm],
-     * 같은 사람이 잇달아 쓰면 프로필·이름을 빼고 44dp 들여쓴다.
-     * 콜라·승운님 글은 오른쪽에 [시각/상태][말풍선]으로 붙는다.
-     */
-    private void addBubble(Entry entry, Entry previous) {
+    private void addBubble(Entry entry, Entry previous, Entry next) {
         boolean mine = "cola".equals(entry.sender) || "owner".equals(entry.sender);
-        boolean grouped = !mine && previous != null
+        boolean grouped = previous != null
                 && previous.sender.equals(entry.sender)
                 && sameTalkWindow(previous.stamp, entry.stamp);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.BOTTOM);
+        row.setGravity(Gravity.TOP);
         row.setPadding(0, grouped ? dp(1) : dp(9), 0, dp(2));
 
         if (!mine) {
@@ -673,12 +681,8 @@ public final class MailboxActivity extends Activity {
                 View spacer = new View(this);
                 row.addView(spacer, new LinearLayout.LayoutParams(dp(44), 1));
             } else {
-                ImageView profile = new ImageView(this);
-                profile.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                UiTheme.roundedClip(profile, 99);
-                profile.setImageResource(avatarFor(entry.sender));
-                profile.setContentDescription(senderLabel(entry) + " 프로필");
-                row.addView(profile, new LinearLayout.LayoutParams(dp(36), dp(36)));
+                row.addView(profileBadge(entry.sender),
+                        new LinearLayout.LayoutParams(dp(36), dp(36)));
                 View gap = new View(this);
                 row.addView(gap, new LinearLayout.LayoutParams(dp(8), 1));
             }
@@ -704,35 +708,56 @@ public final class MailboxActivity extends Activity {
         line.setOrientation(LinearLayout.HORIZONTAL);
         line.setGravity(Gravity.BOTTOM);
         TextView bubble = buildBubbleView(entry);
-        TextView time = new TextView(this);
-        // 승운님 글은 [시각/상태]로: 보내는 중·못 보냈어요를 시각 옆에 붙인다.
-        String timeText = timeOf(entry.stamp);
-        if (entry.state == Entry.STATE_SENDING) timeText = "보내는 중… " + timeText;
-        else if (entry.state == Entry.STATE_FAILED) timeText = "못 보냈어요 " + timeText;
-        time.setText(timeText.trim());
-        time.setTextSize(10);
-        time.setTextColor(UiTheme.CHAT_FAINT);
-        time.setPadding(dp(5), 0, dp(5), dp(3));
         if (mine) {
-            // 승운님·콜라 글: [시각/상태][말풍선]
-            line.addView(time);
+            // 승운님·콜라 글: [시각][말풍선][프로필]
+            line.addView(metaColumn(entry));
             line.addView(bubble);
         } else {
-            // 비서 글: [말풍선][안 읽은 수][시각]
+            // 비서 글: [말풍선][안 읽은 수(위)/시각(아래)]
             line.addView(bubble);
-            int unread = unreadCountFor(entry);
-            if (unread > 0) {
-                TextView unreadView = new TextView(this);
-                unreadView.setText(String.valueOf(unread));
-                unreadView.setTextSize(10);
-                unreadView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-                unreadView.setTextColor(UiTheme.CHAT_ACCENT);
-                unreadView.setPadding(dp(4), 0, 0, dp(3));
-                line.addView(unreadView);
-            }
-            line.addView(time);
+            line.addView(metaColumn(entry));
         }
         column.addView(line);
+
+        if (mine) {
+            if (grouped) {
+                View spacer = new View(this);
+                row.addView(spacer, new LinearLayout.LayoutParams(dp(44), 1));
+            } else {
+                View gap = new View(this);
+                row.addView(gap, new LinearLayout.LayoutParams(dp(8), 1));
+                row.addView(profileBadge(entry.sender),
+                        new LinearLayout.LayoutParams(dp(36), dp(36)));
+            }
+        }
+
+        // 승운님 글의 보내는 중·못 보냈어요는 시각 옆이 아니라 말풍선 아래 줄에 둔다.
+        // 메타 열(46dp)에 넣으면 시각과 함께 두 줄로 깨지기 때문이다.
+        if (mine && entry.state != Entry.STATE_SENT) {
+            TextView state = new TextView(this);
+            state.setText(entry.state == Entry.STATE_SENDING ? "보내는 중…" : "못 보냈어요");
+            state.setTextSize(10);
+            state.setTextColor(entry.state == Entry.STATE_SENDING
+                    ? UiTheme.CHAT_FAINT : UiTheme.CHAT_ACCENT);
+            state.setPadding(dp(2), dp(2), dp(2), 0);
+            column.addView(state);
+        }
+
+        // 읽은 비서·안 읽은 비서 이름(123). 숫자만으로는 누가 읽었는지 알 수 없었다.
+        // "모두 읽음"은 같은 사람 글이 이어질 때 반복하지 않으려고 묶음 끝에서만 띄운다.
+        if (!mine) {
+            String summary = readSummary(entry);
+            boolean lastOfGroup = next == null || !next.sender.equals(entry.sender)
+                    || !sameTalkWindow(entry.stamp, next.stamp);
+            if (!summary.isEmpty() && (!summary.equals("모두 읽음") || lastOfGroup)) {
+                TextView readView = new TextView(this);
+                readView.setText(summary);
+                readView.setTextSize(10);
+                readView.setTextColor(UiTheme.CHAT_MUTED);
+                readView.setPadding(dp(2), dp(2), dp(2), dp(4));
+                column.addView(readView);
+            }
+        }
 
         // 첨부 사진 썸네일(폰 안에만 보관된 사본). 원격 글은 본문 기록으로 잇는다.
         File photo = photoFileFor(entry);
@@ -756,17 +781,6 @@ public final class MailboxActivity extends Activity {
                 image.setLayoutParams(imageParams);
                 column.addView(image);
             }
-        }
-
-        // ✅ 읽음 확인(비서마다 남긴 [읽음] 기록).
-        String checks = readerChecks(entry);
-        if (!checks.isEmpty()) {
-            TextView checkView = new TextView(this);
-            checkView.setText(checks);
-            checkView.setTextSize(10);
-            checkView.setTextColor(UiTheme.CHAT_MUTED);
-            checkView.setPadding(dp(2), dp(2), dp(2), dp(4));
-            column.addView(checkView);
         }
 
         if (entry.state == Entry.STATE_FAILED) {
@@ -815,9 +829,10 @@ public final class MailboxActivity extends Activity {
         bubble.setTextSize(15);
         bubble.setLineSpacing(0, 1.3f);
         bubble.setTextIsSelectable(true);
-        // 프로필 44dp와 좌우 여백을 뺀 폭까지만. 긴 단어·URL이 화면을 넘지 않는다.
-        bubble.setMaxWidth(getResources().getDisplayMetrics().widthPixels
-                - dp(44) - dp(30) - dp(44));
+        // 프로필(44dp)과 메타 열(46dp+여백)을 뺀 폭까지만. 시각이 두 줄로 깨지지 않는다.
+        // 123: UiInsets가 좌우 기본 여백을 18dp로 잡으니 그만큼 더 빼서 메타 열이 잘리지 않게 한다.
+        bubble.setMaxWidth(Math.max(dp(120), getResources().getDisplayMetrics().widthPixels
+                - dp(44) - dp(36) - dp(52)));
         if (android.os.Build.VERSION.SDK_INT >= 29) {
             bubble.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_HIGH_QUALITY);
             bubble.setHyphenationFrequency(
@@ -896,13 +911,85 @@ public final class MailboxActivity extends Activity {
         return UiTheme.CHAT_FAINT;
     }
 
-    /** 보낸 사람의 실제 앱 아이콘. 콜라는 히어로 캐릭터를 쓴다. */
-    private int avatarFor(String sender) {
-        if ("pickle".equals(sender)) return R.drawable.avatar_pickle;
-        if ("cue".equals(sender)) return R.drawable.avatar_cue;
-        if ("clicki".equals(sender)) return R.drawable.avatar_clicki;
-        if ("Muse".equals(sender)) return R.drawable.avatar_muse;
-        return R.drawable.ic_cola_hero_idle;
+    /** 프로필 원형 색(123). 승운님이 정한 톤 그대로 쓴다. */
+    private static final int BADGE_PICKLE = android.graphics.Color.rgb(46, 155, 91);   // #2E9B5B
+    private static final int BADGE_CLICKI = android.graphics.Color.rgb(47, 53, 66);   // #2F3542
+    private static final int BADGE_MUSE = android.graphics.Color.rgb(37, 99, 235);    // #2563EB
+    private static final int BADGE_COLA = android.graphics.Color.rgb(200, 62, 59);    // #C83E3B
+    private static final int BADGE_CUE = android.graphics.Color.rgb(2, 132, 199);     // #0284C7
+    private static final int BADGE_OWNER = android.graphics.Color.rgb(156, 122, 84);  // #9C7A54
+
+    /** 프로필 안에 넣는 글자(승운님 지정): 피클 · 클릭 · Muse · 콜라 · 승운 · Cue. */
+    private String badgeLabel(String sender) {
+        if ("pickle".equals(sender)) return "피클";
+        if ("clicki".equals(sender)) return "클릭";
+        if ("Muse".equals(sender)) return "Muse";
+        if ("cue".equals(sender)) return "Cue";
+        if ("cola".equals(sender)) return "콜라";
+        return "승운";
+    }
+
+    private int badgeColor(String sender) {
+        if ("pickle".equals(sender)) return BADGE_PICKLE;
+        if ("clicki".equals(sender)) return BADGE_CLICKI;
+        if ("Muse".equals(sender)) return BADGE_MUSE;
+        if ("cue".equals(sender)) return BADGE_CUE;
+        if ("cola".equals(sender)) return BADGE_COLA;
+        return BADGE_OWNER;
+    }
+
+    /** 36dp 원형 글자 프로필(123). 앱 아이콘 대신 이름만 넣는다(승운님 지시). */
+    private TextView profileBadge(String sender) {
+        TextView badge = new TextView(this);
+        badge.setText(badgeLabel(sender));
+        // "Muse"처럼 네 글자도 36dp 원을 넘지 않게 10sp·좌우 여백 0으로 맞춘다.
+        badge.setTextSize(10);
+        badge.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        badge.setTextColor(android.graphics.Color.WHITE);
+        badge.setGravity(Gravity.CENTER);
+        badge.setIncludeFontPadding(false);
+        badge.setSingleLine(true);
+        badge.setPadding(0, 0, 0, 0);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setColor(badgeColor(sender));
+        badge.setBackground(bg);
+        badge.setContentDescription(badgeLabel(sender) + " 프로필");
+        return badge;
+    }
+
+    /**
+     * 말풍선 옆 메타 열. 폭을 46dp로 고정해 "16:35"가 절대 두 줄로 깨지지 않는다(123).
+     * 비서 글은 안 읽은 수(위) · 시각(아래), 승운님·콜라 글은 시각만.
+     */
+    private LinearLayout metaColumn(Entry entry) {
+        boolean mine = "cola".equals(entry.sender) || "owner".equals(entry.sender);
+        LinearLayout meta = new LinearLayout(this);
+        meta.setOrientation(LinearLayout.VERTICAL);
+        meta.setGravity(Gravity.BOTTOM | Gravity.START);
+        if (!mine) {
+            int unread = unreadCountFor(entry);
+            if (unread > 0) {
+                TextView unreadView = new TextView(this);
+                unreadView.setText(String.valueOf(unread));
+                unreadView.setTextSize(10);
+                unreadView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                unreadView.setTextColor(UiTheme.CHAT_ACCENT);
+                unreadView.setSingleLine(true);
+                unreadView.setPadding(dp(5), 0, 0, dp(1));
+                meta.addView(unreadView);
+            }
+        }
+        TextView time = new TextView(this);
+        time.setText(timeOf(entry.stamp));
+        time.setTextSize(10);
+        time.setTextColor(UiTheme.CHAT_FAINT);
+        time.setSingleLine(true);
+        time.setPadding(dp(5), 0, dp(2), dp(2));
+        meta.addView(time);
+        meta.setLayoutParams(new LinearLayout.LayoutParams(
+                dp(46), ViewGroup.LayoutParams.WRAP_CONTENT));
+        return meta;
     }
 
     /** "yyyy-MM-dd HH:mm"의 시:분만. 형식이 다르면 빈 문자열. */
