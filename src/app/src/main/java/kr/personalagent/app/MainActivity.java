@@ -4101,19 +4101,19 @@ public final class MainActivity extends Activity {
             for (String[] item : items) {
                 String role = item[1];
                 String text = item[2];
-                if ("owner".equals(role)) { addBubble(true, text); previousSystem = ""; }
+                if ("owner".equals(role)) { addBubble(true, text, true, Long.parseLong(item[0])); previousSystem = ""; }
                 else if ("work".equals(role)) { addWorkCard(Long.parseLong(item[0]), text); previousSystem = ""; }
                 else if ("system".equals(role) || isLegacySystemNotice(text)) {
                     String label = systemNoticeLabel(text);
-                    if (!label.equals(previousSystem)) addSystemPill(label, text);
+                    if (!label.equals(previousSystem)) addSystemPill(label, text, Long.parseLong(item[0]));
                     previousSystem = label;
                 } else if ("agent".equals(role)) {
                     previousSystem = "";
                     if (text.startsWith("스스로 점검해서")) {
                         text = "스스로 점검해서 업데이트를 건의했어요.\n오른쪽 위 메뉴의 ‘건의 기록’에서 확인할 수 있어요.";
                     }
-                    addBubble(false, text);
-                } else { addBubble(false, text); previousSystem = ""; }
+                    addBubble(false, text, true, Long.parseLong(item[0]));
+                } else { addBubble(false, text, true, Long.parseLong(item[0])); previousSystem = ""; }
             }
         }
         transcriptScroll.post(() -> transcriptScroll.scrollTo(0,
@@ -4220,6 +4220,14 @@ public final class MainActivity extends Activity {
             if (!expandedWorkCards.remove(id)) expandedWorkCards.add(id);
             body.setText(workCardText(id, WorkCards.read(db, id)));
         });
+        // 111(승운님): 작업카드도 길게 눌러 지울 수 있게. 기록만 지워지고
+        // 진행 중 작업 자체나 결과 파일은 지워지지 않는다.
+        View.OnLongClickListener deleteCard = v -> {
+            confirmDeleteMessage(id, "이 작업카드를 지울까요?\n기록만 지워지고 결과 파일은 그대로예요.");
+            return true;
+        };
+        box.setOnLongClickListener(deleteCard);
+        body.setOnLongClickListener(deleteCard);
         workCardViews.put(id, body);
         String cardStatus = card.optString("status", "");
         if ("진행 중".equals(cardStatus) || "대기 중".equals(cardStatus)) {
@@ -4337,7 +4345,7 @@ public final class MainActivity extends Activity {
     }
 
     /** 시스템 알림은 가운데 한 줄 작은 알약으로만. 누르면 전체 내용을 본다. */
-    private void addSystemPill(String label, String fullText) {
+    private void addSystemPill(String label, String fullText, long messageId) {
         TextView pill = new TextView(this);
         pill.setText("· " + label + " ·");
         pill.setTextSize(11);
@@ -4372,6 +4380,7 @@ public final class MainActivity extends Activity {
                     })
                     .show();
         });
+        pill.setOnLongClickListener(v -> { confirmDeleteMessage(messageId, "이 알림을 지울까요?"); return true; });
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.setMargins(dp(24), 0, dp(24), dp(7));
@@ -4385,6 +4394,25 @@ public final class MainActivity extends Activity {
     }
 
     private TextView addBubble(boolean mine, String text, boolean foldable) {
+        return addBubble(mine, text, foldable, 0L);
+    }
+
+    private void confirmDeleteMessage(long messageId, String message) {
+        if (messageId <= 0) return;
+        new AlertDialog.Builder(this)
+                .setMessage(message)
+                .setPositiveButton("삭제", (d, w) -> {
+                    int removed = db.deleteMessage(messageId);
+                    lastTranscriptHash = 0;
+                    Toast.makeText(this, removed > 0 ? "지웠어요." : "이미 지워졌어요.",
+                            Toast.LENGTH_SHORT).show();
+                    refresh();
+                })
+                .setNegativeButton("취소", null)
+                .show();
+    }
+
+    private TextView addBubble(boolean mine, String text, boolean foldable, long messageId) {
         TextView bubble = new TextView(this);
         boolean longText = foldable && text != null && text.length() > 900;
         int bubbleKey = text == null ? 0 : text.hashCode();
@@ -4424,7 +4452,13 @@ public final class MainActivity extends Activity {
         bubble.setElevation(dp(1));
         bubble.setOnLongClickListener(v -> {
             new AlertDialog.Builder(this)
-                    .setItems(new String[]{"복사하기", "공유하기"}, (dialog, which) -> {
+                    .setItems(messageId > 0
+                            ? new String[]{"복사하기", "공유하기", "삭제하기"}
+                            : new String[]{"복사하기", "공유하기"}, (dialog, which) -> {
+                        if (which == 2) {
+                            confirmDeleteMessage(messageId, "이 대화를 지울까요?");
+                            return;
+                        }
                         if (which == 0) {
                             android.content.ClipboardManager clipboard =
                                     getSystemService(android.content.ClipboardManager.class);
