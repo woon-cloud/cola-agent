@@ -40,9 +40,7 @@ public final class PhotoEditActivity extends Activity {
     private EditText promptView;
     private SeekBar strengthBar;
     private Button convertButton;
-    private int styleIndex = 0;
     private boolean keepFace = true;
-    private final java.util.List<Button> styleButtons = new java.util.ArrayList<>();
     private final java.util.List<Button> faceButtons = new java.util.ArrayList<>();
     private Bitmap current;
     private Bitmap exampleBitmap;
@@ -175,7 +173,10 @@ public final class PhotoEditActivity extends Activity {
 
         // 예시 옷 사진칸(선택): 다른 사람 옷 캡처를 첨부하면 그 옷 색을 참고한다.
         // 사진은 폰 안에만 보관하고 밖으로 올리지 않는다.
-        TextView exampleLabel = label("예시 옷 사진 (선택)");
+        TextView exampleLabel = label("참고 옷 사진 (선택)");
+        exampleLabel.setTextColor(Color.WHITE);
+        exampleLabel.setTextSize(15);
+        exampleLabel.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         root.addView(exampleLabel);
         examplePreview = new ImageView(this);
         examplePreview.setAdjustViewBounds(true);
@@ -185,11 +186,11 @@ public final class PhotoEditActivity extends Activity {
         exampleStatus = new TextView(this);
         exampleStatus.setTextColor(UiTheme.FAINT);
         exampleStatus.setTextSize(12);
-        exampleStatus.setText("첨부하면 예시 옷의 색을 참고해 비슷한 색으로 바꿔요. 예시 사진은 폰 안에만 두고 밖으로 올리지 않아요.");
+        exampleStatus.setText("첨부하면 참고 옷의 색을 참고해 비슷한 색으로 바꿔요. 참고 사진은 폰 안에만 두고 밖으로 올리지 않아요.");
         root.addView(exampleStatus);
         LinearLayout exampleRow = row();
-        exampleRow.addView(button("예시 옷 사진 첨부", v -> pickExample()));
-        exampleRow.addView(button("예시 지우기", v -> clearExample()));
+        exampleRow.addView(button("참고 옷 사진 첨부", v -> pickExample()));
+        exampleRow.addView(button("참고 지우기", v -> clearExample()));
         root.addView(exampleRow);
         restoreExample();
 
@@ -230,23 +231,7 @@ public final class PhotoEditActivity extends Activity {
         englishPromptView.setVisibility(android.view.View.GONE);
         root.addView(englishPromptView);
 
-        String[] examples = {"배경을 바닷가로 바꿔줘", "웃는 표정으로 바꿔줘", "옷을 빨간색으로 바꿔줘",
-                "옆 사람 지워줘", "겨울 분위기로 바꿔줘", "카페에 있는 것처럼 바꿔줘"};
-        LinearLayout chipRow = null;
-        for (int i = 0; i < examples.length; i++) {
-            if (i % 2 == 0) {
-                chipRow = row();
-                root.addView(chipRow);
-            }
-            String example = examples[i];
-            Button chip = button(example, v -> {
-                promptView.setText(example);
-                promptView.setSelection(example.length());
-                promptView.requestFocus();
-            });
-            UiTheme.chip(chip); chip.setTextSize(13);
-            chipRow.addView(chip);
-        }
+        // 113: 예시문 버튼 6개 제거(승운님 지시).
 
         strengthLabel = label("");
         root.addView(strengthLabel);
@@ -264,34 +249,8 @@ public final class PhotoEditActivity extends Activity {
         refreshStrengthLabel();
 
 
-        // 옷 스타일·얼굴 선택 (기본: 깊은 V넥 레이스 / 얼굴 그대로)
-        styleIndex = getSharedPreferences("photo_edit", MODE_PRIVATE).getInt("styleIndex", 0);
+        // 113: 옷 스타일 선택 UI 제거(승운님 지시). 기본 깊은 V넥 레이스 경로 고정, 얼굴 선택만 유지.
         keepFace = getSharedPreferences("photo_edit", MODE_PRIVATE).getBoolean("keepFace", true);
-        TextView styleLabel = new TextView(this);
-        styleLabel.setText("옷 스타일");
-        styleLabel.setTextColor(UiTheme.MUTED);
-        styleLabel.setPadding(0, dp(14), 0, dp(4));
-        root.addView(styleLabel);
-        LinearLayout styleRow1 = new LinearLayout(this);
-        styleRow1.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout styleRow2 = new LinearLayout(this);
-        styleRow2.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < ImagePromptTranslator.STYLE_LABELS.length; i++) {
-            final int idx = i;
-            Button b = new Button(this);
-            b.setText(ImagePromptTranslator.STYLE_LABELS[i]);
-            b.setAllCaps(false);
-            b.setOnClickListener(v -> {
-                styleIndex = idx;
-                getSharedPreferences("photo_edit", MODE_PRIVATE).edit()
-                        .putInt("styleIndex", idx).apply();
-                refreshStyleButtons();
-            });
-            styleButtons.add(b);
-            (i < 2 ? styleRow1 : styleRow2).addView(b);
-        }
-        root.addView(styleRow1);
-        root.addView(styleRow2);
         TextView faceLabel = new TextView(this);
         faceLabel.setText("얼굴");
         faceLabel.setTextColor(UiTheme.MUTED);
@@ -309,13 +268,13 @@ public final class PhotoEditActivity extends Activity {
                 keepFace = keep;
                 getSharedPreferences("photo_edit", MODE_PRIVATE).edit()
                         .putBoolean("keepFace", keep).apply();
-                refreshStyleButtons();
+                refreshFaceButtons();
             });
             faceButtons.add(b);
             faceRow.addView(b);
         }
         root.addView(faceRow);
-        refreshStyleButtons();
+        refreshFaceButtons();
 
         convertButton = new Button(this);
         convertButton.setText("지시대로 사진 수정하기");
@@ -502,7 +461,7 @@ public final class PhotoEditActivity extends Activity {
         exampleBitmap = null;
         ExampleClothing.clear(this);
         refreshExampleUi();
-        Toast.makeText(this, "예시 옷 사진을 지웠어요.", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "참고 옷 사진을 지웠어요.", Toast.LENGTH_SHORT).show();
     }
 
     private void refreshExampleUi() {
@@ -512,12 +471,12 @@ public final class PhotoEditActivity extends Activity {
             examplePreview.setVisibility(android.view.View.VISIBLE);
             String desc = ExampleClothing.describe(exampleBitmap);
             exampleStatus.setText(desc.isEmpty()
-                    ? "예시 옷 사진이 첨부돼 있어요. 폰 안에만 보관해요."
-                    : "예시 옷 사진이 첨부돼 있어요. 색 참고: " + desc + " (폰 안에만 보관해요)");
+                    ? "참고 옷 사진이 첨부돼 있어요. 폰 안에만 보관해요."
+                    : "참고 옷 사진이 첨부돼 있어요. 색 참고: " + desc + " (폰 안에만 보관해요)");
         } else {
             examplePreview.setImageBitmap(null);
             examplePreview.setVisibility(android.view.View.GONE);
-            exampleStatus.setText("첨부하면 예시 옷의 색을 참고해 비슷한 색으로 바꿔요. 예시 사진은 폰 안에만 두고 밖으로 올리지 않아요.");
+            exampleStatus.setText("첨부하면 참고 옷의 색을 참고해 비슷한 색으로 바꿔요. 참고 사진은 폰 안에만 두고 밖으로 올리지 않아요.");
         }
     }
 
@@ -541,7 +500,7 @@ public final class PhotoEditActivity extends Activity {
                 exampleBitmap = scaleDown(picked, 1024);
                 ExampleClothing.save(this, exampleBitmap);
                 refreshExampleUi();
-                Toast.makeText(this, "예시 옷 사진을 첨부했어요. 폰 안에만 보관해요.", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "참고 옷 사진을 첨부했어요. 폰 안에만 보관해요.", Toast.LENGTH_SHORT).show();
                 return;
             } else if (requestCode == REQUEST_PICK_PHOTO && data.getData() != null) {
                 bitmap = decodeDownsampled(data.getData());
@@ -620,7 +579,7 @@ public final class PhotoEditActivity extends Activity {
         // 화면을 나갔다 들어와도 n/12·취소·결과가 그대로 남고, 채팅은 이 상태로 즉답한다.
         String exampleDesc = exampleBitmap == null ? "" : ExampleClothing.describe(exampleBitmap);
         job = ImageJobs.start(this, ImageJobs.KIND_PHOTO, source, mask, userEdited,
-                instruction, styleIndex, keepFace, strength, exampleDesc);
+                instruction, 0, keepFace, strength, exampleDesc);
         if (job == null) {
             statusView.setText("이미 다른 이미지 작업이 돌고 있어요. 그 작업이 끝난 뒤에 다시 눌러주세요.");
             return;
@@ -831,12 +790,7 @@ public final class PhotoEditActivity extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    private void refreshStyleButtons() {
-        for (int i = 0; i < styleButtons.size(); i++) {
-            if (i == styleIndex) UiTheme.selected(styleButtons.get(i));
-            else UiTheme.chip(styleButtons.get(i));
-            styleButtons.get(i).setTextSize(13);
-        }
+    private void refreshFaceButtons() {
         for (int i = 0; i < faceButtons.size(); i++) {
             boolean sel = (i == 0) == keepFace;
             if (sel) UiTheme.selected(faceButtons.get(i));
