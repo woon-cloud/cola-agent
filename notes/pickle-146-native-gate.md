@@ -13,7 +13,7 @@
 | (a) | 16KB 정렬 | 검사 대상 모든 `.so` 에서 `PT_LOAD p_align >= 0x4000` 필수. 0x1000 시험본이 **중단**되는 것 확인. 굳이 통과시켜야 하는 서드파티가 생기면 `ALIGN_EXEMPT` 에 이름을 넣고 근거를 주석으로 남긴다. |
 | (b)(c) | OpenCL·ggml 경로 | `libggml-base.so` · `libggml.so` · `libggml-cpu.so` · `libOpenCL.so` 를 DT_NEEDED 허용목록에 넣어 **하드 FAIL 없이 진행**. `libOpenCL.so` 의존은 WARN 한 줄(기기에 없으면 CPU 폴백), 함께 패키징되지 않은 ggml 의존도 WARN. |
 | (e) | binutils 폴백 | `shutil.which('readelf'/'nm')` 이 없으면 `FileNotFoundError` 로 죽지 않고 순수 파이썬 ELF 파서(`_elf_facts`)로 계속 검사. 파싱 자체가 실패하면 WARN 한 줄 남기고 그 파일 검사만 건너뛴다(수동 빌드는 계속). |
-| 추가 | 검사 범위 | 코어 한 개만 보던 것을 `.so` 전부로 확장(코어만 JNI 필수·strict). DT_NEEDED 허용목록 = 시스템 5개 + GPU 목록 + 함께 패키징되는 .so. `native_gate(extra_dirs)` 로 **AAR 에서 풀린 .so 까지** 볼 수 있다 — `main()` 의 APK zip 루프 직전에 `native_gate(native_libs)` 한 줄. 지금 `src/app/src/main/jniLibs` 에는 `libcola_sd.so` 하나뿐이라 ggml 계열은 이 호출이 없으면 게이트가 못 본다. |
+| 추가 | 검사 범위 | 코어 한 개만 보던 것을 `.so` 전부로 확장(코어만 JNI 필수·strict). DT_NEEDED 허용목록 = 시스템 5개 + GPU 목록 + 함께 패키징되는 .so. `native_gate(extra_dirs)` 로 **AAR 에서 풀린 .so 까지** 볼 수 있다 — `main()` 의 APK zip 루프 직전에 `native_gate(native_libs)` 한 줄. 지금 `src/app/src/main/jniLibs` 에는 `libcola_sd.so` 하나뿐이라 ggml 계열은 이 호출이 없으면 게이트가 못 본다. extra_dirs 에서는 패키징 루프와 같은 기준으로 **arm64-v8a 만**, **OpenCL 2종 제외** 하고 본다(다른 ABI 가 섞여 있어도 오탐 없음). |
 
 ## 실측 검증 (2026-12-15, 이 환경)
 
@@ -29,8 +29,8 @@
 | 06 | `libggml-opencl.so` 를 코어 자리에 | **FAIL** — JNI 누락 |
 | 07 | 145 APK 안 .so 11개 전부 | **PASS** — 11 modules, WARN 은 `libggml-opencl.so → libOpenCL.so` 1줄 |
 | 08 | 코어 + OpenCL 모듈(번들 없이) | **PASS** — GPU 의존 WARN |
-| 09 | `native_gate([aar_dir])` — 145 APK .so 11개를 AAR 자리에 | **PASS** — 11 modules |
-| 10 | `native_gate([aar_dir])` 에 p_align 0x1000 모듈 하나 | **FAIL** — `libggml-cpu-android_armv9.0_1.so PT_LOAD p_align < 0x4000 ['0x1000']` |
+| 09 | `native_gate([aar_dir])` — AAR 자리에 145 APK .so 11개 + 다른 ABI 0x1000 짜리 하나를 섞음 | **PASS** — 9 modules(코어 + arm64 8개, OpenCL 2종·다른 ABI 제외) |
+| 10 | `native_gate([aar_dir])` 의 arm64 자리에 p_align 0x1000 모듈 하나 | **FAIL** — `libggml-cpu-android_armv9.0_1.so PT_LOAD p_align < 0x4000 ['0x1000']` |
 
 재현: `python3 gate-verify/case146/run_tests.py`
 
@@ -186,6 +186,11 @@ def native_gate(extra_dirs=()):
     modules = []
     for d in [jni] + [Path(d) for d in extra_dirs if Path(d).exists()]:
         for so in sorted(d.rglob('*.so')):
+            # APK 에 실제로 들어가는 것만 본다(패키징 루프와 같은 기준: arm64-v8a, OpenCL 제외).
+            if d != jni and 'arm64-v8a' not in so.parts:
+                continue
+            if so.name in ('libggml-opencl.so', 'libOpenCL.so') and d != jni:
+                continue
             if so not in modules:
                 modules.append(so)
     packaged = {p.name for p in modules}

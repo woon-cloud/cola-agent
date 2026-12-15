@@ -1,8 +1,8 @@
 diff --git a/src/manual_build.py b/src/manual_build.py
-index e97e4e8..afaff4e 100644
+index e97e4e8..379b8d5 100644
 --- a/src/manual_build.py
 +++ b/src/manual_build.py
-@@ -46,22 +46,146 @@ def download_missing():
+@@ -46,22 +46,151 @@ def download_missing():
      DEPS_FILE.write_text('\n'.join(str(d) for d in deps) + '\n')
      return deps
  
@@ -154,6 +154,11 @@ index e97e4e8..afaff4e 100644
 +    modules = []
 +    for d in [jni] + [Path(d) for d in extra_dirs if Path(d).exists()]:
 +        for so in sorted(d.rglob('*.so')):
++            # APK 에 실제로 들어가는 것만 본다(패키징 루프와 같은 기준: arm64-v8a, OpenCL 제외).
++            if d != jni and 'arm64-v8a' not in so.parts:
++                continue
++            if so.name in ('libggml-opencl.so', 'libOpenCL.so') and d != jni:
++                continue
 +            if so not in modules:
 +                modules.append(so)
 +    packaged = {p.name for p in modules}
