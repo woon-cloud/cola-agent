@@ -100,7 +100,7 @@ public final class PhotoEditWorker {
                     return ImageEngine.IMG2IMG_UNSUPPORTED_MESSAGE;
                 }
                 if (!ImageEngine.ready(app)) {
-                    return "사진을 AI로 수정하려면 이미지 모델이 필요해요. 이미지 AI 화면에서 사진 수정 전용 모델(약 1.75GB)을 한 번 받아주세요. 사진은 그대로 보관해 둘게요.";
+                    return "사진을 AI로 수정하려면 이미지 모델이 필요해요. 이미지 AI 화면에서 사진 수정 전용 모델(약 5.36GB(Klein) 또는 1.75GB(SD))을 한 번 받아주세요. 사진은 그대로 보관해 둘게요.";
                 }
                 ImagePromptTranslator.Result translated =
                         ImagePromptTranslator.translate(app, instruction, true);
