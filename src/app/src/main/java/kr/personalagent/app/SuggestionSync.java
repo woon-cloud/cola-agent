@@ -270,7 +270,7 @@ public final class SuggestionSync {
         new Thread(() -> {
             boolean ok = false;
             // 동시 쓰기 충돌(409/422)이면 최신 내용을 다시 읽어 최대 3번 재시도한다.
-            for (int attempt = 0; attempt < 3 && !ok; attempt++) {
+            for (int attempt = 0; attempt < 5 && !ok; attempt++) {
             try {
                 if (attempt > 0) Thread.sleep(1200L * attempt);
                 String existing = "";
