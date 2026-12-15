@@ -13,6 +13,7 @@ public final class AgentForegroundService extends Service {
     public static final String ACTION_DOWNLOAD_BRAIN = "kr.personalagent.app.DOWNLOAD_BRAIN";
     public static final String ACTION_DOWNLOAD_GEMMA = "kr.personalagent.app.DOWNLOAD_GEMMA";
     public static final String ACTION_DOWNLOAD_KLEIN = "kr.personalagent.app.DOWNLOAD_KLEIN";
+    public static final String ACTION_DOWNLOAD_SMALL = "kr.personalagent.app.DOWNLOAD_SMALL";
     public static final String ACTION_MAILBOX_CHECK = "kr.personalagent.app.MAILBOX_CHECK";
     public static final String ACTION_BYEORI_GREETINGS = "kr.personalagent.app.BYEORI_GREETINGS";
     public static final String ACTION_PHOTO_EDIT = "kr.personalagent.app.PHOTO_EDIT";
@@ -225,10 +226,13 @@ public final class AgentForegroundService extends Service {
         try { WorkCards.recoverInterrupted(new AgentDb(this)); } catch (Throwable ignored) {}
         boolean handled = false;
         if (intent != null && ACTION_DOWNLOAD_BRAIN.equals(intent.getAction())) {
-            handled = true; downloadBrain(startId, false);
+            handled = true; downloadBrain(startId, 0);
         }
         if (intent != null && ACTION_DOWNLOAD_GEMMA.equals(intent.getAction())) {
-            handled = true; downloadBrain(startId, true);
+            handled = true; downloadBrain(startId, 1);
+        }
+        if (intent != null && ACTION_DOWNLOAD_SMALL.equals(intent.getAction())) {
+            handled = true; downloadBrain(startId, 2);
         }
         if (intent != null && ACTION_DOWNLOAD_KLEIN.equals(intent.getAction())) {
             handled = true; downloadKlein(startId);
@@ -482,7 +486,7 @@ public final class AgentForegroundService extends Service {
         });
     }
 
-    private void downloadBrain(int startId, boolean gemma) {
+    private void downloadBrain(int startId, int kind) { boolean gemma = kind == 1;
         activeJobs.incrementAndGet();
         acquireLocks(30 * 60 * 1000L, true);
         new Thread(() -> {
@@ -504,10 +508,11 @@ public final class AgentForegroundService extends Service {
                     NotificationHelper.showProgressSilent(this, "두뇌 받는 중 " + pct + "%",
                             (done / 1048576) + "/" + (total / 1048576) + "MB" + remain + " · " + via + " 받는 중", pct);
                 };
-                if (gemma) LocalBrain.downloadGemma(this, progress);
+                if (kind == 2) LocalBrain.downloadSmall(this, progress);
+                else if (gemma) LocalBrain.downloadGemma(this, progress);
                 else LocalBrain.download(this, progress);
                 NotificationHelper.clearProgressSilent(this);
-                NotificationHelper.showResult(this, gemma ? "Gemma 빠른 두뇌 준비 완료" : "새 두뇌 준비 완료", gemma ? "설정에서 직접 선택할 때만 Gemma로 바뀌어요. 지금은 Qwen 그대로예요." : "콜라가 새 두뇌로 답해요.");
+                NotificationHelper.showResult(this, kind == 2 ? "작은 두뇌 Qwen3.5-2B 준비 완료" : gemma ? "Gemma 빠른 두뇌 준비 완료" : "새 두뇌 준비 완료", kind == 2 ? "빠른 두뇌가 가벼운 Qwen3.5-2B로 바뀌었어요. 큰 두뇌 9B는 그대로예요." : gemma ? "설정에서 직접 선택할 때만 Gemma로 바뀌어요. 지금은 Qwen 그대로예요." : "콜라가 새 두뇌로 답해요.");
             } catch (Exception e) {
                 NotificationHelper.clearProgressSilent(this);
                 boolean cancelled = e.getMessage() != null && e.getMessage().contains("cancelled");
