@@ -669,7 +669,8 @@ public final class AdminActivity extends Activity {
         String name = ServerBrain.displayLabel(this, p);
         boolean linked = ServerBrain.connected(this, p);
         EditText input = new EditText(this);
-        input.setHint(name + " API 키 붙여넣기");
+        input.setHint("cloudflare".equals(p.id)
+                ? "계정ID:토큰 형식으로 붙여넣기" : name + " API 키 붙여넣기");
         input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         UiTheme.warmInput(input);
