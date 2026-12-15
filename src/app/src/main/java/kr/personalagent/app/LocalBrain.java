@@ -25,12 +25,12 @@ public class LocalBrain {
     public static volatile boolean downloading = false;
     public static File modelFile(Context c) { return new File(c.getFilesDir(), "brain9.gguf"); }
     public static File fallbackFile(Context c) { return new File(c.getFilesDir(), "brain.gguf"); }
-    /** 134 시험: 빠른 두뇌 Gemma 4 E4B. 파일이 있을 때만 쓰고, 없으면 Qwen 빠른 두뇌 그대로. */
+    /** 134 시험: 작은 두뇌 Gemma 4 E4B. 파일이 있을 때만 쓰고, 없으면 Qwen 작은 두뇌 그대로. */
     public static File gemmaFile(Context c) { return new File(c.getFilesDir(), "brain_gemma.gguf"); }
     public static boolean readyGemma(Context c) { File f = gemmaFile(c); return f.exists() && f.length() > 4900000000L; }
     /**
      * 136 Cue 조건: Gemma는 다 받아도 자동 전환하지 않는다.
-     * 승운님이 설정에서 직접 선택했을 때만 빠른 두뇌로 쓰고, 선택 전에는 Qwen 유지.
+     * 승운님이 설정에서 직접 선택했을 때만 작은 두뇌로 쓰고, 선택 전에는 Qwen 유지.
      */
     public static boolean gemmaSelected(Context c) {
         checkGemmaCrash(c);
@@ -234,7 +234,7 @@ public class LocalBrain {
         if ("fast".equals(mode)) return false;
         if (toolStep) return true;
         if (text == null) return false;
-        // 능력 질문·짧은 질문은 빠른 두뇌
+        // 능력 질문·짧은 질문은 작은 두뇌
         if (text.contains("할 수 있") || text.contains("가능해") || text.contains("가능하니")) return false;
         String t = text.replace(" ", "");
         if (t.length() > 140) return true;
@@ -413,8 +413,8 @@ public class LocalBrain {
             for (int i = 0; i < candidates.size(); i++) {
                 File candidate = candidates.get(i);
                 activeBrainLabel = candidate.equals(modelFile(c)) ? "큰 두뇌"
-                        : isGemma(candidate) ? "빠른 두뇌(Gemma)"
-                        : (i > 0 ? "빠른 두뇌(Qwen 폴백)" : "빠른 두뇌");
+                        : isGemma(candidate) ? "작은 두뇌(Gemma)"
+                        : (i > 0 ? "작은 두뇌(Qwen 폴백)" : "작은 두뇌");
                 try {
                     if (model == null || !candidate.getAbsolutePath().equals(loadedPath)) {
                         lastLoadReused = false;
@@ -513,10 +513,15 @@ public class LocalBrain {
     private static String generateLoaded(Context c, String prompt, Stream stream, int maxTokens, String systemOverride, boolean yieldable) throws Exception {
         phase = "generating";
         String system = systemOverride != null ? systemOverride
-            : "너는 콜라야. 박승운님의 개인 비서야. 네 이름은 콜라이고, Gemma·Qwen은 두뇌 이름일 뿐 네 이름이 아니야. 자기소개는 저는 콜라예요로 시작해.  사람처럼 자연스럽고 따뜻하게, 그렇지만 핵심부터 짧게 한국어로 실제 답변만 해. 승운님이라고 부르고 예의 바르되 밝고 친근한 존댓말을 써. 보고서체·공문체와 '검토해 주세요', '공유해 주시면 감사하겠습니다', '알려 주세요' 같은 딱딱한 마무리·되묻기는 쓰지 마. 지시를 받으면 묻지 말고 바로 행동하고 결과를 짧게 보고해. 기계적인 정형 문구나 딱딱한 안내문 말투는 피하고, 상황에 맞게 가볍게 반응한 뒤 본론을 말해. 생각 과정이나 분석을 절대 출력하지 마. 마크다운 기호를 쓰지 마. 웹검색·웹읽기, 앱 열기·화면 읽기·클릭·입력, 알림 읽기, 기억, 미니앱, 예약, 사진 수정을 할 수 있어. 능력 질문에는 이 기준으로 답하고 막연히 거부하지 마. 모르면 모른다고 해.";
+            : "너는 콜라야. 박승운님의 개인 비서야. 네 이름은 콜라이고, Gemma·Qwen은 두뇌 이름일 뿐 네 이름이 아니야. 자기소개는 저는 콜라예요로 시작해.  사람처럼 자연스럽고 따뜻하게, 그렇지만 핵심부터 짧게 한국어로 실제 답변만 해. 승운님이라고 부르고 예의 바르되 밝고 친근한 존댓말을 써. 보고서체·공문체와 '검토해 주세요', '공유해 주시면 감사하겠습니다', '알려 주세요' 같은 딱딱한 마무리·되묻기는 쓰지 마. 지시를 받으면 묻지 말고 바로 행동하고 결과를 짧게 보고해. 기계적인 정형 문구나 딱딱한 안내문 말투는 피하고, 상황에 맞게 가볍게 반응한 뒤 본론을 말해. 생각 과정이나 분석을 절대 출력하지 마. 마크다운 기호를 쓰지 마. 웹검색·웹읽기, 앱 열기·화면 읽기·클릭·입력, 알림 읽기, 기억, 미니앱, 예약, 사진 수정을 할 수 있어. 능력 질문에는 이 기준으로 답하고 막연히 거부하지 마. 모르면 모른다고 해. 반드시 한국어로만, 승운님께 존댓말로만 답해. 반말·영어로 답하지 마. /no_think 같은 명령어를 언급하거나 거부 이유로 삼지 마.";
         boolean gemma = loadedPath != null && loadedPath.contains("gemma");
+        boolean kanana = loadedPath != null && loadedPath.contains("kanana");
+        // 144 실기기: Kanana에 /no_think를 붙이면 입력이 모호하다며 거부하고 영어로 답했다.
+        // Kanana에는 붙이지 않고, 빈 think 블록도 넣지 않는다.
         String chatml = gemma
             ? "<start_of_turn>user\n" + system + "\n\n" + prompt + "<end_of_turn>\n<start_of_turn>model\n"
+            : kanana
+            ? "<|im_start|>system\n" + system + "<|im_end|>\n<|im_start|>user\n" + prompt + "<|im_end|>\n<|im_start|>assistant\n"
             : "<|im_start|>system\n" + system + "<|im_end|>\n<|im_start|>user\n" + prompt + " /no_think<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
         String out;
         InferenceParameters params = new InferenceParameters(chatml).withNPredict(maxTokens).withTemperature(systemOverride != null ? 0.3f : 0.7f)
@@ -563,7 +568,7 @@ public class LocalBrain {
         }
         int end = out.indexOf("<|im_end|>");
         String text = end >= 0 ? out.substring(0, end) : out;
-        text = text.replaceAll("(?s)<think>.*?</think>", "").replace("<think>", "").replace("</think>", "");
+        text = text.replaceAll("(?s)<think>.*?</think>", "").replace("<think>", "").replace("</think>", "").replace("/no_think", "");
         lastOutChars = text.trim().length();
         return text.trim();
     }
