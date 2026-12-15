@@ -330,7 +330,7 @@ public final class ImageJobs {
         }
         String cardLine = activeCardLine(context);
         if (cardLine != null) return cardLine;
-        Job recent = recentImageJob(context, 30L * 60L * 1000L);
+        Job recent = recentImageJob(context, 24L * 60L * 60L * 1000L);
         if (recent != null) {
             String head = STATUS_DONE.equals(recent.status) ? "마지막 이미지 작업은 완료됐어요"
                     : STATUS_CANCELLED.equals(recent.status) ? "마지막 이미지 작업은 취소됐어요"
@@ -340,6 +340,8 @@ public final class ImageJobs {
             if (msg.length() > 220) msg = msg.substring(0, 220) + "…";
             return head + (msg.isEmpty() ? "" : "\n" + msg);
         }
+        String lastCard = lastImageCardLine(context);
+        if (lastCard != null) return lastCard;
         return "지금 도는 이미지 작업은 없어요.";
     }
 
@@ -391,6 +393,39 @@ public final class ImageJobs {
                 else if (ImageEngine.isGenerating()) sb.append("\n스텝 수는 아직 안 잡혔어요");
                 long remain = ImageEngine.remainingSecondsEstimate();
                 if (remain > 0) sb.append(" · 남은 약 ").append(remain).append("초");
+                return sb.toString();
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (db != null) { try { db.close(); } catch (Throwable ignored) {} }
+        }
+        return null;
+    }
+
+    /** 최근 이미지 작업 카드가 있는지(중단 이유 즉답용). */
+    public static boolean hasImageCard(Context context) {
+        return lastImageCardLine(context) != null;
+    }
+
+    /** 가장 최근 이미지 작업 카드의 상태·이유를 그대로 읽어준다. */
+    private static String lastImageCardLine(Context context) {
+        AgentDb db = null;
+        try {
+            db = new AgentDb(context);
+            for (String[] item : db.recentChatItems(80)) {
+                if (!"work".equals(item[1])) continue;
+                JSONObject card = new JSONObject(item[2]);
+                String title = card.optString("title", "");
+                if (!isImageTitle(title)) continue;
+                String status = card.optString("status", "");
+                String detail = card.optString("detail", "");
+                StringBuilder sb = new StringBuilder("마지막 ").append(title)
+                        .append(" 작업(#").append(item[0]).append(")은 ")
+                        .append(status.isEmpty() ? "상태 기록이 없어요" : status + " 상태예요");
+                if (!detail.isEmpty()) sb.append("\n이유: ").append(detail);
+                if (STATUS_INTERRUPTED.equals(status)) {
+                    sb.append("\n앱이 꺼지거나 업데이트로 프로세스가 끊기면 이렇게 중단돼요. 다시 시도하면 이어서 할 수 있어요.");
+                }
                 return sb.toString();
             }
         } catch (Throwable ignored) {
