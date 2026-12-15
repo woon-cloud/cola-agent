@@ -10,6 +10,10 @@ public class LocalBrain {
     public static volatile boolean downloading = false;
     public static File modelFile(Context c) { return new File(c.getFilesDir(), "brain9.gguf"); }
     public static File fallbackFile(Context c) { return new File(c.getFilesDir(), "brain.gguf"); }
+    /** 134 시험: 빠른 두뇌 Gemma 4 E4B. 파일이 있을 때만 쓰고, 없으면 Qwen 빠른 두뇌 그대로. */
+    public static File gemmaFile(Context c) { return new File(c.getFilesDir(), "brain_gemma.gguf"); }
+    public static boolean readyGemma(Context c) { File f = gemmaFile(c); return f.exists() && f.length() > 4000000000L; }
+    private static boolean isGemma(File f) { return f != null && f.getName().contains("gemma"); }
     public static boolean ready9(Context c) { File f = modelFile(c); return f.exists() && f.length() > 5000000000L; }
     public static boolean ready4(Context c) { File f = fallbackFile(c); return f.exists() && f.length() > 1000000000L; }
     public static boolean ready(Context c) { return ready9(c) || ready4(c); }
@@ -105,7 +109,7 @@ public class LocalBrain {
             boolean bigMode = "big".equals(brainMode(c));
             File preferred = bigMode
                     ? (ready9(c) ? modelFile(c) : (ready4(c) ? fallbackFile(c) : null))
-                    : (ready4(c) ? fallbackFile(c) : (ready9(c) ? modelFile(c) : null));
+                    : (readyGemma(c) ? gemmaFile(c) : (ready4(c) ? fallbackFile(c) : (ready9(c) ? modelFile(c) : null)));
             if (preferred != null && (model == null || !preferred.getAbsolutePath().equals(loadedPath))) loadModel(preferred);
         } catch (Throwable ignored) { unload(); }
         phase = "";
@@ -121,7 +125,19 @@ public class LocalBrain {
         ModelParameters mp = new ModelParameters()
             .setModel(f.getAbsolutePath())
             .setCtxSize(4096).setThreads(THREADS).setTemp(0.7f);
-        model = new LlamaModel(mp);
+        if (isGemma(f)) {
+            // GPU 경로 시험: 백엔드가 없으면 로드가 실패할 수 있어 CPU로 한 번 더 시도한다.
+            try {
+                model = new LlamaModel(new ModelParameters()
+                    .setModel(f.getAbsolutePath())
+                    .setCtxSize(4096).setThreads(THREADS).setTemp(0.7f)
+                    .setGpuLayers(99));
+            } catch (Throwable gpuFail) {
+                model = new LlamaModel(mp);
+            }
+        } else {
+            model = new LlamaModel(mp);
+        }
         loadedPath = f.getAbsolutePath();
         lastLoadMs = System.currentTimeMillis() - started;
     }
@@ -185,14 +201,14 @@ public class LocalBrain {
 
     private static String generateInternalLocked(Context c, String prompt, String userText, boolean toolStep, Stream stream, int maxTokens, String systemOverride, boolean yieldable) throws Exception {
         boolean big = chooseBig(c, userText, toolStep);
-        File preferred = big ? modelFile(c) : fallbackFile(c);
-        File other = big ? fallbackFile(c) : modelFile(c);
-        boolean preferredReady = big ? ready9(c) : ready4(c);
-        boolean otherReady = big ? ready4(c) : ready9(c);
+        File preferred = big ? modelFile(c) : (readyGemma(c) ? gemmaFile(c) : fallbackFile(c));
+        File other = big ? (readyGemma(c) ? gemmaFile(c) : fallbackFile(c)) : modelFile(c);
+        boolean preferredReady = big ? ready9(c) : (readyGemma(c) || ready4(c));
+        boolean otherReady = big ? (readyGemma(c) || ready4(c)) : ready9(c);
         if (!preferredReady && otherReady) { File tmp = preferred; preferred = other; other = tmp; big = !big; preferredReady = true; }
         if (!preferredReady) throw new IllegalStateException("폰 두뇌가 준비되지 않았어요.");
         prompt = capPrompt(prompt);
-        activeBrainLabel = big ? "큰 두뇌" : "빠른 두뇌";
+        activeBrainLabel = big ? "큰 두뇌" : (isGemma(preferred) ? "빠른 두뇌(Gemma 시험)" : "빠른 두뇌");
         // 123: 짧은 대화에 160토큰은 과했다. 출력이 길어질수록 한 마디가 1분을 넘으므로
         // 짧은 프롬프트는 110토큰(3문장 안팎)으로 줄인다.
         if (maxTokens <= 0) maxTokens = prompt.length() <= 900 ? 110 : 160;
@@ -284,12 +300,15 @@ public class LocalBrain {
         phase = "generating";
         String system = systemOverride != null ? systemOverride
             : "너는 콜라야. 박승운님의 개인 비서야. 사람처럼 자연스럽고 따뜻하게, 그렇지만 핵심부터 짧게 한국어로 실제 답변만 해. 승운님이라고 부르고 예의 바르되 밝고 친근한 존댓말을 써. 보고서체·공문체와 '검토해 주세요', '공유해 주시면 감사하겠습니다', '알려 주세요' 같은 딱딱한 마무리·되묻기는 쓰지 마. 지시를 받으면 묻지 말고 바로 행동하고 결과를 짧게 보고해. 기계적인 정형 문구나 딱딱한 안내문 말투는 피하고, 상황에 맞게 가볍게 반응한 뒤 본론을 말해. 생각 과정이나 분석을 절대 출력하지 마. 마크다운 기호를 쓰지 마. 웹검색·웹읽기, 앱 열기·화면 읽기·클릭·입력, 알림 읽기, 기억, 미니앱, 예약, 사진 수정을 할 수 있어. 능력 질문에는 이 기준으로 답하고 막연히 거부하지 마. 모르면 모른다고 해.";
-        String chatml = "<|im_start|>system\n" + system + "<|im_end|>\n<|im_start|>user\n" + prompt + " /no_think<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
+        boolean gemma = loadedPath != null && loadedPath.contains("gemma");
+        String chatml = gemma
+            ? "<start_of_turn>user\n" + system + "\n\n" + prompt + "<end_of_turn>\n<start_of_turn>model\n"
+            : "<|im_start|>system\n" + system + "<|im_end|>\n<|im_start|>user\n" + prompt + " /no_think<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
         String out;
         InferenceParameters params = new InferenceParameters(chatml).withNPredict(maxTokens).withTemperature(systemOverride != null ? 0.3f : 0.7f)
             .withReasoningFormat(net.ladenthin.llama.args.ReasoningFormat.NONE)
             .withReasoningBudgetTokens(0)
-            .withStopStrings("<|im_end|>", "<|im_start|>", "Thinking Process", "Analyze the Request");
+            .withStopStrings("<|im_end|>", "<|im_start|>", "<end_of_turn>", "<start_of_turn>", "Thinking Process", "Analyze the Request");
         long started = System.currentTimeMillis();
         try {
             if (stream == null && !yieldable) {
