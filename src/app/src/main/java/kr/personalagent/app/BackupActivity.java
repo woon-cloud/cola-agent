@@ -304,7 +304,12 @@ public final class BackupActivity extends Activity {
                     editor.putStringSet(key, set);
                 } else if (value instanceof String) editor.putString(key, (String) value);
                 else if (value instanceof Boolean) editor.putBoolean(key, (Boolean) value);
-                else if (value instanceof Integer) editor.putInt(key, (Integer) value);
+                else if (value instanceof Integer) {
+                    // 원래 Long이던 키가 JSON에서 Int로 줄어도 타입을 지킨다.
+                    if (key.endsWith("_version") || key.endsWith("_at") || key.endsWith("_ms"))
+                        editor.putLong(key, ((Integer) value).longValue());
+                    else editor.putInt(key, (Integer) value);
+                }
                 else if (value instanceof Long) editor.putLong(key, (Long) value);
                 else if (value instanceof Number) editor.putFloat(key, ((Number) value).floatValue());
             }
