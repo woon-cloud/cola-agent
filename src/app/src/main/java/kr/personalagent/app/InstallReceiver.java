@@ -42,9 +42,21 @@ public final class InstallReceiver extends BroadcastReceiver {
             }
         } else {
             String message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
-            db.audit("update_install_failed", message == null ? String.valueOf(status) : message);
-            NotificationHelper.showResult(context, "업데이트 실패",
-                    message == null ? "설치를 완료하지 못했어요." : message);
+            String korean;
+            switch (status) {
+                case PackageInstaller.STATUS_FAILURE_BLOCKED: korean = "설치가 차단됐어요"; break;
+                case PackageInstaller.STATUS_FAILURE_ABORTED: korean = "설치가 취소됐어요"; break;
+                case PackageInstaller.STATUS_FAILURE_INVALID: korean = "APK가 올바르지 않아요"; break;
+                case PackageInstaller.STATUS_FAILURE_CONFLICT: korean = "기존 앱과 충돌해요"; break;
+                case PackageInstaller.STATUS_FAILURE_STORAGE: korean = "저장공간이 부족해요"; break;
+                case PackageInstaller.STATUS_FAILURE_INCOMPATIBLE: korean = "기기와 맞지 않아요"; break;
+                case PackageInstaller.STATUS_FAILURE_TIMEOUT: korean = "설치 시간이 초과됐어요"; break;
+                default: korean = "설치를 완료하지 못했어요"; break;
+            }
+            String detail = korean + (message == null ? " (상태 " + status + ")" : " (" + message + ")");
+            db.audit("update_install_failed", detail);
+            db.addMessage("system", "업데이트 실패 · " + detail);
+            NotificationHelper.showResult(context, "업데이트 실패", detail);
         }
         db.close();
     }
