@@ -512,7 +512,7 @@ public final class AgentForegroundService extends Service {
                 else if (gemma) LocalBrain.downloadGemma(this, progress);
                 else LocalBrain.download(this, progress);
                 NotificationHelper.clearProgressSilent(this);
-                NotificationHelper.showResult(this, kind == 2 ? "작은 두뇌 Qwen3.5-2B 준비 완료" : gemma ? "Gemma 빠른 두뇌 준비 완료" : "새 두뇌 준비 완료", kind == 2 ? "빠른 두뇌가 가벼운 Qwen3.5-2B로 바뀌었어요. 큰 두뇌 9B는 그대로예요." : gemma ? "설정에서 직접 선택할 때만 Gemma로 바뀌어요. 지금은 Qwen 그대로예요." : "콜라가 새 두뇌로 답해요.");
+                NotificationHelper.showResult(this, kind == 2 ? "작은 두뇌 Qwen3.5-2B 준비 완료" : gemma ? "Gemma 작은 두뇌 준비 완료" : "새 두뇌 준비 완료", kind == 2 ? "작은 두뇌가 가벼운 Qwen3.5-2B로 바뀌었어요. 큰 두뇌 9B는 그대로예요." : gemma ? "설정에서 직접 선택할 때만 Gemma로 바뀌어요. 지금은 Qwen 그대로예요." : "콜라가 새 두뇌로 답해요.");
             } catch (Exception e) {
                 NotificationHelper.clearProgressSilent(this);
                 boolean cancelled = e.getMessage() != null && e.getMessage().contains("cancelled");
