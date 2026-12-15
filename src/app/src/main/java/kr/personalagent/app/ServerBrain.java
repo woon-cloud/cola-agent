@@ -485,9 +485,37 @@ public final class ServerBrain {
         return generate(c, prompt, null, MAILBOX_SYSTEM, 420, 0.6, 10000, ROLE_BG);
     }
 
+    /**
+     * 클릭이 제안(2026-12-15): 서버 전송 직전 공통 보호 단계.
+     * 저장된 기억·최근 대화·학습 지식·최근 대화 참고 주제는 서버 본문에서 뺀다.
+     * 현재 요청만 남기는 최소 전송이 기본이다. 사진은 이 경로로 아예 보내지 않는다.
+     */
+    static String guardForServer(String prompt) {
+        if (prompt == null) return "";
+        String[] privateHeads = {"[기억]", "[최근 대화]", "[학습한 지식]",
+                "[학습한 앱 조작 지식]", "[학습·기억]",
+                "[참고: 최근 대화 주제 - 공개 우편함에 그대로 옮기지 말 것]"};
+        int cut = -1;
+        for (String h : privateHeads) {
+            int i = prompt.indexOf(h);
+            if (i >= 0 && (cut < 0 || i < cut)) cut = i;
+        }
+        if (cut < 0) return prompt;
+        String[] resumeHeads = {"[현재 요청]", "[검색 결과]", "[작업]",
+                "[도구 실행 결과", "[다시 답하라]"};
+        int resume = -1;
+        for (String h : resumeHeads) {
+            int i = prompt.indexOf(h, cut);
+            if (i >= 0 && (resume < 0 || i < resume)) resume = i;
+        }
+        if (resume >= 0) return prompt.substring(0, cut) + prompt.substring(resume);
+        return prompt.substring(0, cut).trim();
+    }
+
     private static Result generate(Context c, String prompt, LocalBrain.Stream stream,
                                    String system, int maxTokens, double temperature,
                                    int totalBudgetMs, String role) {
+        prompt = guardForServer(prompt);
         lastTimes.clear();
         List<Provider> chain = chain(c, role);
         if (chain.isEmpty()) {
