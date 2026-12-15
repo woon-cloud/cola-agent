@@ -328,6 +328,7 @@ public final class ImageEngine {
     private static volatile int lastRunSteps = -1;
     private static volatile String lastRunSpeed = "";
     private static volatile String diagnosticContext = "";
+    private static volatile long startAvailMemBytes = 0L;
     private static volatile long lastProgressAtMs = 0L;
     private static volatile int stallStep = -1;
     // 114 넥라인 2패스: 진행 스텝이 2패스에서 0으로 되돌아가지 않게 오프셋을 더한다.
@@ -416,7 +417,7 @@ public final class ImageEngine {
     private static long memoryNeedBytes() {
         long resident;
         synchronized (STATE_LOCK) { resident = nativeCtx; }
-        return resident != 0L ? 400L * 1024 * 1024 : 1200L * 1024 * 1024;
+        return resident != 0L ? 700L * 1024 * 1024 : 1600L * 1024 * 1024;
     }
 
     /**
@@ -532,6 +533,7 @@ public final class ImageEngine {
                         ? String.format(java.util.Locale.US, "%.1f초",
                                 (double) sampling / lastProgressStep)
                         : "?");
+        if (startAvailMemBytes > 0L) sb.append(" · 시작가용 ").append(gbText(startAvailMemBytes));
         if (!diagnosticContext.isEmpty()) sb.append(" · ").append(diagnosticContext);
         return sb.toString();
     }
@@ -638,6 +640,7 @@ public final class ImageEngine {
             LocalBrain.unloadModel();
             System.gc();
             am.getMemoryInfo(info);
+            startAvailMemBytes = info.availMem;
             if (info.lowMemory || info.availMem < memoryNeedBytes()) {
                 throw new IllegalStateException("메모리가 부족해 이미지 생성을 시작하지 않았어요(남은 "
                         + gbText(info.availMem) + "). 다른 앱을 닫고 다시 해주세요.");
@@ -736,6 +739,13 @@ public final class ImageEngine {
         // 피클 조언: 타임아웃·취소·실패 때 컨텍스트를 닫지 않고 살려 재사용한다.
         // 닫으면 다음 시도에서 1.75GB 모델을 다시 로드해 더 느려진다.
         // 취소 요청(sd_cancel_generation) 뒤 컨텍스트는 다음 생성에 그대로 쓴다.
+    }
+
+    /** 140: 이미지 작업이 없을 때 폰 두뇌를 올리기 전에 이미지 엔진을 내려
+     *  Gemma와 이미지 모델이 동시에 메모리에 남지 않게 한다. */
+    public static void releaseNativeIfIdle() {
+        if (generating || HeavyWorkGate.imageWorkActive()) return;
+        closeNativeInternal();
     }
 
     private static void closeNativeInternal() {
