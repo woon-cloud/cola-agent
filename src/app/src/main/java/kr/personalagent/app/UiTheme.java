@@ -52,7 +52,11 @@ public final class UiTheme {
     public static final int CUE_BORDER = Color.rgb(62, 124, 134);
     public static final int MENTION = Color.rgb(183, 121, 31);
     public static final int COLA_CALL = Color.rgb(217, 164, 65);
+    public static final int PICKLE_EDGE = PICKLE_BORDER;
+    public static final int CUE_EDGE = CUE_BORDER;
+    public static final int CALLED_EDGE = COLA_CALL;
     public static final int ERROR_INK = Color.rgb(192, 57, 43);
+    public static final int FAILED_TEXT = ERROR_INK;
     // 카톡식 프로필 배지(피클·Muse·Cue)
     public static final int PICKLE_BADGE = Color.rgb(95, 139, 87);
     public static final int MUSE_BADGE = Color.rgb(122, 104, 166);
@@ -269,7 +273,8 @@ public final class UiTheme {
         toggle.setMinHeight(dp(context, 30));
     }
 
-    /** 미리보기 이미지 모서리를 둥글게 자른다. */    public static void roundedClip(View view, int radiusDp) {
+    /** 미리보기 이미지 모서리를 둥글게 자른다. */
+    public static void roundedClip(View view, int radiusDp) {
         final int radius = dp(view.getContext(), radiusDp);
         view.setClipToOutline(true);
         view.setOutlineProvider(new android.view.ViewOutlineProvider() {
