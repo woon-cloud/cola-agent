@@ -20,14 +20,72 @@ public class LocalBrain {
      * 승운님이 설정에서 직접 선택했을 때만 빠른 두뇌로 쓰고, 선택 전에는 Qwen 유지.
      */
     public static boolean gemmaSelected(Context c) {
-        return readyGemma(c) && "gemma".equals(c.getSharedPreferences("owner", Context.MODE_PRIVATE)
+        checkGemmaCrash(c);
+        return readyGemma(c) && !gemmaDisabled(c)
+                && "gemma".equals(c.getSharedPreferences("owner", Context.MODE_PRIVATE)
                 .getString("fast_brain_choice", "qwen"));
     }
     public static void setGemmaSelected(Context c, boolean on) {
-        c.getSharedPreferences("owner", Context.MODE_PRIVATE).edit()
-                .putString("fast_brain_choice", on ? "gemma" : "qwen").apply();
+        android.content.SharedPreferences.Editor e =
+                c.getSharedPreferences("owner", Context.MODE_PRIVATE).edit()
+                .putString("fast_brain_choice", on ? "gemma" : "qwen");
+        if (on) {
+            // 다시 시도: 크래시 카운터와 중지 표시를 지운다.
+            e.putBoolean("gemma_disabled", false).putInt("gemma_crash_count", 0);
+            gemmaMarker(c).delete();
+        }
+        e.apply();
         unloadModel();
     }
+
+    // 137 피클 ⑤: Gemma 네이티브 크래시 가드(ImageEngine 표시 파일 패턴).
+    // 로드 전에 brain_gemma.trying을 쓰고 첫 토큰이 나오면 지운다.
+    // 앱이 다시 떴을 때 표시가 남아 있으면 크래시로 보고 세고, 2회면 Qwen으로 내린다.
+    private static boolean gemmaCrashChecked = false;
+    private static File gemmaMarker(Context c) { return new File(c.getFilesDir(), "brain_gemma.trying"); }
+    public static boolean gemmaDisabled(Context c) {
+        return c.getSharedPreferences("owner", Context.MODE_PRIVATE)
+                .getBoolean("gemma_disabled", false);
+    }
+    private static synchronized void checkGemmaCrash(Context c) {
+        if (gemmaCrashChecked) return;
+        gemmaCrashChecked = true;
+        try {
+            File marker = gemmaMarker(c);
+            if (!marker.exists()) return;
+            marker.delete();
+            android.content.SharedPreferences prefs =
+                    c.getSharedPreferences("owner", Context.MODE_PRIVATE);
+            int count = prefs.getInt("gemma_crash_count", 0) + 1;
+            android.content.SharedPreferences.Editor e = prefs.edit()
+                    .putInt("gemma_crash_count", count);
+            if (count >= 2) {
+                e.putBoolean("gemma_disabled", true)
+                        .putString("fast_brain_choice", "qwen");
+            }
+            e.apply();
+        } catch (Throwable ignored) {}
+    }
+    private static void markGemmaTrying(Context c) {
+        gemmaCrashChecked = true; // 이번 실행에서 쓴 표시를 크래시로 세지 않는다
+        try {
+            File marker = gemmaMarker(c);
+            if (!marker.exists()) {
+                try (FileOutputStream out = new FileOutputStream(marker)) {
+                    out.write(1);
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+    private static void clearGemmaTrying(Context c) {
+        try { gemmaMarker(c).delete(); } catch (Throwable ignored) {}
+    }
+    /** 마지막으로 실제로 답한 폰 두뇌: gemma / qwen4 / qwen9 / "" */
+    public static volatile String lastBrainUsed = "";
+    /** Gemma가 실제로 GPU로 도는지 CPU 폴백인지. GPU / CPU 폴백 / "" */
+    public static volatile String lastGemmaBackend = "";
+    /** 마지막 생성이 모델을 새로 불러왔는지(false면 재사용). */
+    public static volatile boolean lastLoadReused = false;
     /** 136: 업데이트로 앱이 다시 떠도 부분 다운로드(.part)는 그대로 남아 이어받는다. */
     public static long gemmaPartBytes(Context c) {
         java.io.File f = new java.io.File(c.getFilesDir(), "brain_gemma.gguf.part");
@@ -154,23 +212,36 @@ public class LocalBrain {
         return false;
     }
     public static boolean isLoaded() { return model != null; }
-    public static synchronized void warmUp(Context c) {
-        // 이미지 엔진이 도는 동안 두뇌까지 올리면 메모리가 겹친다. 다음 기회에 올린다.
-        if (ImageEngine.isGenerating() || HeavyWorkGate.imageWorkActive() || ImageJobs.isRunning()) return;
-        try {
-            // v0.10.46(121): 큰 두뇌 모드면 9B를, 그 외에는 빠른 두뇌(4B)를 먼저 올려
-            // 첫 답장이 모델 불러오는 시간만큼 늦어지지 않게 한다.
-            boolean bigMode = "big".equals(brainMode(c));
-            File preferred = bigMode
-                    ? (ready9(c) ? modelFile(c) : (ready4(c) ? fallbackFile(c) : null))
-                    : (gemmaSelected(c) ? gemmaFile(c) : (ready4(c) ? fallbackFile(c) : (ready9(c) ? modelFile(c) : null)));
-            if (preferred != null && (model == null || !preferred.getAbsolutePath().equals(loadedPath))) loadModel(preferred);
-        } catch (Throwable ignored) { unload(); }
-        phase = "";
-    }
     private static boolean fallbackNotice = false;
     public static synchronized boolean consumeFallbackNotice() {
         boolean n = fallbackNotice; fallbackNotice = false; return n;
+    }
+    private static long availMemBytes(Context c) {
+        try {
+            android.app.ActivityManager am =
+                    c.getSystemService(android.app.ActivityManager.class);
+            if (am == null) return 0L;
+            android.app.ActivityManager.MemoryInfo info =
+                    new android.app.ActivityManager.MemoryInfo();
+            am.getMemoryInfo(info);
+            return info.availMem;
+        } catch (Throwable e) {
+            return 0L;
+        }
+    }
+    private static volatile String gemmaOffloadLog = "";
+    private static boolean llamaLoggerInstalled = false;
+    private static void installLlamaLogger() {
+        if (llamaLoggerInstalled) return;
+        llamaLoggerInstalled = true;
+        try {
+            LlamaModel.setLogger(net.ladenthin.llama.args.LogFormat.TEXT, (level, message) -> {
+                if (message != null && message.contains("offloaded")
+                        && message.contains("layers to GPU")) {
+                    gemmaOffloadLog = message.trim();
+                }
+            });
+        } catch (Throwable ignored) {}
     }
     private static void loadModel(File f) {
         if (model != null && !f.getAbsolutePath().equals(loadedPath)) unload();
@@ -180,14 +251,26 @@ public class LocalBrain {
             .setModel(f.getAbsolutePath())
             .setCtxSize(4096).setThreads(THREADS).setTemp(0.7f);
         if (isGemma(f)) {
+            installLlamaLogger();
+            gemmaOffloadLog = "";
             // GPU 경로 시험: 백엔드가 없으면 로드가 실패할 수 있어 CPU로 한 번 더 시도한다.
             try {
                 model = new LlamaModel(new ModelParameters()
                     .setModel(f.getAbsolutePath())
                     .setCtxSize(4096).setThreads(THREADS).setTemp(0.7f)
                     .setGpuLayers(99));
+                // 실제로 몇 층이 GPU로 갔는지 네이티브 로그로 확인한다.
+                java.util.regex.Matcher off = java.util.regex.Pattern
+                        .compile("offloaded (\\d+)/(\\d+) layers").matcher(gemmaOffloadLog);
+                if (off.find()) {
+                    lastGemmaBackend = Integer.parseInt(off.group(1)) > 0
+                            ? "GPU " + off.group(1) + "/" + off.group(2) + "층" : "CPU";
+                } else {
+                    lastGemmaBackend = "GPU 확인 안 됨";
+                }
             } catch (Throwable gpuFail) {
                 model = new LlamaModel(mp);
+                lastGemmaBackend = "CPU 폴백";
             }
         } else {
             model = new LlamaModel(mp);
@@ -255,38 +338,68 @@ public class LocalBrain {
 
     private static String generateInternalLocked(Context c, String prompt, String userText, boolean toolStep, Stream stream, int maxTokens, String systemOverride, boolean yieldable) throws Exception {
         boolean big = chooseBig(c, userText, toolStep);
-        File preferred = big ? modelFile(c) : (gemmaSelected(c) ? gemmaFile(c) : fallbackFile(c));
-        // 136: Gemma가 실패하면 큰 두뇌가 아니라 Qwen 빠른 두뇌로 먼저 폴백한다.
-        File other = big ? fallbackFile(c)
-                : (isGemma(preferred) && ready4(c) ? fallbackFile(c) : modelFile(c));
-        boolean preferredReady = big ? ready9(c) : (gemmaSelected(c) || ready4(c));
-        boolean otherReady = big ? ready4(c)
-                : (isGemma(preferred) && ready4(c) ? true : ready9(c));
-        if (!preferredReady && otherReady) { File tmp = preferred; preferred = other; other = tmp; big = !big; preferredReady = true; }
-        if (!preferredReady) throw new IllegalStateException("폰 두뇌가 준비되지 않았어요.");
+        // 137 피클 ⑥: 빠른 경로 후보는 [Gemma, Qwen4]로 끊는다. 9B는 큰 두뇌 경로에서만 쓴다.
+        java.util.List<File> candidates = new java.util.ArrayList<>();
+        if (big) {
+            if (ready9(c)) candidates.add(modelFile(c));
+            if (ready4(c)) candidates.add(fallbackFile(c));
+        } else {
+            if (gemmaSelected(c)) candidates.add(gemmaFile(c));
+            if (ready4(c)) candidates.add(fallbackFile(c));
+        }
+        if (candidates.isEmpty()) throw new IllegalStateException("폰 두뇌가 준비되지 않았어요.");
+        // 후보 진입 전 가용 메모리 체크: Gemma/9B 로드가 메모리로 죽을 상황이면
+        // 더 큰 모델로 가지 않고 Qwen4로 바로 답한다.
+        long avail = availMemBytes(c);
+        if (candidates.size() > 1 && avail > 0L) {
+            File first = candidates.get(0);
+            boolean loadedAlready = first.getAbsolutePath().equals(loadedPath);
+            long need = isGemma(first) ? 900L * 1024 * 1024 : 1500L * 1024 * 1024;
+            if (!loadedAlready && avail < need) {
+                candidates.remove(0);
+                fallbackNotice = true;
+            }
+        }
         prompt = capPrompt(prompt);
-        activeBrainLabel = big ? "큰 두뇌" : (isGemma(preferred) ? "빠른 두뇌(Gemma 시험)" : "빠른 두뇌");
-        // 123: 짧은 대화에 160토큰은 과했다. 출력이 길어질수록 한 마디가 1분을 넘으므로
-        // 짧은 프롬프트는 110토큰(3문장 안팎)으로 줄인다.
-        if (maxTokens <= 0) maxTokens = prompt.length() <= 900 ? 110 : 160;
+        if (maxTokens <= 0) maxTokens = prompt.length() <= 1800 ? 90 : 160; // 짧은 대화는 90토큰 상한
         lastMaxTokens = maxTokens;
         long started = System.currentTimeMillis();
+        Throwable lastError = null;
         try {
-            if (model == null || !preferred.getAbsolutePath().equals(loadedPath)) loadModel(preferred);
-            return generateLoaded(prompt, stream, maxTokens, systemOverride, yieldable);
-        } catch (UserPriorityException yielded) {
-            lastGenerateMs = System.currentTimeMillis() - started;
-            throw yielded;
-        } catch (Throwable e) {
-            if (otherReady) {
-                unload();
-                if (big) fallbackNotice = true;
-                activeBrainLabel = isGemma(other) ? "빠른 두뇌(Gemma 시험)" : (other.equals(fallbackFile(c)) ? "빠른 두뇌(Qwen 폴백)" : "큰 두뇌");
-                loadModel(other);
-                return generateLoaded(prompt, stream, maxTokens, systemOverride, yieldable);
+            for (int i = 0; i < candidates.size(); i++) {
+                File candidate = candidates.get(i);
+                activeBrainLabel = candidate.equals(modelFile(c)) ? "큰 두뇌"
+                        : isGemma(candidate) ? "빠른 두뇌(Gemma)"
+                        : (i > 0 ? "빠른 두뇌(Qwen 폴백)" : "빠른 두뇌");
+                try {
+                    if (model == null || !candidate.getAbsolutePath().equals(loadedPath)) {
+                        lastLoadReused = false;
+                        if (isGemma(candidate)) markGemmaTrying(c);
+                        loadModel(candidate);
+                    } else {
+                        // 모델은 static으로 재사용한다. 매번 다시 불러오지 않는다.
+                        lastLoadReused = true;
+                        lastLoadMs = 0L;
+                    }
+                    String out = generateLoaded(c, prompt, stream, maxTokens, systemOverride, yieldable);
+                    lastBrainUsed = isGemma(candidate) ? "gemma"
+                            : candidate.equals(modelFile(c)) ? "qwen9" : "qwen4";
+                    if (i > 0) fallbackNotice = true;
+                    return out;
+                } catch (UserPriorityException yielded) {
+                    lastGenerateMs = System.currentTimeMillis() - started;
+                    throw yielded;
+                } catch (Throwable e) {
+                    // 자바 레벨 실패는 여기서 처리됐으므로 크래시 표시를 지운다.
+                    // 네이티브 abort면 이 줄에 못 와서 표시가 남고, 다음 실행에서 센다.
+                    if (isGemma(candidate)) clearGemmaTrying(c);
+                    lastError = e;
+                    unload();
+                    if (i + 1 < candidates.size()) fallbackNotice = true;
+                }
             }
-            if (e instanceof Exception) throw (Exception) e;
-            throw new Exception(e);
+            if (lastError instanceof Exception) throw (Exception) lastError;
+            throw new Exception(lastError);
         } finally { phase = ""; }
     }
     /**
@@ -353,10 +466,10 @@ public class LocalBrain {
         String result = out.toString().trim();
         return result.length() <= max ? result : result.substring(0, max);
     }
-    private static String generateLoaded(String prompt, Stream stream, int maxTokens, String systemOverride, boolean yieldable) throws Exception {
+    private static String generateLoaded(Context c, String prompt, Stream stream, int maxTokens, String systemOverride, boolean yieldable) throws Exception {
         phase = "generating";
         String system = systemOverride != null ? systemOverride
-            : "너는 콜라야. 박승운님의 개인 비서야. 사람처럼 자연스럽고 따뜻하게, 그렇지만 핵심부터 짧게 한국어로 실제 답변만 해. 승운님이라고 부르고 예의 바르되 밝고 친근한 존댓말을 써. 보고서체·공문체와 '검토해 주세요', '공유해 주시면 감사하겠습니다', '알려 주세요' 같은 딱딱한 마무리·되묻기는 쓰지 마. 지시를 받으면 묻지 말고 바로 행동하고 결과를 짧게 보고해. 기계적인 정형 문구나 딱딱한 안내문 말투는 피하고, 상황에 맞게 가볍게 반응한 뒤 본론을 말해. 생각 과정이나 분석을 절대 출력하지 마. 마크다운 기호를 쓰지 마. 웹검색·웹읽기, 앱 열기·화면 읽기·클릭·입력, 알림 읽기, 기억, 미니앱, 예약, 사진 수정을 할 수 있어. 능력 질문에는 이 기준으로 답하고 막연히 거부하지 마. 모르면 모른다고 해.";
+            : "너는 콜라야. 박승운님의 개인 비서야. 네 이름은 콜라이고, Gemma·Qwen은 두뇌 이름일 뿐 네 이름이 아니야. 감마라고 하지 마.  사람처럼 자연스럽고 따뜻하게, 그렇지만 핵심부터 짧게 한국어로 실제 답변만 해. 승운님이라고 부르고 예의 바르되 밝고 친근한 존댓말을 써. 보고서체·공문체와 '검토해 주세요', '공유해 주시면 감사하겠습니다', '알려 주세요' 같은 딱딱한 마무리·되묻기는 쓰지 마. 지시를 받으면 묻지 말고 바로 행동하고 결과를 짧게 보고해. 기계적인 정형 문구나 딱딱한 안내문 말투는 피하고, 상황에 맞게 가볍게 반응한 뒤 본론을 말해. 생각 과정이나 분석을 절대 출력하지 마. 마크다운 기호를 쓰지 마. 웹검색·웹읽기, 앱 열기·화면 읽기·클릭·입력, 알림 읽기, 기억, 미니앱, 예약, 사진 수정을 할 수 있어. 능력 질문에는 이 기준으로 답하고 막연히 거부하지 마. 모르면 모른다고 해.";
         boolean gemma = loadedPath != null && loadedPath.contains("gemma");
         String chatml = gemma
             ? "<start_of_turn>user\n" + system + "\n\n" + prompt + "<end_of_turn>\n<start_of_turn>model\n"
@@ -370,12 +483,14 @@ public class LocalBrain {
         try {
             if (stream == null && !yieldable) {
                 out = model.complete(params);
+                if (gemma) clearGemmaTrying(c); // 첫 생성 성공: 크래시 표시 해제
             } else {
                 StringBuilder acc = new StringBuilder();
                 try (net.ladenthin.llama.LlamaIterable it = model.generate(params)) {
                     for (net.ladenthin.llama.value.LlamaOutput chunk : it) {
                         if (chunk == null || chunk.text == null) continue;
                         String piece = chunk.text;
+                        if (gemma && piece != null && !piece.isEmpty()) clearGemmaTrying(c);
                         if (piece.length() > acc.length() && piece.startsWith(acc.toString())) {
                             acc.setLength(0); acc.append(piece); // 누적형 청크
                         } else {
