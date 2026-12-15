@@ -1354,6 +1354,8 @@ public final class ImageEngine {
             } catch (Exception e) {
                 if ("user".equals(cancelReason)) throw e;
                 kleinNote = "Klein 실패로 SD 폴백: " + e.getMessage() + " · ";
+                // 150: Klein 메모리를 먼저 회수해야 SD가 눌리지 않는다(시작가용 5.5→2.2GB 실측).
+                closeNativeInternal(); System.gc();
                 if (!ready(context)) throw e;
             }
         } else {
@@ -1373,7 +1375,7 @@ public final class ImageEngine {
             // 옷 변경은 안전 단계와 무관하게 크롭 인페인팅을 강제한다.
             // 전체 프레임으로 가면 옷 영역 픽셀이 너무 적어 넥라인이 안 바뀐다.
             int[] cropBox = inpaintCropBox(useMask, src, cropSize);
-            diagnosticContext = kleinNote + "강도 "
+            diagnosticContext = diagnosticContext + kleinNote + "강도 "
                     + Math.round(Math.max(0.50f, Math.min(1.0f, strength)) * 100)
                     + "%" + maskDiag(src, useMask, cropBox);
             if (cropBox != null) {
@@ -1381,7 +1383,7 @@ public final class ImageEngine {
                         prompt, negativePrompt, strength, token, cropSize, steps);
                 if (cropped != null) {
                     lastGenDelta = genDelta(src, cropped, useMask);
-                    diagnosticContext = "강도 "
+                    diagnosticContext = kleinNote + "강도 "
                             + Math.round(Math.max(0.50f, Math.min(1.0f, strength)) * 100)
                             + "% · " + modelDiag(context)
                             + maskDiag(src, useMask, cropBox) + lastGenDelta;
@@ -1417,7 +1419,7 @@ public final class ImageEngine {
                 }
                 // 크롭이 실패했는데 전체 프레임으로 다시 돌리면 같은 시간을 또 써서
                 // 10분 타임아웃에 걸렸다. 재시도 없이 이유를 바로 보여준다.
-                diagnosticContext = "강도 "
+                diagnosticContext = kleinNote + "강도 "
                         + Math.round(Math.max(0.50f, Math.min(1.0f, strength)) * 100)
                         + "% · " + modelDiag(context)
                         + maskDiag(src, useMask, cropBox);
@@ -1436,7 +1438,7 @@ public final class ImageEngine {
             String inpaintError = "";
             try {
                 long handle = ensureNative(context);
-                diagnosticContext = "강도 " + Math.round(useStrength * 100)
+                diagnosticContext = kleinNote + "강도 " + Math.round(useStrength * 100)
                         + "% · " + modelDiag(context)
                         + maskDiag(src, useMask, null);
                 checkToken(token);
@@ -2842,7 +2844,7 @@ public final class ImageEngine {
             if (kleinCtx == 0L) throw new IllegalStateException("Klein 컨텍스트 생성 실패 " + NativeSd.nativeLastError());
             kleinResidentCtx = kleinCtx;
             synchronized (STATE_LOCK) { nativeCtx = kleinCtx; nativeModelPath = "klein"; }
-            int size = avail >= 6400L*1024*1024 ? 1024 : 768, steps = 4;
+            int size = 512, steps = 4; // 150 실측: 768px 0/4스텝 767초 멈춤. 완주 조합부터.
             lastRunSize = size; lastRunSteps = steps;
             if (stepProgress != null) stepProgress.on(0, steps);
             int[] cropBox = inpaintCropBox(useMask, src, size);
@@ -2852,7 +2854,7 @@ public final class ImageEngine {
             String editPrompt = "Edit this photo: " + (prompt == null ? "" : prompt)
                     + ". Keep the same person, face, hair, pose, hands, props and background unchanged. "
                     + "Only change the clothing area as described. Photorealistic, natural skin, no text.";
-            diagnosticContext = "Klein 4B Q4 · " + size + "px·4스텝·CFG1 · " + (cropBox != null ? "마스크크롭" : "전체프레임폴백")
+            diagnosticContext = diagnosticContext + "Klein 4B Q4 · " + size + "px·4스텝·CFG1 · " + (cropBox != null ? "마스크크롭" : "전체프레임폴백")
                     + " · 로드 " + Math.round(loadMs/1000.0) + "초" + (resident ? "(재사용)" : "")
                     + " · unload후가용 " + gbText(avail) + maskDiag(src, useMask, cropBox);
             checkToken(token); markSamplingStart(token);
