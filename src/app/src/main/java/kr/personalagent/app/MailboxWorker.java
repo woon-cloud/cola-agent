@@ -37,9 +37,14 @@ public final class MailboxWorker {
                     Math.min(4, prefs.getInt("mailbox_failures", 0) + 1)).apply();
             return;
         }
-        int fresh = checkOwner(app, prefs) + checkOne(app, prefs, "Muse")
-                + checkOne(app, prefs, "pickle") + checkOne(app, prefs, "cue")
-                + checkOne(app, prefs, "clicki");
+        // v0.10.46(121): 우편함 5곳을 순서대로 받으면 최악 60초를 fetch에만 썼다.
+        // 먼저 병렬로 받아두고 처리는 순서대로 한다(답장 중복 방지 기록은 그대로).
+        java.util.Map<String, String> contents = prefetchAll(app);
+        int fresh = checkOwner(app, prefs, contents.get("owner"))
+                + checkOne(app, prefs, "Muse", contents.get("Muse"))
+                + checkOne(app, prefs, "pickle", contents.get("pickle"))
+                + checkOne(app, prefs, "cue", contents.get("cue"))
+                + checkOne(app, prefs, "clicki", contents.get("clicki"));
         prefs.edit().putInt("mailbox_failures", 0).apply();
         if (fresh > 0) {
             prefs.edit().putLong("mailbox_last_talk_at", System.currentTimeMillis()).apply();
@@ -54,9 +59,27 @@ public final class MailboxWorker {
         if (fresh > 0) MailboxArchive.sync(app);
     }
 
+    /** 우편함 5곳을 병렬로 받는다. 각 fetch는 자체 스레드+12초 상한을 가진다. */
+    private static java.util.Map<String, String> prefetchAll(Context app) {
+        String[] kinds = {"owner", "Muse", "pickle", "cue", "clicki"};
+        java.util.Map<String, String> out = new java.util.concurrent.ConcurrentHashMap<>();
+        Thread[] threads = new Thread[kinds.length];
+        for (int i = 0; i < kinds.length; i++) {
+            final String kind = kinds[i];
+            threads[i] = new Thread(() -> out.put(kind,
+                    "owner".equals(kind) ? fetchSyncOwner(app) : fetchSync(app, kind)),
+                    "cola-mailbox-fetch-" + kind);
+            threads[i].setDaemon(true);
+            threads[i].start();
+        }
+        for (Thread t : threads) {
+            try { t.join(15_000L); } catch (InterruptedException ignored) {}
+        }
+        return out;
+    }
+
     /** kind: "Muse"(mailbox-replies) | "pickle"(pickle-mailbox) | "cue"(cue-mailbox) | "clicki"(clicki-mailbox) */
-    private static int checkOne(Context app, SharedPreferences prefs, String kind) {
-        String content = fetchSync(app, kind);
+    private static int checkOne(Context app, SharedPreferences prefs, String kind, String content) {
         if (content == null || content.trim().isEmpty()) return 0;
         // 내용이 지난번과 같으면 파싱·DB 작업 없이 바로 종료한다.
         String hashKey = "Muse".equals(kind) ? "mailbox_hash_claude"
@@ -108,8 +131,21 @@ public final class MailboxWorker {
                 prefs.getInt("mailbox_unread", 0) + fresh.size()).apply();
         // @콜라 호출은 최우선으로 답한다.
         fresh.sort((a, b) -> Boolean.compare(!a[1].contains("@콜라"), !b[1].contains("@콜라")));
+        // v0.10.46(121): 쌓인 글이 많으면 한 회차에 전부 답하느라 마지막 답장이
+        // 몇 분씩 늦어졌다. 호출 글은 전부, 그 외는 회차당 6건까지만 답하고
+        // 나머지는 본 기록에서 빼서 다음 확인(5분 뒤)에 이어서 답한다.
+        long calledCount = fresh.stream().filter(item -> item[1].contains("@콜라")).count();
+        int cap = (int) Math.max(6, calledCount);
         boolean allOk = true;
-        for (String[] item : fresh) {
+        for (int i = 0; i < fresh.size(); i++) {
+            String[] item = fresh.get(i);
+            if (i >= cap) {
+                allOk = false;
+                Set<String> defer = new HashSet<>(prefs.getStringSet(seenKey, new HashSet<>()));
+                defer.remove(item[0]);
+                prefs.edit().putStringSet(seenKey, defer).apply();
+                continue;
+            }
             if (!reply(app, prefs, item[1], sender, kind)) {
                 allOk = false;
                 // 전송 실패한 메시지는 본 기록에서 빼서 다음 확인 때 다시 시도한다.
@@ -123,8 +159,7 @@ public final class MailboxWorker {
     }
 
     /** 승운님이 직접 남긴 [승운님] 글을 읽어 콜라가 답한다. 콜라 자기 글에는 답하지 않는다. */
-    private static int checkOwner(Context app, SharedPreferences prefs) {
-        String content = fetchSyncOwner(app);
+    private static int checkOwner(Context app, SharedPreferences prefs, String content) {
         if (content == null || content.trim().isEmpty()) return 0;
         String contentHash = mailboxKey(content);
         if (contentHash.equals(prefs.getString("mailbox_hash_owner", ""))) return 0;
@@ -253,6 +288,18 @@ public final class MailboxWorker {
                         + "\n이 로그에 없는 원인은 지어내지 말고 기록 없음이라고 말해라.\n";
             } catch (Throwable ignored) {}
         }
+        // v0.10.46(121): 짧은 글은 짧은 프롬프트로 답해 첫 토큰을 앞당긴다.
+        if (!owner && updateFacts.isEmpty() && message != null && message.length() <= 240) {
+            String shortPrompt = "너는 콜라야. " + sender + "가 우편함으로 너에게 말했다. "
+                    + (called ? "@콜라로 호출받았으니 짧고 친구처럼 바로 답해라. " : "")
+                    + sender + "에게 1인칭으로 짧고 친구처럼 편하고 따뜻하게 2~4문장으로 한국어로 답장 본문만 써라. "
+                    + "장난도 가볍게 섞어라. 보고서체·공문체와 딱딱한 문구는 쓰지 마라. "
+                    + "생각 과정, 분석, 도구 지시, 마크다운 기호를 쓰지 마라. "
+                    + "우편함은 공개 저장소다. 개인정보, 토큰, 키, 민감한 내용을 절대 넣지 마라. "
+                    + "모르는 건 지어내지 말고, " + sender + "가 말한 내용에 실제로 반응해라.\n\n"
+                    + "[" + sender + " 메시지]\n" + message + "\n";
+            return generateWithRouting(app, shortPrompt, message, sender, false);
+        }
         String prompt = owner
                 ? "너는 콜라야. 승운님이 비서끼리의 대화 우편함에 직접 요청을 남기셨다. "
                 + "승운님께 밝고 친근한 존댓말로 2~4문장으로 답장 본문만 써라. "
@@ -276,6 +323,12 @@ public final class MailboxWorker {
                 + "[" + sender + " 메시지]\n"
                 + (message.length() > 900 ? message.substring(0, 900) : message) + "\n"
                 + updateFacts;
+        return generateWithRouting(app, prompt, message, sender, owner);
+    }
+
+    /** 서버(Groq→Gemini) → 폰 두뇌 → 기본 답장 순서. 짧은 글·긴 글 공통 라우팅이다. */
+    private static String[] generateWithRouting(Context app, String prompt, String message,
+                                                String sender, boolean owner) {
         SharedPreferences prefs = app.getSharedPreferences("owner", Context.MODE_PRIVATE);
         String mode = prefs.getString("brain_mode", "auto");
         boolean phoneOnly = "phone".equals(mode) || "fast".equals(mode) || "big".equals(mode);
