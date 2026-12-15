@@ -1656,7 +1656,14 @@ public final class MainActivity extends Activity {
                         NotificationHelper.showResult(this, sender + "에게 답장했어요", replyText);
                     }
                 } else {
-                    db.addMessage("agent", sender + "에게 답장을 보내지 못했어요. 연결을 확인하고 \"" + sender + "한테 답장해\"라고 말하면 다시 시도할게요.");
+                    // 새 메시지 여러 건이 한꺼번에 실패해도 같은 말풍선은 10분에 한 번만 남긴다.
+                    long nowMs = System.currentTimeMillis();
+                    String failKey = "mailbox_reply_fail_notice_" + sender;
+                    if (nowMs - prefs.getLong(failKey, 0) > 10 * 60 * 1000L) {
+                        prefs.edit().putLong(failKey, nowMs).apply();
+                        db.addMessage("agent", sender + "에게 답장을 보내지 못했어요. 연결을 확인하고 \"" + sender + "한테 답장해\"라고 말하면 다시 시도할게요.");
+                    }
+                    db.audit("mailbox_reply_send_failed", sender);
                     if (!inForeground) {
                         NotificationHelper.showResult(this, sender + " 답장 실패",
                                 "\"" + sender + "한테 답장해\"라고 말하면 다시 시도해요.");
@@ -3758,6 +3765,7 @@ public final class MainActivity extends Activity {
                 updateWorkText();
             }
             @Override public void onStarted(String message) {
+                updateDownloading = false;
                 hideWorkProgress();
                 Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
                 refresh();
@@ -3765,6 +3773,8 @@ public final class MainActivity extends Activity {
             @Override public void onError(String message) {
                 updateDownloading = false;
                 hideWorkProgress();
+                db.audit("update_failed", message);
+                db.addMessage("system", message);
                 Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
                 refresh();
             }
