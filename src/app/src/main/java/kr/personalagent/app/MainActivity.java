@@ -96,6 +96,8 @@ public final class MainActivity extends Activity {
     private LinearLayout inputWrapView;
     private boolean keyboardVisible = false;
     private TextView mailboxBanner;
+    private Button colaChip;
+    private android.graphics.Bitmap bubbleAvatarBitmap;
     private String lastUserText = "";
     private android.content.BroadcastReceiver photoDoneReceiver;
     private String lastBrainLabel = "";
@@ -320,22 +322,31 @@ public final class MainActivity extends Activity {
     }
 
     private void buildUi() {
+        // 메인 채팅은 따뜻한 베이지·크림 밝은 톤. 상태바·내비바도 맞춰 밝게.
+        getWindow().setStatusBarColor(UiTheme.CHAT_BG);
+        getWindow().setNavigationBarColor(UiTheme.CHAT_BG);
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(UiTheme.BG);
+        root.setBackgroundColor(UiTheme.CHAT_BG);
+        // 헤더 136dp 고정: 프로필줄 58 + 비서 칩줄 44 + 우편함 배너 34.
+        // 상태 문구가 바뀌어도 높이가 흔들리지 않고, 키보드가 올라오면 통째로 접힌다.
         LinearLayout header = new LinearLayout(this);
         headerLayout = header;
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(8), dp(2), dp(8), dp(0));
-        Button menu = roundButton("☰", UiTheme.SURFACE_2, UiTheme.TEXT);
+        header.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout profileRow = new LinearLayout(this);
+        profileRow.setOrientation(LinearLayout.HORIZONTAL);
+        profileRow.setGravity(Gravity.CENTER_VERTICAL);
+        profileRow.setPadding(dp(10), dp(4), dp(10), dp(4));
+        Button menu = roundButton("☰", UiTheme.CHAT_SURFACE, UiTheme.CHAT_TEXT);
         menu.setTextSize(15);
         menu.setOnClickListener(v -> showMainMenu());
-        header.addView(menu, new LinearLayout.LayoutParams(dp(34), dp(34)));
+        profileRow.addView(menu, new LinearLayout.LayoutParams(dp(36), dp(36)));
         LinearLayout center = new LinearLayout(this);
         center.setOrientation(LinearLayout.HORIZONTAL);
         center.setGravity(Gravity.CENTER_VERTICAL);
-        center.setPadding(dp(8), 0, dp(4), 0);
+        center.setPadding(dp(10), 0, dp(4), 0);
         avatarView = new ImageView(this);
         avatarView.setScaleType(ImageView.ScaleType.CENTER_CROP);
         avatarView.setClipToOutline(true);
@@ -344,6 +355,13 @@ public final class MainActivity extends Activity {
                 outline.setOval(0, 0, view.getWidth(), view.getHeight());
             }
         });
+        // 캐릭터 프로필 링: 크림 링 위에 50dp 원형 프로필.
+        GradientDrawable avatarRing = new GradientDrawable();
+        avatarRing.setShape(GradientDrawable.OVAL);
+        avatarRing.setColor(UiTheme.CHAT_ACCENT_SOFT);
+        avatarRing.setStroke(dp(1), UiTheme.CHAT_BORDER);
+        avatarView.setBackground(avatarRing);
+        avatarView.setPadding(dp(2), dp(2), dp(2), dp(2));
         avatarView.setImageResource(R.drawable.ic_launcher);
         avatarView.setOnClickListener(v -> {
             v.animate().scaleX(1.25f).scaleY(1.25f).rotation(8f).setDuration(160)
@@ -359,57 +377,82 @@ public final class MainActivity extends Activity {
         sway.setDuration(2600);
         sway.setRepeatCount(android.animation.ValueAnimator.INFINITE);
         sway.start();
-        center.addView(avatarView, new LinearLayout.LayoutParams(dp(30), dp(30)));
-        LinearLayout titleStack = new LinearLayout(this);
-        titleStack.setOrientation(LinearLayout.VERTICAL);
-        titleStack.setGravity(Gravity.CENTER_VERTICAL);
-        titleStack.setPadding(dp(8), 0, 0, 0);
+        center.addView(avatarView, new LinearLayout.LayoutParams(dp(50), dp(50)));
+        // 이름만 보여준다. '앱 제어 켜짐·모델 사용 가능' 같은 잔글씨는 두지 않는다.
         titleView = new TextView(this);
-        titleView.setText("콜라"); titleView.setTextSize(15); titleView.setTextColor(UiTheme.TEXT);
+        titleView.setText("콜라"); titleView.setTextSize(17); titleView.setTextColor(UiTheme.CHAT_TEXT);
         titleView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         titleView.setSingleLine(true);
-        titleStack.addView(titleView);
+        titleView.setPadding(dp(10), 0, 0, 0);
+        center.addView(titleView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        // 기존 호출부 호환용으로만 남기고 화면에는 띄우지 않는다.
         statusView = new TextView(this);
-        statusView.setTextSize(11); statusView.setTextColor(UiTheme.MUTED);
-        statusView.setSingleLine(false);
-        statusView.setMaxLines(2);
-        statusView.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        titleStack.addView(statusView);
-        center.addView(titleStack, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        header.addView(center, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        statusView.setVisibility(View.GONE);
+        profileRow.addView(center, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         Button invite = button("초대");
-        invite.setTextColor(UiTheme.TEXT); invite.setTextSize(12); invite.setPadding(dp(8), 0, dp(8), 0);
-        GradientDrawable inviteBg = UiTheme.rounded(this, UiTheme.SURFACE_2, 999);
-        inviteBg.setStroke(dp(1), UiTheme.BORDER); invite.setBackground(inviteBg);
+        invite.setTextColor(UiTheme.CHAT_MUTED); invite.setTextSize(12); invite.setPadding(dp(14), 0, dp(14), 0);
+        invite.setMinHeight(0); invite.setMinimumHeight(0); invite.setMinWidth(0); invite.setMinimumWidth(0);
+        GradientDrawable inviteBg = UiTheme.rounded(this, UiTheme.CHAT_SURFACE, 999);
+        inviteBg.setStroke(dp(1), UiTheme.CHAT_BORDER); invite.setBackground(inviteBg);
         invite.setOnClickListener(v -> {
             Intent share = new Intent(Intent.ACTION_SEND).setType("text/plain")
                     .putExtra(Intent.EXTRA_TEXT, "콜라 앱이에요. 각자 자기 휴대폰에서 개인화해서 쓸 수 있어요.\nhttps://github.com/woon-cloud/cola-agent");
             startActivity(Intent.createChooser(share, "콜라 초대하기"));
         });
-        header.addView(invite, new LinearLayout.LayoutParams(dp(48), dp(30)));
-        root.addView(header, matchWrap());
+        profileRow.addView(invite, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
+        header.addView(profileRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(58)));
+        // 비서 칩줄: 대기 시 이름만, 콜라가 작업 중일 때만 '생각 중…'이 붙는다.
+        LinearLayout chipRow = new LinearLayout(this);
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        chipRow.setGravity(Gravity.CENTER_VERTICAL);
+        chipRow.setPadding(dp(12), dp(4), dp(12), dp(4));
+        colaChip = button(prefs.getString("agent_name", "콜라"));
+        UiTheme.presenceChip(colaChip, true);
+        colaChip.setOnClickListener(v -> showIdentitySettings());
+        LinearLayout.LayoutParams colaChipParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
+        colaChipParams.setMargins(0, 0, dp(8), 0);
+        chipRow.addView(colaChip, colaChipParams);
+        for (String peer : new String[]{"피클", "Muse", "Cue"}) {
+            Button chip = button(peer);
+            UiTheme.presenceChip(chip, false);
+            chip.setOnClickListener(v -> startActivity(new Intent(this, MailboxActivity.class)));
+            LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
+            chipParams.setMargins(0, 0, dp(8), 0);
+            chipRow.addView(chip, chipParams);
+        }
+        header.addView(chipRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
         mailboxBanner = new TextView(this);
         mailboxBanner.setTextSize(12);
-        mailboxBanner.setTextColor(UiTheme.TEXT);
+        mailboxBanner.setTextColor(UiTheme.CHAT_MUTED);
         mailboxBanner.setSingleLine(true);
         mailboxBanner.setEllipsize(android.text.TextUtils.TruncateAt.END);
         mailboxBanner.setGravity(Gravity.CENTER_VERTICAL);
-        mailboxBanner.setPadding(dp(12), dp(4), dp(12), dp(4));
-        mailboxBanner.setBackground(UiTheme.card(this));
+        mailboxBanner.setPadding(dp(14), 0, dp(14), 0);
+        GradientDrawable bannerBg = UiTheme.rounded(this, UiTheme.CHAT_SURFACE, 999);
+        bannerBg.setStroke(dp(1), UiTheme.CHAT_BORDER);
+        mailboxBanner.setBackground(bannerBg);
         mailboxBanner.setOnClickListener(v ->
                 startActivity(new Intent(this, MailboxActivity.class)));
         LinearLayout.LayoutParams bannerParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(34));
-        bannerParams.setMargins(dp(12), dp(0), dp(12), dp(4));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(30));
+        bannerParams.setMargins(dp(12), dp(2), dp(12), dp(2));
         mailboxBanner.setLayoutParams(bannerParams);
-        root.addView(mailboxBanner);
+        header.addView(mailboxBanner);
+        root.addView(header, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(136)));
         refreshMailboxBanner();
+        refreshPresenceChip();
         workBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         workBar.setIndeterminate(true);
+        workBar.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(UiTheme.CHAT_ACCENT));
         workBar.setVisibility(View.GONE);
         root.addView(workBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4)));
         workText = new TextView(this);
-        workText.setTextColor(Color.rgb(232, 197, 150));
+        workText.setTextColor(UiTheme.CHAT_MUTED);
         workText.setTextSize(12);
         workText.setGravity(Gravity.CENTER);
         workText.setPadding(0, dp(4), 0, dp(4));
@@ -418,16 +461,16 @@ public final class MainActivity extends Activity {
         transcriptScroll = new ScrollView(this);
         transcriptView = new LinearLayout(this);
         transcriptView.setOrientation(LinearLayout.VERTICAL);
-        transcriptView.setPadding(dp(10), dp(2), dp(10), dp(6));
+        transcriptView.setPadding(dp(12), dp(6), dp(12), dp(8));
         transcriptScroll.addView(transcriptView);
         root.addView(transcriptScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         LinearLayout inputRow = new LinearLayout(this);
         inputRow.setOrientation(LinearLayout.HORIZONTAL); inputRow.setGravity(Gravity.CENTER_VERTICAL);
         inputRow.setPadding(dp(4), dp(2), dp(4), dp(2));
-        GradientDrawable rowBg = UiTheme.rounded(this, UiTheme.SURFACE, 24);
-        rowBg.setStroke(dp(1), UiTheme.BORDER); inputRow.setBackground(rowBg);
+        GradientDrawable rowBg = UiTheme.rounded(this, UiTheme.CHAT_SURFACE, 26);
+        rowBg.setStroke(dp(1), UiTheme.CHAT_BORDER); inputRow.setBackground(rowBg);
         inputRow.setElevation(dp(3));
-        Button plus = button("+"); plus.setTextSize(22); plus.setTextColor(Color.WHITE); plus.setBackgroundColor(Color.TRANSPARENT);
+        Button plus = button("+"); plus.setTextSize(22); plus.setTextColor(UiTheme.CHAT_MUTED); plus.setBackgroundColor(Color.TRANSPARENT);
         plus.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
                 .setItems(new String[]{"📷 사진 보내기", "🖼 사진 수정", "☰ 메뉴"}, (d, which) -> {
                     if (which == 0) pickChatPhoto();
@@ -436,15 +479,15 @@ public final class MainActivity extends Activity {
                 }).show());
         inputRow.addView(plus, new LinearLayout.LayoutParams(dp(48), dp(48)));
         inputView = new EditText(this);
-        inputView.setHint("콜라에게 말하기"); inputView.setHintTextColor(UiTheme.FAINT);
-        inputView.setTextColor(UiTheme.TEXT); inputView.setTextSize(15); inputView.setPadding(dp(2), dp(4), dp(2), dp(4)); inputView.setBackgroundColor(Color.TRANSPARENT);
+        inputView.setHint("콜라에게 말하기"); inputView.setHintTextColor(UiTheme.CHAT_FAINT);
+        inputView.setTextColor(UiTheme.CHAT_TEXT); inputView.setTextSize(15); inputView.setPadding(dp(2), dp(4), dp(2), dp(4)); inputView.setBackgroundColor(Color.TRANSPARENT);
         inputView.setSingleLine(false); inputView.setMinLines(1); inputView.setMaxLines(4);
         inputView.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         inputRow.addView(inputView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button mic = button("🎙"); mic.setTextSize(16); mic.setBackgroundColor(Color.TRANSPARENT);
+        Button mic = button("🎙"); mic.setTextSize(16); mic.setTextColor(UiTheme.CHAT_MUTED); mic.setBackgroundColor(Color.TRANSPARENT);
         mic.setOnClickListener(v -> startVoiceInput());
         inputRow.addView(mic, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        Button send = roundButton("↑", UiTheme.ACCENT, Color.WHITE); send.setTextSize(19);
+        Button send = roundButton("↑", UiTheme.CHAT_ACCENT, Color.WHITE); send.setTextSize(19);
         send.setOnClickListener(v -> sendMessage());
         inputRow.addView(send, new LinearLayout.LayoutParams(dp(44), dp(44)));
         LinearLayout inputWrap = new LinearLayout(this);
@@ -453,7 +496,7 @@ public final class MainActivity extends Activity {
         root.addView(inputWrap, matchWrap());
         LinearLayout nav = new LinearLayout(this);
         bottomNav = nav;
-        nav.setOrientation(LinearLayout.HORIZONTAL); nav.setPadding(dp(6), dp(0), dp(6), dp(4)); nav.setBackgroundColor(UiTheme.BG);
+        nav.setOrientation(LinearLayout.HORIZONTAL); nav.setPadding(dp(6), dp(2), dp(6), dp(4)); nav.setBackgroundColor(UiTheme.CHAT_SURFACE_2);
         nav.addView(navItem("💬\n채팅", true, v -> refresh()));
         nav.addView(navItem("✚\n미니앱", false, v -> startActivity(new Intent(this, MiniAppsActivity.class))));
         nav.addView(navItem("🧭\n학습", false, v -> startActivity(new Intent(this, LearnActivity.class))));
@@ -485,7 +528,7 @@ public final class MainActivity extends Activity {
             return insets;
         });
         rootFrame = new android.widget.FrameLayout(this);
-        rootFrame.setBackgroundColor(UiTheme.BG);
+        rootFrame.setBackgroundColor(UiTheme.CHAT_BG);
         rootFrame.addView(root, new android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(rootFrame);
@@ -501,7 +544,8 @@ public final class MainActivity extends Activity {
 
     private Button navItem(String text, boolean active, View.OnClickListener listener) {
         Button b = button(text); b.setTextSize(10); b.setLineSpacing(0, 1.05f); b.setPadding(0, dp(2), 0, dp(2));
-        b.setTextColor(active ? UiTheme.TEXT : UiTheme.FAINT);
+        b.setTextColor(active ? UiTheme.CHAT_ACCENT : UiTheme.CHAT_FAINT);
+        if (active) b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         b.setBackgroundColor(Color.TRANSPARENT); b.setOnClickListener(listener);
         b.setLayoutParams(new LinearLayout.LayoutParams(0, dp(40), 1f));
         return b;
@@ -517,7 +561,8 @@ public final class MainActivity extends Activity {
         }
         if (keyboard == keyboardVisible) return;
         keyboardVisible = keyboard;
-        View[] chrome = {headerLayout, mailboxBanner, bottomNav, workBar, workText};
+        // 배너는 헤더(136dp) 안에 있어 헤더와 함께 접힌다.
+        View[] chrome = {headerLayout, bottomNav, workBar, workText};
         for (View view : chrome) {
             if (view == null) continue;
             view.animate().cancel();
@@ -584,19 +629,19 @@ public final class MainActivity extends Activity {
         LinearLayout sheet = new LinearLayout(this);
         sheet.setOrientation(LinearLayout.VERTICAL);
         sheet.setPadding(dp(18), dp(40), dp(18), dp(48));
-        sheet.setBackgroundColor(UiTheme.BG);
+        sheet.setBackgroundColor(UiTheme.CHAT_BG);
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         TextView name = new TextView(this);
         name.setText(prefs.getString("agent_name", "콜라"));
-        name.setTextColor(Color.WHITE);
+        name.setTextColor(UiTheme.CHAT_TEXT);
         name.setTextSize(22);
         name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         header.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView search = new TextView(this);
         search.setText("⌕");
-        search.setTextColor(Color.WHITE);
+        search.setTextColor(UiTheme.CHAT_TEXT);
         search.setTextSize(22);
         search.setPadding(dp(10), 0, dp(2), 0);
         search.setOnClickListener(v -> {
@@ -609,7 +654,7 @@ public final class MainActivity extends Activity {
         sheet.addView(header);
         TextView section = new TextView(this);
         section.setText("대화");
-        section.setTextColor(Color.rgb(156, 163, 175));
+        section.setTextColor(UiTheme.CHAT_FAINT);
         section.setTextSize(12);
         section.setPadding(0, dp(18), 0, dp(6));
         sheet.addView(section);
@@ -627,8 +672,8 @@ public final class MainActivity extends Activity {
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dp(12), dp(9), dp(12), dp(9));
             if (i == 1) {
-                GradientDrawable rowBg = UiTheme.rounded(this, UiTheme.SURFACE_2, 16);
-                rowBg.setStroke(dp(1), UiTheme.BORDER);
+                GradientDrawable rowBg = UiTheme.rounded(this, UiTheme.CHAT_SURFACE, 16);
+                rowBg.setStroke(dp(1), UiTheme.CHAT_BORDER);
                 row.setBackground(rowBg);
             }
             TextView icon = new TextView(this);
@@ -637,7 +682,7 @@ public final class MainActivity extends Activity {
             row.addView(icon, new LinearLayout.LayoutParams(dp(34), ViewGroup.LayoutParams.WRAP_CONTENT));
             TextView title = new TextView(this);
             title.setText(items[i][1]);
-            title.setTextColor(UiTheme.TEXT);
+            title.setTextColor(UiTheme.CHAT_TEXT);
             title.setTextSize(15);
             row.addView(title);
             row.setOnClickListener(v -> {
@@ -660,19 +705,19 @@ public final class MainActivity extends Activity {
         }
         TextView exitNote = new TextView(this);
         exitNote.setText("종료하면 진행 중 작업은 취소돼요. 예약·우편함 확인 알람은 남아 있어, 시간이 되면 다시 살아나 실행돼요. 완전히 멈추려면 Android 설정에서 강제 종료해 주세요.");
-        exitNote.setTextColor(UiTheme.MUTED);
+        exitNote.setTextColor(UiTheme.CHAT_MUTED);
         exitNote.setTextSize(12);
         exitNote.setPadding(dp(12), dp(4), dp(12), 0);
         sheet.addView(exitNote);
         View divider = new View(this);
-        divider.setBackgroundColor(Color.rgb(55, 58, 66));
+        divider.setBackgroundColor(UiTheme.CHAT_BORDER);
         LinearLayout.LayoutParams divParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
         divParams.setMargins(0, dp(14), 0, dp(12));
         sheet.addView(divider, divParams);
         TextView recentTitle = new TextView(this);
         recentTitle.setText("추가 대화");
-        recentTitle.setTextColor(Color.rgb(156, 163, 175));
+        recentTitle.setTextColor(UiTheme.CHAT_FAINT);
         recentTitle.setTextSize(12);
         sheet.addView(recentTitle);
         java.util.List<String> recent = db.recentMessages(8);
@@ -681,7 +726,7 @@ public final class MainActivity extends Activity {
             String text = message.replaceFirst("^(owner|agent): ", "");
             if (text.length() > 28) text = text.substring(0, 28) + "…";
             item.setText("💬  " + text);
-            item.setTextColor(Color.WHITE);
+            item.setTextColor(UiTheme.CHAT_TEXT);
             item.setTextSize(14);
             item.setPadding(dp(4), dp(8), dp(4), dp(8));
             item.setOnClickListener(v -> { dialog.dismiss(); refresh(); });
@@ -691,7 +736,7 @@ public final class MainActivity extends Activity {
         dialog.setContentView(scroll);
         android.view.Window window = dialog.getWindow();
         if (window != null) {
-            window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.rgb(18, 19, 23)));
+            window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(UiTheme.CHAT_BG));
             window.setGravity(Gravity.START);
             int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.82f);
             window.setLayout(width, ViewGroup.LayoutParams.MATCH_PARENT);
@@ -793,9 +838,23 @@ public final class MainActivity extends Activity {
     private void clearStreamingBubble() {
         runOnUiThread(() -> {
             if (streamingBubble != null && streamingBubble.getParent() != null) {
-                transcriptView.removeView(streamingBubble);
+                View top = streamingBubble;
+                while (top.getParent() != null && top.getParent() != transcriptView) {
+                    top = (View) top.getParent();
+                }
+                transcriptView.removeView(top);
             }
             streamingBubble = null;
+        });
+    }
+
+    /** 콜라 칩: 대기 시 이름만, 작업 중이면 '이름 · 생각 중…'. 그 외 잔글씨는 없다. */
+    private void refreshPresenceChip() {
+        if (colaChip == null) return;
+        runOnUiThread(() -> {
+            if (colaChip == null) return;
+            String name = prefs == null ? "콜라" : prefs.getString("agent_name", "콜라");
+            colaChip.setText(workProgressActive ? name + " · 생각 중…" : name);
         });
     }
 
@@ -804,9 +863,11 @@ public final class MainActivity extends Activity {
         workLabel = label;
         if (workProgressActive) {
             updateWorkText();
+            refreshPresenceChip();
             return;
         }
         workProgressActive = true;
+        refreshPresenceChip();
         workStartMs = System.currentTimeMillis();
         // 키보드가 올라와 있으면 진행바·진행문구도 접어 채팅 공간을 확보한다.
         int visibility = keyboardVisible ? View.GONE : View.VISIBLE;
@@ -894,6 +955,7 @@ public final class MainActivity extends Activity {
     private void hideWorkProgress() {
         if (activeWorkCount.get() > 0) return;
         workProgressActive = false;
+        refreshPresenceChip();
         setWorkingAvatar(false);
         if (workBar != null) workBar.setVisibility(View.GONE);
         if (workText != null) workText.setVisibility(View.GONE);
@@ -4032,13 +4094,11 @@ public final class MainActivity extends Activity {
         if (unread > 0) text.append(" · 새 메시지 ").append(unread);
         text.append("  ›");
         mailboxBanner.setText(text.toString());
-        // 새 메시지가 없으면 배너를 더 얇게 해 채팅 공간을 확보한다.
-        ViewGroup.LayoutParams params = mailboxBanner.getLayoutParams();
-        if (params != null) {
-            params.height = dp(unread > 0 ? 34 : 28);
-            mailboxBanner.setLayoutParams(params);
-        }
-        mailboxBanner.setTextSize(unread > 0 ? 12 : 11);
+        // 헤더 136dp 고정을 지키기 위해 높이는 바꾸지 않고 강조만 바꾼다.
+        mailboxBanner.setTextSize(12);
+        mailboxBanner.setTextColor(unread > 0 ? UiTheme.CHAT_ACCENT : UiTheme.CHAT_MUTED);
+        mailboxBanner.setTypeface(unread > 0
+                ? android.graphics.Typeface.DEFAULT_BOLD : android.graphics.Typeface.DEFAULT);
     }
 
     private void refresh() {
@@ -4052,37 +4112,17 @@ public final class MainActivity extends Activity {
                 if (modified != lastAvatarModified) {
                     lastAvatarModified = modified;
                     android.graphics.Bitmap bitmap = BitmapFactory.decodeFile(avatar.getAbsolutePath());
+                    bubbleAvatarBitmap = bitmap;
                     if (bitmap != null) avatarView.setImageBitmap(bitmap);
                     else avatarView.setImageResource(R.drawable.ic_launcher);
                 }
             } else if (lastAvatarModified != 0) {
                 lastAvatarModified = 0;
+                bubbleAvatarBitmap = null;
                 avatarView.setImageResource(R.drawable.ic_launcher);
             }
         }
-        String mode = prefs.getString("agent_mode", "일반");
-        String accessibility = AgentAccessibilityService.isRunning() ? "앱 제어 켜짐" : "앱 제어 꺼짐";
-        String dl = "";
-        if (NanoAgent.downloadTotal > 0 && NanoAgent.downloadDone < NanoAgent.downloadTotal) {
-            long elapsed = NanoAgent.downloadStartedAt > 0
-                    ? (System.currentTimeMillis() - NanoAgent.downloadStartedAt) / 1000 : 0;
-            String eta = "계산 중";
-            if (NanoAgent.bytesPerSecond > 0) {
-                long remain = (long) ((NanoAgent.downloadTotal - NanoAgent.downloadDone) / NanoAgent.bytesPerSecond);
-                eta = "약 " + (remain / 60) + "분 " + (remain % 60) + "초 남음";
-            }
-            dl = " · 모델 " + (NanoAgent.downloadDone * 100 / NanoAgent.downloadTotal) + "% ("
-                    + (NanoAgent.downloadDone / 1048576) + "/" + (NanoAgent.downloadTotal / 1048576) + "MB)"
-                    + " · " + (elapsed / 60) + "분 " + (elapsed % 60) + "초 경과 · " + eta;
-        } else if (!NanoAgent.downloadState.isEmpty()) {
-            dl = " · 모델 " + NanoAgent.downloadState;
-            if ("다운로드 중".equals(NanoAgent.downloadState)) {
-                long elapsed = NanoAgent.downloadStartedAt > 0
-                        ? (System.currentTimeMillis() - NanoAgent.downloadStartedAt) / 1000 : 0;
-                dl += " · " + (elapsed / 60) + "분 " + (elapsed % 60) + "초 경과";
-            }
-        }
-        statusView.setText(accessibility + dl);
+        refreshPresenceChip();
 
         List<String[]> items = db.recentChatItems(60);
         int hash = 0;
@@ -4208,11 +4248,11 @@ public final class MainActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(12), dp(9), dp(12), dp(9));
-        GradientDrawable bg = UiTheme.card(this);
+        GradientDrawable bg = UiTheme.warmCard(this);
         box.setBackground(bg);
         TextView body = new TextView(this);
         body.setText(workCardText(id, card));
-        body.setTextColor(UiTheme.TEXT);
+        body.setTextColor(UiTheme.CHAT_TEXT);
         body.setTextSize(13);
         body.setLineSpacing(0, 1.18f);
         box.addView(body);
@@ -4232,7 +4272,7 @@ public final class MainActivity extends Activity {
         String cardStatus = card.optString("status", "");
         if ("진행 중".equals(cardStatus) || "대기 중".equals(cardStatus)) {
             Button cancel = button("취소");
-            cancel.setTextColor(Color.WHITE);
+            cancel.setTextColor(UiTheme.CHAT_ACCENT);
             cancel.setOnClickListener(v -> cancelWork(id, false));
             LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -4272,11 +4312,11 @@ public final class MainActivity extends Activity {
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setPadding(0, dp(8), 0, 0);
             Button open = button("열어보기");
-            open.setTextColor(Color.WHITE);
+            open.setTextColor(UiTheme.CHAT_ACCENT);
             open.setOnClickListener(v -> openWorkFile(filePath));
             row.addView(open, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             Button share = button("공유");
-            share.setTextColor(Color.WHITE);
+            share.setTextColor(UiTheme.CHAT_ACCENT);
             share.setOnClickListener(v -> shareWorkFile(filePath));
             row.addView(share, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             box.addView(row);
@@ -4349,15 +4389,15 @@ public final class MainActivity extends Activity {
         TextView pill = new TextView(this);
         pill.setText("· " + label + " ·");
         pill.setTextSize(11);
-        pill.setTextColor(UiTheme.MUTED);
+        pill.setTextColor(UiTheme.CHAT_MUTED);
         pill.setGravity(Gravity.CENTER);
         pill.setSingleLine(true);
         pill.setEllipsize(android.text.TextUtils.TruncateAt.END);
         pill.setPadding(dp(12), dp(3), dp(12), dp(3));
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(12));
-        bg.setColor(UiTheme.SURFACE_2);
-        bg.setStroke(dp(1), UiTheme.BORDER);
+        bg.setCornerRadius(dp(999));
+        bg.setColor(UiTheme.CHAT_SURFACE_2);
+        bg.setStroke(dp(1), UiTheme.CHAT_BORDER);
         pill.setBackground(bg);
         pill.setOnClickListener(v -> {
             TextView view = new TextView(this);
@@ -4435,18 +4475,22 @@ public final class MainActivity extends Activity {
             });
         }
         bubble.setTextSize(15);
-        bubble.setLineSpacing(0, 1.22f);
+        bubble.setLineSpacing(0, 1.25f);
         bubble.setTextIsSelectable(true);
-        bubble.setPadding(dp(12), dp(8), dp(12), dp(8));
+        bubble.setPadding(dp(14), dp(10), dp(14), dp(10));
+        // 둥근 말풍선: 프로필/내 쪽 모서리만 살짝 좁혀 꼬리 느낌을 준다.
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(19));
+        float r = dp(22), tail = dp(6);
+        bg.setCornerRadii(mine
+                ? new float[]{r, r, r, r, tail, tail, r, r}
+                : new float[]{tail, tail, r, r, r, r, r, r});
         if (mine) {
-            bg.setColor(UiTheme.WARM);
-            bubble.setTextColor(UiTheme.WARM_TEXT);
+            bg.setColor(UiTheme.CHAT_MINE);
+            bubble.setTextColor(UiTheme.CHAT_TEXT);
         } else {
-            bg.setColor(UiTheme.SURFACE_2);
-            bg.setStroke(dp(1), UiTheme.BORDER);
-            bubble.setTextColor(UiTheme.TEXT);
+            bg.setColor(UiTheme.CHAT_SURFACE);
+            bg.setStroke(dp(1), UiTheme.CHAT_BORDER);
+            bubble.setTextColor(UiTheme.CHAT_TEXT);
         }
         bubble.setBackground(bg);
         bubble.setElevation(dp(1));
@@ -4477,12 +4521,57 @@ public final class MainActivity extends Activity {
                     .show();
             return true;
         });
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+        if (mine) {
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.setMargins(dp(56), 0, 0, dp(8));
+            params.gravity = Gravity.END;
+            bubble.setLayoutParams(params);
+            transcriptView.addView(bubble);
+            return bubble;
+        }
+        // 캐릭터 채팅 계통: 36dp 원형 프로필 + 이름 + 말풍선.
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        ImageView profile = new ImageView(this);
+        profile.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        profile.setClipToOutline(true);
+        profile.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setOval(0, 0, view.getWidth(), view.getHeight());
+            }
+        });
+        GradientDrawable profileRing = new GradientDrawable();
+        profileRing.setShape(GradientDrawable.OVAL);
+        profileRing.setColor(UiTheme.CHAT_ACCENT_SOFT);
+        profileRing.setStroke(dp(1), UiTheme.CHAT_BORDER);
+        profile.setBackground(profileRing);
+        profile.setPadding(dp(2), dp(2), dp(2), dp(2));
+        if (bubbleAvatarBitmap != null) profile.setImageBitmap(bubbleAvatarBitmap);
+        else profile.setImageResource(R.drawable.ic_launcher);
+        row.addView(profile, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        TextView speaker = new TextView(this);
+        speaker.setText(prefs == null ? "콜라" : prefs.getString("agent_name", "콜라"));
+        speaker.setTextSize(12);
+        speaker.setTextColor(UiTheme.CHAT_MUTED);
+        speaker.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        speaker.setSingleLine(true);
+        speaker.setPadding(dp(4), 0, 0, dp(2));
+        column.addView(speaker);
+        column.addView(bubble, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams columnParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.setMargins(mine ? dp(44) : 0, 0, mine ? 0 : dp(44), dp(7));
-        params.gravity = mine ? Gravity.END : Gravity.START;
-        bubble.setLayoutParams(params);
-        transcriptView.addView(bubble);
+        columnParams.setMargins(dp(8), 0, 0, 0);
+        row.addView(column, columnParams);
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowParams.setMargins(0, 0, dp(40), dp(8));
+        rowParams.gravity = Gravity.START;
+        row.setLayoutParams(rowParams);
+        transcriptView.addView(row);
         return bubble;
     }
 
