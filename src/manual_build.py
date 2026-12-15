@@ -101,6 +101,9 @@ def main():
                 native_libs.append(out / 'jni')
 
     # 앱 자체 네이티브 라이브러리 (전용 img2img JNI 등)
+    app_assets = ROOT / 'app/src/main/assets'
+    if app_assets.exists():
+        assets.append(app_assets)
     app_jni = ROOT / 'app/src/main/jniLibs'
     if app_jni.exists():
         native_libs.append(app_jni)
@@ -162,7 +165,10 @@ def main():
     for i, res in enumerate(all_res):
         out_dir = BUILD / 'compiled' / str(i)
         out_dir.mkdir()
-        run([aapt2, 'compile', '--dir', res, '-o', out_dir])
+        cmd = [aapt2, 'compile', '--dir', res, '-o', out_dir]
+        if i == 0:
+            cmd.append('--no-crunch')  # 히어로 PNG 원본 해시 보존(피클 대조용)
+        run(cmd)
         flat_files.extend(sorted(out_dir.glob('*.flat')))
 
     unsigned = BUILD / 'unsigned.apk'
@@ -211,9 +217,8 @@ def main():
                 if 'llmedge' in str(jni_dir):
                     continue
                 # 휴대폰(arm64) 전용으로 배포해 APK 용량을 줄인다.
-                # tflite AAR처럼 여러 ABI를 들고 오는 의존성은 arm64만 남긴다(117 배포본과 동일 구성).
-                _rel = str(file.relative_to(jni_dir))
-                if 'x86_64' in _rel or '/x86/' in '/' + _rel or 'armeabi-v7a' in _rel:
+                rel = str(file.relative_to(jni_dir))
+                if rel.split('/')[0] != 'arm64-v8a':
                     continue
                 # llama CPU 변형은 전부 넣는다. 변형을 줄이면 기기에서 두뇌 로드가 깨질 수 있다.
                 # 네이티브 라이브러리는 원본 그대로 넣는다. strip은 v0.10.10에서
