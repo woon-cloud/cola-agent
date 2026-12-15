@@ -11,6 +11,7 @@ import android.os.PowerManager;
 public final class AgentForegroundService extends Service {
     public static final String ACTION_RUN_TASK = "kr.personalagent.app.RUN_TASK";
     public static final String ACTION_DOWNLOAD_BRAIN = "kr.personalagent.app.DOWNLOAD_BRAIN";
+    public static final String ACTION_DOWNLOAD_GEMMA = "kr.personalagent.app.DOWNLOAD_GEMMA";
     public static final String ACTION_MAILBOX_CHECK = "kr.personalagent.app.MAILBOX_CHECK";
     public static final String ACTION_BYEORI_GREETINGS = "kr.personalagent.app.BYEORI_GREETINGS";
     public static final String ACTION_PHOTO_EDIT = "kr.personalagent.app.PHOTO_EDIT";
@@ -223,7 +224,10 @@ public final class AgentForegroundService extends Service {
         try { WorkCards.recoverInterrupted(new AgentDb(this)); } catch (Throwable ignored) {}
         boolean handled = false;
         if (intent != null && ACTION_DOWNLOAD_BRAIN.equals(intent.getAction())) {
-            handled = true; downloadBrain(startId);
+            handled = true; downloadBrain(startId, false);
+        }
+        if (intent != null && ACTION_DOWNLOAD_GEMMA.equals(intent.getAction())) {
+            handled = true; downloadBrain(startId, true);
         }
         if (intent != null && ACTION_RUN_TASK.equals(intent.getAction())) {
             handled = true;
@@ -474,7 +478,7 @@ public final class AgentForegroundService extends Service {
         });
     }
 
-    private void downloadBrain(int startId) {
+    private void downloadBrain(int startId, boolean gemma) {
         activeJobs.incrementAndGet();
         acquireLocks(30 * 60 * 1000L, true);
         new Thread(() -> {
@@ -483,7 +487,7 @@ public final class AgentForegroundService extends Service {
                 final String[] lastVia = {""};
                 final long startMs = System.currentTimeMillis();
                 final long[] startDone = {-1};
-                LocalBrain.download(this, (done, total) -> {
+                LocalBrain.Progress progress = (done, total) -> {
                     int pct = total > 0 ? (int) (done * 100 / total) : 0;
                     String via = NetworkStatus.viaLabel(this);
                     if (pct == lastPct[0] && via.equals(lastVia[0])) return;
@@ -495,9 +499,11 @@ public final class AgentForegroundService extends Service {
                     String remain = speed > 0 ? " · 약 " + Math.max(1, (total - done) / speed / 60) + "분 남음" : "";
                     NotificationHelper.showProgressSilent(this, "두뇌 받는 중 " + pct + "%",
                             (done / 1048576) + "/" + (total / 1048576) + "MB" + remain + " · " + via + " 받는 중", pct);
-                });
+                };
+                if (gemma) LocalBrain.downloadGemma(this, progress);
+                else LocalBrain.download(this, progress);
                 NotificationHelper.clearProgressSilent(this);
-                NotificationHelper.showResult(this, "새 두뇌 준비 완료", "콜라가 새 두뇌로 답해요.");
+                NotificationHelper.showResult(this, gemma ? "Gemma 빠른 두뇌 준비 완료" : "새 두뇌 준비 완료", gemma ? "이제 빠른 답은 Gemma로 해요." : "콜라가 새 두뇌로 답해요.");
             } catch (Exception e) {
                 NotificationHelper.clearProgressSilent(this);
                 NotificationHelper.showResult(this, "두뇌 다운로드 실패", "연결을 확인하고 다시 받아 주세요.");
