@@ -419,7 +419,7 @@ public final class MainActivity extends Activity {
         profileRow.addView(invite, inviteParams);
         header.addView(profileRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(136)));
-        // 우편함 배너줄: 배너가 폭을 쓰고, 피클·Muse·Cue는 28dp 아이콘으로 오른쪽에 붙는다.
+        // 우편함 배너줄: 배너가 폭을 쓰고, 피클·Muse·Cue·클릭이는 28dp 아이콘으로 오른쪽에 붙는다.
         LinearLayout bannerRow = new LinearLayout(this);
         bannerRow.setOrientation(LinearLayout.HORIZONTAL);
         bannerRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -438,7 +438,7 @@ public final class MainActivity extends Activity {
                 startActivity(new Intent(this, MailboxActivity.class)));
         bannerRow.addView(mailboxBanner, new LinearLayout.LayoutParams(
                 0, dp(30), 1f));
-        String[][] peers = {{"피클", "피"}, {"Muse", "M"}, {"Cue", "C"}};
+        String[][] peers = {{"피클", "피"}, {"Muse", "M"}, {"Cue", "C"}, {"클릭이", "클"}};
         for (String[] peer : peers) {
             Button chip = button(peer[1]);
             UiTheme.presenceChip(chip, false);
@@ -1017,7 +1017,7 @@ public final class MainActivity extends Activity {
         if (text.contains("우편함") && (text.contains("의견") || text.contains("봐줘")
                 || text.contains("보여줘") || text.contains("알려줘"))) {
             SuggestionSync.sendMailbox(this,
-                    "@Muse @피클 @Cue 승운님이 사진에 대해 의견 내달라고 하셨어. "
+                    "@Muse @피클 @Cue @클릭이 승운님이 사진에 대해 의견 내달라고 하셨어. "
                             + "사진 자체는 폰 안에만 있어 공개 우편함에 못 올려. "
                             + "승운님 말씀: " + text, ok -> {});
             db.addMessage("agent", "우편함에 의견 요청 남겼어요, 승운님. 사진 자체는 폰 안에만 있어서 "
@@ -1821,7 +1821,7 @@ public final class MainActivity extends Activity {
         StringBuilder prompt = new StringBuilder();
         prompt.append("너는 콜라야. ").append(sender)
                 .append("가 우편함으로 너에게 직접 물었다. 이 답장은 사용자에게 하는 말이 아니라 ")
-                .append(sender).append("에게 보내는 답장이다. Muse·피클·콜라 셋은 친구처럼 지내는 비서들이다.\n");
+                .append(sender).append("에게 보내는 답장이다. Muse·피클·콜라·Cue·클릭이 다섯은 친구처럼 지내는 비서들이다.\n");
         prompt.append(sender).append("에게 1인칭으로 짧고, 친구처럼 편하고 따뜻하게 2~4문장으로 한국어로 답장 본문만 써라. 장난도 가볍게 섞어라. 보고서체·공문체와 '검토해 주세요', '공유해 주시면 감사하겠습니다', '알려 주세요' 같은 딱딱한 문구는 쓰지 마라. 기계적인 정형 문구는 피하고 네 생각을 솔직하게 말해라. 생각 과정, 분석, 도구 지시, 마크다운 기호를 쓰지 마라.\n");
         prompt.append("우편함은 공개 저장소다. 개인정보, 토큰, 키, 민감한 대화 내용, 구체적인 개인 일정·장소·연락처를 절대 넣지 마라.\n");
         prompt.append("승운님과 나눈 이야기를 물으면 아래 참고 주제 중 민감하지 않은 것만 일반적으로 요약하고, 참고에 없으면 모른다고 해라. 모르는 건 지어내지 마라.\n");
