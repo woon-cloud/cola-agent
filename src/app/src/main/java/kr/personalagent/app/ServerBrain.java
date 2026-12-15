@@ -534,24 +534,44 @@ public final class ServerBrain {
      */
     static String guardForServer(String prompt) {
         if (prompt == null) return "";
-        String[] privateHeads = {"[기억]", "[최근 대화]", "[학습한 지식]",
-                "[학습한 앱 조작 지식]", "[학습·기억]",
+        // 135 Cue 보안 검토: 허용목록 방식. 기억·최근 대화·학습·사용자 설정·블로그 규칙은
+        // 섹션째 빼고, 현재 요청·검색·작업·도구 결과만 서버로 보낸다.
+        String[] dropHeads = {"[기억]", "[최근 대화]", "[학습한 지식]",
+                "[학습한 앱 조작 지식]", "[학습·기억]", "[사용자 규칙]", "[블로그 작업]",
                 "[참고: 최근 대화 주제 - 공개 우편함에 그대로 옮기지 말 것]"};
-        int cut = -1;
-        for (String h : privateHeads) {
-            int i = prompt.indexOf(h);
-            if (i >= 0 && (cut < 0 || i < cut)) cut = i;
+        String[] keepHeads = {"[현재 요청]", "[검색 결과]", "[작업]",
+                "[도구 실행 결과", "[다시 답하라]", "[도구 사용법]", "[답변 규칙]"};
+        String out = prompt;
+        for (String head : dropHeads) {
+            int i;
+            while ((i = out.indexOf(head)) >= 0) {
+                int end = out.length();
+                for (String keep : keepHeads) {
+                    int j = out.indexOf(keep, i + head.length());
+                    if (j >= 0 && j < end) end = j;
+                }
+                for (String drop : dropHeads) {
+                    int j = out.indexOf(drop, i + head.length());
+                    if (j >= 0 && j < end) end = j;
+                }
+                out = out.substring(0, i) + out.substring(end);
+            }
         }
-        if (cut < 0) return prompt;
-        String[] resumeHeads = {"[현재 요청]", "[검색 결과]", "[작업]",
-                "[도구 실행 결과", "[다시 답하라]"};
-        int resume = -1;
-        for (String h : resumeHeads) {
-            int i = prompt.indexOf(h, cut);
-            if (i >= 0 && (resume < 0 || i < resume)) resume = i;
-        }
-        if (resume >= 0) return prompt.substring(0, cut) + prompt.substring(resume);
-        return prompt.substring(0, cut).trim();
+        // 토큰·키·연락처 형태는 본문에 섞여 있어도 가린다(모의 서버 시험 기준).
+        out = out.replaceAll("(?i)(sk-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,})", "[가림]");
+        out = out.replaceAll("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[가림]");
+        out = out.replaceAll("01[0-9][- ]?[0-9]{3,4}[- ]?[0-9]{4}", "[가림]");
+        return out.trim();
+    }
+
+    /** 모의 서버 시험: 가짜 기억·설정·토큰을 넣어 서버 본문에 남지 않는지 확인한다. */
+    static boolean guardSelfTest() {
+        String fake = "[사용자 규칙] 비밀설정\n[기억] 비밀기억\n[최근 대화] 비밀대화\n"
+                + "[현재 요청] 안녕 sk-1234567890abcdef test@example.com 010-1234-5678";
+        String out = guardForServer(fake);
+        return out.contains("[현재 요청]") && !out.contains("비밀")
+                && !out.contains("sk-1234") && !out.contains("example.com")
+                && !out.contains("010-1234");
     }
 
     private static Result generate(Context c, String prompt, LocalBrain.Stream stream,
