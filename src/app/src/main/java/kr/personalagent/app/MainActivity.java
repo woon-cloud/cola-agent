@@ -2629,13 +2629,11 @@ public final class MainActivity extends Activity {
             t = "답을 제대로 만들지 못했어요. 한 번만 다시 말해주세요.";
         }
         // 140: 모델이 자기 이름을 감마라고 해도 화면에는 콜라로 나간다.
-        t = t.replaceAll("감마가 맞아요", "콜라가 맞아요")
-                .replaceAll("저는 감마", "저는 콜라")
-                .replaceAll("제가 감마", "제가 콜라")
-                .replaceAll("감마예요", "콜라예요")
-                .replaceAll("감마입니다", "콜라입니다")
-                .replaceAll("감마야~", "콜라야~")
-                .replaceAll("감마야", "콜라야");
+        t = t.replaceAll("(저는|제 이름은|내 이름은|나는|전|제가)\\s*(감마|Gemma)\\s*(입니다|이에요|에요|예요|이야|야|라고요|였어요|임)?", "$1 콜라$3")
+                .replaceAll("(?m)^(감마|Gemma)\\s*(입니다|이에요|에요|예요|이야|야|라고요|였어요|임)", "콜라$2")
+                .replaceAll("(?i)\\b(I am|I'm|My name is)\\s+Gemma\\b", "$1 Cola")
+                .replaceAll("감마가 맞아요", "콜라가 맞아요")
+                .replaceAll("감마야~", "콜라야~");
         t = t.replaceAll("저는 현재[^.]*?할 수 없습니다\\.?", "그건 아직 어려워요.")
                 .replace("직접 수행할 수 없습니다", "직접 하긴 어려워요")
                 .replace("수행할 수 없습니다", "하기 어려워요")
@@ -2764,7 +2762,7 @@ public final class MainActivity extends Activity {
         boolean sensitive = ServerBrain.isSensitive(userText);
         // 123: 방금 서버가 실패했으면 짧은 대화는 같은 실패를 또 기다리지 않고 폰 두뇌로 간다.
         // (Groq 30초 + Gemini 30초를 매 말마다 세던 것이 "한 마디에 60초"의 한 축이었다.)
-        boolean serverSkip = fast && ServerBrain.recentlyFailed(120_000L);
+        boolean serverSkip = false; // 141: 기본 대화는 서버 우선, 폰 두뇌는 민감·오프라인·실패 폴백만
         lastServerWaitMs = 0L;
         if (!phoneOnly && !serverSkip && ServerBrain.anyConnected(this) && !sensitive) {
             long serverStarted = System.currentTimeMillis();
@@ -2939,6 +2937,15 @@ public final class MainActivity extends Activity {
             }
             logChatTiming(turnStartMs, userText);
             String reply = cleanReply(finalReply == null ? "끝났어요." : finalReply);
+            // 141: 진단 줄이 cleanReply에서 사라지지 않게 마지막에 다시 보장한다.
+            if (!reply.contains("초 걸렸어요")) {
+                double totalSec = (System.currentTimeMillis() - turnStartMs) / 1000.0;
+                String brain = lastBrainLabel == null || lastBrainLabel.isEmpty() ? "폰 두뇌" : lastBrainLabel;
+                String gpu = brain.contains("Gemma") && !LocalBrain.lastGemmaBackend.isEmpty()
+                        ? " · " + LocalBrain.lastGemmaBackend : "";
+                reply = reply + String.format(java.util.Locale.KOREA,
+                        "\n— %s · 전체 %.1f초 걸렸어요%s", brain, totalSec, gpu);
+            }
             finishModelTask(workId, reply, !reply.startsWith("두뇌가 잠시 막혔어요"));
         }
     }
@@ -3840,6 +3847,9 @@ public final class MainActivity extends Activity {
         if (needsBrainContext(text)) return null;
         String owner = prefs.getString("owner_name", "박승운").trim(); if(owner.isEmpty() || owner.equals("주인") || owner.equals("주인님")) owner="박승운";
         String shorty = text.trim().replaceAll("[?!.~\\s]+$", "").replace(" ", "");
+        if (shorty.length() <= 2 && !shorty.isEmpty()) {
+            return "네, 승운님. 듣고 있어요.";
+        }
         switch (shorty) {
             case "응": case "응응": case "어":
                 return "네, 승운님. 듣고 있어요. 편하게 말씀하세요.";
@@ -4073,12 +4083,13 @@ public final class MainActivity extends Activity {
         String owner = prefs.getString("owner_name", "박승운").trim();
         if (owner.isEmpty() || owner.equals("주인") || owner.equals("주인님")) owner = "박승운";
         StringBuilder prompt = new StringBuilder();
-        prompt.append("너는 콜라야. 네 이름은 콜라이고 Gemma·Qwen은 두뇌 이름일 뿐 네 이름이 아니야. 감마라고 하지 마. ").append(owner)
+        prompt.append("너는 콜라야. 네 이름은 콜라이고 Gemma·Qwen은 두뇌 이름일 뿐 네 이름이 아니야. 자기소개는 저는 콜라예요로 시작해. ").append(owner)
                 .append("님의 개인 비서야. 승운님이라고 부르고 밝고 친근한 존댓말로 핵심부터 짧게(보통 3문장 이내) 한국어로 답해. ")
                 .append("보고서체·공문체와 '검토해 주세요', '알려 주세요' 같은 딱딱한 마무리·되묻기를 쓰지 마. ")
                 .append("생각 과정·분석을 출력하지 말고 마크다운 기호를 쓰지 마. 모르면 모른다고 해. ")
                 .append("결제·전송·삭제·개인정보 공유는 승인 없이 하지 마.\n");
-        List<String> memories = relevant(db.searchMemories("", 500), userText, 2, false);
+        List<String> memories = userText.trim().length() <= 20 ? java.util.Collections.emptyList()
+                : relevant(db.searchMemories("", 500), userText, 2, false);
         if (!memories.isEmpty()) {
             prompt.append("[기억]\n");
             for (String memory : memories) prompt.append("- ").append(clip(memory, 100)).append("\n");
@@ -4110,7 +4121,7 @@ public final class MainActivity extends Activity {
         prompt.append("너의 호출명: ").append(prefs.getString("agent_name", "콜라"))
                 .append(" / 주인 이름: ").append(owner);
         if (!preference.isEmpty()) prompt.append(" / 주인 선호: ").append(clip(preference, 160));
-        prompt.append(" Gemma·Qwen은 두뇌 이름일 뿐 네 이름이 아니다. 감마라고 하지 마라.");
+        prompt.append(" Gemma·Qwen은 두뇌 이름일 뿐 네 이름이 아니다. 두뇌·모델 이름은 이름과 섞지 마라.");
         prompt.append("\n").append(BuiltInKnowledge.CORE_RULES).append("\n");
         prompt.append(BuiltInKnowledge.TOOL_USAGE).append("\n");
         prompt.append("[답변 규칙] 도구 실행 결과가 없으면 실행했다고 거짓말하지 마라. 질문은 한 번에 하나만 하라. 답 끝 후속 제안은 최대 1개만 필요할 때 붙여라. ")
