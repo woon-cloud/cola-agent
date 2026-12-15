@@ -2634,6 +2634,13 @@ public final class MainActivity extends Activity {
                 .replaceAll("(?i)\\b(I am|I'm|My name is)\\s+Gemma\\b", "$1 Cola")
                 .replaceAll("감마가 맞아요", "콜라가 맞아요")
                 .replaceAll("감마야~", "콜라야~");
+        // 144 실기기: Kanana가 반말로 답했다. 흔한 반말 표현·어미를 존댓말로 다듬는다.
+        t = t.replace("너도 알다시피", "승운님도 아시다시피")
+                .replace("알다시피", "아시다시피")
+                .replaceAll("(?m)(^|[.!?]\\s*)(알겠어|좋아|그래|맞아|응)([.!?]|$)", "$1네, 승운님$3")
+                .replaceAll("(?m)(해|야|지|거야|잖아|인데|거든|래|자)\\s*$", "해요")
+                .replaceAll("(?m)(해|야|지|거야|잖아|인데|거든|래|자)([.!?])\\s*$", "해요$2")
+                .replace("/no_think", "");
         t = t.replaceAll("저는 현재[^.]*?할 수 없습니다\\.?", "그건 아직 어려워요.")
                 .replace("직접 수행할 수 없습니다", "직접 하긴 어려워요")
                 .replace("수행할 수 없습니다", "하기 어려워요")
@@ -2751,7 +2758,7 @@ public final class MainActivity extends Activity {
 
     /**
      * fast=true면 짧은 대화 빠른 경로: 서버는 출력 상한·타임아웃을 줄인 체인,
-     * 폰 두뇌 폴백은 큰 두뇌로 갈아타지 않고 빠른 두뇌(4B)를 유지한다.
+     * 폰 두뇌 폴백은 큰 두뇌로 갈아타지 않고 작은 두뇌(4B)를 유지한다.
      */
     private String generateRouted(String prompt, String userText, boolean toolStep, long workId,
                                   boolean fast) throws Exception {
@@ -2822,7 +2829,7 @@ public final class MainActivity extends Activity {
                         if (isGenericReply(reply) && !genericRetried) {
                             genericRetried = true;
                             boolean phoneAnswer = lastBrainLabel != null
-                                    && (lastBrainLabel.contains("빠른 두뇌")
+                                    && (lastBrainLabel.contains("작은 두뇌")
                                     || lastBrainLabel.contains("큰 두뇌"));
                             long spentMs = System.currentTimeMillis() - turnStartMs;
                             if (phoneAnswer || spentMs > 25_000L) {
@@ -2912,7 +2919,7 @@ public final class MainActivity extends Activity {
                     detail.append(String.format(java.util.Locale.KOREA,
                             "서버 대기 %.1f초", lastServerWaitMs / 1000.0));
                 }
-                if (brain.contains("빠른 두뇌") || brain.contains("큰 두뇌")) {
+                if (brain.contains("작은 두뇌") || brain.contains("큰 두뇌")) {
                     if (detail.length() > 0) detail.append(" · ");
                     if (brain.contains("Gemma") && !LocalBrain.lastGemmaBackend.isEmpty()) {
                         detail.append(LocalBrain.lastGemmaBackend).append(" · ");
@@ -3941,13 +3948,22 @@ public final class MainActivity extends Activity {
         if (compactName.startsWith("감마") || compactName.contains("감마가맞")
                 || compactName.contains("감마야") || compactName.contains("너감마")
                 || compactName.contains("이름이감마") || compactName.contains("감마라고")) {
-            return "저는 " + agent + "예요, 승운님. Gemma는 두뇌 이름이에요.";
+            return "저는 " + agent + "예요, 승운님. Gemma·Kanana·Qwen은 두뇌 이름이에요.";
+        }
+        if (text.length() <= 30 && (compactName.contains("두뇌이름") || compactName.contains("뇌이름")
+                || compactName.contains("카나나야") || compactName.contains("이름이카나나"))) {
+            return "제 이름은 " + agent + "예요, 승운님. 지금 작은 두뇌는 " + LocalBrain.fastBrainName(this)
+                    + "이고, 큰 두뇌는 Qwen3.5-9B예요. 두뇌 이름과 제 이름은 달라요.";
+        }
+        if (text.length() <= 30 && (text.contains("승운님은 누구") || text.contains("승운님이 누구")
+                || compactName.contains("승운님누구"))) {
+            return owner + "님은 제 주인이세요. 저는 " + agent + "이고, 이 휴대폰 안에서 " + owner + "님을 위해 일해요.";
         }
         if (text.length() <= 24 && (text.contains("내가 누군지") || text.contains("내 이름") || text.contains("나는 누구"))) {
             return "네, 알아요. " + owner + "님이에요. 저는 " + agent + "이고, 이 휴대폰 안에서 " + owner + "님을 위해 일해요.";
         }
         if (text.length() <= 24 && (text.contains("너는 누구") || text.contains("네 이름") || text.contains("니 이름"))) {
-            return "저는 " + agent + "예요. " + owner + "님 곁에서 일하는 개인 비서예요. Gemma는 지금 쓰는 두뇌 이름일 뿐 제 이름은 " + agent + "예요.";
+            return "저는 " + agent + "예요. " + owner + "님 곁에서 일하는 개인 비서예요. " + LocalBrain.fastBrainName(this) + "는 지금 쓰는 작은 두뇌 이름일 뿐 제 이름은 " + agent + "예요.";
         }
         String compact = text.replace(" ", "");
         // 두뇌 모드 전환은 명령형일 때만. 질문("폰두뇌로 하면 뭐가 좋아?")은 두뇌로 간다.
@@ -3966,9 +3982,9 @@ public final class MainActivity extends Activity {
             return "좋아요, 자동으로 할게요. " + ServerBrain.chainSummary(this)
                     + " 순서로 답하고, 다 안 되면 폰 두뇌로 답해요. 민감한 내용은 폰 두뇌로 답해요.";
         }
-        if (compact.matches("(빠른두뇌로|빠른두뇌만)(해줘|해|바꿔줘|바꿔)?")) {
+        if (compact.matches("(작은두뇌로|작은두뇌만|빠른두뇌로|빠른두뇌만)(해줘|해|바꿔줘|바꿔)?")) {
             prefs.edit().putString("brain_mode", "fast").apply();
-            return LocalBrain.gemmaSelected(this) ? "좋아요, 빠른 두뇌(Gemma)만 쓸게요." : "좋아요, 빠른 두뇌만 쓸게요.";
+            return LocalBrain.gemmaSelected(this) ? "좋아요, 작은 두뇌(Gemma)만 쓸게요." : "좋아요, 작은 두뇌만 쓸게요.";
         }
         if (compact.matches("(큰두뇌로|큰두뇌만)(해줘|해|바꿔줘|바꿔)?")) {
             prefs.edit().putString("brain_mode", "big").apply();
@@ -3984,16 +4000,16 @@ public final class MainActivity extends Activity {
             String mode = prefs.getString("brain_mode", "auto");
             String modeLabel = "phone".equals(mode) ? "폰 두뇌만"
                     : "server".equals(mode) ? "서버 두뇌만"
-                    : "fast".equals(mode) ? "빠른 두뇌만"
+                    : "fast".equals(mode) ? "작은 두뇌만"
                     : "big".equals(mode) ? "큰 두뇌만" : "자동(" + ServerBrain.chainSummary(this) + ")";
             String appVersion = new UpdateManager(this).currentVersionName();
             if (appVersion.isEmpty()) appVersion = "확인 안 됨";
             String fast = LocalBrain.gemmaDisabled(this)
-                    ? "빠른 두뇌 Gemma는 종료가 반복돼 중지됐고 지금은 Qwen 빠른 두뇌로 답해요"
+                    ? "작은 두뇌 Gemma는 종료가 반복돼 중지됐고 지금은 Qwen 작은 두뇌로 답해요"
                     : LocalBrain.gemmaSelected(this)
-                            ? "빠른 두뇌는 Gemma를 선택해 쓰고 있어요"
+                            ? "작은 두뇌는 Gemma를 선택해 쓰고 있어요"
                                     + (LocalBrain.lastBrainUsed.startsWith("qwen") && !"qwen9".equals(LocalBrain.lastBrainUsed) ? "(방금은 Qwen이 답했어요)" : "")
-                            : "빠른 두뇌 " + LocalBrain.fastBrainName(this) + (LocalBrain.readyFast(this) ? "는 준비됐고" : "는 아직 준비 안 됐고");
+                            : "작은 두뇌 " + LocalBrain.fastBrainName(this) + (LocalBrain.readyFast(this) ? "는 준비됐고" : "는 아직 준비 안 됐고");
             String phone = fast
                     + ", 큰 두뇌 Qwen3.5-9B는 " + (LocalBrain.ready9(this) ? "준비됐어요." : "아직 준비 안 됐어요.");
             String server = ServerBrain.describe(this);
@@ -4121,7 +4137,7 @@ public final class MainActivity extends Activity {
         prompt.append("너의 호출명: ").append(prefs.getString("agent_name", "콜라"))
                 .append(" / 주인 이름: ").append(owner);
         if (!preference.isEmpty()) prompt.append(" / 주인 선호: ").append(clip(preference, 160));
-        prompt.append(" Gemma·Qwen은 두뇌 이름일 뿐 네 이름이 아니다. 두뇌·모델 이름은 이름과 섞지 마라.");
+        prompt.append(" Gemma·Kanana·Qwen은 두뇌 이름일 뿐 네 이름이 아니다. 두뇌·모델 이름은 이름과 섞지 마라. 반드시 한국어로만, 승운님께 존댓말로만 답해라. 반말·영어로 답하지 마라.");
         prompt.append("\n").append(BuiltInKnowledge.CORE_RULES).append("\n");
         prompt.append(BuiltInKnowledge.TOOL_USAGE).append("\n");
         prompt.append("[답변 규칙] 도구 실행 결과가 없으면 실행했다고 거짓말하지 마라. 질문은 한 번에 하나만 하라. 답 끝 후속 제안은 최대 1개만 필요할 때 붙여라. ")
