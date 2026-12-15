@@ -32,34 +32,34 @@ public final class UiTheme {
     public static final int WARM_TEXT = Color.rgb(38, 32, 24);
     public static final int SUCCESS = Color.rgb(126, 200, 160);
 
-    // --- 메인 채팅 전용 따뜻한 베이지·크림 팔레트 ---
-    // 다른 화면은 기존 다크 테마를 유지하고, 메인 채팅방만 이 팔레트를 쓴다.
-    public static final int CHAT_BG = Color.rgb(247, 240, 228);        // 베이지 배경
-    public static final int CHAT_SURFACE = Color.rgb(255, 253, 248);   // 크림 카드·상대 말풍선
-    public static final int CHAT_SURFACE_2 = Color.rgb(243, 233, 214); // 한 단계 진한 베이지
-    public static final int CHAT_BORDER = Color.rgb(227, 213, 190);
-    public static final int CHAT_TEXT = Color.rgb(59, 49, 40);         // 따뜻한 먹색
-    public static final int CHAT_MUTED = Color.rgb(138, 122, 102);
-    public static final int CHAT_FAINT = Color.rgb(179, 162, 138);
-    public static final int CHAT_MINE = Color.rgb(246, 220, 170);      // 내 말풍선 앰버 크림
-    public static final int CHAT_ACCENT = Color.rgb(201, 79, 79);      // 부드럽게 낮춘 콜라 레드
-    public static final int CHAT_ACCENT_SOFT = Color.rgb(250, 232, 218);
+    // --- 전 화면 다크 카드 팔레트 (127: 밝으면 눈 아프다는 승운님 지시로 통일) ---
+    // 메인 채팅·우편함·설정·학습·미니앱이 모두 이 다크 팔레트를 쓴다.
+    public static final int CHAT_BG = Color.rgb(18, 18, 22);        // 베이지 배경
+    public static final int CHAT_SURFACE = Color.rgb(30, 31, 38);   // 크림 카드·상대 말풍선
+    public static final int CHAT_SURFACE_2 = Color.rgb(38, 40, 48); // 한 단계 진한 베이지
+    public static final int CHAT_BORDER = Color.rgb(52, 55, 66);
+    public static final int CHAT_TEXT = Color.rgb(244, 242, 239);         // 따뜻한 먹색
+    public static final int CHAT_MUTED = Color.rgb(167, 171, 182);
+    public static final int CHAT_FAINT = Color.rgb(126, 131, 144);
+    public static final int CHAT_MINE = Color.rgb(84, 42, 47);      // 내 말풍선 앰버 크림
+    public static final int CHAT_ACCENT = Color.rgb(232, 110, 115);      // 부드럽게 낮춘 콜라 레드
+    public static final int CHAT_ACCENT_SOFT = Color.rgb(74, 38, 43);
 
     // --- 우편함·설정 화면 보낸사람 색(크림 대비). 하드코딩 대신 여기서만 쓴다 ---
-    public static final int PICKLE_TINT = Color.rgb(234, 243, 228);
+    public static final int PICKLE_TINT = Color.rgb(33, 46, 36);
     public static final int PICKLE_BORDER = Color.rgb(76, 122, 76);
-    public static final int CUE_TINT = Color.rgb(226, 240, 240);
+    public static final int CUE_TINT = Color.rgb(30, 44, 48);
     public static final int CUE_BORDER = Color.rgb(62, 124, 134);
     // 클릭이(2026-12-15 합류): 연보라(피클 초록·Cue 청록과 구분)
-    public static final int CLICKI_TINT = Color.rgb(238, 231, 250);
+    public static final int CLICKI_TINT = Color.rgb(43, 38, 58);
     public static final int CLICKI_BORDER = Color.rgb(122, 92, 180);
-    public static final int MENTION = Color.rgb(183, 121, 31);
+    public static final int MENTION = Color.rgb(240, 184, 96);
     public static final int COLA_CALL = Color.rgb(217, 164, 65);
     public static final int PICKLE_EDGE = PICKLE_BORDER;
     public static final int CUE_EDGE = CUE_BORDER;
     public static final int CLICKI_EDGE = CLICKI_BORDER;
     public static final int CALLED_EDGE = COLA_CALL;
-    public static final int ERROR_INK = Color.rgb(192, 57, 43);
+    public static final int ERROR_INK = Color.rgb(240, 120, 110);
     public static final int FAILED_TEXT = ERROR_INK;
     // 카톡식 프로필 배지(피클·Muse·Cue·클릭이)
     public static final int PICKLE_BADGE = Color.rgb(95, 139, 87);
@@ -69,11 +69,11 @@ public final class UiTheme {
 
     // --- 설정 화면 크림 톤(추가) ---
     public static final int SAGE = Color.rgb(124, 154, 122);           // 스위치 ON
-    public static final int SAGE_SOFT = Color.rgb(232, 239, 230);
-    public static final int SAGE_INK = Color.rgb(76, 107, 78);
-    public static final int WARM_RED_SOFT = Color.rgb(251, 231, 226);
-    public static final int WARM_RED_INK = Color.rgb(166, 72, 63);
-    public static final int SWITCH_OFF = Color.rgb(220, 203, 176);
+    public static final int SAGE_SOFT = Color.rgb(36, 50, 38);
+    public static final int SAGE_INK = Color.rgb(150, 200, 152);
+    public static final int WARM_RED_SOFT = Color.rgb(64, 36, 38);
+    public static final int WARM_RED_INK = Color.rgb(240, 150, 140);
+    public static final int SWITCH_OFF = Color.rgb(70, 73, 84);
 
     public static int dp(Context context, int value) {
         return Math.round(value * context.getResources().getDisplayMetrics().density);
