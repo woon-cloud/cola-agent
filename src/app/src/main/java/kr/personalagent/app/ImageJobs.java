@@ -377,7 +377,9 @@ public final class ImageJobs {
         AgentDb db = null;
         try {
             db = new AgentDb(context);
-            for (String[] item : db.recentChatItems(80)) {
+            java.util.List<String[]> items = db.recentChatItems(200);
+            for (int i = items.size() - 1; i >= 0; i--) {
+                String[] item = items.get(i);
                 if (!"work".equals(item[1])) continue;
                 JSONObject card = new JSONObject(item[2]);
                 if (!WorkCards.isActive(card.optString("status", ""))) continue;
@@ -412,7 +414,9 @@ public final class ImageJobs {
         AgentDb db = null;
         try {
             db = new AgentDb(context);
-            for (String[] item : db.recentChatItems(80)) {
+            java.util.List<String[]> items = db.recentChatItems(200);
+            for (int i = items.size() - 1; i >= 0; i--) {
+                String[] item = items.get(i);
                 if (!"work".equals(item[1])) continue;
                 JSONObject card = new JSONObject(item[2]);
                 String title = card.optString("title", "");
@@ -423,6 +427,8 @@ public final class ImageJobs {
                         .append(" 작업(#").append(item[0]).append(")은 ")
                         .append(status.isEmpty() ? "상태 기록이 없어요" : status + " 상태예요");
                 if (!detail.isEmpty()) sb.append("\n이유: ").append(detail);
+                String summary = card.optString("summary", "");
+                if (!summary.isEmpty() && !summary.equals(detail)) sb.append("\n").append(summary);
                 if (STATUS_INTERRUPTED.equals(status)) {
                     sb.append("\n앱이 꺼지거나 업데이트로 프로세스가 끊기면 이렇게 중단돼요. 다시 시도하면 이어서 할 수 있어요.");
                 }
@@ -520,8 +526,12 @@ public final class ImageJobs {
             job.resultPath = o.optString("resultPath", "");
             job.running = false;
             if (STATUS_RUNNING.equals(job.status)) {
+                // 지금 도는 바로 그 작업이면 중단으로 마감하지 않는다(종류 불일치 오탐 방지).
+                Job live = current;
+                if (live != null && live.running && live.cardId == job.cardId) return live;
                 // 저장은 진행 중인데 살아 있는 작업이 없다 = 그 사이 앱이 꺼졌다.
                 job.status = STATUS_INTERRUPTED;
+                if (job.endedAt <= 0L) job.endedAt = System.currentTimeMillis();
                 if (job.message == null || job.message.trim().isEmpty()) {
                     job.message = "앱이 꺼져 작업이 중간에 멈췄어요. 다시 시작해 주세요.";
                 }
