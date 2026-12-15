@@ -29,6 +29,12 @@ public final class InstallReceiver extends BroadcastReceiver {
             return;
         }
 
+        // 설치가 끝났으니(성공/실패 모두) '설치 중' 억제를 푼다.
+        // STATUS_PENDING_USER_ACTION은 위에서 이미 return했으므로 여기 오지 않는다.
+        context.getSharedPreferences("owner", Context.MODE_PRIVATE).edit()
+                .remove("update_installing_version")
+                .remove("update_installing_at").apply();
+
         if (status == PackageInstaller.STATUS_SUCCESS) {
             db.audit("update_install_success", "");
             // 같은 설치 완료가 여러 번 와도 한 줄 알약 하나로만 남긴다.
