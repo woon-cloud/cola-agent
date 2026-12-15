@@ -211,7 +211,9 @@ def main():
                 if 'llmedge' in str(jni_dir):
                     continue
                 # 휴대폰(arm64) 전용으로 배포해 APK 용량을 줄인다.
-                if 'x86_64' in str(file.relative_to(jni_dir)):
+                # tflite AAR처럼 여러 ABI를 들고 오는 의존성은 arm64만 남긴다(117 배포본과 동일 구성).
+                _rel = str(file.relative_to(jni_dir))
+                if 'x86_64' in _rel or '/x86/' in '/' + _rel or 'armeabi-v7a' in _rel:
                     continue
                 # llama CPU 변형은 전부 넣는다. 변형을 줄이면 기기에서 두뇌 로드가 깨질 수 있다.
                 # 네이티브 라이브러리는 원본 그대로 넣는다. strip은 v0.10.10에서

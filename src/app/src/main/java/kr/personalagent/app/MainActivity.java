@@ -41,7 +41,8 @@ public final class MainActivity extends Activity {
     private AgentDb db;
     private NanoAgent nanoAgent;
     private UpdateManager updateManager;
-    private TextView titleView;
+    /** 콜라 칩 아래 상태 한 줄. 상태 문구는 refreshPresenceChip() 한 곳에서만 쓴다. */
+    private String presenceStatus = "";
     private ImageView avatarView;
     private android.widget.ProgressBar workBar;
     private TextView workText;
@@ -54,7 +55,7 @@ public final class MainActivity extends Activity {
     private Runnable blinkRunnable;
     private TextView streamingBubble;
     private long lastStreamUiMs = 0;
-    private TextView statusView;
+
     private LinearLayout transcriptView;
     private ScrollView transcriptScroll;
     private EditText inputView;
@@ -379,17 +380,6 @@ public final class MainActivity extends Activity {
         sway.setRepeatCount(android.animation.ValueAnimator.INFINITE);
         sway.start();
         center.addView(avatarView, new LinearLayout.LayoutParams(dp(78), dp(78)));
-        // 이름만 보여준다. '앱 제어 켜짐·모델 사용 가능' 같은 잔글씨는 두지 않는다.
-        titleView = new TextView(this);
-        titleView.setText("콜라"); titleView.setTextSize(17); titleView.setTextColor(UiTheme.CHAT_TEXT);
-        titleView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        titleView.setSingleLine(true);
-        titleView.setGravity(Gravity.CENTER);
-        center.addView(titleView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(22)));
-        // 기존 호출부 호환용으로만 남기고 화면에는 띄우지 않는다.
-        statusView = new TextView(this);
-        statusView.setVisibility(View.GONE);
         android.widget.FrameLayout.LayoutParams centerParams =
                 new android.widget.FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -411,30 +401,30 @@ public final class MainActivity extends Activity {
         inviteParams.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
         profileRow.addView(invite, inviteParams);
         header.addView(profileRow, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(108)));
-        // 비서 칩줄: 대기 시 이름만, 콜라가 작업 중일 때만 '생각 중…'이 붙는다.
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(86)));
+        // 콜라 칩: 히어로 바로 아래 50dp 알약 하나. 이름·상태는 이 칩 한 곳에서만 보여준다.
         LinearLayout chipRow = new LinearLayout(this);
         chipRow.setOrientation(LinearLayout.HORIZONTAL);
-        chipRow.setGravity(Gravity.CENTER_VERTICAL);
-        chipRow.setPadding(dp(12), dp(4), dp(12), dp(4));
+        chipRow.setGravity(Gravity.CENTER);
         colaChip = button(prefs.getString("agent_name", "콜라"));
         UiTheme.presenceChip(colaChip, true);
+        colaChip.setTextSize(13);
+        colaChip.setSingleLine(true);
+        colaChip.setGravity(Gravity.CENTER);
+        colaChip.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        colaChip.setMaxWidth(dp(280));
         colaChip.setOnClickListener(v -> showIdentitySettings());
-        LinearLayout.LayoutParams colaChipParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
-        colaChipParams.setMargins(0, 0, dp(8), 0);
-        chipRow.addView(colaChip, colaChipParams);
-        for (String peer : new String[]{"피클", "Muse", "Cue"}) {
-            Button chip = button(peer);
-            UiTheme.presenceChip(chip, false);
-            chip.setOnClickListener(v -> startActivity(new Intent(this, MailboxActivity.class)));
-            LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
-            chipParams.setMargins(0, 0, dp(8), 0);
-            chipRow.addView(chip, chipParams);
-        }
-        header.addView(chipRow, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+        chipRow.addView(colaChip, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(50)));
+        LinearLayout.LayoutParams chipRowParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
+        chipRowParams.topMargin = -dp(8);
+        header.addView(chipRow, chipRowParams);
+        // 우편함 배너 줄: 왼쪽 배너(남는 폭) + 오른쪽 피어 칩 3개 28dp, 오른쪽 여백 28dp.
+        LinearLayout bannerRow = new LinearLayout(this);
+        bannerRow.setOrientation(LinearLayout.HORIZONTAL);
+        bannerRow.setGravity(Gravity.CENTER_VERTICAL);
+        bannerRow.setPadding(0, 0, dp(28), 0);
         mailboxBanner = new TextView(this);
         mailboxBanner.setTextSize(12);
         mailboxBanner.setTextColor(UiTheme.CHAT_MUTED);
@@ -447,13 +437,40 @@ public final class MainActivity extends Activity {
         mailboxBanner.setBackground(bannerBg);
         mailboxBanner.setOnClickListener(v ->
                 startActivity(new Intent(this, MailboxActivity.class)));
-        LinearLayout.LayoutParams bannerParams = new LinearLayout.LayoutParams(
+        bannerRow.addView(mailboxBanner, new LinearLayout.LayoutParams(0, dp(30), 1f));
+        for (String peer : new String[]{"피클", "Muse", "Cue"}) {
+            Button chip = button(peer);
+            UiTheme.presenceChip(chip, false);
+            chip.setTextSize(10);
+            chip.setSingleLine(true);
+            chip.setPadding(dp(6), 0, dp(8), 0);
+            // 실제 앱 아이콘(원형 PNG)을 16dp로 줄여 칩 왼쪽에 붙인다.
+            int iconRes = "피클".equals(peer) ? R.drawable.avatar_pickle
+                    : "Muse".equals(peer) ? R.drawable.avatar_muse : R.drawable.avatar_cue;
+            android.graphics.Bitmap iconBitmap = android.graphics.BitmapFactory
+                    .decodeResource(getResources(), iconRes);
+            if (iconBitmap != null) {
+                android.graphics.drawable.BitmapDrawable iconDrawable =
+                        new android.graphics.drawable.BitmapDrawable(getResources(),
+                                android.graphics.Bitmap.createScaledBitmap(iconBitmap,
+                                        dp(16), dp(16), true));
+                chip.setCompoundDrawablesWithIntrinsicBounds(iconDrawable, null, null, null);
+                chip.setCompoundDrawablePadding(dp(3));
+            }
+            chip.setGravity(Gravity.CENTER);
+            chip.setOnClickListener(v -> startActivity(new Intent(this, MailboxActivity.class)));
+            LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(28));
+            chipParams.setMargins(dp(6), 0, 0, 0);
+            bannerRow.addView(chip, chipParams);
+        }
+        LinearLayout.LayoutParams bannerRowParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(30));
-        bannerParams.setMargins(dp(12), dp(2), dp(12), dp(2));
-        mailboxBanner.setLayoutParams(bannerParams);
-        header.addView(mailboxBanner);
+        bannerRowParams.setMargins(dp(12), dp(2), 0, dp(2));
+        header.addView(bannerRow, bannerRowParams);
+        // 헤더 고정: 8 + 히어로 78 + 칩 42(50에서 8 겹침) + 배너 34 = 162dp.
         root.addView(header, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(186)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(162)));
         refreshMailboxBanner();
         refreshPresenceChip();
         workBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
@@ -671,7 +688,7 @@ public final class MainActivity extends Activity {
         String[][] items = {
                 {"✚", "새 대화"},
                 {"💬", "기본 채팅"},
-                {"💌", "비서끼리의 대화"},
+                {"💬", "비서끼리의 대화"},
                 {"⚙", "설정"},
                 {"⏻", "콜라 종료"}
         };
@@ -858,13 +875,21 @@ public final class MainActivity extends Activity {
         });
     }
 
+    /** 상태 문구는 이 한 곳으로만 들어온다(예전 statusView 대체). */
+    private void setPresenceStatus(String text) {
+        presenceStatus = text == null ? "" : text;
+        refreshPresenceChip();
+    }
+
     /** 콜라 칩: 대기 시 이름만, 작업 중이면 '이름 · 생각 중…'. 그 외 잔글씨는 없다. */
     private void refreshPresenceChip() {
         if (colaChip == null) return;
         runOnUiThread(() -> {
             if (colaChip == null) return;
             String name = prefs == null ? "콜라" : prefs.getString("agent_name", "콜라");
-            colaChip.setText(workProgressActive ? name + " · 생각 중…" : name);
+            String status = presenceStatus;
+            if (workProgressActive && status.isEmpty()) status = "생각 중…";
+            colaChip.setText(status.isEmpty() ? name : name + " · " + status);
         });
     }
 
@@ -965,6 +990,7 @@ public final class MainActivity extends Activity {
     private void hideWorkProgress() {
         if (activeWorkCount.get() > 0) return;
         workProgressActive = false;
+        presenceStatus = "";
         refreshPresenceChip();
         setWorkingAvatar(false);
         if (workBar != null) workBar.setVisibility(View.GONE);
@@ -1094,7 +1120,7 @@ public final class MainActivity extends Activity {
             }
         }
         refresh();
-        statusView.setText("💻 노트북으로 작업 중…");
+        setPresenceStatus("생각 중…");
         showWorkProgress(longTask ? workTitle(text) : "답변 만드는 중");
         final long cardId = workId;
         activeWorkCount.incrementAndGet();
@@ -3047,7 +3073,7 @@ public final class MainActivity extends Activity {
             WorkCards.update(db, workId, "대기 중", "앞 작업이 끝나면 바로 시작할게요.", null, null);
         }
         refresh();
-        statusView.setText("💻 노트북으로 작업 중…");
+        setPresenceStatus("생각 중…");
         showWorkProgress("사진 수정 중");
         activeWorkCount.incrementAndGet();
         // 무한 진행 감시: 448px·12스텝 완성도 우선이라 8분으로는 정상 작업도 끊긴다.
@@ -3131,7 +3157,7 @@ public final class MainActivity extends Activity {
             WorkCards.update(db, workId, "대기 중", "앞 작업이 끝나면 바로 시작할게요.", null, null);
         }
         refresh();
-        statusView.setText("💻 노트북으로 작업 중…");
+        setPresenceStatus("생각 중…");
         showWorkProgress(label);
         activeWorkCount.incrementAndGet();
         submitWork(workId, () -> {
@@ -3235,7 +3261,7 @@ public final class MainActivity extends Activity {
         }
         if (text.contains("업데이트") && (text.contains("있") || text.contains("됐") || text.contains("새 버전"))) {
             checkUpdates(true);
-            statusView.setText("업데이트 확인 중…");
+            setPresenceStatus("업데이트 확인 중…");
             return "";
         }
         // 웹 주소 붙여넣기
@@ -3355,7 +3381,7 @@ public final class MainActivity extends Activity {
         }
         if (text.contains("패치해") || text.contains("패치 확인") || text.contains("업데이트 확인")) {
             checkUpdates(true);
-            statusView.setText("업데이트 확인 중…");
+            setPresenceStatus("업데이트 확인 중…");
             return "";
         }
         return null;
@@ -3568,8 +3594,8 @@ public final class MainActivity extends Activity {
     }
 
     private void checkModel() {
-        statusView.setText("Gemini Nano 상태 확인 중…");
-        if (nanoAgent == null) { statusView.setText("Gemini Nano를 사용할 수 없어요."); return; }
+        setPresenceStatus("Gemini Nano 확인 중…");
+        if (nanoAgent == null) { setPresenceStatus("Gemini Nano 사용 불가"); return; }
         nanoAgent.checkAndDownload(new NanoAgent.Callback() {
             @Override public void onResult(String text) {
                 Toast.makeText(MainActivity.this, text, Toast.LENGTH_LONG).show();
@@ -3756,7 +3782,7 @@ public final class MainActivity extends Activity {
             return;
         }
         prefs.edit().putLong("last_update_check", System.currentTimeMillis()).apply();
-        if (manual) statusView.setText("업데이트 확인 중…");
+        if (manual) setPresenceStatus("업데이트 확인 중…");
         updateManager.check(url, new UpdateManager.Callback() {
             @Override
             public void onUpdate(UpdateManager.UpdateInfo info) {
@@ -3828,7 +3854,7 @@ public final class MainActivity extends Activity {
         updateDownloading = true;
         updateDoneBytes = 0;
         updateTotalBytes = 0;
-        statusView.setText("💻 새 버전 받는 중 (" + NetworkStatus.shortLabel(this) + ")…");
+        setPresenceStatus("새 버전 받는 중 (" + NetworkStatus.shortLabel(this) + ")…");
         showWorkProgress("새 버전 받는 중");
         updateManager.downloadAndInstall(info, new UpdateManager.InstallCallback() {
             @Override public void onProgress(long done, long total) {
@@ -4100,7 +4126,7 @@ public final class MainActivity extends Activity {
     private void refreshMailboxBanner() {
         if (mailboxBanner == null || prefs == null) return;
         int unread = prefs.getInt("mailbox_unread", 0);
-        StringBuilder text = new StringBuilder("💌 비서끼리의 대화");
+        StringBuilder text = new StringBuilder("💬 비서끼리의 대화");
         if (unread > 0) text.append(" · 새 메시지 ").append(unread);
         text.append("  ›");
         mailboxBanner.setText(text.toString());
@@ -4114,7 +4140,7 @@ public final class MainActivity extends Activity {
     private void refresh() {
         if (db == null || transcriptView == null) return;
         refreshMailboxBanner();
-        if (titleView != null) titleView.setText(prefs.getString("agent_name", "콜라"));
+        refreshPresenceChip();
         if (avatarView != null && !workingAvatar) {
             File avatar = avatarFile();
             if (avatar.exists()) {
@@ -4504,6 +4530,11 @@ public final class MainActivity extends Activity {
         }
         bubble.setBackground(bg);
         bubble.setElevation(dp(1));
+        // 긴 토큰(URL·영문)이 화면 밖으로 잘리지 않게 폭을 묶고 줄바꿈 품질을 올린다.
+        bubble.setMaxWidth(getResources().getDisplayMetrics().widthPixels
+                - dp(56) - dp(24));
+        bubble.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY);
+        bubble.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NORMAL);
         bubble.setOnLongClickListener(v -> {
             new AlertDialog.Builder(this)
                     .setItems(messageId > 0
@@ -4540,48 +4571,13 @@ public final class MainActivity extends Activity {
             transcriptView.addView(bubble);
             return bubble;
         }
-        // 캐릭터 채팅 계통: 36dp 원형 프로필 + 이름 + 말풍선.
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        ImageView profile = new ImageView(this);
-        profile.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        profile.setClipToOutline(true);
-        profile.setOutlineProvider(new android.view.ViewOutlineProvider() {
-            @Override public void getOutline(View view, android.graphics.Outline outline) {
-                outline.setOval(0, 0, view.getWidth(), view.getHeight());
-            }
-        });
-        GradientDrawable profileRing = new GradientDrawable();
-        profileRing.setShape(GradientDrawable.OVAL);
-        profileRing.setColor(UiTheme.CHAT_ACCENT_SOFT);
-        profileRing.setStroke(dp(1), UiTheme.CHAT_BORDER);
-        profile.setBackground(profileRing);
-        profile.setPadding(dp(2), dp(2), dp(2), dp(2));
-        if (bubbleAvatarBitmap != null) profile.setImageBitmap(bubbleAvatarBitmap);
-        else profile.setImageResource(R.drawable.ic_cola_hero_idle);
-        row.addView(profile, new LinearLayout.LayoutParams(dp(36), dp(36)));
-        LinearLayout column = new LinearLayout(this);
-        column.setOrientation(LinearLayout.VERTICAL);
-        TextView speaker = new TextView(this);
-        speaker.setText(prefs == null ? "콜라" : prefs.getString("agent_name", "콜라"));
-        speaker.setTextSize(12);
-        speaker.setTextColor(UiTheme.CHAT_MUTED);
-        speaker.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        speaker.setSingleLine(true);
-        speaker.setPadding(dp(4), 0, 0, dp(2));
-        column.addView(speaker);
-        column.addView(bubble, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        LinearLayout.LayoutParams columnParams = new LinearLayout.LayoutParams(
+        // 118: 말풍선 앞 36dp 작은 아바타·이름 줄을 없애고 말풍선만 남긴다(대화 영역·시선 회수).
+        LinearLayout.LayoutParams bubbleParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        columnParams.setMargins(dp(8), 0, 0, 0);
-        row.addView(column, columnParams);
-        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rowParams.setMargins(0, 0, dp(40), dp(8));
-        rowParams.gravity = Gravity.START;
-        row.setLayoutParams(rowParams);
-        transcriptView.addView(row);
+        bubbleParams.setMargins(0, 0, dp(40), dp(8));
+        bubbleParams.gravity = Gravity.START;
+        bubble.setLayoutParams(bubbleParams);
+        transcriptView.addView(bubble);
         return bubble;
     }
 

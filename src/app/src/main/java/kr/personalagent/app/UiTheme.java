@@ -45,6 +45,27 @@ public final class UiTheme {
     public static final int CHAT_ACCENT = Color.rgb(201, 79, 79);      // 부드럽게 낮춘 콜라 레드
     public static final int CHAT_ACCENT_SOFT = Color.rgb(250, 232, 218);
 
+    // --- 우편함·설정 화면 보낸사람 색(크림 대비). 하드코딩 대신 여기서만 쓴다 ---
+    public static final int PICKLE_TINT = Color.rgb(234, 243, 228);
+    public static final int PICKLE_BORDER = Color.rgb(76, 122, 76);
+    public static final int CUE_TINT = Color.rgb(226, 240, 240);
+    public static final int CUE_BORDER = Color.rgb(62, 124, 134);
+    public static final int MENTION = Color.rgb(183, 121, 31);
+    public static final int COLA_CALL = Color.rgb(217, 164, 65);
+    public static final int ERROR_INK = Color.rgb(192, 57, 43);
+    // 카톡식 프로필 배지(피클·Muse·Cue)
+    public static final int PICKLE_BADGE = Color.rgb(95, 139, 87);
+    public static final int MUSE_BADGE = Color.rgb(122, 104, 166);
+    public static final int CUE_BADGE = Color.rgb(79, 134, 153);
+
+    // --- 설정 화면 크림 톤(추가) ---
+    public static final int SAGE = Color.rgb(124, 154, 122);           // 스위치 ON
+    public static final int SAGE_SOFT = Color.rgb(232, 239, 230);
+    public static final int SAGE_INK = Color.rgb(76, 107, 78);
+    public static final int WARM_RED_SOFT = Color.rgb(251, 231, 226);
+    public static final int WARM_RED_INK = Color.rgb(166, 72, 63);
+    public static final int SWITCH_OFF = Color.rgb(220, 203, 176);
+
     public static int dp(Context context, int value) {
         return Math.round(value * context.getResources().getDisplayMetrics().density);
     }
@@ -206,8 +227,49 @@ public final class UiTheme {
         bar.setProgressBackgroundTintList(ColorStateList.valueOf(SURFACE_3));
     }
 
-    /** 미리보기 이미지 모서리를 둥글게 자른다. */
-    public static void roundedClip(View view, int radiusDp) {
+    /** 설정 화면 제목(크림 틀). */
+    public static void warmTitle(TextView view) {
+        view.setTextColor(CHAT_TEXT);
+        view.setTextSize(27);
+        view.setTypeface(Typeface.DEFAULT_BOLD);
+        view.setLetterSpacing(-0.01f);
+    }
+
+    /** 설정 화면 부제(크림 틀). */
+    public static void warmSubtitle(TextView view) {
+        view.setTextColor(CHAT_MUTED);
+        view.setTextSize(14);
+        view.setLineSpacing(0, 1.3f);
+    }
+
+    /** 설정 화면 섹션 라벨(크림 틀). */
+    public static void warmSection(TextView view) {
+        view.setTextColor(CHAT_MUTED);
+        view.setTextSize(12);
+        view.setTypeface(Typeface.DEFAULT_BOLD);
+        view.setLetterSpacing(0.06f);
+    }
+
+    /** 설정 화면 카드 바탕: 크림 표면 + 베이지 테두리. */
+    public static GradientDrawable warmCardBg(Context context) {
+        GradientDrawable bg = rounded(context, CHAT_SURFACE, 20);
+        bg.setStroke(dp(context, 1), CHAT_BORDER);
+        return bg;
+    }
+
+    /** 설정 스위치: 켜짐=세이지, 꺼짐=베이지. 붉은색은 경고에만 쓴다. */
+    public static void tintSwitch(android.widget.Switch toggle) {
+        Context context = toggle.getContext();
+        toggle.setShowText(false);
+        toggle.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        toggle.setTrackTintList(new ColorStateList(
+                new int[][] { { android.R.attr.state_checked }, {} },
+                new int[] { SAGE, SWITCH_OFF }));
+        toggle.setMinWidth(dp(context, 42));
+        toggle.setMinHeight(dp(context, 30));
+    }
+
+    /** 미리보기 이미지 모서리를 둥글게 자른다. */    public static void roundedClip(View view, int radiusDp) {
         final int radius = dp(view.getContext(), radiusDp);
         view.setClipToOutline(true);
         view.setOutlineProvider(new android.view.ViewOutlineProvider() {

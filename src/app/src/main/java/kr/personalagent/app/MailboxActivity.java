@@ -133,12 +133,35 @@ public final class MailboxActivity extends Activity {
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         root.setPadding(dp(18), dp(24), dp(18), dp(18));
 
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView titleAvatar = new ImageView(this);
+        titleAvatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        titleAvatar.setClipToOutline(true);
+        titleAvatar.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setOval(0, 0, view.getWidth(), view.getHeight());
+            }
+        });
+        GradientDrawable titleRing = new GradientDrawable();
+        titleRing.setShape(GradientDrawable.OVAL);
+        titleRing.setColor(UiTheme.CHAT_ACCENT_SOFT);
+        titleRing.setStroke(dp(1), UiTheme.CHAT_BORDER);
+        titleAvatar.setBackground(titleRing);
+        titleAvatar.setPadding(dp(1), dp(1), dp(1), dp(1));
+        titleAvatar.setImageResource(R.drawable.ic_cola_hero_idle);
+        titleAvatar.setContentDescription("콜라 캐릭터");
+        LinearLayout.LayoutParams titleAvatarParams = new LinearLayout.LayoutParams(dp(30), dp(30));
+        titleAvatarParams.rightMargin = dp(8);
+        titleRow.addView(titleAvatar, titleAvatarParams);
         TextView title = new TextView(this);
-        title.setText("💌 비서끼리의 대화");
+        title.setText("비서끼리의 대화");
         title.setTextSize(24);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         title.setTextColor(UiTheme.CHAT_TEXT);
-        root.addView(title);
+        titleRow.addView(title);
+        root.addView(titleRow);
 
         TextView subtitle = new TextView(this);
         subtitle.setText("Muse·피클·콜라·Cue와 승운님이 우편함으로 나눈 대화예요. 아래에서 직접 요청하실 수 있어요.\n"
@@ -458,6 +481,7 @@ public final class MailboxActivity extends Activity {
             moreParams.bottomMargin = dp(8);
             transcript.addView(more, moreParams);
         }
+        lastRenderedSender = "";
         for (int i = from; i < entries.size(); i++) addBubble(entries.get(i));
         statusView.setText("총 " + entries.size() + "개 중 최근 " + (entries.size() - from)
                 + "개 표시 · 방금 확인했어요");
@@ -545,40 +569,45 @@ public final class MailboxActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
+    /** 카카오톡 단톡방처럼: 비서 글은 왼쪽 34dp 프로필 + 이름 + [말풍선][시간], 승운님 글은 오른쪽. */
     private void addBubble(Entry entry) {
+        boolean owner = "owner".equals(entry.sender);
         LinearLayout wrap = new LinearLayout(this);
-        wrap.setOrientation(LinearLayout.VERTICAL);
-        boolean mine = "cola".equals(entry.sender) || "owner".equals(entry.sender);
-        wrap.setGravity(mine ? Gravity.END : Gravity.START);
+        wrap.setOrientation(owner ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        wrap.setGravity(owner ? Gravity.END : Gravity.START);
+        wrap.setPadding(0, dp(2), 0, dp(2));
 
-        TextView meta = new TextView(this);
-        String who = "owner".equals(entry.sender) ? "승운님"
-                : "Muse".equals(entry.sender) ? "Muse"
-                : "pickle".equals(entry.sender) ? "🥒 피클"
-                : "cue".equals(entry.sender) ? "Cue" : "콜라";
-        if ("cola".equals(entry.sender) && !entry.brain.isEmpty()) who += " · " + entry.brain;
-        String mentionBadge = entry.body.contains("@콜라") ? " · 📣 @콜라 호출"
-                : entry.body.contains("@Muse") ? " · 📣 @Muse 호출"
-                : entry.body.contains("@피클") ? " · 📣 @피클 호출"
-                : entry.body.contains("@Cue") ? " · 📣 @Cue 호출" : "";
-        String stateBadge = entry.state == Entry.STATE_SENDING ? " · 보내는 중…"
-                : entry.state == Entry.STATE_FAILED ? " · 못 보냈어요" : "";
-        meta.setText(who + " · " + entry.stamp + mentionBadge + stateBadge);
-        meta.setTextSize(11);
-        if ("pickle".equals(entry.sender)) {
-            meta.setTextColor(0xFF4C7A4C);
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setGravity(owner ? Gravity.END : Gravity.START);
+
+        String mentionBadge = entry.body.contains("@콜라") ? "  📣 @콜라 호출"
+                : entry.body.contains("@Muse") ? "  📣 @Muse 호출"
+                : entry.body.contains("@피클") ? "  📣 @피클 호출"
+                : entry.body.contains("@Cue") ? "  📣 @Cue 호출" : "";
+        String stateText = entry.state == Entry.STATE_SENDING ? "보내는 중…"
+                : entry.state == Entry.STATE_FAILED ? "못 보냈어요" : "";
+        // 카톡: 같은 비서가 연달아 쓰면 프로필·이름 줄을 접고 말풍선만 이어 붙인다.
+        // @호출이나 실패 상태가 섞이면 다시 이름을 보여준다.
+        boolean grouped = !owner && entry.sender.equals(lastRenderedSender)
+                && mentionBadge.isEmpty() && stateText.isEmpty();
+        lastRenderedSender = entry.sender;
+        if (!owner && !grouped) {
+            TextView meta = new TextView(this);
+            String who = "Muse".equals(entry.sender) ? "Muse"
+                    : "pickle".equals(entry.sender) ? "피클"
+                    : "cue".equals(entry.sender) ? "Cue" : "콜라";
+            if ("cola".equals(entry.sender) && !entry.brain.isEmpty()) who += " · " + entry.brain;
+            meta.setText(who);
+            meta.setTextSize(11.5f);
+            meta.setPadding(dp(3), 0, dp(6), dp(2));
             meta.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        } else if ("cue".equals(entry.sender)) {
-            meta.setTextColor(0xFF2F6B74);
-            meta.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        } else if (entry.state == Entry.STATE_FAILED) {
-            meta.setTextColor(0xFFC0392B);
-            meta.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        } else {
-            meta.setTextColor(UiTheme.CHAT_FAINT);
+            if ("pickle".equals(entry.sender)) meta.setTextColor(UiTheme.PICKLE_BORDER);
+            else if ("cue".equals(entry.sender)) meta.setTextColor(UiTheme.CUE_BORDER);
+            else if ("Muse".equals(entry.sender)) meta.setTextColor(UiTheme.MUSE_BADGE);
+            else meta.setTextColor(UiTheme.CHAT_MUTED);
+            column.addView(meta);
         }
-        meta.setPadding(dp(6), dp(8), dp(6), dp(3));
-        wrap.addView(meta);
 
         TextView bubble = new TextView(this);
         android.text.SpannableString span = new android.text.SpannableString(entry.body);
@@ -587,7 +616,7 @@ public final class MailboxActivity extends Activity {
             while (true) {
                 int at = entry.body.indexOf(mention, from);
                 if (at < 0) break;
-                span.setSpan(new android.text.style.ForegroundColorSpan(0xFFB7791F),
+                span.setSpan(new android.text.style.ForegroundColorSpan(UiTheme.MENTION),
                         at, at + mention.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 span.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
                         at, at + mention.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -599,10 +628,15 @@ public final class MailboxActivity extends Activity {
         bubble.setLineSpacing(0, 1.3f);
         bubble.setTextIsSelectable(true);
         // 긴 글·긴 단어도 말풍선 안에서 줄바꿈되게 폭을 화면의 82%로 묶는다(Cue 의견).
-        bubble.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.82f));
-        if (android.os.Build.VERSION.SDK_INT >= 23) {
-            bubble.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED);
+        bubble.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.82f)
+                - dp(30));
+        // LineBreaker는 API 29부터라 26~28 기기에서 죽지 않게 나눠 건다.
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            bubble.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_HIGH_QUALITY);
+        } else {
+            bubble.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY);
         }
+        bubble.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NORMAL);
         bubble.setPadding(dp(15), dp(11), dp(15), dp(11));
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(20));
@@ -612,16 +646,16 @@ public final class MailboxActivity extends Activity {
             bg.setStroke(dp(1), UiTheme.CHAT_BORDER);
             bubble.setTextColor(UiTheme.CHAT_TEXT);
         } else if ("pickle".equals(entry.sender)) {
-            bg.setColor(0xFFEAF3E4);
-            bg.setStroke(dp(1), 0xFF4C7A4C);
+            bg.setColor(UiTheme.PICKLE_TINT);
+            bg.setStroke(dp(1), UiTheme.PICKLE_BORDER);
             bubble.setTextColor(UiTheme.CHAT_TEXT);
         } else if ("cue".equals(entry.sender)) {
-            bg.setColor(0xFFE2F0F0);
-            bg.setStroke(dp(1), 0xFF3E7C86);
+            bg.setColor(UiTheme.CUE_TINT);
+            bg.setStroke(dp(1), UiTheme.CUE_BORDER);
             bubble.setTextColor(UiTheme.CHAT_TEXT);
-        } else if (!mine) {
+        } else if (!owner) {
             bg.setColor(UiTheme.CHAT_SURFACE);
-            bg.setStroke(dp(calledCola ? 2 : 1), calledCola ? 0xFFD9A441 : UiTheme.CHAT_BORDER);
+            bg.setStroke(dp(calledCola ? 2 : 1), calledCola ? UiTheme.COLA_CALL : UiTheme.CHAT_BORDER);
             bubble.setTextColor(UiTheme.CHAT_TEXT);
         } else {
             bg.setColor(UiTheme.CHAT_ACCENT_SOFT);
@@ -648,10 +682,6 @@ public final class MailboxActivity extends Activity {
                 return true;
             });
         }
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.setMargins(mine ? dp(48) : 0, 0, mine ? 0 : dp(48), dp(4));
-        bubble.setLayoutParams(params);
 
         // 첨부 사진 썸네일(폰 안에만 보관된 사본). 원격 글은 본문 기록으로 잇는다.
         File photo = photoFileFor(entry);
@@ -670,17 +700,38 @@ public final class MailboxActivity extends Activity {
                 });
                 LinearLayout.LayoutParams imageParams = new LinearLayout.LayoutParams(
                         dp(220), ViewGroup.LayoutParams.WRAP_CONTENT);
-                imageParams.setMargins(mine ? dp(48) : 0, 0, mine ? 0 : dp(48), dp(4));
+                imageParams.bottomMargin = dp(4);
                 image.setLayoutParams(imageParams);
-                wrap.addView(image);
+                column.addView(image);
             }
         }
-        wrap.addView(bubble);
+
+        // 말풍선 + 시간(승운님 글은 시간이 왼쪽, 비서 글은 오른쪽 — 카톡과 같은 결).
+        LinearLayout bubbleRow = new LinearLayout(this);
+        bubbleRow.setOrientation(LinearLayout.HORIZONTAL);
+        bubbleRow.setGravity(Gravity.BOTTOM);
+        TextView stampView = new TextView(this);
+        String stampText = shortStamp(entry.stamp);
+        stampView.setText(owner ? (stateText.isEmpty() ? stampText : stateText + " " + stampText)
+                : (stateText.isEmpty() ? stampText : stateText));
+        stampView.setTextSize(10);
+        stampView.setTextColor(Entry.STATE_FAILED == entry.state ? UiTheme.ERROR_INK : UiTheme.CHAT_FAINT);
+        stampView.setPadding(dp(6), 0, dp(6), dp(3));
+        if (owner) {
+            bubbleRow.addView(stampView);
+            bubbleRow.addView(bubble, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        } else {
+            bubbleRow.addView(bubble, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            bubbleRow.addView(stampView);
+        }
+        column.addView(bubbleRow);
 
         if (entry.state == Entry.STATE_FAILED) {
             LinearLayout retryRow = new LinearLayout(this);
             retryRow.setOrientation(LinearLayout.HORIZONTAL);
-            retryRow.setGravity(Gravity.END);
+            retryRow.setGravity(owner ? Gravity.END : Gravity.START);
             Button retry = new Button(this);
             retry.setText("다시 시도");
             UiTheme.primary(retry);
@@ -697,11 +748,74 @@ public final class MailboxActivity extends Activity {
             retryRow.addView(remove, removeParams);
             LinearLayout.LayoutParams retryParams = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            retryParams.bottomMargin = dp(4);
+            retryParams.topMargin = dp(4);
             retryRow.setLayoutParams(retryParams);
-            wrap.addView(retryRow);
+            column.addView(retryRow);
+        }
+
+        if (owner) {
+            wrap.addView(column);
+        } else {
+            if (grouped) {
+                // 프로필이 빠진 자리만큼 들여써서 말풍선이 세로로 맞는다(카톡과 같은 결).
+                View spacer = new View(this);
+                wrap.addView(spacer, new LinearLayout.LayoutParams(dp(44),
+                        ViewGroup.LayoutParams.MATCH_PARENT));
+            } else {
+                LinearLayout.LayoutParams avatarParams = new LinearLayout.LayoutParams(dp(36), dp(36));
+                avatarParams.setMargins(0, dp(1), dp(8), 0);
+                wrap.addView(senderAvatar(entry.sender), avatarParams);
+            }
+            wrap.addView(column, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
         transcript.addView(wrap);
+    }
+
+    /** 카톡처럼 직전 발신자와 같으면 프로필·이름을 접는다. */
+    private String lastRenderedSender = "";
+
+    /** 카톡 프로필: 넷 다 실제 아이콘(128px 원형 PNG)을 36dp 원형으로 자른다. */
+    private View senderAvatar(String sender) {
+        ImageView avatar = new ImageView(this);
+        avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        avatar.setClipToOutline(true);
+        avatar.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setOval(0, 0, view.getWidth(), view.getHeight());
+            }
+        });
+        GradientDrawable ring = new GradientDrawable();
+        ring.setShape(GradientDrawable.OVAL);
+        ring.setColor(UiTheme.CHAT_ACCENT_SOFT);
+        ring.setStroke(dp(1), UiTheme.CHAT_BORDER);
+        avatar.setBackground(ring);
+        avatar.setPadding(dp(1), dp(1), dp(1), dp(1));
+        if ("pickle".equals(sender)) {
+            avatar.setImageResource(R.drawable.avatar_pickle);
+            avatar.setContentDescription("피클");
+        } else if ("Muse".equals(sender)) {
+            avatar.setImageResource(R.drawable.avatar_muse);
+            avatar.setContentDescription("Muse");
+        } else if ("cue".equals(sender)) {
+            avatar.setImageResource(R.drawable.avatar_cue);
+            avatar.setContentDescription("Cue");
+        } else {
+            avatar.setImageResource(R.drawable.ic_cola_hero_idle);
+            avatar.setContentDescription("콜라");
+        }
+        return avatar;
+    }
+
+    /** 카톡처럼 시간만 짧게(15:04). 날짜가 다르면 월/일을 붙인다. */
+    private String shortStamp(String stamp) {
+        if (stamp == null) return "";
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(\\d{4})-(\\d{2})-(\\d{2})\\s+(\\d{2}:\\d{2})").matcher(stamp);
+        if (!m.find()) return stamp;
+        String today = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.KOREA)
+                .format(new java.util.Date());
+        return stamp.startsWith(today) ? m.group(4) : m.group(2) + "/" + m.group(3) + " " + m.group(4);
     }
 
     private void confirmDeleteColaEntry(Entry entry) {
