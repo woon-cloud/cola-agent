@@ -38,6 +38,8 @@ final class NativeSd {
     static native byte[] nativeTxt2Img(long ctx, String prompt, int width, int height,
                                        int steps, float cfg, long seed);
 
+    static native long nativeCreateKlein(String diffusionPath, String llmPath, String vaePath, int threads);
+    static native byte[] nativeRefEdit(long ctx, String prompt, byte[] rgb, int width, int height, int steps, long seed);
     static native void nativeCancel(long ctx);
 
     /** 진행률 콜백이 기록한 현재 샘플링 스텝/전체 스텝. 아직 없으면 0. */
