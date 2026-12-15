@@ -59,8 +59,10 @@ public final class AdminActivity extends Activity {
     private TextView advancedToggle;
     private TextView brainDownloadValue;
     private TextView brainModeValue;
-    private TextView groqValue;
-    private TextView geminiValue;
+    // 129: 서버 두뇌를 제공자 목록으로 그린다(예전 groqValue·geminiValue 두 줄 대신).
+    private final java.util.Map<String, TextView> providerRows = new java.util.HashMap<>();
+    private TextView chainValue;
+    private TextView roleValue;
     private TextView suggestionValue;
     private TextView batteryValue;
     private TextView installValue;
@@ -218,8 +220,8 @@ public final class AdminActivity extends Activity {
 
     private void fillStatusGrid() {
         String[] labels = new String[]{
-                "업데이트 설치", "정확한 알람", "서버 두뇌 Groq",
-                "서버 두뇌 Gemini", "건의 연결", "두뇌 모드", "폰 두뇌"};
+                "업데이트 설치", "정확한 알람", "서버 두뇌",
+                "서버 두뇌 순서", "건의 연결", "두뇌 모드", "폰 두뇌"};
         String[] values = statusValues();
         if (gridValues[0] == null) {
             statusGrid.removeAllViews();
@@ -264,8 +266,8 @@ public final class AdminActivity extends Activity {
         return new String[]{
                 onOff(install),
                 onOff(exactAlarm),
-                ServerBrain.groqConnected(this) ? "연결됨" : "안 됨",
-                ServerBrain.geminiConnected(this) ? "연결됨" : "안 됨",
+                ServerBrain.statusSummary(this),
+                ServerBrain.chainSummary(this),
                 SuggestionSync.connected(this) ? "연결됨" : "안 됨",
                 brainModeLabel(prefs.getString("brain_mode", "auto")),
                 LocalBrain.ready9(this) ? "큰 두뇌 준비됨" : LocalBrain.ready4(this) ? "빠른 두뇌 준비됨" : "준비 안 됨"};
@@ -419,12 +421,21 @@ public final class AdminActivity extends Activity {
             Toast.makeText(this, "두뇌 모드: " + brainModeLabel(next), Toast.LENGTH_SHORT).show();
             refresh();
         });
-        groqValue = navRowValue(advancedBody, "서버 두뇌 Groq", () -> showKeyDialog(true));
-        geminiValue = navRowValue(advancedBody, "서버 두뇌 Gemini", () -> showKeyDialog(false));
+        // 129: 무료 서버 두뇌를 여러 개 붙일 수 있게 제공자마다 한 줄.
+        // 한도가 찬 두뇌는 스스로 쉬고 다음 두뇌로 넘어가므로, 승운님은 키만 넣으면 된다.
+        providerRows.clear();
+        for (ServerBrain.Provider p : ServerBrain.providers()) {
+            final ServerBrain.Provider provider = p;
+            TextView value = navRowValue(advancedBody, ServerBrain.displayLabel(this, p),
+                    () -> showProviderDialog(provider));
+            providerRows.put(p.id, value);
+        }
+        chainValue = navRowValue(advancedBody, "두뇌 순서", this::showChainDialog);
+        roleValue = navRowValue(advancedBody, "두뇌 용도", this::showRoleDialog);
 
         TextView privacy = new TextView(this);
-        privacy.setText("Groq는 내용을 학습에 쓰지 않아요. Gemini 무료는 내용이 구글 제품 개선에 쓰일 수 있어요. "
-                + "민감한 내용은 폰 두뇌로 답해요.");
+        privacy.setText("한도가 찬 두뇌는 잠시 쉬고 다음 두뇌로 넘어가요. 키는 이 휴대폰 안에만 저장되고 백업에도 안 들어가요. "
+                + "'키 없이 바로'는 프롬프트가 기록될 수 있어 기본은 꺼져 있어요. 민감한 내용은 폰 두뇌로 답해요.");
         privacy.setTextSize(11);
         privacy.setTextColor(UiTheme.CHAT_FAINT);
         privacy.setLineSpacing(0, 1.3f);
@@ -497,7 +508,7 @@ public final class AdminActivity extends Activity {
         boolean ax = AgentAccessibilityService.isRunning();
         boolean nl = isNotificationListenerEnabled();
         boolean brain = LocalBrain.ready9(this) || LocalBrain.ready4(this)
-                || ServerBrain.groqConnected(this) || ServerBrain.geminiConnected(this);
+                || ServerBrain.anyConnected(this);
         styleChip(chipApp, "앱 제어", ax);
         styleChip(chipNoti, "알림 읽기", nl);
         styleChip(chipBrain, "두뇌", brain);
@@ -550,12 +561,12 @@ public final class AdminActivity extends Activity {
         if (brainModeValue != null) {
             brainModeValue.setText(brainModeLabel(prefs.getString("brain_mode", "auto")));
         }
-        if (groqValue != null) {
-            groqValue.setText(ServerBrain.groqConnected(this) ? "연결됨" : "연결하기");
+        for (ServerBrain.Provider p : ServerBrain.providers()) {
+            TextView row = providerRows.get(p.id);
+            if (row != null) row.setText(ServerBrain.rowStatus(this, p));
         }
-        if (geminiValue != null) {
-            geminiValue.setText(ServerBrain.geminiConnected(this) ? "연결됨" : "연결하기");
-        }
+        if (chainValue != null) chainValue.setText(ServerBrain.chainSummary(this));
+        if (roleValue != null) roleValue.setText(ServerBrain.roleSummary(this));
         if (suggestionValue != null) {
             suggestionValue.setText(SuggestionSync.connected(this) ? "연결됨" : "연결하기");
         }
@@ -575,28 +586,158 @@ public final class AdminActivity extends Activity {
         }
     }
 
-    // ── 다이얼로그(동작·문구 117 그대로) ────────────────────────────────
-    private void showKeyDialog(boolean groq) {
+    // ── 서버 두뇌 연결(129: 제공자 공통) ─────────────────────────────
+    private void showProviderDialog(ServerBrain.Provider p) {
+        if (p.keyless) { showKeylessDialog(p); return; }
+        if ("custom".equals(p.id)) { showCustomDialog(p); return; }
+        showKeyDialog(p);
+    }
+
+    /** 키를 붙여넣는 화면. 발급 주소·한도·데이터 처리 안내를 같이 보여준다. */
+    private void showKeyDialog(ServerBrain.Provider p) {
+        String name = ServerBrain.displayLabel(this, p);
+        boolean linked = ServerBrain.connected(this, p);
         EditText input = new EditText(this);
-        input.setHint(groq ? "Groq API 키 붙여넣기" : "Gemini API 키 붙여넣기");
+        input.setHint(name + " API 키 붙여넣기");
         input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         UiTheme.warmInput(input);
-        new AlertDialog.Builder(this)
-                .setTitle(groq ? "서버 두뇌 (Groq) 연결하기" : "서버 두뇌 (Gemini) 연결하기")
-                .setMessage(groq
-                        ? "Groq 무료 API 키를 한 번만 넣어주세요. 키는 이 휴대폰 안에만 저장되고 백업에도 안 들어가요. Groq는 내용을 학습에 쓰지 않아요."
-                        : "Gemini 무료 API 키를 한 번만 넣어주세요. 키는 이 휴대폰 안에만 저장되고 백업에도 안 들어가요. Gemini 무료는 보낸 내용이 구글 제품 개선에 쓰일 수 있어요.")
+        String message = p.note + "\n\n키는 이 휴대폰 안에만 저장되고 백업에도 안 들어가요."
+                + (p.signup == null || p.signup.isEmpty() ? ""
+                : "\n\n키 발급: " + p.signup);
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle(name + (linked ? " 다시 연결" : " 연결하기"))
+                .setMessage(message)
                 .setView(input)
                 .setPositiveButton("연결", (dialog, which) -> {
                     String value = input.getText().toString().trim();
                     if (value.isEmpty()) return;
-                    if (groq) ServerBrain.saveGroqKey(this, value);
-                    else ServerBrain.saveGeminiKey(this, value);
-                    Toast.makeText(this, "서버 두뇌 연결됐어요.", Toast.LENGTH_SHORT).show();
+                    ServerBrain.saveKey(this, p, value);
+                    Toast.makeText(this, name + " 연결했어요. 이제 두뇌 순서대로 써요.",
+                            Toast.LENGTH_SHORT).show();
+                    refresh();
+                })
+                .setNegativeButton("취소", null);
+        if (linked) {
+            builder.setNeutralButton("연결 해제", (dialog, which) -> {
+                ServerBrain.clearKey(this, p);
+                Toast.makeText(this, name + " 연결을 해제했어요.", Toast.LENGTH_SHORT).show();
+                refresh();
+            });
+        }
+        builder.show();
+    }
+
+    /** 키 없이 쓰는 두뇌. 기본은 꺼져 있고, 켜는 순간 무엇이 나가는지 분명히 적는다. */
+    private void showKeylessDialog(ServerBrain.Provider p) {
+        boolean on = ServerBrain.keylessEnabled(this, p);
+        new AlertDialog.Builder(this)
+                .setTitle("키 없이 바로 쓰기")
+                .setMessage("계정·키 없이 무료 모델을 쓰는 길이에요. 시간당 200회 정도 되고, 한도가 차면 자동으로 다음 두뇌로 넘어가요.\n\n"
+                        + "대신 이 경로는 프롬프트가 기록·개선에 쓰일 수 있어요. 개인적인 내용은 보내지 않는 게 좋아요. "
+                        + "민감한 내용은 지금도 폰 두뇌로 답해요.")
+                .setPositiveButton(on ? "끄기" : "켜기", (dialog, which) -> {
+                    ServerBrain.setKeylessEnabled(this, p, !on);
+                    Toast.makeText(this, on ? "껐어요. 직접 넣은 키만 써요." : "켰어요. 맨 뒤 순서로 써요.",
+                            Toast.LENGTH_SHORT).show();
                     refresh();
                 })
                 .setNegativeButton("취소", null)
+                .show();
+    }
+
+    /** 직접 입력: OpenAI 호환 주소·모델·키를 한 번에 받는다(다른 무료 서비스도 이걸로 붙는다). */
+    private void showCustomDialog(ServerBrain.Provider p) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(4), dp(20), 0);
+        EditText label = new EditText(this);
+        label.setHint("이름 (예: OpenRouter 2번)");
+        label.setText(ServerBrain.customLabel(this));
+        EditText base = new EditText(this);
+        base.setHint("주소 (예: https://openrouter.ai/api/v1)");
+        base.setText(prefs.getString("custom_base_url", ""));
+        EditText model = new EditText(this);
+        model.setHint("모델 이름 (예: google/gemma-4-31b-it:free)");
+        model.setText(prefs.getString("custom_model", ""));
+        EditText key = new EditText(this);
+        key.setHint("API 키");
+        key.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        for (EditText e : new EditText[]{label, base, model, key}) {
+            UiTheme.warmInput(e);
+            box.addView(e);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("직접 입력 (OpenAI 호환)")
+                .setMessage("Chat Completions를 쓰는 서비스면 무엇이든 붙어요. 같은 서비스를 한 번 더 넣어 "
+                        + "대화용·우편함용 키를 따로 쓸 수도 있어요(무료 한도가 두 배가 돼요).")
+                .setView(box)
+                .setPositiveButton("저장", (dialog, which) -> {
+                    ServerBrain.saveCustom(this, label.getText().toString(),
+                            base.getText().toString(), model.getText().toString(),
+                            key.getText().toString());
+                    Toast.makeText(this, "저장했어요.", Toast.LENGTH_SHORT).show();
+                    refresh();
+                })
+                .setNeutralButton("지우기", (dialog, which) -> {
+                    ServerBrain.saveCustom(this, "", "", "", "");
+                    Toast.makeText(this, "지웠어요.", Toast.LENGTH_SHORT).show();
+                    refresh();
+                })
+                .setNegativeButton("취소", null)
+                .show();
+    }
+
+    /** 두뇌 순서: 누른 두뇌를 맨 앞으로 올린다(앞에 있는 것부터 쓴다). */
+    private void showChainDialog() {
+        java.util.List<ServerBrain.Provider> order = ServerBrain.chainOrder(this);
+        String[] items = new String[order.size()];
+        for (int i = 0; i < order.size(); i++) {
+            ServerBrain.Provider p = order.get(i);
+            items[i] = (i + 1) + ". " + ServerBrain.displayLabel(this, p)
+                    + (ServerBrain.connected(this, p) ? "" : " · 연결 안 됨");
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("두뇌 순서 — 누르면 맨 앞으로")
+                .setItems(items, (dialog, which) -> {
+                    ServerBrain.Provider p = order.get(which);
+                    ServerBrain.promote(this, p.id);
+                    Toast.makeText(this, ServerBrain.displayLabel(this, p) + "를 맨 앞으로 올렸어요.",
+                            Toast.LENGTH_SHORT).show();
+                    refresh();
+                })
+                .setNegativeButton("닫기", null)
+                .show();
+    }
+
+    /** 두뇌 용도: 둘 다 → 대화만 → 우편함만 순서로 바뀐다. */
+    private void showRoleDialog() {
+        java.util.List<ServerBrain.Provider> linked = new java.util.ArrayList<>();
+        for (ServerBrain.Provider p : ServerBrain.chainOrder(this)) {
+            if (ServerBrain.connected(this, p)) linked.add(p);
+        }
+        if (linked.isEmpty()) {
+            Toast.makeText(this, "먼저 두뇌 키를 연결해 주세요.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] items = new String[linked.size()];
+        for (int i = 0; i < linked.size(); i++) {
+            ServerBrain.Provider p = linked.get(i);
+            items[i] = ServerBrain.displayLabel(this, p) + " · "
+                    + ServerBrain.roleLabel(ServerBrain.role(this, p));
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("두뇌 용도 — 누를 때마다 바뀜")
+                .setItems(items, (dialog, which) -> {
+                    ServerBrain.Provider p = linked.get(which);
+                    String next = ServerBrain.nextRole(ServerBrain.role(this, p));
+                    ServerBrain.setRole(this, p, next);
+                    Toast.makeText(this, ServerBrain.displayLabel(this, p) + ": "
+                            + ServerBrain.roleLabel(next), Toast.LENGTH_SHORT).show();
+                    refresh();
+                })
+                .setNegativeButton("닫기", null)
                 .show();
     }
 

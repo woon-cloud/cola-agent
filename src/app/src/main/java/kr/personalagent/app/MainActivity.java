@@ -3892,12 +3892,13 @@ public final class MainActivity extends Activity {
         if (compact.matches("(서버두뇌로|서버두뇌만)(해줘|해|바꿔줘|바꿔|설정해줘)?")) {
             prefs.edit().putString("brain_mode", "server").apply();
             return ServerBrain.anyConnected(this)
-                    ? "좋아요, 서버 두뇌만 쓸게요. Groq 먼저, 한도 차면 Gemini로 답해요."
-                    : "네, 서버 두뇌 모드로 바꿨어요. 설정에서 Groq나 Gemini 키를 연결해 주세요.";
+                    ? "좋아요, 서버 두뇌만 쓸게요. " + ServerBrain.chainSummary(this)
+                    : "네, 서버 두뇌 모드로 바꿨어요. 설정에서 무료 두뇌 키를 연결해 주세요.";
         }
         if (compact.matches("(자동두뇌로|자동으로)(해줘|해|바꿔줘|바꿔)") || compact.equals("자동두뇌")) {
             prefs.edit().putString("brain_mode", "auto").apply();
-            return "좋아요, 자동으로 할게요. Groq 먼저, 한도 차면 Gemini, 그래도 안 되면 폰 두뇌로 답해요. 민감한 내용은 폰 두뇌로 답해요.";
+            return "좋아요, 자동으로 할게요. " + ServerBrain.chainSummary(this)
+                    + " 순서로 답하고, 다 안 되면 폰 두뇌로 답해요. 민감한 내용은 폰 두뇌로 답해요.";
         }
         if (compact.matches("(빠른두뇌로|빠른두뇌만)(해줘|해|바꿔줘|바꿔)?")) {
             prefs.edit().putString("brain_mode", "fast").apply();
@@ -3918,15 +3919,12 @@ public final class MainActivity extends Activity {
             String modeLabel = "phone".equals(mode) ? "폰 두뇌만"
                     : "server".equals(mode) ? "서버 두뇌만"
                     : "fast".equals(mode) ? "빠른 두뇌만"
-                    : "big".equals(mode) ? "큰 두뇌만" : "자동(Groq → Gemini → 폰 두뇌)";
+                    : "big".equals(mode) ? "큰 두뇌만" : "자동(" + ServerBrain.chainSummary(this) + ")";
             String appVersion = new UpdateManager(this).currentVersionName();
             if (appVersion.isEmpty()) appVersion = "확인 안 됨";
             String phone = "빠른 두뇌 Qwen3.5-4B는 " + (LocalBrain.ready4(this) ? "준비됐고" : "아직 준비 안 됐고")
                     + ", 큰 두뇌 Qwen3.5-9B는 " + (LocalBrain.ready9(this) ? "준비됐어요." : "아직 준비 안 됐어요.");
-            String server = "서버 두뇌는 Groq(" + ServerBrain.groqModel(this) + ") "
-                    + (ServerBrain.groqConnected(this) ? "연결됨" : "연결 안 됨")
-                    + ", Gemini(" + ServerBrain.geminiModel(this) + ") "
-                    + (ServerBrain.geminiConnected(this) ? "연결됨" : "연결 안 됨") + "이에요.";
+            String server = ServerBrain.describe(this);
             return "콜라 앱 버전은 " + appVersion + "이에요. 지금 두뇌 모드는 " + modeLabel + "예요. "
                     + phone + " " + server;
         }
