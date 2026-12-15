@@ -305,7 +305,7 @@ def main():
     pals = [DARK, WARM_IDLE, WARM_WORK]
     gap, top, cap = px(26), px(46), px(26)
     Wc = panels[0].width * len(panels) + gap * (len(panels) + 1)
-    Hc = top + panels[0].height + px(20)
+    Hc = top + panels[0].height + px(46)
     canvas = Image.new("RGB", (Wc, Hc), "#F2EFE9")
     d = ImageDraw.Draw(canvas)
     for i, (ph, pal) in enumerate(zip(panels, pals)):
@@ -315,6 +315,9 @@ def main():
         canvas.paste(ph, (x, top))
         d.rounded_rectangle([x, top, x + ph.width - 1, top + ph.height - 1], radius=px(18),
                             outline="#D8CEBE", width=px(2))
+    text(d, (Wc / 2, top + panels[0].height + px(12)),
+         "※ 상단 캐릭터 그림은 새 시안 확정 후 교체 — 규격(512², 흰 배경, 캔 폭 40%, 캔 바닥 y 0.84)만 같으면 코드는 그대로, PNG만 갈아끼우면 됩니다.",
+         font(11), "#8C7F6D", anchor="ma")
     canvas.save(OUT + "mockup_chat_warm.png")
     print("saved", OUT + "mockup_chat_warm.png", canvas.size)
 
