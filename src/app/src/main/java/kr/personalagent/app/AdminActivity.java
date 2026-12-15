@@ -84,7 +84,7 @@ public final class AdminActivity extends Activity {
         getWindow().setStatusBarColor(UiTheme.CHAT_BG);
         getWindow().setNavigationBarColor(UiTheme.CHAT_BG);
         getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+                0);
         // 126: 고급 카드는 화면에 들어올 때마다 **항상 접힌 채로** 시작한다.
         // 저장된 펼침 상태를 되살리면 첫 화면에 '성인 사진 수정' 같은 민감한 항목이
         // 그대로 드러나 승운님이 민망하다고 하셨다(125 실기기 확인).
