@@ -98,6 +98,21 @@ public final class ServerBrain {
                     "gpt-oss-120b", "https://api.sambanova.ai/v1", KIND_OPENAI, false,
                     "cloud.sambanova.ai/apis",
                     "무료 하루 20회·20만 토큰(모델당) · 계정에 따라 카드가 필요할 수 있어요"),
+            new Provider("cloudflare", "Cloudflare", "cloudflare_api_key", "cloudflare_model",
+                    "@cf/openai/gpt-oss-120b", "", KIND_OPENAI, false,
+                    "dash.cloudflare.com → AI → Workers AI → REST API",
+                    "무료 하루 10,000 Neurons · 계정ID:토큰 형식으로 붙여넣어요",
+                    "@cf/meta/llama-3.3-70b-instruct-fp8-fast"),
+            new Provider("cerebras", "Cerebras", "cerebras_api_key", "cerebras_model",
+                    "gpt-oss-120b", "https://api.cerebras.ai/v1", KIND_OPENAI, false,
+                    "cloud.cerebras.ai",
+                    "상시 무료 아님 · 결제수단 등록 시 $5 체험(30일) · 분당 5회",
+                    "qwen-3.8-27b"),
+            new Provider("nvidia", "NVIDIA", "nvidia_api_key", "nvidia_model",
+                    "meta/llama-3.3-70b-instruct", "https://integrate.api.nvidia.com/v1",
+                    KIND_OPENAI, false,
+                    "build.nvidia.com",
+                    "개발자 체험 크레딧 · 분당 약 40회 · 소진되면 쉬어요"),
             new Provider("kilo", "키 없이 바로", "kilo_api_key", "kilo_model",
                     "upstage/solar-mini-4-5-free", "https://ai-gateway.kilo.ai/api/v1",
                     KIND_OPENAI, true, "",
@@ -123,7 +138,8 @@ public final class ServerBrain {
 
     private static final String PREFS = "secrets";
     private static final String CHAIN = "brain_chain";
-    private static final String DEFAULT_CHAIN = "groq,gemini,openrouter,sambanova,kilo,custom";
+    private static final String DEFAULT_CHAIN =
+            "groq,gemini,openrouter,sambanova,cloudflare,cerebras,nvidia,kilo,custom";
     private static final String KEYLESS_ON = "_no_key_on";
 
     private static final String SYSTEM =
@@ -184,7 +200,24 @@ public final class ServerBrain {
 
     public static boolean connected(Context c, Provider p) {
         if (p.keyless) return keylessEnabled(c, p);
-        return !rawKey(c, p).isEmpty();
+        String key = rawKey(c, p);
+        // Cloudflare는 계정ID와 토큰이 둘 다 필요하다. "계정ID:토큰" 형식이 아니면
+        // 연결된 것으로 치지 않아, 설정에서 다시 넣을 수 있게 한다.
+        if ("cloudflare".equals(p.id)) {
+            int colon = key.indexOf(':');
+            return colon > 0 && colon < key.length() - 1;
+        }
+        return !key.isEmpty();
+    }
+
+    /** Cloudflare 저장값에서 토큰만 꺼낸다. 다른 제공자는 키 그대로. */
+    private static String authKey(Context c, Provider p) {
+        String key = rawKey(c, p);
+        if ("cloudflare".equals(p.id)) {
+            int colon = key.indexOf(':');
+            if (colon >= 0) return key.substring(colon + 1).trim();
+        }
+        return key;
     }
 
     public static void saveKey(Context c, Provider p, String v) {
@@ -222,6 +255,14 @@ public final class ServerBrain {
 
     public static String baseUrl(Context c, Provider p) {
         if ("custom".equals(p.id)) return prefs(c).getString("custom_base_url", "").trim();
+        if ("cloudflare".equals(p.id)) {
+            String key = rawKey(c, p);
+            int colon = key.indexOf(':');
+            if (colon <= 0) return "";
+            String account = key.substring(0, colon).trim();
+            if (!account.matches("[A-Za-z0-9_-]+")) return "";
+            return "https://api.cloudflare.com/client/v4/accounts/" + account + "/ai/v1";
+        }
         return p.defaultBase;
     }
 
@@ -308,7 +349,18 @@ public final class ServerBrain {
             ids.add(id);
             out.add(p);
         }
-        for (Provider p : PROVIDERS) if (!ids.contains(p.id)) out.add(p);
+        // 새 제공자가 추가되면 기존 저장 순서에서도 '키 없이 바로'보다 앞에 끼운다.
+        for (Provider p : PROVIDERS) {
+            if (ids.contains(p.id)) continue;
+            int insertAt = out.size();
+            for (int i = 0; i < out.size(); i++) {
+                if ("kilo".equals(out.get(i).id) || "custom".equals(out.get(i).id)) {
+                    insertAt = i;
+                    break;
+                }
+            }
+            out.add(insertAt, p);
+        }
         return out;
     }
 
@@ -661,7 +713,7 @@ public final class ServerBrain {
 
         String url = base.endsWith("/") ? base + "chat/completions" : base + "/chat/completions";
         HttpURLConnection conn = open(url, budgetMs);
-        if (!p.keyless) conn.setRequestProperty("Authorization", "Bearer " + rawKey(c, p));
+        if (!p.keyless) conn.setRequestProperty("Authorization", "Bearer " + authKey(c, p));
         if ("openrouter".equals(p.id)) {
             conn.setRequestProperty("HTTP-Referer", "https://github.com/woon-cloud/cola-agent");
             conn.setRequestProperty("X-Title", "cola-agent");
