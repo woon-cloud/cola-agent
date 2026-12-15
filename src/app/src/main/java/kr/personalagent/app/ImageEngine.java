@@ -1712,8 +1712,12 @@ public final class ImageEngine {
             //      (참고 옷 유래 sheer floral lace·V넥 테두리·소매)을 그대로 이어받는다.
             ImagePromptTranslator.Fabric p1Fabric =
                     ImagePromptTranslator.fabricOf(prompt);
+            // 참고 옷에서 온 재질 토큰(sheer floral lace·lace trim)이 있을 때만
+            // 2패스 프롬프트를 바꾼다. 스타일 선택지만 있는 예전 경로는
+            // 127에서 잘 돌던 "black lace dress" 문구를 그대로 둔다(회귀 방지).
+            boolean refFabric = p1Fabric.sheer || p1Fabric.trim;
             String pass2Prompt;
-            if (p1Fabric.textured()) {
+            if (refFabric) {
                 pass2Prompt = ImagePromptTranslator.SEXY_CORE + ", "
                         + ImagePromptTranslator.fabricOutfit(p1Fabric, color, false)
                         + ", bright even lighting, softly lit skin";
@@ -1736,12 +1740,12 @@ public final class ImageEngine {
                     blackAsked ? "" : "dark shadow on chest",
                     "muddy gray skin",
                     "button-up shirt, buttons, placket",
-                    p1Fabric.sheer ? "" : "sheer, see-through",
-                    p1Fabric.textured()
+                    refFabric ? "" : "sheer, see-through",
+                    refFabric
                             ? "smooth plain fabric, flat matte cotton, hard seam line" : "",
                     "blurry, deformed, plastic, exposed nipples");
-            String pass2FabricDiag = p1Fabric.textured()
-                    ? (p1Fabric.sheer ? "p2재질=시스루레이스" : "p2재질=레이스")
+            String pass2FabricDiag = refFabric
+                    ? (p1Fabric.sheer ? "p2재질=시스루레이스" : "p2재질=레이스테두리")
                     : "p2재질=기본";
             // 128: 샘플링 전에 자바 힙을 한 번 정리하고 남은 메모리를 진단에 남긴다.
             //      (다음 실기기에서 이 숫자가 2패스 생존 여부를 가른다.)

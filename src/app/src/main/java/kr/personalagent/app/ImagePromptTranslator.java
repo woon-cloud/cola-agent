@@ -558,8 +558,10 @@ public final class ImagePromptTranslator {
         boolean sheer = t.contains("sheer") || t.contains("openwork")
                 || t.contains("see-through") || t.contains("시스루");
         boolean lace = t.contains("lace") || t.contains("레이스") || sheer;
-        boolean trim = t.contains("trim") || t.contains("테두리")
-                || (lace && t.contains("v-neck"));
+        // trim은 'lace trim'(참고 옷에서 뽑은 테두리 토큰)일 때만 참이다.
+        // 예전 스타일 프롬프트에도 v-neckline은 있으므로 v-neck로 판정하면
+        // 참고 옷이 없을 때까지 2패스 재질 경로로 넘어간다.
+        boolean trim = t.contains("trim") || t.contains("테두리");
         boolean sleeves = t.contains("sleeve") || t.contains("소매");
         boolean skirt = t.contains("skirt") || t.contains("스커트");
         return new Fabric(lace, sheer, trim, sleeves, skirt);
