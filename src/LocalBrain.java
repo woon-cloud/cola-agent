@@ -437,7 +437,8 @@ public class LocalBrain {
         }
         // 149: 짧은 말은 프롬프트·출력 상한을 더 줄여 27초대 답을 막는다.
         boolean shortUser = !toolStep && userText != null && userText.trim().length() <= 40;
-        prompt = capPrompt(prompt, shortUser ? 1000 : 2600); // 150: 짧은 말 다이어트
+        boolean toolPrompt = prompt != null && (prompt.contains("[도구 사용법]") || prompt.contains("[상대 메시지]"));
+        prompt = capPrompt(prompt, (shortUser && !toolPrompt && systemOverride == null) ? 1000 : 2600);
         if (maxTokens <= 0) maxTokens = shortUser ? 64 // 150 피클: 48은 문장 중간 절단
                 : prompt.length() <= 1200 ? 64 : prompt.length() <= 1800 ? 80 : 120;
         lastMaxTokens = maxTokens;
@@ -460,6 +461,14 @@ public class LocalBrain {
                         lastLoadMs = 0L;
                     }
                     String out = generateLoaded(c, prompt, stream, maxTokens, systemOverride, yieldable);
+                    // 최종점검: 빈 답/복창을 정상 반환하면 다음 후보로 안 가던 구멍.
+                    if ((out == null || out.trim().isEmpty() || looksInstructionEcho(out))
+                            && i + 1 < candidates.size()) {
+                        lastError = new IllegalStateException("빈 답/복창으로 다음 두뇌");
+                        fallbackNotice = true;
+                        unload();
+                        continue;
+                    }
                     lastBrainUsed = isGemma(candidate) ? "gemma"
                             : candidate.equals(modelFile(c)) ? "qwen9" : candidate.equals(kananaFile(c)) ? "kanana" : (readySmall(c) ? "qwen2" : "qwen4");
                     if (i > 0) fallbackNotice = true;
@@ -485,6 +494,15 @@ public class LocalBrain {
      * 중간을 뭉텅 잘라 도구 사용법·기억·학습 지식이 사라지지 않게,
      * 섹션을 나눠 현재 요청 → 도구 사용법 → 핵심 규칙 → 기억 → 도구 결과 순으로 남긴다.
      */
+    static boolean looksInstructionEcho(String s) {
+        if (s == null || s.length() >= 200) return false;
+        String[] marks = {"개인 비서야", "개인 비서다", "두뇌 이름일 뿐", "이름이 아니다",
+                "존댓말로만", "반드시 한국어로", "프롬프트 복창", "너는 콜라", "핵심부터 짧게"};
+        int hit = 0;
+        for (String m : marks) if (s.contains(m)) hit++;
+        return hit >= 2;
+    }
+
     static String capPrompt(String prompt) { return capPrompt(prompt, 2600); }
     static String capPrompt(String prompt, int max) {
         if (prompt == null) return "";
