@@ -394,7 +394,8 @@ public class LocalBrain {
             throw new HeavyWorkGate.ImageBusyException();
         }
         // 무거운 작업 동시 실행을 최대 2개로 제한한다. 무한 대기는 하지 않는다.
-        if (!HeavyWorkGate.tryAcquire(180L)) {
+        // 148 피클: tryAcquire 단위는 초라 180L은 최대 3분 조용한 대기였다. ms로 끊는다.
+        if (!HeavyWorkGate.tryAcquireMs(3000L)) {
             throw new IllegalStateException("다른 무거운 작업이 오래 걸려 두뇌를 시작하지 못했어요. 잠시 뒤 다시 말해주세요.");
         }
         try {
