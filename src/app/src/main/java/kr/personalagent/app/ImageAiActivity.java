@@ -690,7 +690,7 @@ public final class ImageAiActivity extends Activity {
         resetPromptBox();
         job = ImageJobs.start(this, ImageJobs.KIND_IMAGE, source, mask, inputView.userEditedMask(),
                 instruction, 0, keepFace, strength,
-                exampleBitmap == null ? "" : ExampleClothing.describe(exampleBitmap));
+                exampleBitmap == null ? "" : ExampleClothing.describe(this, exampleBitmap));
         if (job == null) {
             showProgress("이미 다른 이미지 작업이 돌고 있어요. 그 작업이 끝난 뒤에 다시 눌러주세요.");
             return;
@@ -1119,10 +1119,13 @@ public final class ImageAiActivity extends Activity {
         if (exampleBitmap != null) {
             examplePreview.setImageBitmap(exampleBitmap);
             examplePreview.setVisibility(View.VISIBLE);
-            String desc = ExampleClothing.describe(exampleBitmap);
+            String desc = ExampleClothing.describe(this, exampleBitmap);
+            String reading = ExampleClothing.describeKorean(exampleBitmap);
             exampleStatus.setText(desc.isEmpty()
                     ? "참고 옷 사진이 첨부돼 있어요. 폰 안에만 보관해요."
-                    : "참고 옷 사진이 첨부돼 있어요. 색 참고: " + desc + " (폰 안에만 보관해요)");
+                    : "참고 옷 사진이 첨부돼 있어요."
+                    + (reading.isEmpty() ? "" : "\n옷 분석: " + reading)
+                    + "\n(폰 안에서만 읽어요)");
         } else {
             examplePreview.setImageBitmap(null);
             examplePreview.setVisibility(View.GONE);
