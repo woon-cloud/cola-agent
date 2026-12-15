@@ -49,15 +49,16 @@ public final class ImageAiActivity extends Activity {
     private SeekBar strengthBar;
     private TextView instructionLabel;
     private TextView englishPromptView;
-    private LinearLayout exampleChips;
     private Button removePhotoButton;
     private LinearLayout strengthSection;
-    private int styleIndex = 0;
     private boolean keepFace = true;
-    private final java.util.List<Button> styleButtons = new java.util.ArrayList<>();
     private final java.util.List<Button> faceButtons = new java.util.ArrayList<>();
     private static final int REQUEST_PICK_PHOTO = 91;
     private static final int REQUEST_CAMERA = 92;
+    private static final int REQUEST_PICK_EXAMPLE = 93;
+    private Bitmap exampleBitmap;
+    private ImageView examplePreview;
+    private TextView exampleStatus;
     private File lastFile;
     private volatile boolean busy = false;
     private ScrollView scrollView;
@@ -196,9 +197,31 @@ public final class ImageAiActivity extends Activity {
         englishPromptView.setVisibility(android.view.View.GONE);
         root.addView(englishPromptView);
 
-        exampleChips = new LinearLayout(this);
-        exampleChips.setOrientation(LinearLayout.VERTICAL);
-        root.addView(exampleChips);
+        // 113: 참고 옷 사진칸. PhotoEditActivity에만 있어 이 화면에선 안 보였다.
+        // 지시 입력칸 바로 아래에 바로 보이게 표시한다. 사진은 폰 안에만 보관한다.
+        TextView exampleLabel = new TextView(this);
+        exampleLabel.setText("참고 옷 사진 (선택)");
+        exampleLabel.setTextColor(Color.WHITE);
+        exampleLabel.setTextSize(15);
+        exampleLabel.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        exampleLabel.setPadding(0, dp(16), 0, dp(4));
+        root.addView(exampleLabel);
+        examplePreview = new ImageView(this);
+        examplePreview.setAdjustViewBounds(true);
+        examplePreview.setMaxHeight(dp(160));
+        examplePreview.setVisibility(android.view.View.GONE);
+        root.addView(examplePreview);
+        exampleStatus = new TextView(this);
+        exampleStatus.setTextColor(UiTheme.FAINT);
+        exampleStatus.setTextSize(12);
+        exampleStatus.setText("첨부하면 참고 옷의 색을 참고해 비슷한 색으로 바꿔요. 참고 사진은 폰 안에만 두고 밖으로 올리지 않아요.");
+        root.addView(exampleStatus);
+        LinearLayout exampleRow = new LinearLayout(this);
+        exampleRow.setOrientation(LinearLayout.HORIZONTAL);
+        exampleRow.addView(rowButton("참고 옷 사진 첨부", v -> pickExample()));
+        exampleRow.addView(rowButton("참고 지우기", v -> clearExample()));
+        root.addView(exampleRow);
+        restoreExample();
 
         TextView photoLabel = new TextView(this);
         photoLabel.setText("\n실제 사진을 넣고 말로 지시하면 콜라가 얼굴·옷 영역을 자동으로 인식해 수정해요. 얼굴 그대로가 기본이에요. 사진 없이 말한 내용을 그림으로 그려줄 수도 있어요.");
@@ -222,6 +245,7 @@ public final class ImageAiActivity extends Activity {
         removePhotoButton.setVisibility(android.view.View.GONE);
         pickRow.addView(removePhotoButton);
         root.addView(pickRow);
+
 
 
         editModeRow = new LinearLayout(this);
@@ -255,34 +279,8 @@ public final class ImageAiActivity extends Activity {
         refreshStrengthLabel();
 
 
-        // 옷 스타일·얼굴 선택 (기본: 깊은 V넥 레이스 / 얼굴 그대로)
-        styleIndex = getSharedPreferences("photo_edit", MODE_PRIVATE).getInt("styleIndex", 0);
+        // 113: 옷 스타일 선택 UI 제거(승운님 지시). 기본 깊은 V넥 레이스 경로 고정, 얼굴 선택만 유지.
         keepFace = getSharedPreferences("photo_edit", MODE_PRIVATE).getBoolean("keepFace", true);
-        TextView styleLabel = new TextView(this);
-        styleLabel.setText("옷 스타일");
-        styleLabel.setTextColor(UiTheme.MUTED);
-        styleLabel.setPadding(0, dp(14), 0, dp(4));
-        root.addView(styleLabel);
-        LinearLayout styleRow1 = new LinearLayout(this);
-        styleRow1.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout styleRow2 = new LinearLayout(this);
-        styleRow2.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < ImagePromptTranslator.STYLE_LABELS.length; i++) {
-            final int idx = i;
-            Button b = new Button(this);
-            b.setText(ImagePromptTranslator.STYLE_LABELS[i]);
-            b.setAllCaps(false);
-            b.setOnClickListener(v -> {
-                styleIndex = idx;
-                getSharedPreferences("photo_edit", MODE_PRIVATE).edit()
-                        .putInt("styleIndex", idx).apply();
-                refreshStyleButtons();
-            });
-            styleButtons.add(b);
-            (i < 2 ? styleRow1 : styleRow2).addView(b);
-        }
-        root.addView(styleRow1);
-        root.addView(styleRow2);
         TextView faceLabel = new TextView(this);
         faceLabel.setText("얼굴");
         faceLabel.setTextColor(UiTheme.MUTED);
@@ -300,13 +298,13 @@ public final class ImageAiActivity extends Activity {
                 keepFace = keep;
                 getSharedPreferences("photo_edit", MODE_PRIVATE).edit()
                         .putBoolean("keepFace", keep).apply();
-                refreshStyleButtons();
+                refreshFaceButtons();
             });
             faceButtons.add(b);
             faceRow.addView(b);
         }
         root.addView(faceRow);
-        refreshStyleButtons();
+        refreshFaceButtons();
 
         generateButton = addButton(root, "말한 대로 그려주기", v -> generate());
 
@@ -470,7 +468,8 @@ public final class ImageAiActivity extends Activity {
                 ? inputView.maskBitmap() : null;
         englishPromptView.setVisibility(android.view.View.GONE);
         job = ImageJobs.start(this, ImageJobs.KIND_IMAGE, source, mask, inputView.userEditedMask(),
-                instruction, styleIndex, keepFace, strength);
+                instruction, 0, keepFace, strength,
+                exampleBitmap == null ? "" : ExampleClothing.describe(exampleBitmap));
         if (job == null) {
             showProgress("이미 다른 이미지 작업이 돌고 있어요. 그 작업이 끝난 뒤에 다시 눌러주세요.");
             return;
@@ -814,28 +813,6 @@ public final class ImageAiActivity extends Activity {
         strengthSection.setVisibility(hasPhoto ? android.view.View.VISIBLE : android.view.View.GONE);
         editModeRow.setVisibility(hasPhoto ? android.view.View.VISIBLE : android.view.View.GONE);
         removePhotoButton.setVisibility(hasPhoto ? android.view.View.VISIBLE : android.view.View.GONE);
-        exampleChips.removeAllViews();
-        String[] examples = hasPhoto
-                ? new String[]{"배경을 바닷가로 바꿔줘", "웃는 표정으로 바꿔줘", "옷을 빨간색으로 바꿔줘",
-                        "옆 사람 지워줘", "겨울 분위기로 바꿔줘", "카페에 있는 것처럼 바꿔줘"}
-                : new String[]{"창가에 앉은 귀여운 고양이", "노을 지는 바닷가 마을",
-                        "우주복 입은 강아지", "비 오는 서울 골목"};
-        LinearLayout row = null;
-        for (int i = 0; i < examples.length; i++) {
-            if (i % 2 == 0) {
-                row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                exampleChips.addView(row);
-            }
-            String example = examples[i];
-            Button chip = rowButton(example, v -> {
-                promptView.setText(example);
-                promptView.setSelection(example.length());
-                promptView.requestFocus();
-            });
-            UiTheme.chip(chip); chip.setTextSize(13);
-            row.addView(chip);
-        }
     }
 
     private void refreshStrengthLabel() {
@@ -849,6 +826,49 @@ public final class ImageAiActivity extends Activity {
         inputView.setVisibility(android.view.View.GONE);
         refreshModeUi();
         setStatus("사진을 뺐어요. 말한 내용을 그림으로 그려줄게요.");
+    }
+
+    private void pickExample() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("image/*");
+        startActivityForResult(intent, REQUEST_PICK_EXAMPLE);
+    }
+
+    private void restoreExample() {
+        exampleBitmap = ExampleClothing.load(this);
+        refreshExampleUi();
+    }
+
+    private void clearExample() {
+        exampleBitmap = null;
+        ExampleClothing.clear(this);
+        refreshExampleUi();
+        Toast.makeText(this, "참고 옷 사진을 지웠어요.", Toast.LENGTH_SHORT).show();
+    }
+
+    private void refreshExampleUi() {
+        if (examplePreview == null) return;
+        if (exampleBitmap != null) {
+            examplePreview.setImageBitmap(exampleBitmap);
+            examplePreview.setVisibility(android.view.View.VISIBLE);
+            String desc = ExampleClothing.describe(exampleBitmap);
+            exampleStatus.setText(desc.isEmpty()
+                    ? "참고 옷 사진이 첨부돼 있어요. 폰 안에만 보관해요."
+                    : "참고 옷 사진이 첨부돼 있어요. 색 참고: " + desc + " (폰 안에만 보관해요)");
+        } else {
+            examplePreview.setImageBitmap(null);
+            examplePreview.setVisibility(android.view.View.GONE);
+            exampleStatus.setText("첨부하면 참고 옷의 색을 참고해 비슷한 색으로 바꿔요. 참고 사진은 폰 안에만 두고 밖으로 올리지 않아요.");
+        }
+    }
+
+    private Bitmap scaleDown(Bitmap bitmap, int maxSize) {
+        int largest = Math.max(bitmap.getWidth(), bitmap.getHeight());
+        if (largest <= maxSize) return bitmap;
+        float ratio = (float) maxSize / largest;
+        return Bitmap.createScaledBitmap(bitmap,
+                Math.round(bitmap.getWidth() * ratio), Math.round(bitmap.getHeight() * ratio), true);
     }
 
     private void pickPhoto() {
@@ -872,7 +892,15 @@ public final class ImageAiActivity extends Activity {
         if (resultCode != RESULT_OK || data == null) return;
         try {
             Bitmap bitmap = null;
-            if (requestCode == REQUEST_PICK_PHOTO && data.getData() != null) {
+            if (requestCode == REQUEST_PICK_EXAMPLE && data.getData() != null) {
+                Bitmap picked = decodeDownsampled(data.getData());
+                if (picked == null) throw new IllegalStateException("사진을 읽을 수 없어요.");
+                exampleBitmap = scaleDown(picked, 1024);
+                ExampleClothing.save(this, exampleBitmap);
+                refreshExampleUi();
+                Toast.makeText(this, "참고 옷 사진을 첨부했어요. 폰 안에만 보관해요.", Toast.LENGTH_SHORT).show();
+                return;
+            } else if (requestCode == REQUEST_PICK_PHOTO && data.getData() != null) {
                 bitmap = decodeDownsampled(data.getData());
             } else if (requestCode == REQUEST_CAMERA && data.getExtras() != null) {
                 Object extra = data.getExtras().get("data");
@@ -936,12 +964,7 @@ public final class ImageAiActivity extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    private void refreshStyleButtons() {
-        for (int i = 0; i < styleButtons.size(); i++) {
-            if (i == styleIndex) UiTheme.selected(styleButtons.get(i));
-            else UiTheme.chip(styleButtons.get(i));
-            styleButtons.get(i).setTextSize(13);
-        }
+    private void refreshFaceButtons() {
         for (int i = 0; i < faceButtons.size(); i++) {
             boolean sel = (i == 0) == keepFace;
             if (sel) UiTheme.selected(faceButtons.get(i));
