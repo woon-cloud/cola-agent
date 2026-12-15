@@ -133,17 +133,45 @@ public final class ImageJobs {
                                          String instruction, int styleIndex,
                                          boolean keepFace, float strength,
                                          String exampleDesc) {
+        return startJob(context, 0L, kind, source, mask, userEditedMask, instruction,
+                styleIndex, keepFace, strength, exampleDesc);
+    }
+
+    /**
+     * 125: 앱이 꺼져 중단된 작업을 **같은 카드 행에서** 처음부터 다시 돌린다(0스텝부터).
+     * 엔진(.so)에 스텝 중간 latent 저장/복원 API가 없어서 이어 그리기는 불가능하고,
+     * 끊긴 요청(원본·마스크·지시·옵션)을 그대로 다시 돌리는 것이 재개다.
+     */
+    public static synchronized Job restart(Context context, long cardId, String kind,
+                                           Bitmap source, Bitmap mask, boolean userEditedMask,
+                                           String instruction, int styleIndex,
+                                           boolean keepFace, float strength,
+                                           String exampleDesc) {
+        return startJob(context, cardId, kind, source, mask, userEditedMask, instruction,
+                styleIndex, keepFace, strength, exampleDesc);
+    }
+
+    private static synchronized Job startJob(Context context, long reuseCardId, String kind,
+                                             Bitmap source, Bitmap mask, boolean userEditedMask,
+                                             String instruction, int styleIndex,
+                                             boolean keepFace, float strength,
+                                             String exampleDesc) {
         if (isRunning() || ImageEngine.isGenerating()) return null;
         final Context app = context.getApplicationContext();
         String title = KIND_PHOTO.equals(kind) ? "사진 수정"
                 : (source == null ? "그림 그리기" : "이미지 수정");
-        String detail = KIND_PHOTO.equals(kind) ? "사진을 수정하고 있어요."
+        String detail = reuseCardId > 0 ? "중단된 작업을 처음부터 다시 돌리고 있어요."
+                : KIND_PHOTO.equals(kind) ? "사진을 수정하고 있어요."
                 : (source == null ? "그림을 그리고 있어요." : "이미지를 수정하고 있어요.");
-        long cardId = 0L;
+        long cardId = reuseCardId;
         AgentDb db = null;
         try {
             db = new AgentDb(app);
-            cardId = WorkCards.create(db, title, detail);
+            if (cardId > 0) {
+                WorkCards.restart(db, cardId, detail);
+            } else {
+                cardId = WorkCards.create(db, title, detail);
+            }
             // 실제 엔진이 도는 작업이라는 표시(완료 뒤 카드에 결과 요약이 보인다).
             WorkCards.markToolExecuted(db, cardId, "이미지 엔진");
         } catch (Throwable ignored) {
@@ -169,6 +197,9 @@ public final class ImageJobs {
         if (cardId > 0 && job.cardId > 0 && job.cardId != cardId) return false;
         job.status = STATUS_CANCELLED;
         job.message = "승운님이 취소했어요.";
+        // 125: 사용자가 직접 멈춘 작업은 재개하지 않는다. 프로세스가 곧 죽어도
+        //        남겨 둔 요청을 지워 '저절로 되살아나는' 일이 없게 한다.
+        ImageResume.clearPhoto(context, job.cardId);
         ImageEngine.cancelGeneration();
         Thread runner = job.runner;
         if (runner != null) runner.interrupt();
@@ -186,6 +217,14 @@ public final class ImageJobs {
             final AgentDb cardDb = db;
 
             job.sourcePath = saveBitmap(app, source, "src", Bitmap.CompressFormat.JPEG, 92);
+            // 125: 끊겨도 같은 요청을 처음부터 다시 돌릴 수 있게 원본·마스크·지시·옵션을
+            //      filesDir에 남긴다(getCacheDir는 시스템이 지울 수 있어 재개용으로 부적합).
+            String resumeSource = source == null ? "" : ImageResume.saveCopy(
+                    app, source, "src-" + job.cardId, Bitmap.CompressFormat.JPEG);
+            String resumeMask = (userEditedMask && mask != null) ? ImageResume.saveCopy(
+                    app, mask, "mask-" + job.cardId, Bitmap.CompressFormat.PNG) : "";
+            ImageResume.recordPhotoStart(app, job.cardId, job.kind, job.instruction, styleIndex,
+                    keepFace, strength, exampleDesc, resumeSource, resumeMask, userEditedMask);
             saveLast(app, job);
 
             // 카드에는 스텝이 바뀔 때마다 실제 상태를 적는다. 채팅 카드가 이걸 읽어 1초마다 갱신된다.
@@ -275,6 +314,9 @@ public final class ImageJobs {
         job.running = false;
         job.endedAt = System.currentTimeMillis();
         job.phaseText = "";
+        // 125: 프로세스가 살아 있는 채로 끝났으니 재개용 요청은 남기지 않는다.
+        //      (중단은 이 finally를 못 지나므로 기록이 남아 있으면 그게 곧 재개 신호다.)
+        ImageResume.clearPhoto(app, job.cardId);
         String cardStatus = cardStatus(db, job.cardId);
         boolean cancelled = STATUS_CANCELLED.equals(job.status)
                 || STATUS_CANCELLED.equals(cardStatus) || STATUS_INTERRUPTED.equals(cardStatus);
@@ -535,6 +577,8 @@ public final class ImageJobs {
                 if (job.message == null || job.message.trim().isEmpty()) {
                     job.message = "앱이 꺼져 작업이 중간에 멈췄어요. 다시 시작해 주세요.";
                 }
+                // 125: 비자발적 중단. 남겨 둔 요청이 있으면 카드에 '다시 이어서 돌리기'가 붙는다.
+                ImageResume.markInterrupted(context, job.cardId);
                 markInterruptedCard(context, job);
                 saveLast(context, job);
             }
@@ -550,9 +594,9 @@ public final class ImageJobs {
         try {
             db = new AgentDb(context);
             String status = cardStatus(db, job.cardId);
-            if (WorkCards.isActive(status)) {
+            if (WorkCards.isActive(status) || STATUS_INTERRUPTED.equals(status)) {
                 setCard(db, job.cardId, STATUS_INTERRUPTED, "앱이 꺼져 중단됐어요.",
-                        "답이 나가지 않았어요. 다시 말해 주시면 새로 시작할게요.");
+                        "답이 나가지 않았어요. 다시 시작할 수 있어요.");
             }
         } catch (Throwable ignored) {
         } finally {

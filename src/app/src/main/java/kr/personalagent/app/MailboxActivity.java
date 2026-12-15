@@ -111,6 +111,16 @@ public final class MailboxActivity extends Activity {
 
     private static final Pattern LINE = Pattern.compile("^- \\[(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2})\\]\\s*(.*)$");
 
+    /**
+     * 125: 우편함 [읽음] 표기. 글 본문 맨 앞에만 오는 게 아니라 끝에 붙어 오기도 하고
+     * ("… 확인했어 [읽음] 2026-12-15 17:20"), 그때마다 본문에 글자로 남아 있었다.
+     * 어디에 있든 시각만 뽑아 읽음 계산에 쓰고 화면 본문에서는 지운다.
+     */
+    private static final Pattern READ_TAG = Pattern.compile(
+            "\\[읽음\\]\\s*(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2})");
+    private static final Pattern READ_TAG_TEXT = Pattern.compile(
+            "\\[읽음\\]\\s*\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}");
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -425,8 +435,47 @@ public final class MailboxActivity extends Activity {
         addParsed(entries, seen, cueContent, "cueFile");
         addParsed(entries, seen, clickiContent, "clickiFile");
         addLocalSent(entries, seen);
+        applyReadFromPosts(entries);
+        markColaRead(entries);
         entries.sort(Comparator.comparing((Entry e) -> e.stamp).thenComparingInt(e -> e.seq));
         return entries;
+    }
+
+    /**
+     * 125: 어떤 비서가 T 시각에 우편함에 글을 올렸다면 T까지의 글은 이미 읽은 것으로 본다.
+     * [읽음] 태그를 남기지 않는 비서가 있어 안 읽은 숫자가 영원히 줄지 않던 문제를 고친다.
+     */
+    private void applyReadFromPosts(List<Entry> entries) {
+        Map<String, String> latestPost = new HashMap<>();
+        for (Entry entry : entries) {
+            if (entry.stamp == null || entry.stamp.isEmpty()) continue;
+            if ("owner".equals(entry.sender) || entry.state != Entry.STATE_SENT) continue;
+            String prev = latestPost.get(entry.sender);
+            if (prev == null || entry.stamp.compareTo(prev) > 0) latestPost.put(entry.sender, entry.stamp);
+        }
+        for (Map.Entry<String, String> item : latestPost.entrySet()) {
+            String prev = readUpTo.get(item.getKey());
+            if (prev == null || item.getValue().compareTo(prev) > 0) {
+                readUpTo.put(item.getKey(), item.getValue());
+            }
+        }
+    }
+
+    /**
+     * 125: 승운님이 이 화면(폰 콜라가 우편함을 동기화한 상태)을 열었으면 콜라는 지금까지
+     * 올라온 글을 다 본 것으로 본다. 콜라가 남기는 [읽음] 기록과 별개로, 화면에서 보이는
+     * 콜라의 안 읽은 숫자가 0으로 줄어들게 한다.
+     */
+    private void markColaRead(List<Entry> entries) {
+        String latest = prefs.getString("mailbox_cola_read_upto", "");
+        for (Entry entry : entries) {
+            if (entry.stamp != null && entry.stamp.compareTo(latest) > 0) latest = entry.stamp;
+        }
+        if (latest.isEmpty()) return;
+        String prev = readUpTo.get("cola");
+        if (prev != null && prev.compareTo(latest) >= 0) return;
+        readUpTo.put("cola", latest);
+        prefs.edit().putString("mailbox_cola_read_upto", latest).apply();
     }
 
     /** 원격에서 확인된 낙관적 말풍선은 치운다. 전송 중·실패한 것은 그대로 둔다. */
@@ -602,15 +651,19 @@ public final class MailboxActivity extends Activity {
         String sender = result.sender;
         String body = result.body;
         if (body.isEmpty()) return;
-        // 읽음 확인 줄은 말풍선으로 띄우지 않고 체크 표시에만 쓴다.
-        java.util.regex.Matcher read = java.util.regex.Pattern
-                .compile("^\\[읽음\\]\\s*(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2})").matcher(body);
-        if (read.find()) {
+        // 읽음 확인 줄은 말풍선 본문에서 지우고 체크 표시(readUpTo)에만 쓴다.
+        // 125: 본문 끝에 붙어 오는 "[읽음] …"도 같은 방식으로 처리한다.
+        Matcher read = READ_TAG.matcher(body);
+        String readStamp = null;
+        while (read.find()) {
+            String at = read.group(1);
+            if (readStamp == null || at.compareTo(readStamp) > 0) readStamp = at;
+        }
+        if (readStamp != null) {
             String prev = readUpTo.get(sender);
-            if (prev == null || read.group(1).compareTo(prev) > 0) {
-                readUpTo.put(sender, read.group(1));
-            }
-            return;
+            if (prev == null || readStamp.compareTo(prev) > 0) readUpTo.put(sender, readStamp);
+            body = READ_TAG_TEXT.matcher(body).replaceAll(" ").replaceAll("\\s{2,}", " ").trim();
+            if (body.isEmpty()) return;
         }
         String key = sender + ":" + stamp + ":" + MailboxSender.normalizeBody(body);
         if (seen.add(key)) {

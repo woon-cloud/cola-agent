@@ -120,7 +120,13 @@ public final class PhotoEditActivity extends Activity {
             }
         }
         if (!ImageJobs.STATUS_DONE.equals(last.status)) {
-            statusView.setText(shortLine(last.message));
+            String line = shortLine(last.message);
+            // 125: 앱이 끊겨 중단된 작업이면 채팅 카드에서 바로 다시 돌릴 수 있다고 알린다.
+            if (ImageJobs.STATUS_INTERRUPTED.equals(last.status)
+                    && ImageResume.canResume(this, last.cardId)) {
+                line = line + "\n채팅의 작업 카드에서 ‘다시 이어서 돌리기’를 누르면 같은 사진·지시로 처음부터 다시 돌려요.";
+            }
+            statusView.setText(line);
         }
     }
 

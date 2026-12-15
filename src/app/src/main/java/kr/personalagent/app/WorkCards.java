@@ -94,6 +94,24 @@ public final class WorkCards {
         return new JSONObject();
     }
 
+    /**
+     * 125: 중단된 카드를 **같은 행에서** 처음부터 다시 시작할 때.
+     * startedAt을 새로 잡아 "30분 지남"처럼 보이지 않게 하고, summary·endedAt을 비운다.
+     */
+    public static void restart(AgentDb db, long id, String detail) {
+        if (db == null || id <= 0) return;
+        JSONObject card = read(db, id);
+        try {
+            card.put("status", "진행 중");
+            card.put("detail", detail == null ? "다시 시작했어요." : detail);
+            card.put("summary", "");
+            card.put("startedAt", System.currentTimeMillis());
+            card.put("endedAt", 0);
+        } catch (Exception ignored) {}
+        LIVE.add(id);
+        db.updateMessage(id, card.toString());
+    }
+
     public static void update(AgentDb db, long id, String status, String detail,
                               String summary, File file) {
         JSONObject card = read(db, id);

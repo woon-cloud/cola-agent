@@ -161,6 +161,20 @@ public final class AgentForegroundService extends Service {
         return future != null;
     }
 
+    /**
+     * 125: 중단된 채팅 사진 수정을 같은 카드에서 처음부터 다시 돌린다.
+     * 원본은 pending_photo.jpg, 지시는 ImageResume가 남긴 것을 그대로 쓴다.
+     */
+    public static void resumePhotoEdit(android.content.Context context, long workId,
+                                       String instruction) {
+        if (workId <= 0) return;
+        Intent intent = new Intent(context, AgentForegroundService.class)
+                .setAction(ACTION_PHOTO_EDIT)
+                .putExtra(EXTRA_WORK_ID, workId)
+                .putExtra(EXTRA_INSTRUCTION, instruction == null ? "" : instruction);
+        startServiceCompat(context.getApplicationContext(), intent, true);
+    }
+
     public static boolean isPhotoEditRunning(long workId) {
         java.util.concurrent.Future<?> future = photoFuture;
         return future != null && !future.isDone() && (workId <= 0 || photoWorkId == workId);
@@ -351,6 +365,9 @@ public final class AgentForegroundService extends Service {
         acquireLocks(25 * 60 * 1000L, false);
         photoWorkId = workId;
         final String generationId = "chat-" + workId;
+        final String chatInstruction = instruction == null ? "" : instruction;
+        // 125: 앱이 꺼져도 같은 지시로 다시 돌릴 수 있게 원본(pending_photo.jpg)과 지시를 묶어 남긴다.
+        ImageResume.recordChatStart(this, workId, chatInstruction);
         imageActive = true;
         imageGenerationId = generationId;
         imageTitle = "💻 사진 수정 중";
@@ -366,10 +383,15 @@ public final class AgentForegroundService extends Service {
             try {
                 if (workId > 0) {
                     WorkCards.markToolExecuted(db, workId, "사진 수정 중");
-                    WorkCards.update(db, workId, "진행 중", "사진 수정 중", null, null);
+                    // 125: 중단됐던 카드를 다시 돌리면 경과 시간을 그대로 두지 않고 새로 잡는다.
+                    if ("중단됨".equals(WorkCards.read(db, workId).optString("status", ""))) {
+                        WorkCards.restart(db, workId, "중단된 사진 수정을 처음부터 다시 돌려요.");
+                    } else {
+                        WorkCards.update(db, workId, "진행 중", "사진 수정 중", null, null);
+                    }
                 }
                 result = PhotoEditWorker.edit(this,
-                        instruction == null ? "" : instruction,
+                        chatInstruction,
                         (step, total) -> {
                             imageStep = step;
                             if (total > 0) imageTotal = total;
@@ -413,6 +435,8 @@ public final class AgentForegroundService extends Service {
                     photoFuture = null;
                     photoWorkId = -1L;
                 }
+                // 125: 여기까지 왔으면 끝났든 취소됐든 프로세스가 살아 있다 → 재개 기록을 지운다.
+                ImageResume.clearChat(this, workId);
                 db.close();
                 finishJob(startId);
             }

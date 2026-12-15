@@ -183,6 +183,8 @@ public final class MainActivity extends Activity {
         android.content.IntentFilter photoDoneFilter =
                 new android.content.IntentFilter(AgentForegroundService.ACTION_PHOTO_EDIT_DONE);
         photoDoneFilter.addAction(ImageResultCards.ACTION_IMAGE_JOB_DONE);
+        // 125: 중단된 작업의 '다시 이어서 돌리기'가 시작되면 채팅을 바로 새로 그린다.
+        photoDoneFilter.addAction(ImageResume.ACTION_IMAGE_RESUME_STARTED);
         registerReceiver(photoDoneReceiver, photoDoneFilter,
                 android.content.Context.RECEIVER_NOT_EXPORTED);
         requestNotificationPermission();
@@ -309,6 +311,16 @@ public final class MainActivity extends Activity {
         checkMailboxReplies();
         startMailboxTicker();
         maybeMorningBriefing();
+        // 125: 업데이트·앱 종료로 끊긴 사진 수정은 앱을 다시 열면 한 번만 저절로 다시 돌린다.
+        //      화면이 뜨자마자 7분짜리 생성을 꺼지 않도록 조금 미뤄 두고, 그 사이 다른 일이
+        //      시작됐으면 다음으로 미룬다.
+        workCardHandler.postDelayed(() -> {
+            if (!inForeground) return;
+            if (ImageResume.autoResumeIfNeeded(this, activeWorkCount.get() > 0)) {
+                Toast.makeText(this, "중단됐던 사진 수정을 처음부터 다시 돌려요",
+                        Toast.LENGTH_LONG).show();
+            }
+        }, 2500L);
     }
 
     /**
@@ -4857,6 +4869,10 @@ public final class MainActivity extends Activity {
         if ("진행 중".equals(status) || "대기 중".equals(status)) {
             text.append("\n그동안 다른 얘기 하셔도 돼요.");
         }
+        // 125: 중단된 이미지 작업에 남겨 둔 요청이 있으면 이어서 돌릴 수 있다고 알린다.
+        if (ImageJobs.STATUS_INTERRUPTED.equals(status) && ImageResume.canResume(this, id)) {
+            text.append("\n‘다시 이어서 돌리기’를 누르면 같은 요청(사진·지시·옵션)으로 처음부터 다시 돌려요.");
+        }
         if (!summary.isEmpty() && actualWork
                 && ("완료".equals(status) || "실패".equals(status))) {
             text.append("\n").append(summary);
@@ -4920,6 +4936,20 @@ public final class MainActivity extends Activity {
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             cp.setMargins(0, dp(6), 0, 0);
             box.addView(cancel, cp);
+        }
+        // 125: 앱이 꺼져 중단된 이미지 작업은 남겨 둔 요청(원본·마스크·지시·옵션)으로
+        //      처음부터 다시 돌릴 수 있다. 엔진에 중간 latent 재개 API가 없어 0스텝부터다.
+        if (ImageJobs.STATUS_INTERRUPTED.equals(cardStatus) && ImageResume.canResume(this, id)) {
+            Button again = button("다시 이어서 돌리기");
+            again.setTextColor(UiTheme.CHAT_ACCENT);
+            again.setOnClickListener(v -> {
+                Toast.makeText(this, "중단된 작업을 처음부터 다시 돌려요", Toast.LENGTH_SHORT).show();
+                ImageResume.resumeAsync(this, id);
+            });
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rp.setMargins(0, dp(6), 0, 0);
+            box.addView(again, rp);
         }
         String filePath = card.optString("filePath", "");
         if (!filePath.isEmpty() && !card.optString("generationId", "").isEmpty()) {
