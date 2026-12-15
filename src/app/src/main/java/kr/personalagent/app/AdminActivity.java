@@ -85,7 +85,10 @@ public final class AdminActivity extends Activity {
         getWindow().setNavigationBarColor(UiTheme.CHAT_BG);
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-        advancedOpen = prefs.getBoolean(PREF_ADVANCED_OPEN, false);
+        // 126: 고급 카드는 화면에 들어올 때마다 **항상 접힌 채로** 시작한다.
+        // 저장된 펼침 상태를 되살리면 첫 화면에 '성인 사진 수정' 같은 민감한 항목이
+        // 그대로 드러나 승운님이 민망하다고 하셨다(125 실기기 확인).
+        advancedOpen = false;
         approvalOpen = prefs.getBoolean(PREF_APPROVAL_OPEN, false);
         statusOpen = prefs.getBoolean(PREF_STATUS_OPEN, false);
         buildUi();
@@ -428,16 +431,6 @@ public final class AdminActivity extends Activity {
         privacy.setPadding(dp(16), dp(2), dp(16), dp(10));
         advancedBody.addView(privacy);
 
-        groupCaption(advancedBody, "사진");
-        switchRow(advancedBody, "성인 사진 수정", "폰 안에서만 처리 · 기본 차단",
-                "adult_photo_allowed", false, (button, on) -> {
-                    UserRules.setAdultPhotoAllowed(this, on);
-                    ((Switch) button).setChecked(on);
-                    Toast.makeText(this, on
-                                    ? "성인 사진 수정을 허용했어요. 사진과 지시는 휴대폰 안에서만 처리해요."
-                                    : "성인 사진 수정을 차단했어요.", Toast.LENGTH_LONG).show();
-                });
-
         groupCaption(advancedBody, "연결 · 권한");
         suggestionValue = navRowValue(advancedBody, "건의 연결", this::showTokenDialog);
         batteryValue = navRowValue(advancedBody, "항상 깨어 있기", () -> {
@@ -466,6 +459,19 @@ public final class AdminActivity extends Activity {
         });
         navRowValue(advancedBody, "백업 · 휴대폰 이전",
                 () -> startActivity(new Intent(this, BackupActivity.class)));
+
+        // 126: 성인 사진 수정은 고급 카드 **맨 끝**으로 내린다. 고급을 펼쳐도 바로
+        // 눈에 띄지 않고, 첫 화면(기능 바로가기·내 규칙)에는 절대 나오지 않는다.
+        advancedBody.addView(divider());
+        groupCaption(advancedBody, "성인 · 민감");
+        switchRow(advancedBody, "성인 사진 수정", "폰 안에서만 처리 · 기본 차단",
+                "adult_photo_allowed", false, (button, on) -> {
+                    UserRules.setAdultPhotoAllowed(this, on);
+                    ((Switch) button).setChecked(on);
+                    Toast.makeText(this, on
+                                    ? "성인 사진 수정을 허용했어요. 사진과 지시는 휴대폰 안에서만 처리해요."
+                                    : "성인 사진 수정을 차단했어요.", Toast.LENGTH_LONG).show();
+                });
 
         applyAdvancedOpen();
     }

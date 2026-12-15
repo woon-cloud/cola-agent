@@ -316,7 +316,7 @@ public final class MainActivity extends Activity {
         //      시작됐으면 다음으로 미룬다.
         workCardHandler.postDelayed(() -> {
             if (!inForeground) return;
-            if (ImageResume.autoResumeIfNeeded(this, activeWorkCount.get() > 0)) {
+            if (ImageResume.autoResumeIfNeeded(this, activeWorkCount() > 0)) {
                 Toast.makeText(this, "중단됐던 사진 수정을 처음부터 다시 돌려요",
                         Toast.LENGTH_LONG).show();
             }

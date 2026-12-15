@@ -100,12 +100,12 @@ public final class ImageEngine {
             double scale = (double) profile[0] / INPAINT_BASE_SIZE;
             // 102 실측: 샘플링 496초·12/12 완주·스텝평균 T=29.6초.
             double sampling = t448 * scale * scale * profile[1];
-            // 116: 넥라인 2패스(캔버스 448·요청 16스텝·강도 0.78이라
-            // 실제 약 12~13스텝)도 예상에 넣는다. 115까지는 빠져 있어
-            // 섹시 의상 수정 예상이 실제보다 짧았다. 가슴골 프롬프트가
-            // 아닌 수정은 이만큼 일찍 끝난다.
-            sampling += t448 * 16 * 0.78;
-            return Math.max(240L, Math.round(sampling + 110.0));
+            // 126: 넥라인 2패스는 띠가 잡힐 때만 도는 선택 경로다. 예상에 늘 넣으면
+            //      16스텝 판에서 시간이 거의 두 배로 부풀어 0/16스텝에 "약 87분"이 떴다.
+            //      첫 예상은 1패스로 잡고, 실제 2패스가 돌면 진행 스텝이 이어 세어져
+            //      진행 중 남은 시간 추정이 그 몫을 따라간다.
+            long load = lastModelReused ? 0L : 110L;
+            return Math.max(120L, Math.round(sampling + load));
         }
         if (xlSelected(context)) return 60;
         if (qualitySelected(context)) {
@@ -199,8 +199,12 @@ public final class ImageEngine {
         int size = prefs.getInt("image_step_sec_size", INPAINT_BASE_SIZE);
         // 기록이 없으면 102 실측 T=29.6초(448px)를 기준으로 쓴다.
         if (t <= 0f || Float.isNaN(t) || Float.isInfinite(t) || size <= 0) return 29.6;
+        // 126: 스텝당 60초를 넘는 기록은 완주한 판에서 나올 수 없다(중간에 끊긴 판의
+        //      시간이 스텝 수로 나뉘어 저장된 값). 그런 값이 남아 있으면 0/16스텝에
+        //      "약 87분 뒤 종료 예상"처럼 몇 배 뻥튀기되어 보인다. 버리고 기본값을 쓴다.
+        if (t > 60f) return 29.6;
         double scale = (double) INPAINT_BASE_SIZE / size;
-        return Math.max(1.0, Math.min(300.0, t * scale * scale));
+        return Math.max(1.0, Math.min(90.0, t * scale * scale));
     }
 
     /**
@@ -249,6 +253,13 @@ public final class ImageEngine {
         if (completedSteps < 1) return;
         double t = (double) samplingSeconds / completedSteps;
         t = Math.max(1.0, Math.min(300.0, t));
+        // 126: 완주한 판끼리도 발열·메모리 사정으로 스텝 시간이 흔들린다. 한 판 값을
+        //      그대로 덮어쓰면 다음 첫 예상이 널뛰므로, 기존 기록과 반반 섮는다.
+        float prev = context.getSharedPreferences("owner", Context.MODE_PRIVATE)
+                .getFloat("image_step_sec", 0f);
+        boolean sameSize = context.getSharedPreferences("owner", Context.MODE_PRIVATE)
+                .getInt("image_step_sec_size", size) == size;
+        if (prev > 0f && prev <= 60f && sameSize) t = prev * 0.5 + t * 0.5;
         context.getSharedPreferences("owner", Context.MODE_PRIVATE).edit()
                 .putFloat("image_step_sec", (float) t)
                 .putInt("image_step_sec_size", size)
@@ -634,8 +645,15 @@ public final class ImageEngine {
         if ("sampling".equals(generationPhase)) {
             lastSamplingSeconds = phaseElapsedSeconds();
             if ("inpaint".equals(lastRunMode)) {
-                recordInpaintStepSeconds(context, lastRunSize, lastProgressStep,
-                        lastSamplingSeconds);
+                // 126: 취소·정지·타임아웃처럼 중간에 끝난 판의 시간을 스텝 평균으로 저장하면
+                //      다음 판 첫 예상이 몇 배로 뻥튀기된다(0/16스텝 "약 87분"의 원인).
+                //      모든 스텝을 끝낸 정상 완주만 스텝 평균에 반영한다.
+                boolean completedRun = cancelReason.isEmpty() && lastProgressTotal > 0
+                        && lastProgressStep >= lastProgressTotal;
+                if (completedRun) {
+                    recordInpaintStepSeconds(context, lastRunSize, lastProgressStep,
+                            lastSamplingSeconds);
+                }
             }
         } else if (lastPrepareSeconds < 0L) {
             lastPrepareSeconds = generationElapsedSeconds();

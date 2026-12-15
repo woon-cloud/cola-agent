@@ -84,7 +84,7 @@ public final class ImagePromptTranslator {
         }
         // 성인 사진 수정은 업체 정책으로 막지 않는다. 제한은 사용자가 설정에서 정한다.
         if (isAdultSexual(text) && !UserRules.adultPhotoAllowed(context)) {
-            throw new IllegalStateException("설정에서 성인 사진 수정을 차단해 두셨어요. 설정 > 내 규칙에서 바꿀 수 있어요.");
+            throw new IllegalStateException("설정에서 성인 사진 수정을 차단해 두셨어요. 설정 > 고급 · 개발자 설정 맨 아래에서 바꿀 수 있어요.");
         }
 
         String english;
