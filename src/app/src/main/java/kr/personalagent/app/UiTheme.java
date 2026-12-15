@@ -50,17 +50,21 @@ public final class UiTheme {
     public static final int PICKLE_BORDER = Color.rgb(76, 122, 76);
     public static final int CUE_TINT = Color.rgb(226, 240, 240);
     public static final int CUE_BORDER = Color.rgb(62, 124, 134);
+    public static final int CLICKI_TINT = Color.rgb(238, 231, 250);   // 클릭이: 연보라(피클 초록·Cue 청록과 구분)
+    public static final int CLICKI_BORDER = Color.rgb(122, 92, 180);
     public static final int MENTION = Color.rgb(183, 121, 31);
     public static final int COLA_CALL = Color.rgb(217, 164, 65);
     public static final int PICKLE_EDGE = PICKLE_BORDER;
     public static final int CUE_EDGE = CUE_BORDER;
+    public static final int CLICKI_EDGE = CLICKI_BORDER;
     public static final int CALLED_EDGE = COLA_CALL;
     public static final int ERROR_INK = Color.rgb(192, 57, 43);
     public static final int FAILED_TEXT = ERROR_INK;
-    // 카톡식 프로필 배지(피클·Muse·Cue)
+    // 카톡식 프로필 배지(피클·Muse·Cue·클릭이)
     public static final int PICKLE_BADGE = Color.rgb(95, 139, 87);
     public static final int MUSE_BADGE = Color.rgb(122, 104, 166);
     public static final int CUE_BADGE = Color.rgb(79, 134, 153);
+    public static final int CLICKI_BADGE = Color.rgb(133, 102, 190);
 
     // --- 설정 화면 크림 톤(추가) ---
     public static final int SAGE = Color.rgb(124, 154, 122);           // 스위치 ON
@@ -94,7 +98,7 @@ public final class UiTheme {
         return bg;
     }
 
-    /** 비서 존재감 칩(높이 36dp는 호출 쪽에서 고정). 활성=콜라, 비활성=피클·Muse·Cue. */
+    /** 비서 존재감 칩(높이 36dp는 호출 쪽에서 고정). 활성=콜라, 비활성=피클·Muse·Cue·클릭이. */
     public static void presenceChip(Button button, boolean active) {
         Context context = button.getContext();
         button.setAllCaps(false);
