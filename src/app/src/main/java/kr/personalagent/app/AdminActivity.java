@@ -271,6 +271,14 @@ public final class AdminActivity extends Activity {
     // ── ② 기능 바로가기 ─────────────────────────────────────────────────
     private void buildFeatureCard(LinearLayout root) {
         LinearLayout card = card(root);
+        // 123: 승운님이 '업데이트가 어디 있냐'고 하셨다. 고급 접힘 안에 두지 않고 맨 위에 둔다.
+        navRow(card, "업데이트 확인", "지금 버전 " + appVersionName() + " · 눌러서 확인", null,
+                () -> {
+                    prefs.edit().putBoolean("manual_update_check_requested", true).apply();
+                    Intent intent = new Intent(this, MainActivity.class);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    startActivity(intent);
+                });
         navRow(card, "음성 · 답변 읽어주기", "목소리 고르기 · 말로 답 듣기", null,
                 () -> startActivity(new Intent(this, VoiceSettingsActivity.class)));
         navRow(card, "이미지 AI", "그림 그리기 · 사진 수정", null,
@@ -322,17 +330,9 @@ public final class AdminActivity extends Activity {
         switchRow(card, "후속 제안 · 빠른 답장 칩", null, "rule_followup_suggest", true, null);
         switchRow(card, "자체 점검 건의를 카드로 보여주기", null, "rule_self_check_card", true, null);
 
-        // (d) 사진
+        // (d) 사진 — '성인 사진 수정'은 고급 카드로 옮겼다(123: 첫 화면에 민망하게 노출되던 문제).
         card.addView(divider());
         groupCaption(card, "사진");
-        switchRow(card, "성인 사진 수정", "내 규칙 · 폰 안에서만 처리",
-                "adult_photo_allowed", false, (button, on) -> {
-                    UserRules.setAdultPhotoAllowed(this, on);
-                    ((Switch) button).setChecked(on);
-                    Toast.makeText(this, on
-                                    ? "성인 사진 수정을 허용했어요. 사진과 지시는 휴대폰 안에서만 처리해요."
-                                    : "성인 사진 수정을 차단했어요.", Toast.LENGTH_LONG).show();
-                });
         switchRow(card, "서버 사진 편집 동의", null,
                 "server_photo_edit_consent", false, (button, on) -> {
                     UserRules.setServerPhotoEditConsent(this, on);
@@ -428,6 +428,16 @@ public final class AdminActivity extends Activity {
         privacy.setPadding(dp(16), dp(2), dp(16), dp(10));
         advancedBody.addView(privacy);
 
+        groupCaption(advancedBody, "사진");
+        switchRow(advancedBody, "성인 사진 수정", "폰 안에서만 처리 · 기본 차단",
+                "adult_photo_allowed", false, (button, on) -> {
+                    UserRules.setAdultPhotoAllowed(this, on);
+                    ((Switch) button).setChecked(on);
+                    Toast.makeText(this, on
+                                    ? "성인 사진 수정을 허용했어요. 사진과 지시는 휴대폰 안에서만 처리해요."
+                                    : "성인 사진 수정을 차단했어요.", Toast.LENGTH_LONG).show();
+                });
+
         groupCaption(advancedBody, "연결 · 권한");
         suggestionValue = navRowValue(advancedBody, "건의 연결", this::showTokenDialog);
         batteryValue = navRowValue(advancedBody, "항상 깨어 있기", () -> {
@@ -453,12 +463,6 @@ public final class AdminActivity extends Activity {
             db.close();
             Toast.makeText(this, "시스템 알림 기록 " + removed
                     + "개를 정리했어요. 대화와 기억은 그대로예요.", Toast.LENGTH_LONG).show();
-        });
-        navRowValue(advancedBody, "업데이트 확인", () -> {
-            prefs.edit().putBoolean("manual_update_check_requested", true).apply();
-            Intent intent = new Intent(this, MainActivity.class);
-            intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            startActivity(intent);
         });
         navRowValue(advancedBody, "백업 · 휴대폰 이전",
                 () -> startActivity(new Intent(this, BackupActivity.class)));
@@ -705,6 +709,15 @@ public final class AdminActivity extends Activity {
         UiTheme.warmSection(label);
         label.setPadding(dp(4), dp(16), dp(4), dp(6));
         root.addView(label);
+    }
+
+    /** 지금 설치된 앱 버전(예: 0.10.48). 못 읽으면 빈 문자열. */
+    private String appVersionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Throwable e) {
+            return "";
+        }
     }
 
     private void groupCaption(LinearLayout card, String text) {
