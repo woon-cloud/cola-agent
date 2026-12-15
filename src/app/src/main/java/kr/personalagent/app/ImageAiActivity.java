@@ -137,12 +137,33 @@ public final class ImageAiActivity extends Activity {
         startTicker(0);
     }
 
+    /** 127: 이미지 AI 화면을 다크 카드 단위로 묶는다. */
+    private LinearLayout sectionCard(LinearLayout root, String title) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(16), dp(14), dp(16), dp(16));
+        card.setBackground(UiTheme.card(this));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.setMargins(0, dp(14), 0, 0);
+        card.setLayoutParams(params);
+        TextView head = new TextView(this);
+        head.setText(title);
+        head.setTextColor(UiTheme.TEXT);
+        head.setTextSize(16);
+        head.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        head.setPadding(0, 0, 0, dp(8));
+        card.addView(head);
+        root.addView(card);
+        return card;
+    }
+
     private void buildUi() {
         ScrollView scroll = new ScrollView(this);
         scrollView = scroll;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(18), dp(28), dp(18), dp(120));
+        root.setPadding(dp(16), dp(22), dp(16), dp(40));
         root.setBackgroundColor(UiTheme.BG);
 
         TextView title = new TextView(this);
@@ -173,12 +194,13 @@ public final class ImageAiActivity extends Activity {
 
         downloadButton = addButton(root, "이미지 모델 받기", v -> downloadModel());
 
+        LinearLayout promptCard = sectionCard(root, "말로 지시하기");
         instructionLabel = new TextView(this);
         instructionLabel.setTextColor(Color.WHITE);
         instructionLabel.setTextSize(18);
         instructionLabel.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        instructionLabel.setPadding(0, dp(18), 0, dp(6));
-        root.addView(instructionLabel);
+        instructionLabel.setPadding(0, 0, 0, dp(6));
+        promptCard.addView(instructionLabel);
 
         promptView = new EditText(this);
         promptView.setTextColor(Color.WHITE);
@@ -188,45 +210,47 @@ public final class ImageAiActivity extends Activity {
         promptView.setPadding(dp(14), dp(14), dp(14), dp(14));
         promptView.setMinLines(3);
         promptView.setGravity(android.view.Gravity.TOP);
-        root.addView(promptView);
+        promptCard.addView(promptView);
 
         englishPromptView = new TextView(this);
         englishPromptView.setTextColor(UiTheme.FAINT);
         englishPromptView.setTextSize(12);
         englishPromptView.setPadding(0, dp(6), 0, 0);
         englishPromptView.setVisibility(android.view.View.GONE);
-        root.addView(englishPromptView);
+        promptCard.addView(englishPromptView);
 
         // 113: 참고 옷 사진칸. PhotoEditActivity에만 있어 이 화면에선 안 보였다.
         // 지시 입력칸 바로 아래에 바로 보이게 표시한다. 사진은 폰 안에만 보관한다.
+        LinearLayout photoCard = sectionCard(root, "사진 (선택)");
         TextView exampleLabel = new TextView(this);
         exampleLabel.setText("참고 옷 사진 (선택)");
         exampleLabel.setTextColor(Color.WHITE);
         exampleLabel.setTextSize(15);
         exampleLabel.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        exampleLabel.setPadding(0, dp(16), 0, dp(4));
-        root.addView(exampleLabel);
+        exampleLabel.setPadding(0, dp(4), 0, dp(4));
+        photoCard.addView(exampleLabel);
         examplePreview = new ImageView(this);
         examplePreview.setAdjustViewBounds(true);
         examplePreview.setMaxHeight(dp(160));
         examplePreview.setVisibility(android.view.View.GONE);
-        root.addView(examplePreview);
+        photoCard.addView(examplePreview);
         exampleStatus = new TextView(this);
         exampleStatus.setTextColor(UiTheme.FAINT);
         exampleStatus.setTextSize(12);
         exampleStatus.setText("첨부하면 참고 옷의 색을 참고해 비슷한 색으로 바꿔요. 참고 사진은 폰 안에만 두고 밖으로 올리지 않아요.");
-        root.addView(exampleStatus);
+        photoCard.addView(exampleStatus);
         LinearLayout exampleRow = new LinearLayout(this);
         exampleRow.setOrientation(LinearLayout.HORIZONTAL);
         exampleRow.addView(rowButton("참고 옷 사진 첨부", v -> pickExample()));
         exampleRow.addView(rowButton("참고 지우기", v -> clearExample()));
-        root.addView(exampleRow);
+        photoCard.addView(exampleRow);
         restoreExample();
 
         TextView photoLabel = new TextView(this);
-        photoLabel.setText("\n실제 사진을 넣고 말로 지시하면 콜라가 얼굴·옷 영역을 자동으로 인식해 수정해요. 얼굴 그대로가 기본이에요. 사진 없이 말한 내용을 그림으로 그려줄 수도 있어요.");
+        photoLabel.setText("실제 사진을 넣으면 얼굴·옷 영역을 자동으로 인식해 수정해요. 사진 없이 그림만 그릴 수도 있어요.");
+        photoLabel.setPadding(0, dp(12), 0, 0);
         photoLabel.setTextColor(UiTheme.MUTED);
-        root.addView(photoLabel);
+        photoCard.addView(photoLabel);
 
         inputView = new MaskEditorView(this);
         inputView.setBackground(UiTheme.card(this)); UiTheme.roundedClip(inputView, 20);
@@ -235,7 +259,7 @@ public final class ImageAiActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         inputParams.setMargins(0, dp(10), 0, 0);
         inputView.setLayoutParams(inputParams);
-        root.addView(inputView);
+        photoCard.addView(inputView);
 
         LinearLayout pickRow = new LinearLayout(this);
         pickRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -244,10 +268,11 @@ public final class ImageAiActivity extends Activity {
         removePhotoButton = rowButton("사진 빼기", v -> removePhoto());
         removePhotoButton.setVisibility(android.view.View.GONE);
         pickRow.addView(removePhotoButton);
-        root.addView(pickRow);
+        photoCard.addView(pickRow);
 
 
 
+        LinearLayout optionCard = sectionCard(root, "수정 옵션");
         editModeRow = new LinearLayout(this);
         editModeRow.setOrientation(LinearLayout.HORIZONTAL);
         phoneModeButton = rowButton("폰에서 수정 (무료)", v -> setServerMode(false));
@@ -256,7 +281,7 @@ public final class ImageAiActivity extends Activity {
         serverModeButton.setVisibility(android.view.View.GONE);
         editModeRow.addView(phoneModeButton);
         editModeRow.setVisibility(android.view.View.GONE);
-        root.addView(editModeRow);
+        optionCard.addView(editModeRow);
 
         strengthSection = new LinearLayout(this);
         strengthSection.setOrientation(LinearLayout.VERTICAL);
@@ -275,7 +300,7 @@ public final class ImageAiActivity extends Activity {
             @Override public void onStopTrackingTouch(SeekBar bar) {}
         });
         strengthSection.addView(strengthBar);
-        root.addView(strengthSection);
+        optionCard.addView(strengthSection);
         refreshStrengthLabel();
 
 
@@ -285,7 +310,7 @@ public final class ImageAiActivity extends Activity {
         faceLabel.setText("얼굴");
         faceLabel.setTextColor(UiTheme.MUTED);
         faceLabel.setPadding(0, dp(10), 0, dp(4));
-        root.addView(faceLabel);
+        optionCard.addView(faceLabel);
         LinearLayout faceRow = new LinearLayout(this);
         faceRow.setOrientation(LinearLayout.HORIZONTAL);
         String[] faceLabels = {"얼굴 그대로", "얼굴도 바꾸기"};
@@ -303,24 +328,25 @@ public final class ImageAiActivity extends Activity {
             faceButtons.add(b);
             faceRow.addView(b);
         }
-        root.addView(faceRow);
+        optionCard.addView(faceRow);
         refreshFaceButtons();
 
-        generateButton = addButton(root, "말한 대로 그려주기", v -> generate());
+        LinearLayout resultCard = sectionCard(root, "결과");
+        generateButton = addButton(resultCard, "말한 대로 그려주기", v -> generate());
 
         progressText = new TextView(this);
         progressText.setTextColor(Color.rgb(232, 197, 150));
         progressText.setTextSize(15);
         progressText.setPadding(0, dp(12), 0, 0);
         progressText.setVisibility(android.view.View.GONE);
-        root.addView(progressText);
+        resultCard.addView(progressText);
 
         busyBar = new ProgressBar(this);
         busyBar.setIndeterminate(true);
         busyBar.setVisibility(android.view.View.GONE);
-        root.addView(busyBar);
+        resultCard.addView(busyBar);
 
-        cancelButton = addButton(root, "취소하기", v -> cancelGeneration());
+        cancelButton = addButton(resultCard, "취소하기", v -> cancelGeneration());
         cancelButton.setVisibility(android.view.View.GONE);
 
         resultView = new ImageView(this);
@@ -333,11 +359,11 @@ public final class ImageAiActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(340));
         imageParams.setMargins(0, dp(14), 0, 0);
         resultView.setLayoutParams(imageParams);
-        root.addView(resultView);
+        resultCard.addView(resultView);
 
-        saveButton = addButton(root, "갤러리에 저장", v -> saveToGallery());
-        shareButton = addButton(root, "공유하기", v -> share());
-        copyDiagButton = addButton(root, "진단 복사", v -> {
+        saveButton = addButton(resultCard, "갤러리에 저장", v -> saveToGallery());
+        shareButton = addButton(resultCard, "공유하기", v -> share());
+        copyDiagButton = addButton(resultCard, "진단 복사", v -> {
             android.content.ClipboardManager clipboard =
                     getSystemService(android.content.ClipboardManager.class);
             if (clipboard != null && progressText != null) {
@@ -351,16 +377,12 @@ public final class ImageAiActivity extends Activity {
         saveButton.setVisibility(android.view.View.GONE);
         shareButton.setVisibility(android.view.View.GONE);
 
-        addButton(root, "사진 수정 열기", v ->
-                startActivity(new Intent(this, PhotoEditActivity.class)));
-        addButton(root, "보조 앱 전체 보기", v ->
-                startActivity(new Intent(this, HelperAppsActivity.class)));
-
         TextView note = new TextView(this);
-        note.setText("\n사진 수정은 무료로 휴대폰 안에서만 처리해요. "
-                + "한국어 지시는 폰 두뇌가 그림 설명(영어)으로 바꿔서 사용해요.");
-        note.setTextColor(UiTheme.MUTED);
-        root.addView(note);
+        note.setText("사진 수정은 무료로 휴대폰 안에서만 처리해요.");
+        note.setTextColor(UiTheme.FAINT);
+        note.setTextSize(12);
+        note.setPadding(0, dp(12), 0, 0);
+        resultCard.addView(note);
 
         UiInsets.applyScroll(scroll);
         scroll.addView(root);
