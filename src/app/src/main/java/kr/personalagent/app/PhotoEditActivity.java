@@ -436,7 +436,7 @@ public final class PhotoEditActivity extends Activity {
     private void refreshStatus() {
         if (statusView == null) return;
         if (!ImageEngine.ready(this)) {
-            statusView.setText("사진 수정 전용 모델이 아직 없어요. 수정을 누르면 받는 화면으로 안내할게요. (약 1.75GB, 한 번만 받아요)");
+            statusView.setText("사진 수정 전용 모델이 아직 없어요. 수정을 누르면 받는 화면으로 안내할게요. (약 5.36GB(Klein) 또는 1.75GB(SD), 한 번만 받아요)");
         } else if (current == null) {
             statusView.setText("사진을 선택하거나 촬영해 주세요.");
         } else {
