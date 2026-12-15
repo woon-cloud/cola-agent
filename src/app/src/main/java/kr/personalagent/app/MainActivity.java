@@ -3684,6 +3684,7 @@ public final class MainActivity extends Activity {
         if (text.contains("시스템 알림") && (text.contains("정리") || text.contains("지워") || text.contains("삭제"))) {
             int removed = db.deleteSystemNotices();
             lastTranscriptHash = 0;
+            if (removed == 0) return "정리할 시스템 알림 기록이 없어요. 대화와 기억은 그대로예요.";
             return "시스템 알림 기록 " + removed + "개를 정리했어요. 대화와 기억은 그대로예요.";
         }
         if (text.contains("업데이트") && (text.contains("있") || text.contains("됐") || text.contains("새 버전"))) {
