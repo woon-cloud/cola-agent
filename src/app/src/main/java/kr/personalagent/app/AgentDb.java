@@ -149,6 +149,19 @@ public final class AgentDb extends SQLiteOpenHelper {
         return getWritableDatabase().insert("messages", null, values);
     }
 
+    /** 마지막 행과 같은 role·body면 넣지 않는다(실패 말풍선 중복 방지). 넣었으면 true. */
+    public boolean addMessageIfNotLast(String role, String body) {
+        try (Cursor cursor = getReadableDatabase().query(
+                "messages", new String[]{"role", "body"}, null, null, null, null, "id DESC", "1")) {
+            if (cursor.moveToFirst()
+                    && role.equals(cursor.getString(0)) && body.equals(cursor.getString(1))) {
+                return false;
+            }
+        }
+        addMessage(role, body);
+        return true;
+    }
+
     public List<String> recentMessages(int limit) {
         List<String> result = new ArrayList<>();
         try (Cursor cursor = getReadableDatabase().query(
