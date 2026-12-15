@@ -147,8 +147,8 @@ public final class ImagePromptTranslator {
         // 옷 지시일 때만 사전 조립기를 쓴다. "배경 바꿔"·"웃는 표정"에 참고 옷 사진이
         // 붙어 있어도 옷 프롬프트로 갈아치우면 안 되기 때문이다.
         String t = text == null ? "" : text.trim();
-        if (!t.isEmpty() && !isClothingChange(t)) return null;
-        if (!isClothingChange(t) && (exampleDesc == null || exampleDesc.trim().isEmpty())) {
+        if (!t.isEmpty() && !isOutfitInstruction(t)) return null;
+        if (!isOutfitInstruction(t) && (exampleDesc == null || exampleDesc.trim().isEmpty())) {
             return null;
         }
         if (isExplicitLingerie(text) || isExplicitAdult(text)) return null;
@@ -528,14 +528,26 @@ public final class ImagePromptTranslator {
     }
 
     private static boolean isClothingChange(String text) {
-        // 133: 30종 룩 사전의 별칭(교복·클럽·데이트·잠옷·수트·슬랙스·트위드·홀터 등)도
-        // 옷 변경으로 본다. 예전 목록에는 '옷·상의·드레스'만 있어서 "교복으로 바꿔줘"가
-        // 옷 변경으로 잡히지 않고 폰 두뇌 번역으로 새었다.
         return containsAny(text, new String[]{"옷", "상의", "하의", "의상", "차림", "드레스", "원피스",
                 "셔츠", "자켓", "재킷", "코트", "섹시", "가슴", "가슴골", "넥라인", "오프숄더",
                 "속옷", "브라", "란제리", "입혀", "입어", "참고 옷", "같은 옷", "이 옷",
-                "outfit", "clothes", "top", "dress", "sexy", "cleavage", "neckline", "off-shoulder"})
-                || OutfitTaxonomy.find(text, "") != null;
+                "outfit", "clothes", "top", "dress", "sexy", "cleavage", "neckline", "off-shoulder"});
+    }
+
+    /**
+     * 133: 룩 사전으로 잡을 만한 옷 지시인가.
+     * 기본 옷 단어(isClothingChange)에 더해 **구체적 룩 단어**(교복·수트·잠옷·클럽룩·홀터넥·트위드…)만
+     * 본다. "데이트" 같은 약한 별칭까지 여기서 잡으면 "데이트하러 가는 것처럼 배경 바꿔줘"가
+     * 옷 프롬프트로 갈아치워지기 때문이다(배경·표정 지시 보존).
+     */
+    private static boolean isOutfitInstruction(String text) {
+        if (text == null) return false;
+        if (isClothingChange(text)) return true;
+        String lower = text.toLowerCase(Locale.ROOT);
+        for (String[] pair : OutfitTaxonomy.STRONG) {
+            if (lower.contains(pair[0])) return true;
+        }
+        return false;
     }
 
     /**
