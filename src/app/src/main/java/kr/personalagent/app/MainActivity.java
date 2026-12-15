@@ -3968,7 +3968,7 @@ public final class MainActivity extends Activity {
         }
         if (compact.matches("(빠른두뇌로|빠른두뇌만)(해줘|해|바꿔줘|바꿔)?")) {
             prefs.edit().putString("brain_mode", "fast").apply();
-            return LocalBrain.gemmaSelected(this) ? "좋아요, 빠른 두뇌(Gemma)만 쓸게요." : "좋아요, 빠른 두뇌(4B)만 쓸게요.";
+            return LocalBrain.gemmaSelected(this) ? "좋아요, 빠른 두뇌(Gemma)만 쓸게요." : "좋아요, 빠른 두뇌만 쓸게요.";
         }
         if (compact.matches("(큰두뇌로|큰두뇌만)(해줘|해|바꿔줘|바꿔)?")) {
             prefs.edit().putString("brain_mode", "big").apply();
@@ -3989,11 +3989,11 @@ public final class MainActivity extends Activity {
             String appVersion = new UpdateManager(this).currentVersionName();
             if (appVersion.isEmpty()) appVersion = "확인 안 됨";
             String fast = LocalBrain.gemmaDisabled(this)
-                    ? "빠른 두뇌 Gemma는 종료가 반복돼 중지됐고 지금은 Qwen3.5-4B로 답해요"
+                    ? "빠른 두뇌 Gemma는 종료가 반복돼 중지됐고 지금은 Qwen 빠른 두뇌로 답해요"
                     : LocalBrain.gemmaSelected(this)
                             ? "빠른 두뇌는 Gemma를 선택해 쓰고 있어요"
-                                    + ("qwen4".equals(LocalBrain.lastBrainUsed) ? "(방금은 Qwen이 답했어요)" : "")
-                            : "빠른 두뇌 Qwen3.5-4B는 " + (LocalBrain.ready4(this) ? "준비됐고" : "아직 준비 안 됐고");
+                                    + (LocalBrain.lastBrainUsed.startsWith("qwen") && !"qwen9".equals(LocalBrain.lastBrainUsed) ? "(방금은 Qwen이 답했어요)" : "")
+                            : "빠른 두뇌 " + (LocalBrain.readySmall(this) ? "Qwen3.5-2B는 " : "Qwen은 ") + (LocalBrain.ready4(this) ? "준비됐고" : "아직 준비 안 됐고");
             String phone = fast
                     + ", 큰 두뇌 Qwen3.5-9B는 " + (LocalBrain.ready9(this) ? "준비됐어요." : "아직 준비 안 됐어요.");
             String server = ServerBrain.describe(this);
