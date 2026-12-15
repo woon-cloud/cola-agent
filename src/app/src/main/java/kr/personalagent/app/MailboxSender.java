@@ -5,14 +5,14 @@ import java.util.regex.Pattern;
 
 /**
  * 우편함 메시지 보낸 사람 판정.
- * 우선순위: 명시 표기([피클]/[Muse]/[콜라], 피클:/Muse:/콜라:)
- * → 자기소개("나 피클이야", "나 Muse야")
+ * 우선순위: 명시 표기([피클]/[Muse]/[콜라]/[Cue], 피클:/Muse:/콜라:/Cue:)
+ * → 자기소개("나 피클이야", "나 Muse야", "나 Cue야")
  * → 부르는 대상("피클, 안녕"이면 피클이 아님, "안녕 Muse"이면 Muse가 아님)
- * → 파일 기본값(mailbox-replies=Muse, mailbox=콜라, pickle-mailbox=피클).
+ * → 파일 기본값(mailbox-replies=Muse, mailbox=콜라, pickle-mailbox=피클, cue-mailbox=Cue).
  */
 final class MailboxSender {
     static final class Result {
-        final String sender; // "Muse" | "cola" | "pickle" | "owner"
+        final String sender; // "Muse" | "cola" | "pickle" | "cue" | "owner"
         final String body;
 
         Result(String sender, String body) {
@@ -28,6 +28,9 @@ final class MailboxSender {
             Pattern.CASE_INSENSITIVE);
     private static final Pattern SELF_COLA = Pattern.compile(
             "(나|저|저는|나는)\\s*콜라(야|이에요|예요|입니다)|^콜라(야|이에요|예요|입니다)");
+    private static final Pattern SELF_CUE = Pattern.compile(
+            "(나|저|저는|나는)\\s*Cue(야|이에요|예요|입니다)|^Cue(야|이에요|예요|입니다)",
+            Pattern.CASE_INSENSITIVE);
 
     private MailboxSender() {}
 
@@ -38,26 +41,27 @@ final class MailboxSender {
      */
     static String normalizeBody(String raw) {
         String body = raw == null ? "" : raw.trim();
-        body = body.replaceFirst("^\\[(피클|Muse|콜라|승운님|사용자)에게\\]\\s*", "");
-        body = body.replaceFirst("^\\((피클|Muse|콜라|승운님|사용자)에게\\)\\s*", "");
-        body = body.replaceFirst("^\\[(피클|Muse|콜라|승운님|사용자)\\]\\s*", "");
-        body = body.replaceFirst("^(피클|Muse|콜라|승운님|사용자)[:：]\\s*", "");
-        body = body.replaceAll("\\s*\\((피클|Muse|콜라|승운님|사용자)에게\\)\\s*$", "");
+        body = body.replaceFirst("^\\[(피클|Muse|콜라|Cue|승운님|사용자)에게\\]\\s*", "");
+        body = body.replaceFirst("^\\((피클|Muse|콜라|Cue|승운님|사용자)에게\\)\\s*", "");
+        body = body.replaceFirst("^\\[(피클|Muse|콜라|Cue|승운님|사용자)\\]\\s*", "");
+        body = body.replaceFirst("^(피클|Muse|콜라|Cue|승운님|사용자)[:：]\\s*", "");
+        body = body.replaceAll("\\s*\\((피클|Muse|콜라|Cue|승운님|사용자)에게\\)\\s*$", "");
         body = body.replaceAll("\\s*\\[[^\\]]*두뇌[^\\]]*\\]\\s*$", "");
         body = body.replaceAll("\\s*\\([^)]*두뇌[^)]*\\)\\s*$", "");
         body = body.replaceAll("\\s*·\\s*[^·]*두뇌\\s*$", "");
         return body.replaceAll("\\s+", " ").trim();
     }
 
-    /** source: "Muse"(mailbox-replies) | "cola"(mailbox) | "pickleFile"(pickle-mailbox) */
+    /** source: "Muse"(mailbox-replies) | "cola"(mailbox) | "pickleFile"(pickle-mailbox) | "cueFile"(cue-mailbox) */
     static Result classify(String rawBody, String source) {
         String body = rawBody == null ? "" : rawBody.trim();
 
         // 1) 명시 표기
         String[][] tags = {
-                {"[피클]", "pickle"}, {"[Muse]", "Muse"}, {"[콜라]", "cola"}, {"[승운님]", "owner"}, {"[사용자]", "owner"},
+                {"[피클]", "pickle"}, {"[Muse]", "Muse"}, {"[콜라]", "cola"}, {"[Cue]", "cue"}, {"[승운님]", "owner"}, {"[사용자]", "owner"},
                 {"피클:", "pickle"}, {"피클：", "pickle"},
                 {"Muse:", "Muse"}, {"Muse：", "Muse"},
+                {"Cue:", "cue"}, {"Cue：", "cue"},
                 {"콜라:", "cola"}, {"콜라：", "cola"}, {"승운님:", "owner"}, {"승운님：", "owner"}, {"사용자:", "owner"}, {"사용자：", "owner"},
         };
         for (String[] tag : tags) {
@@ -74,11 +78,16 @@ final class MailboxSender {
             return new Result("cola",
                     body.substring("[Muse에게]".length()).trim() + " (Muse에게)");
         }
+        if (body.startsWith("[Cue에게]")) {
+            return new Result("cola",
+                    body.substring("[Cue에게]".length()).trim() + " (Cue에게)");
+        }
 
         // 2) 자기소개
         if (SELF_PICKLE.matcher(body).find()) return new Result("pickle", body);
         if (SELF_CLAUDE.matcher(body).find()) return new Result("Muse", body);
         if (SELF_COLA.matcher(body).find()) return new Result("cola", body);
+        if (SELF_CUE.matcher(body).find()) return new Result("cue", body);
 
         // 3) 부르는 대상: 상대 이름을 부르면 보낸 사람은 그 상대가 아니다.
         String lower = body.toLowerCase(Locale.ROOT);
@@ -94,6 +103,7 @@ final class MailboxSender {
 
         // 4) 파일 기본값
         if ("pickleFile".equals(source)) return new Result("pickle", body);
+        if ("cueFile".equals(source)) return new Result("cue", body);
         if ("cola".equals(source)) return new Result("cola", body);
         return new Result("Muse", body);
     }
