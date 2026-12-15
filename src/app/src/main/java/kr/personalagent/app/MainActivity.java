@@ -330,23 +330,24 @@ public final class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(UiTheme.CHAT_BG);
-        // 헤더 136dp 고정: 프로필줄 58 + 비서 칩줄 44 + 우편함 배너 34.
+        // 헤더 고정: 가운데 히어로 캐릭터 100 + 비서 칩줄 44 + 우편함 배너 34.
         // 상태 문구가 바뀌어도 높이가 흔들리지 않고, 키보드가 올라오면 통째로 접힌다.
         LinearLayout header = new LinearLayout(this);
         headerLayout = header;
         header.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout profileRow = new LinearLayout(this);
-        profileRow.setOrientation(LinearLayout.HORIZONTAL);
-        profileRow.setGravity(Gravity.CENTER_VERTICAL);
+        // 피클 ui/warm-chat 스펙: 상단 가운데 78dp 원형 캐릭터, ☰·초대는 양옆.
+        android.widget.FrameLayout profileRow = new android.widget.FrameLayout(this);
         profileRow.setPadding(dp(10), dp(4), dp(10), dp(4));
         Button menu = roundButton("☰", UiTheme.CHAT_SURFACE, UiTheme.CHAT_TEXT);
         menu.setTextSize(15);
         menu.setOnClickListener(v -> showMainMenu());
-        profileRow.addView(menu, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        android.widget.FrameLayout.LayoutParams menuParams =
+                new android.widget.FrameLayout.LayoutParams(dp(38), dp(38));
+        menuParams.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
+        profileRow.addView(menu, menuParams);
         LinearLayout center = new LinearLayout(this);
-        center.setOrientation(LinearLayout.HORIZONTAL);
-        center.setGravity(Gravity.CENTER_VERTICAL);
-        center.setPadding(dp(10), 0, dp(4), 0);
+        center.setOrientation(LinearLayout.VERTICAL);
+        center.setGravity(Gravity.CENTER_HORIZONTAL);
         avatarView = new ImageView(this);
         avatarView.setScaleType(ImageView.ScaleType.CENTER_CROP);
         avatarView.setClipToOutline(true);
@@ -355,14 +356,14 @@ public final class MainActivity extends Activity {
                 outline.setOval(0, 0, view.getWidth(), view.getHeight());
             }
         });
-        // 캐릭터 프로필 링: 크림 링 위에 50dp 원형 프로필.
+        // 캐릭터 원판: 크림 원판 위에 78dp 원형 히어로 캐릭터.
         GradientDrawable avatarRing = new GradientDrawable();
         avatarRing.setShape(GradientDrawable.OVAL);
         avatarRing.setColor(UiTheme.CHAT_ACCENT_SOFT);
         avatarRing.setStroke(dp(1), UiTheme.CHAT_BORDER);
         avatarView.setBackground(avatarRing);
         avatarView.setPadding(dp(2), dp(2), dp(2), dp(2));
-        avatarView.setImageResource(R.drawable.ic_launcher);
+        avatarView.setImageResource(R.drawable.ic_cola_hero_idle);
         avatarView.setOnClickListener(v -> {
             v.animate().scaleX(1.25f).scaleY(1.25f).rotation(8f).setDuration(160)
                     .withEndAction(() -> v.animate().scaleX(1f).scaleY(1f).rotation(0f).setDuration(220).start())
@@ -377,18 +378,23 @@ public final class MainActivity extends Activity {
         sway.setDuration(2600);
         sway.setRepeatCount(android.animation.ValueAnimator.INFINITE);
         sway.start();
-        center.addView(avatarView, new LinearLayout.LayoutParams(dp(50), dp(50)));
+        center.addView(avatarView, new LinearLayout.LayoutParams(dp(78), dp(78)));
         // 이름만 보여준다. '앱 제어 켜짐·모델 사용 가능' 같은 잔글씨는 두지 않는다.
         titleView = new TextView(this);
         titleView.setText("콜라"); titleView.setTextSize(17); titleView.setTextColor(UiTheme.CHAT_TEXT);
         titleView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         titleView.setSingleLine(true);
-        titleView.setPadding(dp(10), 0, 0, 0);
-        center.addView(titleView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        titleView.setGravity(Gravity.CENTER);
+        center.addView(titleView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(22)));
         // 기존 호출부 호환용으로만 남기고 화면에는 띄우지 않는다.
         statusView = new TextView(this);
         statusView.setVisibility(View.GONE);
-        profileRow.addView(center, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        android.widget.FrameLayout.LayoutParams centerParams =
+                new android.widget.FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        centerParams.gravity = Gravity.CENTER;
+        profileRow.addView(center, centerParams);
         Button invite = button("초대");
         invite.setTextColor(UiTheme.CHAT_MUTED); invite.setTextSize(12); invite.setPadding(dp(14), 0, dp(14), 0);
         invite.setMinHeight(0); invite.setMinimumHeight(0); invite.setMinWidth(0); invite.setMinimumWidth(0);
@@ -399,9 +405,13 @@ public final class MainActivity extends Activity {
                     .putExtra(Intent.EXTRA_TEXT, "콜라 앱이에요. 각자 자기 휴대폰에서 개인화해서 쓸 수 있어요.\nhttps://github.com/woon-cloud/cola-agent");
             startActivity(Intent.createChooser(share, "콜라 초대하기"));
         });
-        profileRow.addView(invite, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
+        android.widget.FrameLayout.LayoutParams inviteParams =
+                new android.widget.FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
+        inviteParams.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
+        profileRow.addView(invite, inviteParams);
         header.addView(profileRow, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(58)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(108)));
         // 비서 칩줄: 대기 시 이름만, 콜라가 작업 중일 때만 '생각 중…'이 붙는다.
         LinearLayout chipRow = new LinearLayout(this);
         chipRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -443,7 +453,7 @@ public final class MainActivity extends Activity {
         mailboxBanner.setLayoutParams(bannerParams);
         header.addView(mailboxBanner);
         root.addView(header, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(136)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(186)));
         refreshMailboxBanner();
         refreshPresenceChip();
         workBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
@@ -756,7 +766,7 @@ public final class MainActivity extends Activity {
             avatarView.setPivotY(avatarView.getHeight() * 0.92f);
             if (working) {
                 // 노트북을 펼치는 느낌: 아래에서 올라오며 X축으로 펴지고 살짝 커졌다 자리 잡는다.
-                if (!avatarFile().exists()) avatarView.setImageResource(R.drawable.ic_cola_working);
+                if (!avatarFile().exists()) avatarView.setImageResource(R.drawable.ic_cola_hero_working);
                 avatarView.setRotationX(-72f);
                 avatarView.setScaleX(0.82f);
                 avatarView.setScaleY(0.82f);
@@ -785,10 +795,10 @@ public final class MainActivity extends Activity {
                                     }
                                 }).start();
                         if (!avatarFile().exists()) {
-                            avatarView.setImageResource(R.drawable.ic_cola_working_blink);
+                            avatarView.setImageResource(R.drawable.ic_cola_hero_blink);
                             avatarHandler.postDelayed(() -> {
                                 if (!workingAvatar || avatarView == null || avatarFile().exists()) return;
-                                avatarView.setImageResource(R.drawable.ic_cola_working);
+                                avatarView.setImageResource(R.drawable.ic_cola_hero_working);
                             }, 150);
                         }
                         avatarHandler.postDelayed(this, 2400);
@@ -804,7 +814,7 @@ public final class MainActivity extends Activity {
                         .setDuration(260)
                         .withEndAction(() -> {
                             if (workingAvatar || avatarView == null) return;
-                            if (!avatarFile().exists()) avatarView.setImageResource(R.drawable.ic_launcher);
+                            if (!avatarFile().exists()) avatarView.setImageResource(R.drawable.ic_cola_hero_idle);
                             avatarView.setRotationX(-28f);
                             avatarView.animate()
                                     .rotationX(0f)
@@ -4114,12 +4124,12 @@ public final class MainActivity extends Activity {
                     android.graphics.Bitmap bitmap = BitmapFactory.decodeFile(avatar.getAbsolutePath());
                     bubbleAvatarBitmap = bitmap;
                     if (bitmap != null) avatarView.setImageBitmap(bitmap);
-                    else avatarView.setImageResource(R.drawable.ic_launcher);
+                    else avatarView.setImageResource(R.drawable.ic_cola_hero_idle);
                 }
             } else if (lastAvatarModified != 0) {
                 lastAvatarModified = 0;
                 bubbleAvatarBitmap = null;
-                avatarView.setImageResource(R.drawable.ic_launcher);
+                avatarView.setImageResource(R.drawable.ic_cola_hero_idle);
             }
         }
         refreshPresenceChip();
@@ -4548,7 +4558,7 @@ public final class MainActivity extends Activity {
         profile.setBackground(profileRing);
         profile.setPadding(dp(2), dp(2), dp(2), dp(2));
         if (bubbleAvatarBitmap != null) profile.setImageBitmap(bubbleAvatarBitmap);
-        else profile.setImageResource(R.drawable.ic_launcher);
+        else profile.setImageResource(R.drawable.ic_cola_hero_idle);
         row.addView(profile, new LinearLayout.LayoutParams(dp(36), dp(36)));
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
