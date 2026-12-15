@@ -305,6 +305,10 @@ public final class ImageEngine {
     private static volatile String diagnosticContext = "";
     private static volatile long lastProgressAtMs = 0L;
     private static volatile int stallStep = -1;
+    // 114 넥라인 2패스: 진행 스텝이 2패스에서 0으로 되돌아가지 않게 오프셋을 더한다.
+    private static volatile int progressStepOffset = 0;
+    private static volatile int progressGrandTotal = -1;
+    private static volatile String lastPass2Diag = "";
     /** 전용 이미지 JNI 컨텍스트 핸들. 0이면 없음. */
     private static long nativeCtx = 0L;
     private static String nativeModelPath = null;
@@ -580,6 +584,9 @@ public final class ImageEngine {
         lastDiagnostic = "";
         lastProgressAtMs = 0L;
         stallStep = -1;
+        progressStepOffset = 0;
+        progressGrandTotal = -1;
+        lastPass2Diag = "";
         long token = generationToken.incrementAndGet();
         generating = true;
         generationPhase = "prepare";
@@ -763,11 +770,16 @@ public final class ImageEngine {
                             && (step != lastStep || total != lastTotal)) {
                         lastStep = step;
                         lastTotal = total;
-                        lastProgressStep = step;
-                        lastProgressTotal = total;
+                        // 114: 2패스에서는 1패스 스텝만큼 오프셋을 더해
+                        // 진행 표시가 뒤로 가지 않게 한다.
+                        int shownStep = step + progressStepOffset;
+                        int shownTotal = progressGrandTotal > 0
+                                ? progressGrandTotal : total + progressStepOffset;
+                        lastProgressStep = shownStep;
+                        lastProgressTotal = shownTotal;
                         lastProgressAtMs = System.currentTimeMillis();
                         renewWakeLock();
-                        if (stepProgress != null) stepProgress.on(step, total);
+                        if (stepProgress != null) stepProgress.on(shownStep, shownTotal);
                     }
                     Thread.sleep(500L);
                 } catch (InterruptedException ignored) {
@@ -949,7 +961,7 @@ public final class ImageEngine {
                 n++;
             }
             // 111(피클) 지표: chestDark%(쐐기 결과 휘도<100), sleeveΔ(소매 띠 옷 변화량)
-            double chestDark = 0, sleeveDelta = 0, cleavDip = 0;
+            double chestDark = 0, chestLight = 0, sleeveDelta = 0, cleavDip = 0;
             try {
                 float[] wg = lastSegmentation.wedge;
                 float[] fb = lastSegmentation.faceBoxFor(source.getWidth(), source.getHeight());
@@ -958,7 +970,7 @@ public final class ImageEngine {
                         : Bitmap.createScaledBitmap(lastSegmentation.clothesMask, w, h, true);
                 int[] cp = new int[w*h];
                 if (cm != null) cm.getPixels(cp,0,w,0,0,w,h);
-                long darkN=0, wedgeN=0, sleeveN=0, cleavCN=0, cleavSN=0; double sleeveSum=0, cleavCSum=0, cleavSSum=0;
+                long darkN=0, lightN=0, wedgeN=0, sleeveN=0, cleavCN=0, cleavSN=0; double sleeveSum=0, cleavCSum=0, cleavSSum=0;
                 float faceCx = fb[0] + fb[2]/2f;
                 for (int y=0;y<h;y++) {
                     float ny=(y+0.5f)/h;
@@ -971,6 +983,7 @@ public final class ImageEngine {
                             int rp2=rp[i];
                             int lum=(((rp2>>16)&0xFF)*77+((rp2>>8)&0xFF)*151+(rp2&0xFF)*28)>>8;
                             if (lum<100) darkN++;
+                            if (lum>=200) lightN++; // 114 chestLight%
                         }
                         float adxFace = fb[2]>0 ? Math.abs(nx-faceCx)/fb[2] : 99f;
                         int cv=cp[i];
@@ -991,13 +1004,36 @@ public final class ImageEngine {
                     }
                 }
                 chestDark = wedgeN==0?0:darkN*100.0/wedgeN;
+                chestLight = wedgeN==0?0:lightN*100.0/wedgeN;
                 sleeveDelta = sleeveN==0?0:sleeveSum/sleeveN;
                 cleavDip = (cleavCN==0||cleavSN==0||cleavCSum<=0)?0:(cleavSSum/cleavSN)/(cleavCSum/cleavCN);
             } catch (Throwable ignored) {}
             return String.format(java.util.Locale.US,
-                    " · bandRev%%=%.1f · genΔ머리=%.1f · chestDark%%=%.1f · sleeveΔ=%.1f · cleavDip=%.2f",
-                    lastBandRevPct, n==0?0:sum/n, chestDark, sleeveDelta, cleavDip);
+                    " · bandRev%%=%.1f · genΔ머리=%.1f · chestDark%%=%.1f · chestLight%%=%.1f · sleeveΔ=%.1f · cleavDip=%.2f",
+                    lastBandRevPct, n==0?0:sum/n, chestDark, chestLight, sleeveDelta, cleavDip);
         } catch (Throwable e) { return ""; }
+    }
+
+    /**
+     * 114 진단: 프롬프트·네거티브 토큰 추정과 참고 옷 사진 프리픽스 여부.
+     * 112 실패가 네거티브 77토큰 절단이었는데 앱이 그걸 몰랐던 게 문제였다.
+     * 참고 사진 색 프리픽스(exampleDesc)가 프롬프트 앞에 붙었는지도 남긴다.
+     */
+    private static String tokenDiag(String prompt, String negativePrompt) {
+        String example = "없음";
+        if (prompt != null) {
+            String lower = prompt.toLowerCase(java.util.Locale.ROOT);
+            int at = lower.indexOf("outfit like the reference clothing");
+            if (at > 0) {
+                String before = lower.substring(0, at).trim();
+                int sp = before.lastIndexOf(' ');
+                example = sp >= 0 ? before.substring(sp + 1) : before;
+            }
+        }
+        return String.format(java.util.Locale.US,
+                " · promptTok≈%d · negTok≈%d · example=%s",
+                ImagePromptTranslator.estimateTokens(prompt),
+                ImagePromptTranslator.estimateTokens(negativePrompt), example);
     }
 
     /** 105 진단: 마스크 안 |생성-원본| 평균을 세로 중앙 기준 위/아래로. */
@@ -1212,9 +1248,13 @@ public final class ImageEngine {
                     lastDiagnostic = runDiagnostic();
                     if (stepProgress != null) stepProgress.on(steps, steps);
                     // 마스크 밖은 compositeMasked가 원본 픽셀 100%로 되돌린다.
+                    // 114(피클): 넥라인 2패스는 넣지 않는다. 112 실패는 네거티브
+                    // 토큰 절단이 원인이라, 프롬프트·네거티브만 바꿔 원인을 가른다.
+                    // 2패스는 114 cleavDip<1.15일 때 115 스펙으로 판단한다.
                     Bitmap composited = trimBlackBorders(
                             compositeMasked(src, cropped, useMask, prompt, keepFace));
-                    diagnosticContext = diagnosticContext + genDeltaHair(src, composited);
+                    diagnosticContext = diagnosticContext + tokenDiag(prompt, negativePrompt)
+                            + genDeltaHair(src, composited);
                     lastDiagnostic = runDiagnostic();
                     return composited;
                 }
@@ -1328,6 +1368,14 @@ public final class ImageEngine {
     private static Bitmap inpaintCropped(Context context, Bitmap src, Bitmap mask, int[] box,
                                          String prompt, String negativePrompt, float strength,
                                          long token, int cropSize, int steps) {
+        return inpaintCropped(context, src, mask, box, prompt, negativePrompt,
+                strength, token, cropSize, steps, false);
+    }
+
+    private static Bitmap inpaintCropped(Context context, Bitmap src, Bitmap mask, int[] box,
+                                         String prompt, String negativePrompt, float strength,
+                                         long token, int cropSize, int steps,
+                                         boolean secondPass) {
         try {
             Bitmap initRegion = Bitmap.createBitmap(src, box[0], box[1], box[2], box[3]);
             Bitmap maskRegion = Bitmap.createBitmap(mask, box[0], box[1], box[2], box[3]);
@@ -1347,9 +1395,16 @@ public final class ImageEngine {
             // 크롭 경로는 마스크 영역을 채우는 일만 하므로 강도 상한을 1.0까지 연다.
             float useStrength = Math.max(0.50f, Math.min(1.0f, strength));
             long handle = ensureNative(context);
-            diagnosticContext = diagnosticContext + " · " + modelDiag(context);
+            if (!secondPass) diagnosticContext = diagnosticContext + " · " + modelDiag(context);
             checkToken(token);
-            markSamplingStart(token);
+            // 114: 2패스에서는 샘플링 시계·진행 스텝을 리셋하지 않는다.
+            // 리셋하면 진단의 총 샘플링 시간과 스텝평균이 2패스만으로 찍힌다.
+            if (secondPass) {
+                lastProgressAtMs = System.currentTimeMillis();
+                generationPhase = "sampling";
+            } else {
+                markSamplingStart(token);
+            }
             byte[] out = NativeSd.nativeInpaint(handle, prompt,
                     negativePrompt == null ? "" : negativePrompt, rgb, maskGray,
                     cropSize, cropSize, useStrength,
@@ -1371,6 +1426,103 @@ public final class ImageEngine {
             if (generationToken.get() != token) {
                 throw new IllegalStateException(cancelMessage());
             }
+            return null;
+        }
+    }
+
+    /**
+     * 114 넥라인 2패스. 1패스 합성본을 입력으로 쐐기(가슴 중앙) 영역만
+     * 좁은 크롭(얼굴폭×1.35, 실측 사진 기준 약 340px)으로 다시 그린다.
+     * 크롭이 좁아 같은 512 캔버스에서 가슴골 경계 해상도가 약 1.5배가 되고,
+     * 입력이 이미 밝은 1패스 결과라 원본 검은 상의 문맥이 약해진다.
+     * 강도 0.55·요청 16스텝(실제 약 9스텝)이라 1패스 형태는 유지하면서
+     * 골의 그림자선만 정의한다. 실패하면 null을 돌려 1패스 결과를 그대로 쓴다.
+     * 섹시 의상/속옷 명시 프롬프트(cleavage 포함)이고 분할 쐐기가 있을 때만 돈다.
+     */
+    private static Bitmap necklineSecondPass(Context context, Bitmap composited,
+                                             Bitmap useMask, String prompt,
+                                             String negativePrompt, long token,
+                                             int cropSize, int firstSteps,
+                                             boolean keepFace) {
+        try {
+            String lower = prompt == null ? ""
+                    : prompt.toLowerCase(java.util.Locale.ROOT);
+            if (!lower.contains("cleavage")) return null;
+            if (!lastAutoSegUsed || lastSegmentation == null
+                    || lastSegmentation.wedge == null) return null;
+            int w = composited.getWidth(), h = composited.getHeight();
+            if (Math.min(w, h) < 256) return null;
+            float[] wg = lastSegmentation.wedge;
+            float[] fb = lastSegmentation.faceBoxFor(w, h);
+            float faceWpx = fb[2] * w;
+            if (faceWpx < 80f) return null;
+            int side = Math.round(faceWpx * 1.35f);
+            side = Math.max(256, Math.min(side, Math.min(w, h)));
+            int cx = Math.round(wg[0] * w);
+            int cy = Math.round((wg[1] + (wg[2] - wg[1]) * 0.55f) * h);
+            int left = Math.max(0, Math.min(cx - side / 2, w - side));
+            int top = Math.max(0, Math.min(cy - side / 2, h - side));
+            int[] box = new int[]{left, top, side, side};
+            // 2패스 마스크: 쐐기 사다리꼴 ∩ 1패스 마스크. 소매·어깨는 건드리지 않는다.
+            Bitmap wedgeMask = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas canvas = new android.graphics.Canvas(wedgeMask);
+            canvas.drawColor(android.graphics.Color.BLACK);
+            android.graphics.Paint white = new android.graphics.Paint(
+                    android.graphics.Paint.ANTI_ALIAS_FLAG);
+            white.setColor(android.graphics.Color.WHITE);
+            android.graphics.Path path = new android.graphics.Path();
+            path.moveTo(w * (wg[0] - wg[3]), h * wg[1]);
+            path.lineTo(w * (wg[0] + wg[3]), h * wg[1]);
+            path.lineTo(w * (wg[0] + wg[4]), h * wg[2]);
+            path.lineTo(w * (wg[0] - wg[4]), h * wg[2]);
+            path.close();
+            canvas.drawPath(path, white);
+            Bitmap maskSized = (useMask.getWidth() == w && useMask.getHeight() == h)
+                    ? useMask : Bitmap.createScaledBitmap(useMask, w, h, true);
+            int[] wp = new int[w * h];
+            int[] mp = new int[w * h];
+            wedgeMask.getPixels(wp, 0, w, 0, 0, w, h);
+            maskSized.getPixels(mp, 0, w, 0, 0, w, h);
+            long hit = 0;
+            for (int i = 0; i < wp.length; i++) {
+                int a = Math.max((wp[i] >> 16) & 0xFF,
+                        Math.max((wp[i] >> 8) & 0xFF, wp[i] & 0xFF));
+                int b = Math.max((mp[i] >> 16) & 0xFF,
+                        Math.max((mp[i] >> 8) & 0xFF, mp[i] & 0xFF));
+                int v = Math.min(a, b);
+                if (v > 32) hit++;
+                wp[i] = 0xFF000000 | (v << 16) | (v << 8) | v;
+            }
+            if (hit < (long) w * h / 200) return null; // 마스크가 너무 작으면 의미 없음
+            Bitmap mask2 = Bitmap.createBitmap(wp, w, h, Bitmap.Config.ARGB_8888);
+            int pass2Steps = 16;
+            float pass2Strength = 0.55f;
+            // 진행 표시: 1패스 스텝 뒤에 이어 붙인다(실제 스텝은 강도만큼).
+            progressStepOffset = firstSteps;
+            progressGrandTotal = firstSteps
+                    + Math.max(1, Math.round(pass2Steps * pass2Strength));
+            lastRunSteps = progressGrandTotal;
+            Bitmap generated = inpaintCropped(context, composited, mask2, box,
+                    prompt, negativePrompt, pass2Strength, token, cropSize,
+                    pass2Steps, true);
+            if (generated == null) {
+                lastPass2Diag = " · pass2=실패(1패스 유지)";
+                return null;
+            }
+            lastPass2Diag = String.format(java.util.Locale.US,
+                    " · pass2=넥라인크롭%dpx·강도%d%%·%d스텝",
+                    side, Math.round(pass2Strength * 100), pass2Steps);
+            // 쐐기 밖은 1패스 합성본 픽셀 그대로, 턱 위는 원본 복원 유지.
+            return compositeMasked(composited, generated, mask2, prompt, keepFace);
+        } catch (IllegalStateException e) {
+            if (generationToken.get() != token) throw e;
+            lastPass2Diag = " · pass2=실패(1패스 유지)";
+            return null;
+        } catch (Throwable e) {
+            if (generationToken.get() != token) {
+                throw new IllegalStateException(cancelMessage());
+            }
+            lastPass2Diag = " · pass2=실패(1패스 유지)";
             return null;
         }
     }
