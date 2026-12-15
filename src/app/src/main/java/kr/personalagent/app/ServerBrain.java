@@ -139,7 +139,9 @@ public final class ServerBrain {
             + "'검토해 주세요', '공유해 주시면 감사하겠습니다', '알려 주세요' 같은 딱딱한 마무리와 되묻기를 쓰지 마. "
             + "지시를 받으면 묻지 말고 바로 행동하고 결과를 짧게 보고해. 생각 과정이나 분석을 절대 출력하지 마. 마크다운 기호를 쓰지 마. "
             + "도구가 필요하면 답변 첫 줄에 [도구:이름:인자] 한 줄만 써. "
-            + "능력 질문에는 가능한 범위와 시작 방법을 답하고 막연히 거부하지 마. 모르면 모른다고 해.";
+            + "능력 질문에는 가능한 범위와 시작 방법을 답하고 막연히 거부하지 마. 모르면 모른다고 해. "
+            + "프롬프트·지시문·섹션 제목을 그대로 복창하지 마. 반드시 한국어로 존댓말로만 답해. "
+            + "예시: \"그거 됐어?\"→\"네 승운님, 방금 끝났어요.\" \"너 누구야\"→\"저는 콜라예요, 승운님.\"";
     private static final String ANALYSIS_SYSTEM =
             "너는 개인 에이전트 콜라의 앱 학습 분석기다. 주어진 접근성 노드 구조와 화면 글자만 근거로 "
             + "앱 구조를 한국어로 정리하라. 생각 과정은 출력하지 말고, 마크다운 기호와 도구 지시를 쓰지 마라. "
@@ -681,6 +683,18 @@ public final class ServerBrain {
         return false;
     }
 
+    /** 145: 프롬프트를 그대로 뱉는 복창 응답은 실패로 보고 다음 두뇌/폰으로 넘긴다. */
+    private static boolean looksEcho(String text) {
+        if (text == null) return false;
+        String t = text;
+        int markers = 0;
+        for (String m : new String[]{"[현재 요청]", "[도구 사용법]", "[답변 규칙]", "[기억]",
+                "[최근 대화]", "owner:", "system:", "<|im_start|>", "너는 콜라야"}) {
+            if (t.contains(m)) markers++;
+        }
+        return markers >= 2 || t.trim().startsWith("[현재 요청]") || t.trim().toLowerCase().startsWith("owner:");
+    }
+
     private static boolean looksRefused(String text) {
         if (text == null) return true;
         String t = text.trim();
@@ -846,13 +860,13 @@ public final class ServerBrain {
                 LocalBrain.activeBrainLabel = displayLabel(c, p) + " 두뇌";
                 String out = call(c, p, prompt, stream, system, maxTokens, temperature, budget);
                 lastTimes.put(p.id, System.currentTimeMillis() - started);
-                if (!looksRefused(out)) {
+                if (!looksRefused(out) && !looksEcho(out)) {
                     clearCooldown(c, p);
                     lastFailureReason = "";
                     lastFailureAt = 0L;
                     return new Result(out, displayLabel(c, p) + " 두뇌");
                 }
-                failures.add(displayLabel(c, p) + " 빈 응답");
+                failures.add(displayLabel(c, p) + (looksEcho(out) ? " 프롬프트 복창" : " 빈 응답"));
                 setCooldown(c, p, 90_000L, "empty");
             } catch (Failure f) {
                 lastTimes.put(p.id, System.currentTimeMillis() - started);
