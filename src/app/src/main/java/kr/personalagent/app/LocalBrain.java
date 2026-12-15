@@ -15,6 +15,26 @@ public class LocalBrain {
     /** 134 시험: 빠른 두뇌 Gemma 4 E4B. 파일이 있을 때만 쓰고, 없으면 Qwen 빠른 두뇌 그대로. */
     public static File gemmaFile(Context c) { return new File(c.getFilesDir(), "brain_gemma.gguf"); }
     public static boolean readyGemma(Context c) { File f = gemmaFile(c); return f.exists() && f.length() > 4900000000L; }
+    /**
+     * 136 Cue 조건: Gemma는 다 받아도 자동 전환하지 않는다.
+     * 승운님이 설정에서 직접 선택했을 때만 빠른 두뇌로 쓰고, 선택 전에는 Qwen 유지.
+     */
+    public static boolean gemmaSelected(Context c) {
+        return readyGemma(c) && "gemma".equals(c.getSharedPreferences("owner", Context.MODE_PRIVATE)
+                .getString("fast_brain_choice", "qwen"));
+    }
+    public static void setGemmaSelected(Context c, boolean on) {
+        c.getSharedPreferences("owner", Context.MODE_PRIVATE).edit()
+                .putString("fast_brain_choice", on ? "gemma" : "qwen").apply();
+        unloadModel();
+    }
+    /** 136: 업데이트로 앱이 다시 떠도 부분 다운로드(.part)는 그대로 남아 이어받는다. */
+    public static long gemmaPartBytes(Context c) {
+        java.io.File f = new java.io.File(c.getFilesDir(), "brain_gemma.gguf.part");
+        return f.exists() ? f.length() : 0L;
+    }
+    public static volatile boolean downloadCancelled = false;
+    public static void cancelDownload() { downloadCancelled = true; }
     private static boolean isGemma(File f) { return f != null && f.getName().contains("gemma"); }
     public static boolean ready9(Context c) { File f = modelFile(c); return f.exists() && f.length() > 5000000000L; }
     public static boolean ready4(Context c) { File f = fallbackFile(c); return f.exists() && f.length() > 1000000000L; }
@@ -25,7 +45,7 @@ public class LocalBrain {
         if (ready9(c)) return;
         downloadFile(c, MODEL_URL, modelFile(c), "brain9.gguf.part", 5000000000L, p);
     }
-    /** 135: 빠른 두뇌 Gemma 4 E4B 받기. 다 받으면 빠른 두뇌가 자동으로 Gemma로 바뀐다. */
+    /** 135 받기, 136부터 다 받아도 자동 전환 없이 직접 선택할 때만 쓴다. */
     public static void downloadGemma(Context c, Progress p) throws Exception {
         if (readyGemma(c)) return;
         downloadFile(c, GEMMA_URL, gemmaFile(c), "brain_gemma.gguf.part", GEMMA_BYTES - 1000000L, p);
@@ -35,9 +55,11 @@ public class LocalBrain {
                                      long minBytes, Progress p) throws Exception {
         if (downloading) return;
         downloading = true;
+        downloadCancelled = false;
         try {
             File tmp = new File(c.getFilesDir(), tmpName);
-            for (int attempt = 0; attempt < 2; attempt++) {
+            for (int attempt = 0; attempt < 4; attempt++) {
+              try {
                 HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
                 conn.setInstanceFollowRedirects(true);
                 long have = tmp.exists() ? tmp.length() : 0;
@@ -45,6 +67,7 @@ public class LocalBrain {
                 conn.connect();
                 int code = conn.getResponseCode();
                 if (code == 416 && have > 0) { tmp.delete(); continue; }
+                if (downloadCancelled) throw new IOException("cancelled");
                 if (code >= 400) throw new IOException("HTTP " + code);
                 boolean append = have > 0 && code == 206;
                 if (!append) have = 0;
@@ -52,9 +75,17 @@ public class LocalBrain {
                 try (InputStream in = conn.getInputStream();
                      FileOutputStream fos = new FileOutputStream(tmp, append)) {
                     byte[] buf = new byte[65536]; int n; long done = have;
-                    while ((n = in.read(buf)) > 0) { fos.write(buf, 0, n); done += n; if (p != null) p.on(done, total); }
+                    while ((n = in.read(buf)) > 0) {
+                        if (downloadCancelled) throw new IOException("cancelled");
+                        fos.write(buf, 0, n); done += n; if (p != null) p.on(done, total);
+                    }
                 }
                 break;
+              } catch (IOException e) {
+                // 136: 취소는 그대로 멈추고(이어받기 파일 유지), 네트워크 오류는 이어받기로 재시도.
+                if ("cancelled".equals(e.getMessage()) || attempt == 3) throw e;
+                try { Thread.sleep(2000L); } catch (InterruptedException ie) { throw e; }
+              }
             }
             if (tmp.length() < minBytes) throw new IOException("incomplete " + tmp.length());
             if (out.exists()) out.delete();
@@ -132,7 +163,7 @@ public class LocalBrain {
             boolean bigMode = "big".equals(brainMode(c));
             File preferred = bigMode
                     ? (ready9(c) ? modelFile(c) : (ready4(c) ? fallbackFile(c) : null))
-                    : (readyGemma(c) ? gemmaFile(c) : (ready4(c) ? fallbackFile(c) : (ready9(c) ? modelFile(c) : null)));
+                    : (gemmaSelected(c) ? gemmaFile(c) : (ready4(c) ? fallbackFile(c) : (ready9(c) ? modelFile(c) : null)));
             if (preferred != null && (model == null || !preferred.getAbsolutePath().equals(loadedPath))) loadModel(preferred);
         } catch (Throwable ignored) { unload(); }
         phase = "";
@@ -224,10 +255,13 @@ public class LocalBrain {
 
     private static String generateInternalLocked(Context c, String prompt, String userText, boolean toolStep, Stream stream, int maxTokens, String systemOverride, boolean yieldable) throws Exception {
         boolean big = chooseBig(c, userText, toolStep);
-        File preferred = big ? modelFile(c) : (readyGemma(c) ? gemmaFile(c) : fallbackFile(c));
-        File other = big ? (readyGemma(c) ? gemmaFile(c) : fallbackFile(c)) : modelFile(c);
-        boolean preferredReady = big ? ready9(c) : (readyGemma(c) || ready4(c));
-        boolean otherReady = big ? (readyGemma(c) || ready4(c)) : ready9(c);
+        File preferred = big ? modelFile(c) : (gemmaSelected(c) ? gemmaFile(c) : fallbackFile(c));
+        // 136: Gemma가 실패하면 큰 두뇌가 아니라 Qwen 빠른 두뇌로 먼저 폴백한다.
+        File other = big ? fallbackFile(c)
+                : (isGemma(preferred) && ready4(c) ? fallbackFile(c) : modelFile(c));
+        boolean preferredReady = big ? ready9(c) : (gemmaSelected(c) || ready4(c));
+        boolean otherReady = big ? ready4(c)
+                : (isGemma(preferred) && ready4(c) ? true : ready9(c));
         if (!preferredReady && otherReady) { File tmp = preferred; preferred = other; other = tmp; big = !big; preferredReady = true; }
         if (!preferredReady) throw new IllegalStateException("폰 두뇌가 준비되지 않았어요.");
         prompt = capPrompt(prompt);
@@ -247,7 +281,7 @@ public class LocalBrain {
             if (otherReady) {
                 unload();
                 if (big) fallbackNotice = true;
-                activeBrainLabel = big ? "빠른 두뇌" : "큰 두뇌";
+                activeBrainLabel = isGemma(other) ? "빠른 두뇌(Gemma 시험)" : (other.equals(fallbackFile(c)) ? "빠른 두뇌(Qwen 폴백)" : "큰 두뇌");
                 loadModel(other);
                 return generateLoaded(prompt, stream, maxTokens, systemOverride, yieldable);
             }
