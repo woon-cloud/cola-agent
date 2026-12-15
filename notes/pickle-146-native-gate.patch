@@ -1,8 +1,8 @@
 diff --git a/src/manual_build.py b/src/manual_build.py
-index 5743d36..ec21a1d 100644
+index e97e4e8..afaff4e 100644
 --- a/src/manual_build.py
 +++ b/src/manual_build.py
-@@ -46,22 +46,141 @@ def download_missing():
+@@ -46,22 +46,146 @@ def download_missing():
      DEPS_FILE.write_text('\n'.join(str(d) for d in deps) + '\n')
      return deps
  
@@ -108,13 +108,13 @@ index 5743d36..ec21a1d 100644
 +        'defined': [line.split()[-1] for line in defined.splitlines() if line.strip()],
 +    }
 +
-+def _gate_module(so, bundled, strict):
++def _gate_module(so, packaged, strict):
 +    name = so.name
 +    facts = _native_facts(so)
 +    if facts is None:
 +        return
 +    needed = facts['needed']
-+    extra = [n for n in needed if n not in bundled]
++    extra = [n for n in needed if n not in packaged and n not in SYS_DEPS and n not in GPU_DEPS]
      if extra:
 -        raise SystemExit(f'native gate FAIL: unexpected DT_NEEDED {extra}')
 -    syms = subprocess.run(['nm','-D','--undefined-only',str(so)], capture_output=True, text=True).stdout
@@ -123,8 +123,8 @@ index 5743d36..ec21a1d 100644
 +    for n in [x for x in needed if x in GPU_DEPS]:
 +        if n == 'libOpenCL.so':
 +            print(f'native gate WARN: {name} → libOpenCL.so 의존: 기기에 없거나 로드 실패하면 CPU 폴백, 빌드는 계속')
-+        elif not (so.parent / n).exists():
-+            print(f'native gate WARN: {name} → {n} 이 jniLibs에 없음 (기기 내장으로 해석 시도, 없으면 로드 실패)')
++        elif n not in packaged:
++            print(f'native gate WARN: {name} → {n} 이 패키지에 없음 (없으면 로드 실패, 빌드는 계속)')
 +    aligns = facts['aligns']
 +    if not aligns:
 +        raise SystemExit(f'native gate FAIL: {name} PT_LOAD 세그먼트를 읽지 못함')
@@ -144,16 +144,21 @@ index 5743d36..ec21a1d 100644
 +            raise SystemExit(f'native gate FAIL: {name} JNI 내보내기 누락 {missing} (Klein·RefEdit 없는 옛 SD 전용 .so로 빌드되는 중)')
 +    print(f'native gate OK: {name} DT_NEEDED={len(needed)} p_align={sorted({hex(a) for a in aligns})} OpenMP=0 JNI={jni} size={so.stat().st_size}')
 +
-+def native_gate():
++def native_gate(extra_dirs=()):
 +    # 145: libcola_sd.so 의존/미해결 OpenMP 심볼. 146 보완: 16KB 정렬·JNI 내보내기·GPU 경로 경고·binutils 폴백. 실패 시 빌드 중단.
++    # extra_dirs: AAR에서 풀린 .so까지 보려면 APK 패키징 직전에 native_gate(native_libs)로 한 번 더 부른다(기본은 jniLibs만).
 +    jni = ROOT / 'app/src/main/jniLibs/arm64-v8a'
 +    core = jni / 'libcola_sd.so'
 +    if not core.exists():
 +        raise SystemExit('native gate: libcola_sd.so missing')
-+    bundled = {p.name for p in jni.glob('*.so')} | SYS_DEPS | GPU_DEPS
-+    modules = [core] + sorted(p for p in jni.glob('*.so') if p != core)
++    modules = []
++    for d in [jni] + [Path(d) for d in extra_dirs if Path(d).exists()]:
++        for so in sorted(d.rglob('*.so')):
++            if so not in modules:
++                modules.append(so)
++    packaged = {p.name for p in modules}
 +    for so in modules:
-+        _gate_module(so, bundled, strict=(so == core))
++        _gate_module(so, packaged, strict=(so == core))
 +    print(f'native gate OK: {len(modules)} modules, core JNI {len(JNI_REQUIRED)}/{len(JNI_REQUIRED)} 필수, 16KB 정렬 확인')
  
  def main():
