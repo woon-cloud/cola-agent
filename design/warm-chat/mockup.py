@@ -231,10 +231,10 @@ def draw_phone(p):
         y += h + px(8)
 
     if p["mode"] == "warm" and p["status"].startswith("생각"):
-        sys_pill("· 채팅방 개편 · 115 ·")
+        sys_pill("· 채팅방 개편 · 116 ·")
         cola_bubble("채팅방 상단 가운데로 캐릭터를 옮기고 있어요.")
         mine_bubble("가운데 이미지 크게 넣어줘")
-        work_card("#115 채팅방 개편", "48초 · 노트북 켜는 중 · 누르면 펼치기", 0.55)
+        work_card("#116 채팅방 개편", "48초 · 노트북 켜는 중 · 누르면 펼치기", 0.55)
         cola_bubble("노트북 켠 모습으로 바뀌었어요. 끝나면 다시 웃는 얼굴로 돌아와요.")
     elif p["mode"] == "warm":
         sys_pill("· 새 버전 113 안내 ·")
