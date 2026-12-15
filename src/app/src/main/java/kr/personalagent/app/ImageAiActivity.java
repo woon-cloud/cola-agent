@@ -614,7 +614,12 @@ public final class ImageAiActivity extends Activity {
 
     private void refreshKleinButton() {
         if (kleinButton == null) return;
-        if (KleinEngine.ready(this)) { kleinButton.setVisibility(View.GONE); return; }
+        if (KleinEngine.ready(this)) {
+            kleinButton.setVisibility(View.VISIBLE);
+            kleinButton.setText(ImageEngine.kleinTrialEnabled(this)
+                    ? "Klein 시험 켜짐 (느림) · 눌러서 끄기" : "Klein 시험 꺼짐 · 눌러서 켜기");
+            return;
+        }
         kleinButton.setVisibility(View.VISIBLE);
         long have = KleinEngine.downloadedBytes(this);
         kleinButton.setText(KleinEngine.downloading ? "새 이미지 엔진 받는 중… (상단바에서 진행률)"
@@ -623,6 +628,15 @@ public final class ImageAiActivity extends Activity {
     }
 
     private void downloadKlein() {
+        if (KleinEngine.ready(this)) {
+            boolean on = !ImageEngine.kleinTrialEnabled(this);
+            ImageEngine.setKleinTrialEnabled(this, on);
+            android.widget.Toast.makeText(this, on
+                    ? "Klein 시험을 켰어요. 한 판이 오래 걸릴 수 있어요."
+                    : "Klein 시험을 껐어요. 기본 엔진으로 바로 가요.", android.widget.Toast.LENGTH_LONG).show();
+            refreshKleinButton();
+            return;
+        }
         if (KleinEngine.downloading) {
             new android.app.AlertDialog.Builder(this).setTitle("새 이미지 엔진 받는 중")
                     .setMessage("취소해도 받은 만큼 남아 이어받을 수 있어요.")
