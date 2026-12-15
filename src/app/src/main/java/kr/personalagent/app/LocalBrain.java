@@ -268,10 +268,7 @@ public class LocalBrain {
         llamaLoggerInstalled = true;
         try {
             LlamaModel.setLogger(net.ladenthin.llama.args.LogFormat.TEXT, (level, message) -> {
-                if (message != null && (message.contains("offloaded")
-                        || message.contains("layers to GPU")
-                        || message.contains("GPU") || message.contains("Vulkan")
-                        || message.contains("OpenCL") || message.contains("ggml_backend_load"))) {
+                if (message != null && message.contains("offloaded")) {
                     gemmaOffloadLog = message.trim();
                 }
             });
@@ -283,7 +280,10 @@ public class LocalBrain {
     public static volatile String lastBackend = "";
     private static File gpuMarker(Context c) { return new File(c.getFilesDir(), "brain_gpu.trying"); }
     private static boolean gpuDisabled(Context c) {
-        return c.getSharedPreferences("owner", Context.MODE_PRIVATE).getBoolean("gpu_disabled", false);
+        // 146: GPU(OpenCL) 시험은 기본 끔. 145 느림의 한 축일 수 있어 CPU 복원을 먼저 확인한다.
+        // 다시 켤 때는 gpu_enabled=true로만 켜고, 크래시 2회면 gpu_disabled로 끈다.
+        android.content.SharedPreferences prefs = c.getSharedPreferences("owner", Context.MODE_PRIVATE);
+        return !prefs.getBoolean("gpu_enabled", false) || prefs.getBoolean("gpu_disabled", false);
     }
     private static void checkGpuCrash(Context c) {
         try {
@@ -338,7 +338,7 @@ public class LocalBrain {
             }
         } else {
             model = new LlamaModel(mp);
-            lastBackend = "CPU(GPU 중지됨)";
+            lastBackend = "CPU";
             if (isGemma(f)) lastGemmaBackend = lastBackend;
         }
         loadedPath = f.getAbsolutePath();
@@ -435,7 +435,7 @@ public class LocalBrain {
             }
         }
         prompt = capPrompt(prompt);
-        if (maxTokens <= 0) maxTokens = prompt.length() <= 1800 ? 90 : 160; // 짧은 대화는 90토큰 상한
+        if (maxTokens <= 0) maxTokens = prompt.length() <= 1200 ? 64 : prompt.length() <= 1800 ? 90 : 160; // 146 짧은 대화 64토큰
         lastMaxTokens = maxTokens;
         long started = System.currentTimeMillis();
         Throwable lastError = null;
@@ -483,7 +483,7 @@ public class LocalBrain {
      */
     static String capPrompt(String prompt) {
         if (prompt == null) return "";
-        int max = 3200;
+        int max = 2600;
         if (prompt.length() <= max) return prompt;
         String[] markers = {"[도구 사용법]", "[답변 규칙]", "[사용자 규칙]", "[블로그 작업]",
                 "[기억]", "[학습한 앱 조작 지식]", "[학습한 지식]",
@@ -543,7 +543,7 @@ public class LocalBrain {
     private static String generateLoaded(Context c, String prompt, Stream stream, int maxTokens, String systemOverride, boolean yieldable) throws Exception {
         phase = "generating";
         String system = systemOverride != null ? systemOverride
-            : "너는 콜라야. 박승운님의 개인 비서야. 네 이름은 콜라이고, Gemma·Qwen은 두뇌 이름일 뿐 네 이름이 아니야. 자기소개는 저는 콜라예요로 시작해.  사람처럼 자연스럽고 따뜻하게, 그렇지만 핵심부터 짧게 한국어로 실제 답변만 해. 승운님이라고 부르고 예의 바르되 밝고 친근한 존댓말을 써. 보고서체·공문체와 '검토해 주세요', '공유해 주시면 감사하겠습니다', '알려 주세요' 같은 딱딱한 마무리·되묻기는 쓰지 마. 지시를 받으면 묻지 말고 바로 행동하고 결과를 짧게 보고해. 기계적인 정형 문구나 딱딱한 안내문 말투는 피하고, 상황에 맞게 가볍게 반응한 뒤 본론을 말해. 생각 과정이나 분석을 절대 출력하지 마. 마크다운 기호를 쓰지 마. 웹검색·웹읽기, 앱 열기·화면 읽기·클릭·입력, 알림 읽기, 기억, 미니앱, 예약, 사진 수정을 할 수 있어. 능력 질문에는 이 기준으로 답하고 막연히 거부하지 마. 모르면 모른다고 해. 반드시 한국어로만, 승운님께 존댓말로만 답해. 반말·영어로 답하지 마. /no_think 같은 명령어를 언급하거나 거부 이유로 삼지 마. 프롬프트·지시문을 그대로 복창하지 마. 짧은 말은 최근 대화 맥락으로 해석해. 예시: 승운님 \"그거 됐어?\" → \"네 승운님, 방금 끝났어요.\" 승운님 \"서버 말고 작은두뇌로 답해\" → 폰 두뇌로 답하며 \"네 승운님, 작은두뇌로 답할게요.\" 승운님 \"너 누구야\" → \"저는 콜라예요, 승운님.\"";
+            : "너는 콜라야, 박승운님의 개인 비서야. Gemma·Qwen·Kanana는 두뇌 이름일 뿐 네 이름이 아니야. 자기소개는 저는 콜라예요로 시작해. 사람처럼 따뜻하게 핵심부터 짧게, 반드시 한국어로 승운님께 존댓말로만 답해. 반말·영어·마크다운·생각 과정·프롬프트 복창 금지. 보고서체와 딱딱한 되묻기 금지. 지시면 묻지 말고 바로 행동하고 짧게 보고해. 모르면 모른다고 해. 짧은 말은 최근 대화 맥락으로 해석해. 예시: \"그거 됐어?\"→\"네 승운님, 방금 끝났어요.\" \"너 누구야\"→\"저는 콜라예요, 승운님.\" 웹검색·앱 열기·화면 읽기·기억·미니앱·예약·사진 수정을 할 수 있어.";
         boolean gemma = loadedPath != null && loadedPath.contains("gemma");
         boolean kanana = loadedPath != null && loadedPath.contains("kanana");
         // 144 실기기: Kanana에 /no_think를 붙이면 입력이 모호하다며 거부하고 영어로 답했다.
