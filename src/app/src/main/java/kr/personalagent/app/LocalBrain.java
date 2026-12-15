@@ -236,8 +236,9 @@ public class LocalBrain {
         llamaLoggerInstalled = true;
         try {
             LlamaModel.setLogger(net.ladenthin.llama.args.LogFormat.TEXT, (level, message) -> {
-                if (message != null && message.contains("offloaded")
-                        && message.contains("layers to GPU")) {
+                if (message != null && (message.contains("offloaded")
+                        || message.contains("layers to GPU")
+                        || message.contains("GPU") || message.contains("Vulkan"))) {
                     gemmaOffloadLog = message.trim();
                 }
             });
@@ -262,6 +263,7 @@ public class LocalBrain {
                     .setCtxSize(4096).setThreads(THREADS).setTemp(0.7f)
                     .setGpuLayers(99));
                 // 실제로 몇 층이 GPU로 갔는지 네이티브 로그로 확인한다.
+                try { Thread.sleep(400L); } catch (InterruptedException ignored) {}
                 java.util.regex.Matcher off = java.util.regex.Pattern
                         .compile("offloaded (\\d+)/(\\d+) layers").matcher(gemmaOffloadLog);
                 if (off.find()) {
@@ -311,7 +313,13 @@ public class LocalBrain {
     }
 
     /** 이미지 지시를 영어 프롬프트로 바꾸는 전용 생성. 사진은 받지 않고 지시 문장만 받는다. */
+    private static volatile boolean forceQwen4;
     public static synchronized String generateImagePrompt(Context c, String prompt) throws Exception {
+        // 141 피클 B1: 번역 한 줄에 Gemma 5GB를 올리지 않는다.
+        forceQwen4 = true;
+        try { return generateImagePromptLocked(c, prompt); } finally { forceQwen4 = false; }
+    }
+    private static synchronized String generateImagePromptLocked(Context c, String prompt) throws Exception {
         String system = "You convert a Korean image instruction into one English prompt line for a Stable Diffusion model. Output only the English prompt, no explanation, no quotes, no Korean. Describe the final image concretely: subject, change requested, background, lighting, style.";
         return generateInternal(c, prompt, "이미지 프롬프트 변환", false, null, 140, system, false);
     }
@@ -339,14 +347,14 @@ public class LocalBrain {
     }
 
     private static String generateInternalLocked(Context c, String prompt, String userText, boolean toolStep, Stream stream, int maxTokens, String systemOverride, boolean yieldable) throws Exception {
-        boolean big = chooseBig(c, userText, toolStep);
+        boolean big = !forceQwen4 && chooseBig(c, userText, toolStep);
         // 137 피클 ⑥: 빠른 경로 후보는 [Gemma, Qwen4]로 끊는다. 9B는 큰 두뇌 경로에서만 쓴다.
         java.util.List<File> candidates = new java.util.ArrayList<>();
         if (big) {
             if (ready9(c)) candidates.add(modelFile(c));
             if (ready4(c)) candidates.add(fallbackFile(c));
         } else {
-            if (gemmaSelected(c)) candidates.add(gemmaFile(c));
+            if (!forceQwen4 && gemmaSelected(c)) candidates.add(gemmaFile(c));
             if (ready4(c)) candidates.add(fallbackFile(c));
         }
         if (candidates.isEmpty()) throw new IllegalStateException("폰 두뇌가 준비되지 않았어요.");
@@ -356,7 +364,7 @@ public class LocalBrain {
         if (candidates.size() > 1 && avail > 0L) {
             File first = candidates.get(0);
             boolean loadedAlready = first.getAbsolutePath().equals(loadedPath);
-            long need = isGemma(first) ? 900L * 1024 * 1024 : 1500L * 1024 * 1024;
+            long need = isGemma(first) ? 5300L * 1024 * 1024 : 1400L * 1024 * 1024; // 141 피클 게이트
             if (!loadedAlready && avail < need) {
                 candidates.remove(0);
                 fallbackNotice = true;
@@ -471,7 +479,7 @@ public class LocalBrain {
     private static String generateLoaded(Context c, String prompt, Stream stream, int maxTokens, String systemOverride, boolean yieldable) throws Exception {
         phase = "generating";
         String system = systemOverride != null ? systemOverride
-            : "너는 콜라야. 박승운님의 개인 비서야. 네 이름은 콜라이고, Gemma·Qwen은 두뇌 이름일 뿐 네 이름이 아니야. 감마라고 하지 마.  사람처럼 자연스럽고 따뜻하게, 그렇지만 핵심부터 짧게 한국어로 실제 답변만 해. 승운님이라고 부르고 예의 바르되 밝고 친근한 존댓말을 써. 보고서체·공문체와 '검토해 주세요', '공유해 주시면 감사하겠습니다', '알려 주세요' 같은 딱딱한 마무리·되묻기는 쓰지 마. 지시를 받으면 묻지 말고 바로 행동하고 결과를 짧게 보고해. 기계적인 정형 문구나 딱딱한 안내문 말투는 피하고, 상황에 맞게 가볍게 반응한 뒤 본론을 말해. 생각 과정이나 분석을 절대 출력하지 마. 마크다운 기호를 쓰지 마. 웹검색·웹읽기, 앱 열기·화면 읽기·클릭·입력, 알림 읽기, 기억, 미니앱, 예약, 사진 수정을 할 수 있어. 능력 질문에는 이 기준으로 답하고 막연히 거부하지 마. 모르면 모른다고 해.";
+            : "너는 콜라야. 박승운님의 개인 비서야. 네 이름은 콜라이고, Gemma·Qwen은 두뇌 이름일 뿐 네 이름이 아니야. 자기소개는 저는 콜라예요로 시작해.  사람처럼 자연스럽고 따뜻하게, 그렇지만 핵심부터 짧게 한국어로 실제 답변만 해. 승운님이라고 부르고 예의 바르되 밝고 친근한 존댓말을 써. 보고서체·공문체와 '검토해 주세요', '공유해 주시면 감사하겠습니다', '알려 주세요' 같은 딱딱한 마무리·되묻기는 쓰지 마. 지시를 받으면 묻지 말고 바로 행동하고 결과를 짧게 보고해. 기계적인 정형 문구나 딱딱한 안내문 말투는 피하고, 상황에 맞게 가볍게 반응한 뒤 본론을 말해. 생각 과정이나 분석을 절대 출력하지 마. 마크다운 기호를 쓰지 마. 웹검색·웹읽기, 앱 열기·화면 읽기·클릭·입력, 알림 읽기, 기억, 미니앱, 예약, 사진 수정을 할 수 있어. 능력 질문에는 이 기준으로 답하고 막연히 거부하지 마. 모르면 모른다고 해.";
         boolean gemma = loadedPath != null && loadedPath.contains("gemma");
         String chatml = gemma
             ? "<start_of_turn>user\n" + system + "\n\n" + prompt + "<end_of_turn>\n<start_of_turn>model\n"
