@@ -667,10 +667,27 @@ public final class MailboxActivity extends Activity {
         }
         String key = sender + ":" + stamp + ":" + MailboxSender.normalizeBody(body);
         if (seen.add(key)) {
-            Entry entry = new Entry(sender, stamp, body, "");
+            // 133(승운님 "글이 위에 있어"): 미래 시각이 적힌 글은 지금 시각으로 당겨
+            // 정렬이 뒤로 밀리지 않게 한다(실수로 2027년을 적은 글 하나가 모든 최신 글을 위로 밀어냈다).
+            Entry entry = new Entry(sender, clampStamp(stamp), body, "");
             entry.seq = nextSeq++;
             entries.add(entry);
         }
+    }
+
+    /** 지금보다 미래인 시각은 지금으로 당긴다. 형식이 다르면 그대로 돌려준다. */
+    private String clampStamp(String stamp) {
+        if (stamp == null || stamp.length() < 16) return stamp;
+        try {
+            java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat(
+                    "yyyy-MM-dd HH:mm", java.util.Locale.US);
+            fmt.setLenient(false);
+            java.util.Date at = fmt.parse(stamp.substring(0, 16));
+            long now = System.currentTimeMillis();
+            if (at != null && at.getTime() > now) return fmt.format(new java.util.Date(now));
+        } catch (Throwable ignored) {
+        }
+        return stamp;
     }
 
     /** 로컬 전송 기록(사용 두뇌 포함)을 합친다. 원격과 같은 내용은 중복 제거한다. */
