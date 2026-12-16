@@ -52,13 +52,18 @@ final class LocalTools {
     }
 
     private static String extractExpression(String text) {
-        String t = text.replace(",", "")
+        // 날짜·전화번호 모양은 계산식이 아니다(피클 프로브 오탐).
+        if (Pattern.compile("\\d{4}-\\d{2}-\\d{2}").matcher(text).find()
+                || Pattern.compile("\\d{2,4}-\\d{3,4}-\\d{4}").matcher(text).find()) {
+            return null;
+        }
+        String t = text.replace(",", "").replace("\u2212", "-")
                 .replace("곱하기", "*").replace("나누기", "/")
                 .replace("더하기", "+").replace("빼기", "-")
                 .replace("×", "*").replace("✕", "*").replace("x", "*")
                 .replace("÷", "/");
         // 숫자·연산자·괄호·소수점으로만 이뤄진 가장 긴 덩어리를 식으로 본다.
-        Matcher m = Pattern.compile("[(0-9][0-9+\\-*/(). ]*[0-9)]").matcher(t);
+        Matcher m = Pattern.compile("[-+(0-9][0-9+\\-*/(). ]*[0-9)]").matcher(t);
         String best = null;
         while (m.find()) {
             String candidate = m.group().replace(" ", "");
@@ -212,7 +217,8 @@ final class LocalTools {
         String c = compact(text);
         if (c.contains("목록") || c.contains("취소") || c.contains("지워")
                 || c.contains("삭제") || c.contains("수정") || c.contains("바꿔")
-                || c.contains("할수있") || c.contains("가능하") || c.contains("어떻게")) {
+                || c.contains("할수있") || c.contains("가능하") || c.contains("어떻게")
+                || c.contains("방법")) {
             return false;
         }
         boolean intent = c.contains("알람") || c.contains("예약") || c.contains("깨워")
@@ -228,9 +234,69 @@ final class LocalTools {
      * 가장 최근에 만든 예약(latestTaskId)을 고른다. 없으면 -1.
      */
     static long resolveCancelTaskId(String arg, long latestTaskId) {
+        return resolveCancelTaskId(arg, latestTaskId, null, System.currentTimeMillis());
+    }
+
+    /**
+     * 시간·날짜가 지정된 취소는 예약 목록의 run_at과 맞춰 고른다(피클 처방).
+     * tasks 원소는 AgentDb.listTasks() 형식 {id,title,body,status,run_at}.
+     * 시간 지정이 있는데 맞는 예약이 없으면 -1(엉뚱한 최신 예약을 지우지 않음).
+     */
+    static long resolveCancelTaskId(String arg, long latestTaskId,
+                                    List<String[]> tasks, long nowMillis) {
         if (arg != null) {
             Matcher numbered = Pattern.compile("(\\d+)\\s*번").matcher(arg);
             if (numbered.find()) return Long.parseLong(numbered.group(1));
+            String normalized = normalizeKoreanClock(arg);
+            Matcher clock = Pattern.compile("(오전|오후|아침|저녁|밤)?\\s*(\\d{1,2})\\s*시\\s*(\\d{1,2})?\\s*분?")
+                    .matcher(normalized);
+            boolean hasClock = clock.find();
+            boolean hasDay = normalized.contains("내일") || normalized.contains("모레")
+                    || normalized.contains("오늘");
+            if ((hasClock || hasDay) && tasks != null && !tasks.isEmpty()) {
+                int hour = -1, min = -1;
+                if (hasClock) {
+                    hour = Integer.parseInt(clock.group(2));
+                    min = clock.group(3) == null ? 0 : Integer.parseInt(clock.group(3));
+                    String period = clock.group(1);
+                    if (("오후".equals(period) || "저녁".equals(period) || "밤".equals(period))
+                            && hour < 12) hour += 12;
+                    if ("오전".equals(period) && hour == 12) hour = 0;
+                }
+                Calendar day = Calendar.getInstance();
+                day.setTimeInMillis(nowMillis);
+                if (normalized.contains("모레")) day.add(Calendar.DAY_OF_YEAR, 2);
+                else if (normalized.contains("내일")) day.add(Calendar.DAY_OF_YEAR, 1);
+                long matched = -1L;
+                int matches = 0;
+                for (String[] task : tasks) {
+                    try {
+                        Calendar run = Calendar.getInstance();
+                        run.setTimeInMillis(Long.parseLong(task[4]));
+                        boolean timeOk = !hasClock
+                                || (run.get(Calendar.HOUR_OF_DAY) == hour
+                                    && run.get(Calendar.MINUTE) == min);
+                        boolean dayOk = !hasDay
+                                || (run.get(Calendar.YEAR) == day.get(Calendar.YEAR)
+                                    && run.get(Calendar.DAY_OF_YEAR)
+                                       == day.get(Calendar.DAY_OF_YEAR));
+                        if (timeOk && dayOk) {
+                            matches++;
+                            matched = Long.parseLong(task[0]);
+                        }
+                    } catch (Exception ignored) {}
+                }
+                if (matches == 1) return matched;
+                if (matches > 1) {
+                    // 같은 시각이 여럿이면 방금/최근 맥락일 때만 최신을 고른다.
+                    String c = compact(arg);
+                    if (c.contains("방금") || c.contains("최근") || c.contains("마지막")) {
+                        return latestTaskId;
+                    }
+                    return -1L;
+                }
+                return -1L;
+            }
         }
         return latestTaskId;
     }
@@ -288,13 +354,16 @@ final class LocalTools {
      */
     static String girlfriendNameFromMemories(List<String> memories) {
         if (memories == null) return null;
+        // 이름 신호가 있는 형태만 받는다. "여자친구는 항상 예뻐"의 항상/매일을
+        // 이름으로 오인하지 않고, "…테스트야"의 야를 이름에 붙이지 않는다(피클 프로브).
         Pattern[] patterns = {
-                Pattern.compile("여자친구(?:의?\\s*이름)?(?:은|는|이|가)?\\s*[:：]?\\s*([가-힣]{2,4})(?:이다|입니다|이에요|예요|야|님|\\.|,|\\s|$)"),
-                Pattern.compile("([가-힣]{2,4})(?:은|는|이|가)\\s*(?:내\\s*)?여자친구"),
-                Pattern.compile("여친(?:의?\\s*이름)?(?:은|는|이|가)?\\s*[:：]?\\s*([가-힣]{2,4})(?:이다|입니다|이에요|예요|야|님|\\.|,|\\s|$)"),
+                Pattern.compile("여자친구(?:의?\\s*이름)(?:은|는|이|가)?\\s*[:：]?\\s*([가-힣]{2,4}?)(?:이야|야|이다|입니다|이에요|예요|님)?(?:\\.|,|\\s|$)"),
+                Pattern.compile("여친(?:의?\\s*이름)(?:은|는|이|가)?\\s*[:：]?\\s*([가-힣]{2,4}?)(?:이야|야|이다|입니다|이에요|예요|님)?(?:\\.|,|\\s|$)"),
+                Pattern.compile("([가-힣]{2,4}?)(?:은|는|이|가)\\s*(?:내\\s*)?여자친구"),
         };
         java.util.Set<String> stop = new java.util.HashSet<>(java.util.Arrays.asList(
-                "이름", "누구", "기억", "승운", "콜라", "공주", "사랑", "사람"));
+                "이름", "누구", "기억", "승운", "콜라", "공주", "사랑", "사람",
+                "항상", "매일", "아침", "운동", "예뻐", "오늘", "내일"));
         for (String memory : memories) {
             if (memory == null) continue;
             for (Pattern p : patterns) {
@@ -316,6 +385,20 @@ final class LocalTools {
                 "이어서", "계속해", "전부말", "다말해", "풀어서"};
         for (String mark : marks) if (c.contains(mark)) return true;
         return false;
+    }
+
+    /** 끊긴 답을 마지막 문장부호 뒤에서 자르고 …를 붙인다(피클 처방). */
+    static String trimToLastSentence(String text) {
+        if (text == null) return "";
+        String t = text.trim();
+        int cut = -1;
+        String[] endings = {".", "!", "?", "요.", "다.", "죠.", "까.", "네."};
+        for (String ending : endings) {
+            int idx = t.lastIndexOf(ending);
+            if (idx >= 0) cut = Math.max(cut, idx + ending.length());
+        }
+        if (cut <= 0 || cut >= t.length()) return t;
+        return t.substring(0, cut).trim() + " …";
     }
 
     /** 문장 중간에서 끊긴 답인지. 조사·연결어미·쉼표로 끝나면 끊김으로 본다. */
