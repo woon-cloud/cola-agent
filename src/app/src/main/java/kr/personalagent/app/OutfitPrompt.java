@@ -69,6 +69,7 @@ public final class OutfitPrompt {
         String exLow = example.toLowerCase(Locale.ROOT);
         boolean refTopMode = req.referenceAsIs
                 && (exLow.contains("shirt") || exLow.contains("blouse")
+                        || exLow.contains("short sleeves")
                         || exLow.matches("(?s).*\\btop\\b.*"));
         OutfitTaxonomy.Look look = refTopMode ? null : selectLook(req, text, example, gender);
         if (look != null) {
@@ -253,7 +254,9 @@ public final class OutfitPrompt {
         // 157(승운님 캡처 방향): 참고옷 자체의 깊은 V·가슴골은 지우지 않는다.
         // 빼야 할 건 레이스·원피스·긴소매 변환뿐, 단정한 셔츠로 닫으면 안 된다.
         if (ex.contains("deep plunging") && refTopMode) seg.put("neck", "deep plunging V-neckline, visible cleavage");
-        else if (ex.contains("deep plunging") && refTop && !sexyCue) seg.put("neck", "V-neckline");
+        // 피클 16:41: 참고 상의 깊은 V를 V-neckline으로 강등하면 오프숄더
+        // 지시에서 neck 소실이 된다. 참고옷 자체의 깊은 V는 유지한다.
+        else if (ex.contains("deep plunging") && refTop && !sexyCue) seg.put("neck", "deep plunging V-neckline, visible cleavage");
         else if (ex.contains("deep plunging")) seg.put("neck", "deep plunging V-neckline, visible cleavage");
         else if (ex.contains("v-neck")) seg.put("neck", "V-neckline");
         else if (ex.contains("off-shoulder")) seg.put("neck", "bare shoulders");
@@ -314,9 +317,18 @@ public final class OutfitPrompt {
             }
         }
         switch (p.kind) {
-            case "neck":
-                seg.put("neck", p.en);
+            case "neck": {
+                // 피클 16:41: 오프숄더 지시가 참고옷 깊은 V·가슴골 neck을
+                // bare shoulders로 덮어 neck 소실 1/36(상의 명사 없으면 2/36).
+                String curNeck = seg.get("neck") == null ? "" : seg.get("neck");
+                if ((curNeck.contains("cleavage") || curNeck.contains("deep plunging"))
+                        && !p.en.contains("cleavage")) {
+                    seg.put("neck", append(p.en, "deep plunging V-neckline, visible cleavage"));
+                } else {
+                    seg.put("neck", p.en);
+                }
                 break;
+            }
             case "sleeve":
                 // 소매 단어는 garment·neck·extra 어디에 있어도 하나만 남긴다.
                 for (String k : new String[]{"garment", "neck", "extra"}) {
@@ -484,7 +496,9 @@ public final class OutfitPrompt {
     }
 
     private static void trim(Map<String, String> seg, List<String> dropped, int budget) {
-        String[] order = {"light", "material", "fit", "framing", "neck", "extra"};
+        // 피클 16:41: neck을 extra보다 먼저 줄이면 오프숄더+깊은V 병합
+        // neck의 visible cleavage 조각부터 잘려 neck 소실이 재발한다.
+        String[] order = {"light", "material", "fit", "framing", "extra", "neck"};
         for (String key : order) {
             if (estimate(join(seg)) <= budget) return;
             String v = seg.get(key);
