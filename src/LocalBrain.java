@@ -14,15 +14,8 @@ public class LocalBrain {
     public static final long SMALL_BYTES = 1280835840L;
     public static final String SMALL_SHA256 = "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223";
     public static boolean readySmall(Context c) { File f=fallbackFile(c); return f.exists() && f.length()==SMALL_BYTES; }
-    // 143 승운님 확정: 작은두뇌 Kanana-2-3B(개인 사용, Powered by Kanana), Qwen3.5-2B 폴백.
-    public static final String KANANA_URL = "https://huggingface.co/DKTechin/kanana/resolve/0be0d3096bcdd2d080161a59645a310900755607/kanana-2-3b-instruct-Q4_K_M.gguf";
-    public static final long KANANA_BYTES = 2161793408L;
-    public static final String KANANA_SHA256 = "48e5f32692387a07e11bcc75d12327b7232998b560bbabf3ced41f7df2647610";
-    public static File kananaFile(Context c) { return new File(c.getFilesDir(), "brain_kanana.gguf"); }
-    public static boolean readyKanana(Context c) { File f=kananaFile(c); return f.exists() && f.length()==KANANA_BYTES; }
-    public static long kananaPartBytes(Context c) { File f=new File(c.getFilesDir(),"brain_kanana.gguf.part"); return f.exists()?f.length():0L; }
-    // 164 시험 준비: Qwen3.5-4B Q4_0(unsloth). 통합 확정 아님 — 시험 플래그를
-    // 켰을 때만 빠른 경로 맨 앞에서 쓰고, 실패하면 Kanana로 폴백한다.
+    // 165 승운님 결정(2026-12-17): Kanana 제거, Qwen3.5-4B Q4_0(unsloth)이 작은두뇌 기본.
+    // Qwen3.5-2B는 폴백, 큰두뇌 9B는 유지(삭제 여부는 상담 후 승운님 결정).
     // 바이트·SHA256·리비전은 HF 파일 페이지와 LFS 포인터에서 확인(2026-12-17).
     public static final String QWEN4_URL = "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q4_0.gguf";
     public static final long QWEN4_BYTES = 2583221408L;
@@ -30,17 +23,6 @@ public class LocalBrain {
     public static File qwen4File(Context c) { return new File(c.getFilesDir(), "brain_qwen4.gguf"); }
     public static boolean readyQwen4(Context c) { File f=qwen4File(c); return f.exists() && f.length()==QWEN4_BYTES; }
     public static long qwen4PartBytes(Context c) { File f=new File(c.getFilesDir(),"brain_qwen4.gguf.part"); return f.exists()?f.length():0L; }
-    /** 164: Qwen3.5-4B 시험 선택. 기본 끔. 켜져 있고 파일이 준비됐을 때만 쓴다. */
-    public static boolean qwen4Trial(Context c) {
-        return c.getSharedPreferences("owner", Context.MODE_PRIVATE)
-                .getBoolean("qwen4_trial", false);
-    }
-    public static void setQwen4Trial(Context c, boolean on) {
-        c.getSharedPreferences("owner", Context.MODE_PRIVATE).edit()
-                .putBoolean("qwen4_trial", on).apply();
-        unloadModel();
-    }
-    private static boolean qwen4TrialReady(Context c) { return qwen4Trial(c) && readyQwen4(c); }
     private static boolean isQwen4(File f) { return f != null && "brain_qwen4.gguf".equals(f.getName()); }
     public static long smallPartBytes(Context c) { File f=new File(c.getFilesDir(),"brain2.gguf.part"); return f.exists()?f.length():0L; }
     private static LlamaModel model;
@@ -115,7 +97,7 @@ public class LocalBrain {
     private static void clearGemmaTrying(Context c) {
         try { gemmaMarker(c).delete(); } catch (Throwable ignored) {}
     }
-    /** 마지막으로 실제로 답한 폰 두뇌: gemma / kanana / qwen2 / qwen4(옛 파일) / qwen4trial(164 시험) / qwen9 / "" */
+    /** 마지막으로 실제로 답한 폰 두뇌: gemma / qwen2 / qwen4 / qwen4legacy(옛 파일) / qwen9 / "" */
     public static volatile String lastBrainUsed = "";
     /** Gemma가 실제로 GPU로 도는지 CPU 폴백인지. GPU / CPU 폴백 / "" */
     public static volatile String lastGemmaBackend = "";
@@ -130,12 +112,12 @@ public class LocalBrain {
     public static void cancelDownload() { downloadCancelled = true; }
     private static boolean isGemma(File f) { return f != null && f.getName().contains("gemma"); }
     public static boolean ready9(Context c) { File f = modelFile(c); return f.exists() && f.length() > 5000000000L; }
-    // 164: 옛 brain.gguf 자리 4B 판정. 새 시험 파일(brain_qwen4.gguf)과 혼동하지
+    // 옛 brain.gguf 자리 4B 판정. 새 작은두뇌 파일(brain_qwen4.gguf)과 혼동하지
     // 않게 legacy로 분리한다. 옛 파일은 지우지 않는다.
     public static boolean readyLegacy4(Context c) { File f = fallbackFile(c); return f.exists() && f.length() > 2000000000L; } // 143 피클: 4B(2.74GB)만
     public static boolean ready4(Context c) { return readyLegacy4(c); }
-    public static boolean readyFast(Context c) { return qwen4TrialReady(c) || readyKanana(c) || readySmall(c) || readyLegacy4(c); }
-    public static String fastBrainName(Context c) { return qwen4TrialReady(c) ? "Qwen3.5-4B(시험)" : readyKanana(c) ? "Kanana-2-3B" : readySmall(c) ? "Qwen3.5-2B" : readyLegacy4(c) ? "Qwen3.5-4B(옛 파일)" : "Qwen"; }
+    public static boolean readyFast(Context c) { return readyQwen4(c) || readySmall(c) || readyLegacy4(c); }
+    public static String fastBrainName(Context c) { return readyQwen4(c) ? "Qwen3.5-4B" : readySmall(c) ? "Qwen3.5-2B" : readyLegacy4(c) ? "Qwen3.5-4B(옛 파일)" : "Qwen3.5-4B"; }
     public static boolean ready(Context c) { return ready9(c) || readyFast(c); }
     public interface Progress { void on(long done, long total); }
     public interface Stream { void onPartial(String partial); }
@@ -144,18 +126,15 @@ public class LocalBrain {
         downloadFile(c, MODEL_URL, modelFile(c), "brain9.gguf.part", 5000000000L, p);
     }
     /** 135 받기, 136부터 다 받아도 자동 전환 없이 직접 선택할 때만 쓴다. */
-    /** 142: SHA 검증 통과한 뒤에만 기존 작은두뇌를 교체한다. 실패하면 기존 두뇌 유지. */
+    /** 165: 작은두뇌 Qwen3.5-4B 받기. SHA 검증 통과 후에만 교체하고, 실패하면 기존 폴백 유지. */
     public static void downloadSmall(Context c, Progress p) throws Exception {
-        if (readyKanana(c)) return;
-        downloadFile(c, KANANA_URL, kananaFile(c), "brain_kanana.gguf.part", KANANA_BYTES, p, KANANA_SHA256);
-        c.getSharedPreferences("owner", Context.MODE_PRIVATE).edit()
-                .putString("fast_brain_choice", "qwen").apply();
-        unloadModel();
+        downloadQwen4(c, p);
     }
-    /** 164: Qwen3.5-4B 시험 파일 받기. SHA 검증 통과 후에만 교체하고, 시험 플래그는 자동으로 켜지 않는다. */
     public static void downloadQwen4(Context c, Progress p) throws Exception {
         if (readyQwen4(c)) return;
         downloadFile(c, QWEN4_URL, qwen4File(c), "brain_qwen4.gguf.part", QWEN4_BYTES, p, QWEN4_SHA256);
+        c.getSharedPreferences("owner", Context.MODE_PRIVATE).edit()
+                .putString("fast_brain_choice", "qwen").apply();
         unloadModel();
     }
     public static void downloadGemma(Context c, Progress p) throws Exception {
@@ -262,6 +241,8 @@ public class LocalBrain {
     public static volatile String lastRawFirst64 = "";
     /** 164 진단: 마지막 출력에 닫히지 않은 <think>가 있었는지. */
     public static volatile boolean lastThinkOpen = false;
+    /** 165 진단: 마지막 답이 문장 중간에서 끊긴 것으로 판정됐는지. */
+    public static volatile boolean lastTruncated = false;
 
     /** 기기 코어에 맞춘 생성 스레드(4~6). 4로 고정해 두던 때보다 첫 토큰이 빨라진다. */
     private static final int THREADS = Math.max(4, Math.min(6,
@@ -457,19 +438,17 @@ public class LocalBrain {
 
     private static String generateInternalLocked(Context c, String prompt, String userText, boolean toolStep, Stream stream, int maxTokens, String systemOverride, boolean yieldable) throws Exception {
         boolean big = !forceQwen4 && chooseBig(c, userText, toolStep);
-        // 137 피클 ⑥: 빠른 경로 후보는 [Gemma, Qwen4]로 끊는다. 9B는 큰 두뇌 경로에서만 쓴다.
         java.util.List<File> candidates = new java.util.ArrayList<>();
         if (big) {
             if (ready9(c)) candidates.add(modelFile(c));
-            if (readyKanana(c)) candidates.add(kananaFile(c));
+            // 165: 큰 경로 두 번째 후보는 Kanana 대신 작은두뇌 4B다.
+            if (readyQwen4(c)) candidates.add(qwen4File(c));
             if (readySmall(c) || readyLegacy4(c)) candidates.add(fallbackFile(c));
         } else {
-            // 164: 시험 플래그가 켜졌으면 Qwen3.5-4B를 빠른 경로 맨 앞에 두고,
-            // 실패하면 아래 Kanana가 폴백으로 답한다. 이미지 프롬프트 변환
-            // (forceQwen4)은 검증된 Kanana 경로를 그대로 쓴다.
-            if (!forceQwen4 && qwen4TrialReady(c)) candidates.add(qwen4File(c));
+            // 165: 작은두뇌 기본은 Qwen3.5-4B, 실패하면 2B 폴백이 답한다.
+            // 이미지 프롬프트 변환(forceQwen4)도 같은 작은두뇌를 쓴다(Gemma 제외).
+            if (readyQwen4(c)) candidates.add(qwen4File(c));
             if (!forceQwen4 && gemmaSelected(c)) candidates.add(gemmaFile(c));
-            if (readyKanana(c)) candidates.add(kananaFile(c));
             if (readySmall(c) || readyLegacy4(c)) candidates.add(fallbackFile(c));
         }
         if (candidates.isEmpty()) throw new IllegalStateException("폰 두뇌가 준비되지 않았어요.");
@@ -479,7 +458,7 @@ public class LocalBrain {
         if (candidates.size() > 1 && avail > 0L) {
             File first = candidates.get(0);
             boolean loadedAlready = first.getAbsolutePath().equals(loadedPath);
-            long need = (isGemma(first) ? 5300L : first.equals(modelFile(c)) ? 6600L : isQwen4(first) ? 3400L : 1600L) * 1024 * 1024; // 143 피클: 9B 5.68GB 게이트 상향, 164: Qwen4 시험 첫 후보 약 3400MiB
+            long need = (isGemma(first) ? 5300L : first.equals(modelFile(c)) ? 6600L : isQwen4(first) ? 3400L : 1600L) * 1024 * 1024; // 143 피클: 9B 5.68GB 게이트 상향, 165: Qwen4 첫 후보 약 3400MiB
             if (!loadedAlready && avail < need) {
                 candidates.remove(0);
                 fallbackNotice = true;
@@ -489,8 +468,12 @@ public class LocalBrain {
         boolean shortUser = !toolStep && userText != null && userText.trim().length() <= 40;
         boolean toolPrompt = prompt != null && (prompt.contains("[도구 사용법]") || prompt.contains("[상대 메시지]"));
         prompt = capPrompt(prompt, (shortUser && !toolPrompt && systemOverride == null) ? 1000 : 2600);
-        if (maxTokens <= 0) maxTokens = shortUser ? 64 // 150 피클: 48은 문장 중간 절단
-                : prompt.length() <= 1200 ? 64 : prompt.length() <= 1800 ? 80 : 120;
+        // 165 질문지: 긴 답이 64~120토큰 상한에서 문장 중간에 끊겼다(11.7초).
+        // 긴 답 요구는 384, 짧은 말도 96으로 올리고, 끊기면 아래에서 표시한다.
+        if (maxTokens <= 0) maxTokens = LocalTools.wantsLongAnswer(userText) ? 384
+                : shortUser ? 96
+                : prompt.length() <= 1200 ? 128 : prompt.length() <= 1800 ? 160 : 224;
+        if (toolStep && maxTokens > 224) maxTokens = 224;
         lastMaxTokens = maxTokens;
         long started = System.currentTimeMillis();
         Throwable lastError = null;
@@ -498,9 +481,8 @@ public class LocalBrain {
             for (int i = 0; i < candidates.size(); i++) {
                 File candidate = candidates.get(i);
                 activeBrainLabel = candidate.equals(modelFile(c)) ? "큰 두뇌"
-                        : isQwen4(candidate) ? "작은 두뇌(Qwen3.5-4B 시험)"
+                        : isQwen4(candidate) ? "작은 두뇌(Qwen3.5-4B)"
                         : isGemma(candidate) ? "작은 두뇌(Gemma)"
-                        : candidate.equals(kananaFile(c)) ? "작은 두뇌(Kanana)"
                         : (i > 0 ? "작은 두뇌(Qwen 폴백)" : "작은 두뇌");
                 try {
                     if (model == null || !candidate.getAbsolutePath().equals(loadedPath)) {
@@ -513,6 +495,11 @@ public class LocalBrain {
                         lastLoadMs = 0L;
                     }
                     String out = generateLoaded(c, prompt, stream, maxTokens, systemOverride, yieldable);
+                    lastTruncated = LocalTools.looksTruncated(out);
+                    if (lastTruncated && systemOverride == null
+                            && (out == null || !out.contains("[도구:"))) {
+                        out = out.trim() + "\n(답이 길어 여기서 끊겼어요. \"이어서\"라고 하시면 계속할게요.)";
+                    }
                     // 최종점검: 빈 답/복창을 정상 반환하면 다음 후보로 안 가던 구멍.
                     if ((out == null || out.trim().isEmpty() || looksInstructionEcho(out))
                             && i + 1 < candidates.size()) {
@@ -522,8 +509,8 @@ public class LocalBrain {
                         continue;
                     }
                     lastBrainUsed = isGemma(candidate) ? "gemma"
-                            : isQwen4(candidate) ? "qwen4trial"
-                            : candidate.equals(modelFile(c)) ? "qwen9" : candidate.equals(kananaFile(c)) ? "kanana" : (readySmall(c) ? "qwen2" : "qwen4");
+                            : isQwen4(candidate) ? "qwen4"
+                            : candidate.equals(modelFile(c)) ? "qwen9" : (readySmall(c) ? "qwen2" : "qwen4legacy");
                     if (i > 0) fallbackNotice = true;
                     return out;
                 } catch (UserPriorityException yielded) {
@@ -682,7 +669,6 @@ public class LocalBrain {
         String system = systemOverride != null ? systemOverride
             : "너는 콜라, 승운님의 개인 비서다. 한국어로 존댓말, 핵심부터 짧게 답하라. 모르면 모른다고 하라. 지시면 바로 행동하고 짧게 보고하라.";
         boolean gemma = loadedPath != null && loadedPath.contains("gemma");
-        boolean kanana = loadedPath != null && loadedPath.contains("kanana");
         boolean qwen4 = loadedPath != null && loadedPath.endsWith("brain_qwen4.gguf");
         long started = System.currentTimeMillis();
         lastPromptMs = -1; lastCacheN = -1;
@@ -702,8 +688,7 @@ public class LocalBrain {
                                 .withCachePrompt(true).withCacheReuse(256).withSlotId(0)
                                 .withReasoningFormat(net.ladenthin.llama.args.ReasoningFormat.NONE)
                                 .withReasoningBudgetTokens(0);
-                            // 164: Qwen3.5-4B 시험 파일은 템플릿 kwargs로 thinking을 끈다.
-                            // Kanana 등 다른 두뇌 경로는 그대로 둔다.
+                            // Qwen3.5-4B는 템플릿 kwargs로 thinking을 끈다.
                             if (qwen4) p = p.withChatTemplateKwargs(
                                     java.util.Collections.singletonMap("enable_thinking", "false"));
                             return p;
@@ -724,8 +709,8 @@ public class LocalBrain {
             }
             String chatml = gemma
                 ? "<start_of_turn>user\n" + system + "\n\n" + prompt + "<end_of_turn>\n<start_of_turn>model\n"
-                : (kanana || qwen4)
-                // 164: Qwen4 손 ChatML은 /no_think를 붙이지 않고 빈 think 프리필만 유지한다.
+                : qwen4
+                // Qwen4 손 ChatML은 /no_think를 붙이지 않고 빈 think 프리필만 유지한다.
                 ? "<|im_start|>system\n" + system + "<|im_end|>\n<|im_start|>user\n" + prompt + "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
                 : "<|im_start|>system\n" + system + "<|im_end|>\n<|im_start|>user\n" + prompt + " /no_think<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
             InferenceParameters params = new InferenceParameters(chatml).withNPredict(maxTokens)
