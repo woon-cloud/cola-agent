@@ -149,3 +149,24 @@ fail=0. Generation quality remains unproven until a device run.
   c432a7fd8dbe3e88dd869a98224c88bf5de6c0f7131e3d54958027c607d62d53.
   Still NOT released (158 public, no phone share). Output inspection
   and real-tokenizer / actual engine-call counting remain unimplemented.
+
+## 159 Cue 19:30 combined-gate fixes (2026-12-16)
+- Combined final input: `AdultOutfitIntent.isMinorSexualCombined(prompt,
+  detailPass)` is checked at the `ImageEngine.inpaint` boundary, so
+  "teen portrait" + "lingerie outfit" (each passing alone) is blocked
+  together. Negative prompt is excluded (it is a prohibition list).
+- Real engine-call counting: all five native generation sites
+  (txt2img, inpaint x2, img2img fallback, Klein ref-edit) now go through
+  `AdultOutfitIntent.runEngineIfAllowed`, which increments
+  `ENGINE_CALLS` only when it actually runs the call. The harness runs
+  this production wrapper: blocked = callable not run and counter 0,
+  allowed = counter 1. No longer a simulation.
+- Guard placement: already normalized to the front exactly once on all
+  txt2img paths (19:23 fix); harness re-confirms tail/duplicate cases.
+- Negative budget unified: `budgetNegative` now uses
+  `OutfitTaxonomy.NEG_EST_LIMIT` (71, estimate-based) instead of the
+  mismatched 74. Estimate is still not a real CLIP tokenizer.
+- Checks: Gate159AdultHarness total=42 fail=0 (compile with
+  AdultOutfitIntent.java + OutfitTaxonomy.java), Pass2 14/0, Wrist 10/0.
+  Still NOT released (158 public, no phone share). Output inspection,
+  Android/JNI integration and device generation remain unverified.
