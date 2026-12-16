@@ -25,7 +25,7 @@ public class Gate161Harness {
         String p1="light gray fabric, bare forearms, gray shirt, short sleeves, black stripes, deep plunging V-neckline, visible cleavage, lace bra";
         String p2=RefDeepVPass.prompt(p1);
         System.out.println("pass2="+p2);
-        check("pass2 light gray front",p2.startsWith("light gray cotton button shirt"));
+        check("pass2 light gray front",p2.startsWith("medium gray cotton button shirt"));
         check("pass2 bare forearms",p2.contains("bare forearms")&&!p2.contains("exposed arms"));
         check("pass2 stripe+lace kept",p2.contains("double black stripe trim")&&p2.contains("thin lace neckline edge"));
         check("pass2 collar white buttons",p2.contains("open folded shirt collar")&&p2.contains("white buttons")&&p2.contains("button placket"));
@@ -51,7 +51,7 @@ public class Gate161Harness {
             .replaceAll(",\\s*,",",").replaceAll("^[,\\s]+","").trim();
         check("1pass lace neg stripped",!stripped.matches("(?s)(^|,)\\s*lace\\s*(,|$)"));
         check("1pass long sleeves neg kept",stripped.contains("long sleeves"));
-        check("dark gray not lightened",RefDeepVPass.prompt("dark gray shirt, short sleeves, deep plunging V-neckline, visible cleavage").startsWith("dark gray"));
+        check("dark gray to medium gray cotton (163 pickle)",RefDeepVPass.prompt("dark gray shirt, short sleeves, deep plunging V-neckline, visible cleavage").startsWith("medium gray cotton"));
         check("gray stripes not black",RefDeepVPass.prompt("gray shirt, short sleeves, gray stripes, deep plunging V-neckline, visible cleavage").contains("double stripe trim"));
         // --- Pickle 21:50 flow regressions (real translator output) ---
         check("trigger plural short sleeves",
@@ -68,8 +68,8 @@ public class Gate161Harness {
         System.out.println("flowDarkPos="+darkPos);
         System.out.println("flowDarkP2="+RefDeepVPass.prompt(darkPos));
         check("flow dark gray not white",
-            "dark gray".equals(RefDeepVPass.garmentColor(darkPos))
-            && RefDeepVPass.prompt(darkPos).startsWith("dark gray short-sleeve button shirt"));
+            "medium gray".equals(RefDeepVPass.garmentColor(darkPos))
+            && RefDeepVPass.prompt(darkPos).startsWith("medium gray cotton button shirt"));
         String blackPos=ImagePromptTranslator.translate(null,ins,true,null,
             "black shirt, short sleeves, gray stripes, deep plunging V-neckline, visible cleavage").englishPrompt;
         System.out.println("flowBlackPos="+blackPos);
@@ -84,7 +84,7 @@ public class Gate161Harness {
         System.out.println("flowGrayP2="+grayP2);
         check("flow gray short cuffs kept",
             grayPos.contains("short sleeve cuffs")
-            && grayP2.startsWith("light gray cotton button shirt"));
+            && grayP2.startsWith("medium gray cotton button shirt"));
         String longPos=ImagePromptTranslator.translate(null,ins,true,null,
             "gray shirt, long sleeves, deep plunging V-neckline, visible cleavage").englishPrompt;
         String longP2=RefDeepVPass.prompt(longPos);
@@ -93,7 +93,7 @@ public class Gate161Harness {
         check("flow long pos keeps long, no cuffs",
             longPos.contains("long sleeves") && !longPos.contains("short sleeve cuffs"));
         check("flow long p2 stays long",
-            longP2.startsWith("light gray cotton button shirt") && longP2.contains("long sleeves")
+            longP2.startsWith("medium gray cotton button shirt") && longP2.contains("long sleeves")
             && !longP2.contains("bare forearms") && !longP2.contains("short sleeve cuffs"));
         check("flow long neg keeps sleeves",
             !RefDeepVPass.negative(longPos).contains("long sleeves, t-shirt"));
@@ -117,7 +117,7 @@ public class Gate161Harness {
         check("sleeveKind 4 forms unified",sleeveForms);
         check("pass2 worst-case tokens <=77 est",
             ImagePromptTranslator.estimateTokens(grayP2)<=77
-            && grayP2.contains("light gray cotton button shirt")
+            && grayP2.contains("medium gray cotton button shirt")
             && grayP2.contains("open folded shirt collar")
             && grayP2.contains("visible cleavage")
             // 162: 1패스에서 lace 토큰을 빼 오프숄더 유인을 줄였다.
