@@ -984,6 +984,12 @@ public final class ImageEngine {
 
     public static Bitmap generate(Context context, String prompt,
                                                StepProgress stepProgress) throws Exception {
+        // 최종 엔진 입력 게이트: 차단이면 네이티브 호출 0회로 중단.
+        // txt2img는 네거티브를 못 받으므로 하반신 가드를 긍정문 맨 앞에 둔다.
+        prompt = AdultOutfitIntent.finalEnginePrompt(prompt, true);
+        if (prompt == null) {
+            throw new IllegalStateException("미성년자 관련 성적 내용은 만들 수 없어요.");
+        }
         acquireEngine();
         long token = 0L;
         try {
@@ -1345,6 +1351,11 @@ public final class ImageEngine {
                                               StepProgress stepProgress,
                                               boolean keepFace,
                                               String detailPass) throws Exception {
+        // 최종 엔진 입력 게이트: 차단이면 네이티브 호출 0회로 중단.
+        prompt = AdultOutfitIntent.finalEnginePrompt(prompt, false);
+        if (prompt == null || AdultOutfitIntent.isMinorSexual(detailPass)) {
+            throw new IllegalStateException("미성년자 관련 성적 내용은 만들 수 없어요.");
+        }
         lastKeepFace = keepFace;
         if (!NativeSd.available() && !KleinEngine.ready(context)) throw new IllegalStateException(IMG2IMG_UNSUPPORTED_MESSAGE);
         if (!ready(context) && !KleinEngine.ready(context)) throw new IllegalStateException(
