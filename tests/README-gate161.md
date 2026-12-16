@@ -38,7 +38,7 @@ java -cp /tmp/gate161-out Gate159Pass2Harness
 java -cp /tmp/gate161-out Gate160Harness
 ```
 
-기대값: Gate161 total=41 fail=0, Gate159Pass2 total=14 fail=0,
+기대값: Gate161 total=45 fail=0, Gate159Pass2 total=14 fail=0,
 Gate160 total=16 fail=0. 합성 숫자이며 생성 품질 통과가 아니다.
 피클 22:44 잔여 3건 (161 안에 묶음):
 - `sleeveKind`를 `isShortSleeves`와 같은 표기 집합으로 통일
@@ -53,3 +53,12 @@ Gate160 total=16 fail=0. 합성 숫자이며 생성 품질 통과가 아니다.
 공개 버전은 160/0.10.85 유지, 161 폰 공유·APK 릴리스 없음.
 161 APK는 로컬 빌드만 해 바이트·SHA-256을 대조 기준으로 적는다.
 원격 `src/app/build.gradle.kts`는 160으로 유지해 자동공유를 막는다.
+
+피클 23:12·Cue 23:14 남은 틈 수정:
+- OutfitPrompt(및 번역기)의 리터럴 `short sleeves` 검사를
+  `RefDeepVPass.isShortSleeves` 공통 판정으로 통일. exampleDesc의
+  short-sleeved·short sleeved·short-sleeves·half sleeves 네 표기도
+  본체에 정규형 `short sleeves`가 남아 pass2 소매 토큰·bare forearms·
+  cuffs·긴소매 네거티브가 켜진다.
+- Gate161에 네 표기 full translate→pass2 흐름 검사 4개 추가
+  (수정 전 total=45 fail=4로 재현, 수정 후 fail=0).
