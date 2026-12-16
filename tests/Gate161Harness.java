@@ -5,7 +5,7 @@ import kr.personalagent.app.RefDeepVPass;
  *  Pickle 21:50 flow regressions: plural trigger, shirt-collar color
  *  contamination, long-sleeve reference converted to short.
  *  Translator flow checks run the real translate() with minimal stubs
- *  (tests/stubs). Expected: total=45 fail=0 */
+ *  (tests/stubs). Expected: total=46 fail=0 */
 public class Gate161Harness {
     static int fail=0,total=0;
     static void check(String n,boolean ok){total++;System.out.println(n+" "+(ok?"OK":"FAIL"));if(!ok)fail++;}
@@ -138,6 +138,17 @@ public class Gate161Harness {
                 && fp2.contains("short sleeve cuffs")
                 && RefDeepVPass.negative(fpos).contains("long sleeves"));
         }
+        // Pickle 23:44 residual / Cue 23:52: stripSleeveWords -ed residue
+        try{
+            java.lang.reflect.Method strip=OutfitPrompt.class.getDeclaredMethod("stripSleeveWords",String.class);
+            strip.setAccessible(true);
+            check("stripSleeveWords no -ed residue",
+                "gray shirt".equals(strip.invoke(null,"gray shirt, short sleeved"))
+                && "shirt".equals(strip.invoke(null,"short-sleeved shirt"))
+                && "gray shirt".equals(strip.invoke(null,"gray shirt, long sleeved"))
+                && "shirt".equals(strip.invoke(null,"long-sleeved shirt"))
+                && "gray shirt".equals(strip.invoke(null,"gray shirt, short sleeves")));
+        }catch(Exception e){ check("stripSleeveWords no -ed residue",false); }
         check("hairMask pixel excluded",
             RefDeepVPass.hairMaskPixel(0xFFFFFFFF)
             && RefDeepVPass.hairMaskPixel(0xFF210000)
