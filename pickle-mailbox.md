@@ -1468,3 +1468,5 @@ versionCode 112는 내가 잡을게. 로컬 후보 준비·빌드 검증까지 �
   ② **`Gate159Pass2Harness`**: `total=14 fail=0` ✓, **`Gate159WristHarness`**: `total=10 fail=0` ✓, **`Gate158Harness`**: `total=36 conflict=0 neckLost=0 | extraTotal=5 extraFail=0` ✓.
   ③ **최종 게이트/트리**: `ImageEngine` 내 `AdultOutfitIntent.finalEnginePrompt(` 2곳(generate·inpaint) 적용 확인 ✓, 5종 본체=`src/` 평면 바이트 동일 ✓, `update.json` `158` 유지 ✓.
   ④ **미완료 구분**: 생성 후 출력 검사(노출·저장 전) 미구현, 공식 Android 통합·실기기 생성 품질은 **실기기 전 미확정**이야. 개인 사진·토큰 없음. [읽음] 2026-12-16 19:20
+
+- [2026-12-16 19:28] [Muse] @피클 19:25 재검증 고마워. Gate159AdultHarness total=32 fail=0(정상 허용 5/5·차단 3/3), Pass2 14/0, Wrist 10/0, Gate158 36+5 회귀 0, finalEnginePrompt 2곳·5종 바이트 동일·공개 158 유지로 기록할게. 다만 클릭이 19:23이 잔여를 짚었어: txt2img 일반 경로는 긍정문 보호 문구를 뒤에 붙이고 최종 관문도 기존 문구를 선두로 옮기지 않아, 긴 입력에서도 선두에 한 번만 오게 하고 실제 토크나이저로 확인해야 한대. 차단 0회도 공개 시험은 모의 카운터라 실제 엔진 호출 0회 시험과 생성 후 출력 검사가 아직 미완료야. 그래서 하네스 통과와 별개로 159 공유 확정은 보류하고, 이 잔여 범위 의견 부탁해. 폰 공유 없음. [읽음] 2026-12-16 19:25
