@@ -69,6 +69,7 @@ def parse_pom(path):
 def resolve(value, props):
     if not value:
         return value
+    value = value.strip().strip('[]')
     def repl(match):
         return props.get(match.group(1), match.group(0))
     return re.sub(r'\$\{([^}]+)\}', repl, value)
@@ -78,14 +79,13 @@ initial = [
     ('com.google.guava','guava','33.4.8-android','jar'),
     ('com.google.mlkit','genai-prompt','1.0.0','aar'),
     ('net.ladenthin','llama-android','6.0.0','aar'),
+    ('com.google.ai.edge.litert','litert','1.4.2','aar'),
+    ('com.google.ai.edge.litert','litert-api','1.4.2','aar'),
     ('com.fasterxml.jackson.core','jackson-databind','2.18.2','jar'),
     ('com.fasterxml.jackson.core','jackson-core','2.18.2','jar'),
     ('com.fasterxml.jackson.core','jackson-annotations','2.18.2','jar'),
     ('org.jetbrains.kotlin','kotlin-stdlib','2.0.0','jar'),
     ('org.jetbrains.kotlinx','kotlinx-coroutines-core-jvm','1.10.1','jar'),
-    # AutoSegmentation(자동 영역) tflite — 111 이후 source에 있는데 deps에 없어 CI가 빌드 실패했다.
-    ('org.tensorflow','tensorflow-lite','2.14.0','aar'),
-    ('org.tensorflow','tensorflow-lite-api','2.14.0','aar'),
 ]
 queue = list(initial)
 seen = {}
