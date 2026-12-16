@@ -32,7 +32,7 @@ public class Gate161Harness {
         check("pass2 sleeve cuffs",p2.contains("short sleeve cuffs"));
         check("pass2 lace weakened",!p2.contains("lace bra"));
         check("forearm low filled",RefDeepVPass.armGarmentPixel(0.95f,0.92f,0.55f,0.38f,20,35,80));
-        check("band V collar preserved",RefDeepVPass.BAND_TOP_OFFSET>=0.08f&&RefDeepVPass.BAND_HALF_TOP_FACEW<=0.42f); // 162 띠 확장
+        check("band V collar preserved",RefDeepVPass.BAND_TOP_OFFSET<=0.04f&&RefDeepVPass.BAND_HALF_TOP_FACEW<=0.42f); // 162 피클 칼라띠
         check("pass2 strength lowered",RefDeepVPass.PASS2_STRENGTH>=0.82f&&RefDeepVPass.PASS2_STRENGTH<=0.92f); // 162 0.90
         String neg=RefDeepVPass.negative(p1);
         System.out.println("pass2neg="+neg);
