@@ -207,8 +207,16 @@ public final class ImagePromptTranslator {
                         } else {
                             compact.append(", shoulder seam on shoulders, shirt over shoulders");
                         }
-                        compact.append(", open collar, white buttons");
-                        if (refShort) compact.append(", short sleeve cuffs");
+                        // 164 피클: white buttons는 목표가 흰색일 때만.
+                        // 회색 목표에서 white 토큰이 흰 셔츠로 끌었다(163).
+                        compact.append(", open collar");
+                        compact.append("white".equals(refColor)
+                                ? ", white buttons" : ", buttons");
+                        if (refShort) {
+                            compact.append(", short sleeve cuffs");
+                            // 164 피클: 반소매 참고면 1패스에도 맨팔을 명시.
+                            compact.append(", bare arms, bare forearms");
+                        }
                         // 164: example에 stripe 신호가 없으면 지어내지 않는다.
                         // 163에서 줄무늬 토큰이 소실됐는데, 분석기가 stripe를
                         // 낸 판과 번역기가 지어낸 판을 구분할 수 없었다.
@@ -258,11 +266,13 @@ public final class ImagePromptTranslator {
             // 아예 없어 검은 오프숄더 재생성을 막지 못했다. 회색 참고옷이면
             // 그 방향을 네거티브 맨 앞(하반신 가드 다음)에 둔다.
             if (refMode && RefDeepVPass.isGrayFamily(positive)
-                    && !neg161.contains("black sleeves")) {
+                    && !neg161.contains("white shirt")) {
+                // 164 피클: 회색 목표면 흰 셔츠·연파랑 방향을 막고
+                // (163 흰 긴소매 셔츠 실패), navy sleeves/green shirt는 뺀다.
                 neg161 = (RefDeepVPass.isShortSleeves(positive) ? "long sleeves, " : "")
+                        + "white shirt, light blue shirt, pale blue blouse, "
                         + "black fabric, black top, black sleeves, "
-                        + "off-shoulder, strapless, one shoulder, dark clothing, "
-                        + "navy sleeves, green shirt"
+                        + "off-shoulder, strapless, one shoulder, dark clothing"
                         + (neg161.isEmpty() ? "" : ", " + neg161);
             } else if (refMode && RefDeepVPass.isShortSleeves(positive)
                     && !neg161.contains("off-shoulder")) {
@@ -938,6 +948,12 @@ public final class ImagePromptTranslator {
             if (RefDeepVPass.isShortSleeves(ex)) out = out + ", short sleeves";
             else if (ex.contains("sleeveless")) out = out + ", sleeveless";
             else out = out + (ref.sheer ? ", long sheer lace sleeves" : ", long sleeves");
+        }
+        // 164 피클: 반소매 참고면 1패스 프롬프트에도 맨팔을 명시한다.
+        if (RefDeepVPass.isShortSleeves(ex)
+                && !out.toLowerCase(Locale.ROOT).contains("bare arms")
+                && estimateTokens(out) <= 68) {
+            out = out + ", bare arms, bare forearms";
         }
         return out;
     }
