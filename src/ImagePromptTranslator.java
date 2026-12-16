@@ -437,7 +437,10 @@ public final class ImagePromptTranslator {
                 {"수영복", "wearing swimwear"},
                 {"속옷", SEXY_CORE + ", wearing white lace lingerie, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin"},
                 {"란제리", SEXY_CORE + ", wearing white lace lingerie, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin"},
-                {"브라", "wearing a white lace bra top, visible cleavage gathered at center, large full breasts, round soft natural curves, breasts pressed together"},
+                {"브래지어", "wearing a white lace bra, visible cleavage gathered at center, large full breasts, round soft natural curves, breasts pressed together"},
+                {"브라", "wearing a white lace bra, visible cleavage gathered at center, large full breasts, round soft natural curves, breasts pressed together"},
+                {"팬티", "wearing white opaque lace panties, curvy hips, round buttocks, narrow waist"},
+                {"엉덩이", AdultOutfitIntent.HIPS_PHRASE},
                 {"성인", "adult"},
         };
         StringBuilder found = new StringBuilder();
@@ -465,7 +468,8 @@ public final class ImagePromptTranslator {
 
     private static boolean isAdultSexual(String text) {
         return containsAny(text, new String[]{"성인", "섹시", "야한", "노출", "비키니", "속옷",
-                "가슴", "몸매", "엉덩이", "sexy", "bikini", "lingerie", "nude", "naked", "erotic"});
+                "브래지어", "팬티", "가슴", "몸매", "엉덩이", "sexy", "bikini", "lingerie",
+                "panties", "nude", "naked", "erotic"});
     }
 
     private static boolean isMinorSexual(String text) {
@@ -533,6 +537,10 @@ public final class ImagePromptTranslator {
         if (ref.textured() && !s.toLowerCase(Locale.ROOT).contains("lace")
                 && estimateTokens(s) <= 62) {
             s = s + ", " + (ref.sheer ? "sheer floral lace fabric" : "lace fabric");
+        }
+        if (AdultOutfitIntent.hipsAsked(original)
+                && !s.toLowerCase(Locale.ROOT).contains("buttocks")) {
+            s += ", " + AdultOutfitIntent.HIPS_PHRASE;
         }
         if (!s.toLowerCase(Locale.ROOT).contains("fully clothed")) {
             s += ", fully clothed";
@@ -605,7 +613,8 @@ public final class ImagePromptTranslator {
     }
 
     private static boolean isLingerieTerm(String word) {
-        return word.equals("속옷") || word.equals("브라") || word.equals("란제리");
+        return word.equals("속옷") || word.equals("브라") || word.equals("브래지어")
+                || word.equals("팬티") || word.equals("란제리");
     }
 
     /**
@@ -613,35 +622,12 @@ public final class ImagePromptTranslator {
      * 부정어가 붙으면 명시 지시가 아니다(107, 피클 부정어 처리).
      */
     public static boolean isExplicitLingerie(String text) {
-        if (text == null) return false;
-        String lower = text.toLowerCase(Locale.ROOT);
-        String[] terms = {"속옷", "란제리", "브라", "lingerie", "underwear"};
-        String[] negations = {"말고", "아니", "빼", "안 ", "안입", "금지", "싫"};
-        for (String term : terms) {
-            int from = 0;
-            while (true) {
-                int at = lower.indexOf(term, from);
-                if (at < 0) break;
-                String around = lower.substring(Math.max(0, at - 6),
-                        Math.min(lower.length(), at + term.length() + 8));
-                boolean negated = false;
-                for (String neg : negations) if (around.contains(neg)) negated = true;
-                if (!negated) return true;
-                from = at + term.length();
-            }
-        }
-        return false;
+        return AdultOutfitIntent.explicitUnderwear(text);
     }
 
     /** 속옷 명시 지시일 때만 쓰는 프롬프트. 색 미지정이면 흰색 기본. */
     private static String explicitLingerieOutfit(String original) {
-        String color = "white";
-        if (containsAny(original, new String[]{"빨간", "빨강", "레드", "red"})) color = "red";
-        else if (containsAny(original, new String[]{"검정", "검은", "블랙", "black"})) color = "black";
-        else if (containsAny(original, new String[]{"분홍", "핑크", "pink"})) color = "pink";
-        else if (containsAny(original, new String[]{"파란", "파랑", "블루", "blue"})) color = "navy blue";
-        return SEXY_CORE + ", "
-                + color + " lace lingerie, tight fitted bodice, defined underbust, narrow waist, bright even lighting, softly lit skin";
+        return AdultOutfitIntent.underwearPrompt(original, SEXY_CORE);
     }
 
     private static boolean isExplicitAdult(String text) {
@@ -656,8 +642,9 @@ public final class ImagePromptTranslator {
         // 옷 변경으로 잡히지 않고 폰 두뇌 번역으로 새었다.
         return containsAny(text, new String[]{"옷", "상의", "하의", "의상", "차림", "드레스", "원피스",
                 "셔츠", "자켓", "재킷", "코트", "섹시", "가슴", "가슴골", "넥라인", "오프숄더",
-                "속옷", "브라", "란제리", "입혀", "입어", "참고 옷", "같은 옷", "이 옷",
-                "outfit", "clothes", "top", "dress", "sexy", "cleavage", "neckline", "off-shoulder"})
+                "속옷", "브라", "브래지어", "팬티", "란제리", "엉덩이", "입혀", "입어",
+                "참고 옷", "같은 옷", "이 옷", "outfit", "clothes", "top", "dress",
+                "sexy", "cleavage", "neckline", "off-shoulder", "panties", "hips"})
                 || OutfitTaxonomy.find(text, "") != null;
     }
 
@@ -711,7 +698,8 @@ public final class ImagePromptTranslator {
                     "buttons", "button-up shirt", "placket",
                     "flat chest", "small bust", "modest bust",
                     "separated breasts", "wide gap",
-                    "plastic", "exposed nipples");
+                    "plastic", "exposed nipples",
+                    AdultOutfitIntent.LOWER_GUARD_NEG);
         }
         boolean exampleDeepV = exampleDesc != null
                 && exampleDesc.toLowerCase(Locale.ROOT).contains("deep plunging");
@@ -735,13 +723,14 @@ public final class ImagePromptTranslator {
                     ref.sheer ? "" : "sheer",
                     ref.sheer ? "" : "see-through",
                     ref.textured() ? "smooth plain fabric, flat matte cotton" : "",
-                    ref.sheer ? "lingerie" : "bra, lingerie",
+                    ref.sheer ? "lingerie" : "bra, lingerie, panties",
                     "flat chest", "small bust", "modest bust",
                     "separated breasts", "wide gap",
                     "plastic", "exposed nipples");
         }
         if (isClothingChange(original) && !isExplicitAdult(original)) {
-            return base + ", nude, naked, underwear, bra, exposed nipples, topless";
+            return base + ", nude, naked, underwear, bra, panties, exposed nipples, topless, "
+                    + AdultOutfitIntent.LOWER_GUARD_NEG;
         }
         return base;
     }
