@@ -143,7 +143,10 @@ public final class ImagePromptTranslator {
                             .replaceAll("(?i),?\\s*(sheer floral lace fabric|lace fabric|lace trim[^,]*)", "")
                             .replaceAll("(?i)\\blace\\b\\s*", "")
                             .replaceAll("(?i)long sheer lace sleeves|long lace sleeves|long sleeves",
-                                    exLow.contains("short sleeves") ? "short sleeves" : "")
+                                    // 161 피클 21:50: 긴소매 참고옷의 long sleeves를
+                                    // 지우면 반소매로 바뀐다. 참고 소매 그대로 유지.
+                                    RefDeepVPass.isShortSleeves(exLow) ? "short sleeves"
+                                            : exLow.contains("long sleeves") ? "long sleeves" : "")
                             .replaceAll("(?i)\\bdress\\b", exLow.contains("shirt") ? "shirt" : "top")
                             .replaceAll("(?i),?\\s*(pleated skirt|fitted mini skirt|skirt)", "")
                             .replaceAll(",\\s*,", ",").replaceAll("^[,\\s]+", "").trim();
@@ -164,10 +167,20 @@ public final class ImagePromptTranslator {
                     }
                     if (low158.contains("shirt") && exLow.contains("deep plunging")) {
                         front.append("open folded shirt collar, white buttons, "
-                                + "button placket, short sleeve cuffs, ");
+                                + "button placket, ");
+                        // 161 피클 21:50: short sleeve cuffs는 참고가 반소매일
+                        // 때만. 긴소매 참고옷에 붙이면 반소매로 바뀐다.
+                        if (RefDeepVPass.isShortSleeves(exLow)) {
+                            front.append("short sleeve cuffs, ");
+                        }
                     }
-                    if (exLow.contains("short sleeves") && !low158.contains("bare forearms")) {
+                    if (RefDeepVPass.isShortSleeves(exLow) && !low158.contains("bare forearms")) {
                         front.append("bare forearms, ");
+                    }
+                    // 161 피클 21:50: 긴소매 참고옷은 본체 조립에서 long
+                    // sleeves가 빠져 소매 종류가 사라졌다. 앞토큰으로 보존.
+                    if (exLow.contains("long sleeves") && !low158.contains("long sleeves")) {
+                        front.append("long sleeves, ");
                     }
                     // 161: stripe가 이미 있어도 단추 풀림·레이스 브라 앞토큰은
                     // 따로 붙인다(160에서 stripe 존재 시 둘 다 빠졌다).
