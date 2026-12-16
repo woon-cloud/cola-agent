@@ -358,15 +358,17 @@ public final class ImageEngine {
     public static volatile float lastShoulderBandOpenPct = -1f;
     public static volatile float lastArmOpenPct = -1f;
     public static volatile boolean lastKeepFace = true;
-    /** 163 진단: 참고옷 init 중화 채움색·재시도 여부. */
+    /** 163 진단: 참고옷 init 중화 채움색·재시도 여부. 164: 스캐폴드 구역% 포함. */
     public static volatile String lastRepaintDiag = "";
+    /** 164 진단: 단계별 시드(p1/p2). 같은 조건 재현·비교용. */
+    private static volatile String lastSeedDiag = "";
+    /** 164 진단: 1패스 합성본과 pass2 후 지표 분리(p1/p2). */
+    private static volatile String lastStageDiag = "";
     /** 163: 재시도 때만 CFG를 덮는다. 0이면 기본 규칙. */
     private static volatile float cfgOverride = 0f;
     /** 전용 이미지 JNI 컨텍스트 핸들. 0이면 없음. */
     private static long nativeCtx = 0L;
     private static String nativeModelPath = null;
-    private static volatile long kleinResidentCtx = 0L;
-    private static volatile long kleinLastUsedMs = 0L;
     /** 진단용: 마지막 모델 로드 시간(ms)과 재사용 여부. -1이면 아직 로드 전. */
     private static volatile long lastModelLoadMs = -1L;
     private static volatile boolean lastModelReused = false;
@@ -442,22 +444,14 @@ public final class ImageEngine {
      * 정상 기기까지 막히므로, 그때는 낮은 기준만 본다.
      */
     private static long memoryNeedBytes() {
-        long resident; String path;
-        synchronized (STATE_LOCK) { resident = nativeCtx; path = nativeModelPath; }
-        // 151 피클: nativeCtx가 Klein이면 SD 상주 기준(700MB)으로 낮추면 안 된다.
-        if (resident != 0L && !"klein".equals(path)) return 700L * 1024 * 1024;
+        long resident;
+        synchronized (STATE_LOCK) { resident = nativeCtx; }
+        if (resident != 0L) return 700L * 1024 * 1024;
         return 1600L * 1024 * 1024;
     }
 
-    /** 151 피클 실측: Klein은 CPU 1스텝이 워치독 150초를 넘어 기본 경로에서 뺀다. 시험 토글로만. */
-    public static boolean kleinTrialEnabled(Context context) {
-        return context.getSharedPreferences("owner", Context.MODE_PRIVATE)
-                .getBoolean("klein_trial", false);
-    }
-    public static void setKleinTrialEnabled(Context context, boolean on) {
-        context.getSharedPreferences("owner", Context.MODE_PRIVATE).edit()
-                .putBoolean("klein_trial", on).apply();
-    }
+    // 164: 참조 편집 전용 엔진은 폰 완주 실측이 없어 토글까지 제거했다.
+    // 이미지 경로는 SD 인페인팅 하나로 통일한다.
 
     /**
      * 이전 실행에서 이미지 생성 중 앱이 죽었는지 확인한다.
@@ -720,6 +714,8 @@ public final class ImageEngine {
         lastCollarBandOpenPct = -1f; lastShoulderBandOpenPct = -1f; lastArmOpenPct = -1f;
         lastRefArmHairSkipPct = -1f;
         lastRepaintDiag = "";
+        lastSeedDiag = "";
+        lastStageDiag = "";
         cfgOverride = 0f;
         long token = generationToken.incrementAndGet();
         generating = true;
@@ -790,26 +786,18 @@ public final class ImageEngine {
      *  Gemma와 이미지 모델이 동시에 메모리에 남지 않게 한다. */
     public static void releaseNativeIfIdle() {
         if (generating || HeavyWorkGate.imageWorkActive()) return;
-        // 143 피클: Klein은 3분 idle까지 유지해 연속 수정 재로드(5.36GB)를 피한다.
-        if (kleinResidentCtx != 0L && System.currentTimeMillis() - kleinLastUsedMs < 180000L) return;
         closeNativeInternal();
     }
 
     private static void closeNativeInternal() {
-        long handle; long kleinHandle;
+        long handle;
         synchronized (STATE_LOCK) {
             handle = nativeCtx;
-            kleinHandle = kleinResidentCtx;
             nativeCtx = 0L;
-            kleinResidentCtx = 0L;
             nativeModelPath = null;
         }
-        // 151 피클 P0: SD·Klein 컨텍스트가 동시에 살아 있으면 둘 다 닫는다(누수 방지).
         if (handle != 0L) {
             try { NativeSd.nativeDestroy(handle); } catch (Throwable ignored) {}
-        }
-        if (kleinHandle != 0L && kleinHandle != handle) {
-            try { NativeSd.nativeDestroy(kleinHandle); } catch (Throwable ignored) {}
         }
     }
 
@@ -904,7 +892,7 @@ public final class ImageEngine {
         new Thread(() -> {
             boolean gate = false;
             try {
-                // 최종점검: preload가 게이트 밖이라 Klein 판과 겹쳐 이중 컨텍스트가 생기던 경합 차단.
+                // 최종점검: preload가 게이트 밖이라 생성 판과 겹쳐 이중 컨텍스트가 생기던 경합 차단.
                 gate = ENGINE_GATE.tryAcquire();
                 if (gate && !generating) ensureNative(app);
             } catch (Throwable ignored) {
@@ -1204,6 +1192,15 @@ public final class ImageEngine {
         // 154(피클): 토큰 수만으로는 경로 재구성이 안 돼 prompt 앞 120자·lookId·keepFace를 남긴다.
         String p120 = prompt == null ? "" : prompt.trim();
         if (p120.length() > 120) p120 = p120.substring(0, 120);
+        // 164: stripe 토큰이 프롬프트/example 어디에서 왔는지 구분한다.
+        String promptLower = prompt == null ? ""
+                : prompt.toLowerCase(java.util.Locale.ROOT);
+        String stripeDiag = " · stripeTok="
+                + (promptLower.contains("stripe") ? 1 : 0)
+                + "·exampleStripe="
+                + (lastExampleDesc != null
+                        && lastExampleDesc.toLowerCase(java.util.Locale.ROOT)
+                                .contains("stripe") ? 1 : 0);
         return String.format(java.util.Locale.US,
                 " · promptTok≈%d · negTok≈%d · example=%s · lookId=%s · keepFace=%s"
                         + " · wristCloth=%.2f · trimB=%.2f · armFill%%=%.1f · armHairSkip%%=%.1f"
@@ -1220,7 +1217,8 @@ public final class ImageEngine {
                         + (ExampleClothing.lastExampleDiag.isEmpty() ? ""
                                 : " · " + ExampleClothing.lastExampleDiag),
                 (prompt == null ? "" : prompt.trim().replace('\n', ' ')),
-                (negativePrompt == null ? "" : negativePrompt.trim().replace('\n', ' ')));
+                (negativePrompt == null ? "" : negativePrompt.trim().replace('\n', ' ')))
+                + stripeDiag + lastSeedDiag + lastStageDiag;
     }
 
     /** 105 진단: 마스크 안 |생성-원본| 평균을 세로 중앙 기준 위/아래로. */
@@ -1261,8 +1259,47 @@ public final class ImageEngine {
         }
     }
 
-    /** 163: init 사본의 마스크 안쪽을 목표 옷 색으로 중화해 돌려준다. 실패하면 원본. */
-    private static Bitmap neutralizeInit(Bitmap init, Bitmap mask, String prompt) {
+    /**
+     * 164 스캐폴드 기하(원본 정규화 {중심x, 턱y, 얼굴폭}). 분할 쐐기·
+     * faceBox·jaw를 우선하고, 없으면 얼굴 검출 대체값을 쓴다.
+     * 둘 다 못 구하면 null(단색 중화 폴백).
+     */
+    private static float[] scaffoldGeometry(Bitmap src) {
+        try {
+            if (src == null) return null;
+            int w = src.getWidth(), h = src.getHeight();
+            float cx, jaw, faceW;
+            if (lastAutoSegUsed && lastSegmentation != null
+                    && lastSegmentation.wedge != null) {
+                float[] fb = lastSegmentation.faceBoxFor(w, h);
+                if (fb == null || fb.length < 3) return null;
+                cx = lastSegmentation.wedge[0];
+                jaw = lastSegmentation.jawYFor(w, h);
+                faceW = fb[2];
+            } else {
+                float[] face = detectFace(src);
+                if (face == null) return null;
+                float fy = faceFy(face[2], w, h);
+                cx = face[0];
+                jaw = jawY(face[1], fy);
+                faceW = face[2] * 1.84f; // maskDiag faceBox 근사와 같은 환산
+            }
+            if (faceW < 0.05f || faceW > 0.60f || cx < 0.05f || cx > 0.95f
+                    || jaw < -0.10f || jaw > 0.85f) return null;
+            return new float[]{cx, jaw, faceW};
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    /**
+     * 163/164: init 사본의 마스크 안쪽을 중화해 돌려준다. 실패하면 원본.
+     * geom은 이 init 좌표계의 {중심x, 턱y, 얼굴폭} 정규화값이며,
+     * 있으면 단색 대신 레이아웃 스캐폴드(RefRepaint.scaffold)를 칠하고,
+     * 없으면 기존 단색 중화로 폴백한다. 진단에 구역별 비율을 남긴다.
+     */
+    private static Bitmap neutralizeInit(Bitmap init, Bitmap mask, String prompt,
+                                         float[] geom) {
         try {
             if (init == null || mask == null
                     || init.getWidth() != mask.getWidth()
@@ -1273,15 +1310,96 @@ public final class ImageEngine {
             init.getPixels(initPx, 0, w, 0, 0, w, h);
             mask.getPixels(maskPx, 0, w, 0, 0, w, h);
             int fill = RefRepaint.fillColorFor(prompt);
-            long changed = RefRepaint.neutralize(initPx, maskPx, fill);
-            if (changed == 0) return init;
-            lastRepaintDiag = String.format(java.util.Locale.US,
-                    " · repaintFill=#%06X(%.1f%%)", fill & 0xFFFFFF,
-                    changed * 100.0 / Math.max(1, w * h)) + lastRepaintDiag;
+            String lower = prompt == null ? ""
+                    : prompt.toLowerCase(java.util.Locale.ROOT);
+            long[] counts = null;
+            int[] skin = null;
+            if (geom != null && geom.length >= 3) {
+                skin = RefRepaint.sampleSkin(initPx, maskPx, w, h,
+                        geom[0], geom[1], geom[2]);
+                counts = RefRepaint.scaffold(initPx, maskPx, w, h, fill,
+                        skin[0], geom[0], geom[1], geom[2],
+                        RefDeepVPass.isShortSleeves(lower),
+                        lower.contains("deep plunging")
+                                || lower.contains("visible cleavage"),
+                        lower.contains("shirt") || lower.contains("buttons")
+                                || lower.contains("placket"));
+                if (counts[0] == 0) counts = null;
+            }
+            long changed;
+            if (counts != null) {
+                changed = counts[0];
+                lastRepaintDiag = String.format(java.util.Locale.US,
+                        " · scaffoldFill=#%06X(%.1f%%)·V피부%.1f%%·전완피부%.1f%%"
+                                + "·플래킷%.2f%%·피부#%06X(%s)·geom=%.2f/%.2f/%.2f",
+                        fill & 0xFFFFFF, changed * 100.0 / Math.max(1, w * h),
+                        counts[1] * 100.0 / Math.max(1, changed),
+                        counts[2] * 100.0 / Math.max(1, changed),
+                        counts[3] * 100.0 / Math.max(1, changed),
+                        skin[0] & 0xFFFFFF,
+                        skin[1] >= 20 ? "샘플" + skin[1] : "기본값",
+                        geom[0], geom[1], geom[2]) + lastRepaintDiag;
+            } else {
+                changed = RefRepaint.neutralize(initPx, maskPx, fill);
+                if (changed == 0) return init;
+                lastRepaintDiag = String.format(java.util.Locale.US,
+                        " · repaintFill=#%06X(%.1f%%,스캐폴드폴백)",
+                        fill & 0xFFFFFF,
+                        changed * 100.0 / Math.max(1, w * h)) + lastRepaintDiag;
+            }
             return Bitmap.createBitmap(initPx, w, h, Bitmap.Config.ARGB_8888);
         } catch (Throwable e) {
             return init;
         }
+    }
+
+    /** 164: 단계 시드를 만들고 진단에 남긴다. 고정 시드 구조는 아직 없어
+     *  매 판 새 시드지만, 기록이 있어야 판끼리 조건 비교가 된다. */
+    private static long nextSeed(boolean secondPass) {
+        long seed = System.currentTimeMillis() % 100000000L;
+        lastSeedDiag = lastSeedDiag + (lastSeedDiag.isEmpty() ? " · " : "·")
+                + (secondPass ? "seedP2=" : "seedP1=") + seed;
+        return seed;
+    }
+
+    /**
+     * 164 단계 지표: 기존 genDeltaHair 지표(chestLight/cleavDip/vOpen/
+     * chestDark)를 재사용해 p1/p2를 분리 표기한다. 지표 미달이면
+     * (cleavDip<1.15 또는 vOpen<1.2) 미달로 표시만 하고 재시도 기준은
+     * 기존 genΔ 문턱을 유지한다. 측정 불가면 그 사실을 남긴다.
+     */
+    private static String stageDiag(String label, Bitmap source, Bitmap result) {
+        try {
+            String metrics = genDeltaHair(source, result);
+            if (metrics == null || metrics.isEmpty()) {
+                return " · " + label + "[지표측정불가]";
+            }
+            String chestLight = metricValue(metrics, "chestLight%=");
+            String chestDark = metricValue(metrics, "chestDark%=");
+            String cleavDip = metricValue(metrics, "cleavDip=");
+            String vOpen = metricValue(metrics, "vOpen=");
+            boolean under = false;
+            try {
+                under = Double.parseDouble(cleavDip) < 1.15
+                        || Double.parseDouble(vOpen) < 1.2;
+            } catch (Throwable ignored) {}
+            return String.format(java.util.Locale.US,
+                    " · %s[chestLight%%=%s·chestDark%%=%s·cleavDip=%s·vOpen=%s%s]",
+                    label, chestLight, chestDark, cleavDip, vOpen,
+                    under ? "·지표미달" : "");
+        } catch (Throwable e) {
+            return " · " + label + "[지표측정불가]";
+        }
+    }
+
+    private static String metricValue(String metrics, String key) {
+        int at = metrics.indexOf(key);
+        if (at < 0) return "?";
+        int from = at + key.length();
+        int to = from;
+        while (to < metrics.length()
+                && "0123456789.".indexOf(metrics.charAt(to)) >= 0) to++;
+        return to > from ? metrics.substring(from, to) : "?";
     }
 
     /** 163: 마스크 안 변화량 숫자판(256px 축소). 측정 실패 -1. */
@@ -1430,9 +1548,10 @@ public final class ImageEngine {
         lastKeepFace = keepFace;
         // 162: 참고옷이면 강도 하한 98%. 원본 어두운 옷으로 복원되는 것을 막는다.
         if (lastReferenceAsIs) strength = Math.max(strength, RefDeepVPass.REF_STRENGTH_FLOOR);
-        if (!NativeSd.available() && !KleinEngine.ready(context)) throw new IllegalStateException(IMG2IMG_UNSUPPORTED_MESSAGE);
-        if (!ready(context) && !KleinEngine.ready(context)) throw new IllegalStateException(
-                "사진 수정 전용 모델이 아직 없어요. 이미지 AI 화면에서 Klein 약 5.36GB(또는 SD 약 1.75GB) 모델을 한 번 받아주세요.");
+        // 164: 진입 게이트는 SD 기준 하나로 통일한다.
+        if (!NativeSd.available()) throw new IllegalStateException(IMG2IMG_UNSUPPORTED_MESSAGE);
+        if (!ready(context)) throw new IllegalStateException(
+                "사진 수정 전용 모델이 아직 없어요. 이미지 AI 화면에서 SD 약 1.75GB 모델을 한 번 받아주세요.");
         // 원본 사진에 검은 띠가 박혀 있으면 잘라낸다. 합성이 원본 픽셀을
         // 보존하므로 띠를 안 자르면 결과에도 검은 띠가 그대로 남는다.
         int[] crop = blackBorderCrop(source);
@@ -1472,30 +1591,7 @@ public final class ImageEngine {
                 : addFaceToMask(src, useMask);
         // 158: 참고 반소매+깊은 V 마스크 보정(아래 refTopMaskAdjust 주석).
         useMask = refTopMaskAdjust(src, useMask, prompt, keepFace);
-        // 142: Klein이 준비됐으면 참조 편집으로 실제 사진 수정을 돌리고,
-        // 마스크 밖은 원본 합성으로 얼굴·배경을 보존한다. 실패하면 기존 SD로 폴백.
-        // 149: 폴백 이유를 SD 진단이 덮어써 사라지던 버그 수정. kleinNote로 보존한다.
-        String kleinNote = "";
-        if (KleinEngine.ready(context) && (kleinTrialEnabled(context) || !ready(context))) {
-            try {
-                lastPass2Diag = " · pass2=건너뜀(경로klein) · 경로=klein";
-                return kleinEdit(context, src, useMask, prompt, negativePrompt, keepFace, stepProgress);
-            } catch (Throwable e) {
-                // stall/timeout 뒤 SD 전체 판을 새로 시작하면 150초+600초 낭비. 시험 경로는 여기서 멈춘다.
-                if ("user".equals(cancelReason) || "stall".equals(cancelReason) || "timeout".equals(cancelReason)) {
-                    if (e instanceof Exception) throw (Exception) e;
-                    throw new IllegalStateException("Klein 중단: " + e, e);
-                }
-                kleinNote = "Klein 실패로 SD 폴백: " + e.getMessage() + " · ";
-                // 150: Klein 메모리를 먼저 회수해야 SD가 눌리지 않는다(시작가용 5.5→2.2GB 실측).
-                closeNativeInternal(); System.gc();
-                if (!ready(context)) { if (e instanceof Exception) throw (Exception) e; throw new IllegalStateException("Klein 실패: " + e, e); }
-            }
-        } else if (KleinEngine.ready(context)) {
-            kleinNote = "Klein 시험 꺼짐(기본 SD): 1스텝 150초 초과 실측 · ";
-        } else {
-            kleinNote = "Klein 미준비로 SD 사용: " + KleinEngine.readyDiag(context) + " · ";
-        }
+        // 164: 참조 편집 전용 엔진 분기 제거. SD 인페인팅이 유일한 경로다.
         acquireEngine();
         long token = 0L;
         try {
@@ -1510,7 +1606,7 @@ public final class ImageEngine {
             // 옷 변경은 안전 단계와 무관하게 크롭 인페인팅을 강제한다.
             // 전체 프레임으로 가면 옷 영역 픽셀이 너무 적어 넥라인이 안 바뀐다.
             int[] cropBox = inpaintCropBox(useMask, src, cropSize);
-            diagnosticContext = diagnosticContext + kleinNote + "강도 "
+            diagnosticContext = diagnosticContext + "강도 "
                     + Math.round(Math.max(0.50f, Math.min(1.0f, strength)) * 100)
                     + "%" + maskDiag(src, useMask, cropBox);
             if (cropBox != null) {
@@ -1532,8 +1628,13 @@ public final class ImageEngine {
                         }
                         double retryDelta = retry == null ? -1
                                 : maskDeltaBitmap(src, retry, useMask);
-                        lastRepaintDiag = String.format(java.util.Locale.US,
-                                " · repaintRetry=1(delta %.1f→%.1f)", delta, retryDelta);
+                        // 164: 재시도 진단은 스캐폴드 진단을 덮지 않고 뒤에 붙인다.
+                        lastRepaintDiag = lastRepaintDiag + String.format(java.util.Locale.US,
+                                " · repaintRetry=1(delta %.1f→%.1f,문턱%.1f%s)",
+                                delta, retryDelta, RefRepaint.RETRY_DELTA_THRESHOLD,
+                                retryDelta >= 0
+                                        && retryDelta < RefRepaint.RETRY_DELTA_THRESHOLD
+                                        ? ",재시도후도미달" : "");
                         if (retry != null && retryDelta > delta) {
                             recycleIfOther(cropped, retry);
                             cropped = retry;
@@ -1541,13 +1642,14 @@ public final class ImageEngine {
                             recycleIfOther(retry, cropped);
                         }
                     } else {
-                        lastRepaintDiag = String.format(java.util.Locale.US,
-                                " · repaintRetry=0(delta %.1f)", delta);
+                        lastRepaintDiag = lastRepaintDiag + String.format(java.util.Locale.US,
+                                " · repaintRetry=0(delta %.1f,문턱%.1f)", delta,
+                                RefRepaint.RETRY_DELTA_THRESHOLD);
                     }
                 }
                 if (cropped != null) {
                     lastGenDelta = genDelta(src, cropped, useMask);
-                    diagnosticContext = kleinNote + "강도 "
+                    diagnosticContext = "강도 "
                             + Math.round(Math.max(0.50f, Math.min(1.0f, strength)) * 100)
                             + "% · " + modelDiag(context)
                             + maskDiag(src, useMask, cropBox) + lastGenDelta;
@@ -1559,6 +1661,8 @@ public final class ImageEngine {
                     // 340px 크롭·강도 0.55·16스텝 2패스를 실제로 연결한다.
                     // (114까지는 함수만 있고 호출이 없었다.)
                     Bitmap composited = compositeMasked(src, cropped, useMask, prompt, keepFace);
+                    // 164: pass2 전 1패스 합성본 지표를 먼저 남긴다.
+                    lastStageDiag = stageDiag("p1", src, composited);
                     // 128: 1패스 생성본(cropped)은 합성에 다 썼으니 2패스 전에 바로 돌려준다.
                     //      127 실기기에서 2패스 무렵 프로세스가 통째로 잘렸다(14분 43초).
                     //      전체 크기 비트맵 하나가 그대로 남아 있던 것이 피크에 그대로 더해졌다.
@@ -1569,7 +1673,10 @@ public final class ImageEngine {
                     if (pass2 != null) {
                         Bitmap previous = composited;
                         composited = pass2;
+                        lastStageDiag = lastStageDiag + stageDiag("p2", src, composited);
                         recycleIfOther(previous, pass2);
+                    } else {
+                        lastStageDiag = lastStageDiag + " · p2[없음]";
                     }
                     composited = trimBlackBorders(composited);
                     if (stepProgress != null) {
@@ -1583,7 +1690,7 @@ public final class ImageEngine {
                 }
                 // 크롭이 실패했는데 전체 프레임으로 다시 돌리면 같은 시간을 또 써서
                 // 10분 타임아웃에 걸렸다. 재시도 없이 이유를 바로 보여준다.
-                diagnosticContext = kleinNote + "강도 "
+                diagnosticContext = "강도 "
                         + Math.round(Math.max(0.50f, Math.min(1.0f, strength)) * 100)
                         + "% · " + modelDiag(context)
                         + maskDiag(src, useMask, cropBox);
@@ -1594,7 +1701,14 @@ public final class ImageEngine {
             Letterbox box = letterbox(src, size);
             Letterbox maskBox = letterboxMask(useMask, size, box);
             if (lastReferenceAsIs) {
-                Bitmap neutral = neutralizeInit(box.canvas, maskBox.canvas, prompt);
+                // 164: 전체프레임도 스캐폴드. 기하를 letterbox 캔버스 좌표로 변환.
+                float[] geom = scaffoldGeometry(src);
+                float[] canvasGeom = geom == null ? null : new float[]{
+                        (box.x + geom[0] * box.width) / (float) size,
+                        (box.y + geom[1] * box.height) / (float) size,
+                        geom[2] * box.width / (float) size};
+                Bitmap neutral = neutralizeInit(box.canvas, maskBox.canvas, prompt,
+                        canvasGeom);
                 if (neutral != null) box.canvas = neutral;
             }
             byte[] rgb = bitmapToRgb(box.canvas);
@@ -1606,7 +1720,7 @@ public final class ImageEngine {
             String inpaintError = "";
             try {
                 long handle = ensureNative(context);
-                diagnosticContext = kleinNote + "강도 " + Math.round(useStrength * 100)
+                diagnosticContext = "강도 " + Math.round(useStrength * 100)
                         + "% · " + modelDiag(context)
                         + maskDiag(src, useMask, null);
                 checkToken(token);
@@ -1617,7 +1731,7 @@ public final class ImageEngine {
                                 negativePrompt == null ? "" : negativePrompt, rgb, maskGray,
                                 size, size, useStrength, steps,
                                 lastReferenceAsIs ? RefDeepVPass.REF_CFG : modelCfg(context),
-                                System.currentTimeMillis() % 100000000L));
+                                nextSeed(false)));
             } catch (IllegalStateException e) {
                 if (generationToken.get() != token) throw e;
                 inpaintError = e.getMessage() == null ? "" : e.getMessage();
@@ -1631,7 +1745,7 @@ public final class ImageEngine {
                 Bitmap fallback = fallbackImg2Img(context, src, prompt,
                         negativePrompt, useStrength, stepProgress, token, keepFace);
                 if (fallback != null) {
-                    lastDiagnostic = "진단: " + kleinNote + "인페인팅 실패로 폴백(img2img) 사용 · 강도 "
+                    lastDiagnostic = "진단: 인페인팅 실패로 폴백(img2img) 사용 · 강도 "
                             + Math.round(useStrength * 100) + "% · " + modelDiag(context)
                             + maskDiag(src, useMask, null)
                             + (inpaintError.isEmpty() ? "" : " · 오류: " + inpaintError);
@@ -1651,11 +1765,17 @@ public final class ImageEngine {
             diagnosticContext = diagnosticContext + lastGenDelta;
             lastDiagnostic = runDiagnostic();
             Bitmap composited2 = compositeMasked(src, restored, useMask, prompt, keepFace);
+            lastStageDiag = stageDiag("p1", src, composited2);
             // 160: 전체프레임 경로에도 pass2를 연결한다(크롭 경로에만 있었다).
             Bitmap pass2Full = necklineSecondPass(context, composited2, useMask,
                     prompt, negativePrompt, token, cropSize, steps, keepFace,
                     detailPass);
-            if (pass2Full != null) composited2 = pass2Full;
+            if (pass2Full != null) {
+                composited2 = pass2Full;
+                lastStageDiag = lastStageDiag + stageDiag("p2", src, composited2);
+            } else {
+                lastStageDiag = lastStageDiag + " · p2[없음]";
+            }
             composited2 = trimBlackBorders(composited2);
             diagnosticContext = diagnosticContext + tokenDiag(prompt, negativePrompt)
                     + lastPass2Diag + genDeltaHair(src, composited2);
@@ -1755,8 +1875,17 @@ public final class ImageEngine {
             }
             // 163: 참고 모드면 마스크 안 init 픽셀을 목표 옷 색으로 중화한다.
             // 원본 검은 옷이 init 조건에 실려 프롬프트를 이기던 구조를 끊는다.
-            if (lastReferenceAsIs) {
-                Bitmap neutral = neutralizeInit(initCrop, maskCrop, prompt);
+            // 164: pass2에서는 중화하지 않는다. 163에서 pass2 중화가 중앙
+            // 셔츠를 단색에서 재생성해 단추 기둥 중복·흰색화를 만들었다.
+            // pass2 init은 1패스 합성본 그대로 조건으로 준다.
+            if (lastReferenceAsIs && !secondPass) {
+                // 스캐폴드 기하를 크롭 좌표계로 변환해 전달한다.
+                float[] geom = scaffoldGeometry(src);
+                float[] cropGeom = geom == null ? null : new float[]{
+                        (geom[0] * src.getWidth() - box[0]) / (float) box[2],
+                        (geom[1] * src.getHeight() - box[1]) / (float) box[3],
+                        geom[2] * src.getWidth() / (float) box[2]};
+                Bitmap neutral = neutralizeInit(initCrop, maskCrop, prompt, cropGeom);
                 if (neutral != null && neutral != initCrop) {
                     if (initCrop != src) recycleQuietly(initCrop);
                     initCrop = neutral;
@@ -1794,7 +1923,7 @@ public final class ImageEngine {
                             cropSize, cropSize, useStrength,
                             steps, cfgOverride > 0f ? cfgOverride
                                     : lastReferenceAsIs ? RefDeepVPass.REF_CFG : 8.5f,
-                            System.currentTimeMillis() % 100000000L)); // 162 참고옷 CFG 10
+                            nextSeed(secondPass)));
             checkToken(token);
             if (out == null || out.length != cropSize * cropSize * 3) {
                 return null;
@@ -3246,122 +3375,8 @@ public final class ImageEngine {
     }
 
 
-    /** 143 피클: Klein 마스크 bbox 크롭·768~1024·게이트 6.6GB·idle 유지. */
-    private static Bitmap kleinEdit(Context context, Bitmap src, Bitmap useMask,
-                                    String prompt, String negativePrompt, boolean keepFace,
-                                    StepProgress stepProgress) throws Exception {
-        acquireEngine();
-        long token = 0L;
-        try {
-            token = beginGeneration(context, "klein");
-            startProgressPoller(stepProgress, token);
-            if (!KleinEngine.loadLibrary(context)) throw new IllegalStateException("Klein manifest 검증/로드 실패");
-            boolean resident = kleinResidentCtx != 0L;
-            if (!resident) closeNativeInternal();
-            LocalBrain.unloadModel();
-            System.gc();
-            long avail = availMemBytes(context); // unload 뒤 재측정
-            long need = resident ? 1200L*1024*1024 : 3900L*1024*1024; // 149: 가중치 mmap이라 6.6GB 게이트는 S25 가용메모리에서 상시 폴백이 됐다
-            if (avail > 0 && avail < need) throw new IllegalStateException("Klein 메모리 부족(가용 " + gbText(avail) + ", 필요 " + gbText(need) + ")");
-            long loadStart = System.currentTimeMillis();
-            long kleinCtx = resident ? kleinResidentCtx : NativeSd.nativeCreateKlein(
-                    KleinEngine.diffusionFile(context).getAbsolutePath(),
-                    KleinEngine.llmFile(context).getAbsolutePath(),
-                    KleinEngine.vaeFile(context).getAbsolutePath(), NATIVE_THREADS);
-            long loadMs = System.currentTimeMillis() - loadStart;
-            if (kleinCtx == 0L) throw new IllegalStateException("Klein 컨텍스트 생성 실패 " + NativeSd.nativeLastError());
-            kleinResidentCtx = kleinCtx;
-            synchronized (STATE_LOCK) { nativeCtx = kleinCtx; nativeModelPath = "klein"; }
-            int size = 512, steps = 4; // 150 실측: 768px 0/4스텝 767초 멈춤. 완주 조합부터.
-            lastRunSize = size; lastRunSteps = steps;
-            if (stepProgress != null) stepProgress.on(0, steps);
-            int[] cropBox = inpaintCropBox(useMask, src, size);
-            Bitmap region = cropBox != null ? Bitmap.createBitmap(src, cropBox[0], cropBox[1], cropBox[2], cropBox[3]) : src;
-            Letterbox box = letterbox(region, size);
-            byte[] rgb = bitmapToRgb(box.canvas);
-            String editPrompt = "Edit this photo: " + (prompt == null ? "" : prompt)
-                    + ". Keep the same person, face, hair, pose, hands, props and background unchanged. "
-                    + "Only change the clothing area as described. Photorealistic, natural skin, no text."
-                    + (negativePrompt == null || negativePrompt.isEmpty() ? ""
-                            : " Avoid: " + negativePrompt + ".");
-            diagnosticContext = diagnosticContext + "Klein 4B Q4 · " + size + "px·4스텝·CFG1 · " + (cropBox != null ? "마스크크롭" : "전체프레임폴백")
-                    + " · 로드 " + Math.round(loadMs/1000.0) + "초" + (resident ? "(재사용)" : "")
-                    + " · unload후가용 " + gbText(avail) + maskDiag(src, useMask, cropBox);
-            checkToken(token); markSamplingStart(token);
-            long sampleStart = System.currentTimeMillis();
-            // editPrompt에는 Avoid 네거티브가 섞여 있어 결합 검사는 원본 prompt로 한다.
-            byte[] out = AdultOutfitIntent.runEngineIfAllowed(prompt,
-                    () -> NativeSd.nativeRefEdit(kleinCtx, editPrompt, rgb, size, size, steps, System.currentTimeMillis() % 100000000L));
-            long sampleMs = System.currentTimeMillis() - sampleStart;
-            checkToken(token);
-            if (out == null || out.length != size * size * 3) throw new IllegalStateException("Klein 생성 실패 " + NativeSd.nativeLastError());
-            lastProgressStep = steps; lastProgressTotal = steps;
-            if (stepProgress != null) stepProgress.on(steps, steps);
-            Bitmap generated = rgbToBitmap(out, size, size);
-            Bitmap restoredRegion = unletterbox(generated, box, region);
-            Bitmap restored = src;
-            if (cropBox != null) {
-                Bitmap full = src.copy(Bitmap.Config.ARGB_8888, true);
-                android.graphics.Canvas cv = new android.graphics.Canvas(full);
-                Bitmap scaled = Bitmap.createScaledBitmap(restoredRegion, cropBox[2], cropBox[3], true);
-                cv.drawBitmap(scaled, cropBox[0], cropBox[1], null);
-                restored = full;
-            }
-            restored = matchBorderColor(src, restored, useMask);
-            lastGenDelta = genDelta(src, restored, useMask);
-            float scale = Math.max(src.getWidth(), src.getHeight()) / (float) size;
-            int feather = Math.max(5, Math.round(5 * scale));
-            Bitmap composited = trimBlackBorders(compositeMasked(src, restored, useMask, prompt, keepFace, feather));
-            diagnosticContext = diagnosticContext + " · 샘플링 " + Math.round(sampleMs/1000.0)
-                    + "초 · 스텝평균 " + String.format(java.util.Locale.US, "%.1f초", sampleMs/4000.0)
-                    + " · 페더 " + feather + "px · 마스크밖차이 " + outsideDiffPct(src, composited, useMask) + "%"
-                    + lastGenDelta + genDeltaHair(src, composited);
-            lastDiagnostic = runDiagnostic();
-            kleinLastUsedMs = System.currentTimeMillis();
-            return composited;
-        } finally {
-            if (token != 0L) endGeneration(context, token);
-            releaseEngine();
-        }
-    }
-
-    /** 143: 경계 띠(마스크 1~254) 평균 색 차이만큼 생성본을 이동해 VAE 색 이동을 눅인다. */
-    private static Bitmap matchBorderColor(Bitmap orig, Bitmap gen, Bitmap mask) {
-        try {
-            int w = orig.getWidth(), h = orig.getHeight();
-            Bitmap g = (gen.getWidth()==w && gen.getHeight()==h) ? gen : Bitmap.createScaledBitmap(gen,w,h,true);
-            Bitmap m = (mask.getWidth()==w && mask.getHeight()==h) ? mask : Bitmap.createScaledBitmap(mask,w,h,true);
-            int[] o=new int[w*h], r=new int[w*h], mk=new int[w*h];
-            orig.getPixels(o,0,w,0,0,w,h); g.getPixels(r,0,w,0,0,w,h); m.getPixels(mk,0,w,0,0,w,h);
-            long[] so=new long[3], sr=new long[3]; long n=0;
-            for (int i=0;i<o.length;i++){ int v=Math.max((mk[i]>>16)&0xFF,Math.max((mk[i]>>8)&0xFF,mk[i]&0xFF));
-                if (v>0 && v<255){ n++; for(int c=0;c<3;c++){ so[c]+=(o[i]>>(16-8*c))&0xFF; sr[c]+=(r[i]>>(16-8*c))&0xFF; } } }
-            if (n<50) return g;
-            int[] shift=new int[3];
-            for(int c=0;c<3;c++) shift[c]=(int)Math.max(-16,Math.min(16,Math.round((so[c]-sr[c])/(double)n)));
-            if (shift[0]==0&&shift[1]==0&&shift[2]==0) return g;
-            for (int i=0;i<r.length;i++){ int v=Math.max((mk[i]>>16)&0xFF,Math.max((mk[i]>>8)&0xFF,mk[i]&0xFF)); if(v==0) continue;
-                int rr=Math.max(0,Math.min(255,((r[i]>>16)&0xFF)+shift[0]));
-                int gg=Math.max(0,Math.min(255,((r[i]>>8)&0xFF)+shift[1]));
-                int bb=Math.max(0,Math.min(255,(r[i]&0xFF)+shift[2]));
-                r[i]=0xFF000000|(rr<<16)|(gg<<8)|bb; }
-            return Bitmap.createBitmap(r,w,h,Bitmap.Config.ARGB_8888);
-        } catch (Throwable e) { return gen; }
-    }
-
-    /** 143 회귀: 마스크 밖 픽셀이 원본과 다른 비율(%). 0이어야 한다. */
-    private static String outsideDiffPct(Bitmap orig, Bitmap out, Bitmap mask) {
-        try {
-            int w=Math.min(orig.getWidth(),out.getWidth()), h=Math.min(orig.getHeight(),out.getHeight());
-            Bitmap o=Bitmap.createScaledBitmap(orig,w,h,true), r=Bitmap.createScaledBitmap(out,w,h,true), m=Bitmap.createScaledBitmap(mask,w,h,true);
-            int[] op=new int[w*h], rp=new int[w*h], mp=new int[w*h];
-            o.getPixels(op,0,w,0,0,w,h); r.getPixels(rp,0,w,0,0,w,h); m.getPixels(mp,0,w,0,0,w,h);
-            long n=0,d=0;
-            for(int i=0;i<op.length;i++){ int v=Math.max((mp[i]>>16)&0xFF,Math.max((mp[i]>>8)&0xFF,mp[i]&0xFF));
-                if(v==0){ n++; if(op[i]!=rp[i]) d++; } }
-            return n==0?"?":String.format(java.util.Locale.US,"%.2f",100.0*d/n);
-        } catch(Throwable e){ return "?"; }
-    }
+    // 164: 참조 편집 전용 엔진과 전용 헬퍼(matchBorderColor·
+    // outsideDiffPct)는 폰 완주 실측이 없어 제거했다. SD 경로만 남는다.
 
     /** 엔진을 닫는다. 생성 중이면 취소만 보내고 close는 생성 스레드 finally에서 한다. */
     public static void release() {
