@@ -350,6 +350,7 @@ public final class ImageEngine {
     /** 158 재검증 진단: 손목 띠 옷 비율과 적용된 트림 경계. -1이면 미측정. */
     public static volatile float lastRefWristClothRatio = -1f;
     public static volatile float lastRefTrimBoundary = -1f;
+    public static volatile float lastRefArmFillPct = -1f;
     public static volatile boolean lastKeepFace = true;
     /** 전용 이미지 JNI 컨텍스트 핸들. 0이면 없음. */
     private static long nativeCtx = 0L;
@@ -1189,11 +1190,12 @@ public final class ImageEngine {
         if (p120.length() > 120) p120 = p120.substring(0, 120);
         return String.format(java.util.Locale.US,
                 " · promptTok≈%d · negTok≈%d · example=%s · lookId=%s · keepFace=%s"
-                        + " · wristCloth=%.2f · trimB=%.2f · prompt120=%s",
+                        + " · wristCloth=%.2f · trimB=%.2f · armFill%%=%.1f · prompt120=%s",
                 ImagePromptTranslator.estimateTokens(prompt),
                 ImagePromptTranslator.estimateTokens(negativePrompt), example,
                 lastLookId == null || lastLookId.isEmpty() ? "없음" : lastLookId,
                 lastKeepFace ? "1" : "0", lastRefWristClothRatio, lastRefTrimBoundary,
+                lastRefArmFillPct,
                 p120.replace('\n', ' '));
     }
 
@@ -1788,12 +1790,15 @@ public final class ImageEngine {
             float[] wg;
             float[] fb;
             float jaw;
+            String p2path; // 161 Cue: pass2 진입·경로 확정용 진단
             if (lastAutoSegUsed && lastSegmentation != null
                     && lastSegmentation.wedge != null) {
+                p2path = "seg";
                 wg = lastSegmentation.wedge;
                 fb = lastSegmentation.faceBoxFor(w, h);
                 jaw = lastSegmentation.jawYFor(w, h);
             } else {
+                p2path = "face";
                 float[] face = detectFace(composited);
                 float fcx = face != null ? face[0] : 0.5f;
                 float fcy = face != null ? face[1] : 0.24f;
@@ -1808,10 +1813,10 @@ public final class ImageEngine {
                 lastPass2Diag = " · pass2=건너뜀(얼굴작음)";
                 return null;
             }
-            float bandTop = jaw + 0.02f;
+            float bandTop = jaw + (refDeepVPass ? RefDeepVPass.BAND_TOP_OFFSET : 0.02f);
             float bandBottom = Math.min(1f, jaw + (refDeepVPass
                     ? RefDeepVPass.BAND_BOTTOM_OFFSET : 0.24f));
-            float halfTop = 0.42f * fb[2];
+            float halfTop = (refDeepVPass ? RefDeepVPass.BAND_HALF_TOP_FACEW : 0.42f) * fb[2];
             float halfBottom = 0.36f * fb[2];
             // 피클 14:15 재검산: side·캔버스 모두 448 고정으로 진짜 1:1.
             // 사진 자체가 448보다 작으면 side를 사진 크기로 줄이고
@@ -1938,10 +1943,12 @@ public final class ImageEngine {
             }
             lastPass2Diag = String.format(java.util.Locale.US,
                     " · pass2=넥라인띠크롭%dpx·캔버스%d·강도%d%%·%d스텝"
-                            + "·반폭0.42faceW·jaw+0.02~0.24·%s·p2negTok≈%d·p2전가용%s",
+                            + "·반폭%.2ffaceW·jaw+%.2f~%.2f·%s·p2negTok≈%d·p2전가용%s·gate=%s·p2색=%s·경로=%s",
                     side, pass2Canvas, Math.round(pass2Strength * 100), pass2Steps,
+                    halfTop / Math.max(0.01f, fb[2]), bandTop - jaw, bandBottom - jaw,
                     pass2FabricDiag, ImagePromptTranslator.estimateTokens(pass2Negative),
-                    gbText(pass2AvailAfterGc));
+                    gbText(pass2AvailAfterGc),
+                    RefDeepVPass.gateDiag(lastReferenceAsIs, lower), color, p2path);
             // 띠 밖은 1패스 합성본 픽셀 그대로, 턱 위는 원본 복원 유지.
             // 피클 14:15: compositeMasked 페더는 5px뿐이라 강도 0.78에서
             // 띠 아래 수평 가장자리에 이음새가 생길 수 있다. 합성용 사본만
@@ -2383,7 +2390,7 @@ public final class ImageEngine {
                                            boolean keepFace) {
         if (mask == null || !lastReferenceAsIs || prompt == null) return mask;
         String lower = prompt.toLowerCase(java.util.Locale.ROOT);
-        boolean shortSleeves = lower.contains("short sleeves");
+        boolean shortSleeves = lower.matches("(?s).*\\b(short[- ]sleeved?|half sleeves)\\b.*"); // 161 피클 트리거 정규화
         boolean deepV = lower.contains("deep plunging") || lower.contains("visible cleavage");
         if (!shortSleeves && !deepV) return mask;
         Bitmap copy = mask.copy(Bitmap.Config.ARGB_8888, true);
@@ -2426,12 +2433,56 @@ public final class ImageEngine {
             float expandOuter = RefDeepVPass.armExpandOuter(ratio);
             int[] px = new int[w * h];
             copy.getPixels(px, 0, w, 0, 0, w, h);
+            int[] srcPx = null;
+            if (src != null && src.getWidth() == w && src.getHeight() == h) {
+                srcPx = new int[w * h];
+                src.getPixels(srcPx, 0, w, 0, 0, w, h);
+            }
+            int[] clothesPx = null;
+            int[] hairPx = null;
+            if (lastSegmentation != null && lastSegmentation.clothesMask != null
+                    && lastSegmentation.clothesMask.getWidth() == w
+                    && lastSegmentation.clothesMask.getHeight() == h) {
+                clothesPx = new int[w * h];
+                lastSegmentation.clothesMask.getPixels(clothesPx, 0, w, 0, 0, w, h);
+                if (lastSegmentation.hairMask != null
+                        && lastSegmentation.hairMask.getWidth() == w
+                        && lastSegmentation.hairMask.getHeight() == h) {
+                    hairPx = new int[w * h];
+                    lastSegmentation.hairMask.getPixels(hairPx, 0, w, 0, 0, w, h);
+                }
+            }
+            long armFill = 0;
             float armBottom = Math.min(torsoBottom, jaw + 0.38f);
             for (int y = 0; y < h; y++) {
                 float ny = (float) y / h;
                 for (int x = 0; x < w; x++) {
                     float nx = (float) x / w;
                     float adx = Math.abs(nx - fcx);
+                    // 161 피클 코리도: 분할 옷 클래스 픽셀은 ny 0.95까지 연다
+                    // (머리카락 클래스 제외). 대각 전완이 세로 고리 밖에서
+                    // 잠기던 것을 클래스 경계로 연다.
+                    if (clothesPx != null && ny > jaw + 0.08f && ny <= 0.95f
+                            && adx >= 0.12f
+                            && ((clothesPx[y * w + x] >> 16) & 0xFF) > 32
+                            && (hairPx == null
+                                || ((hairPx[y * w + x] >> 16) & 0xFF) <= 32)) {
+                        if (px[y * w + x] != 0xFFFFFFFF) armFill++;
+                        px[y * w + x] = 0xFFFFFFFF;
+                        continue;
+                    }
+                    // 161: 손목 비율과 무관하게 어두운 옷 픽셀(원본 긴소매·
+                    // 어두운 상의 옆면)은 마스크에 채운다. 160에서 이 틈이
+                    // 원본 긴소매·남색을 그대로 복원했다. 피부·초록·갈색 제외.
+                    if (srcPx != null) {
+                        int sp = srcPx[y * w + x];
+                        if (RefDeepVPass.armGarmentPixel(nx, ny, fcx, jaw,
+                                (sp >> 16) & 0xFF, (sp >> 8) & 0xFF, sp & 0xFF)) {
+                            if (px[y * w + x] != 0xFFFFFFFF) armFill++;
+                            px[y * w + x] = 0xFFFFFFFF;
+                            continue;
+                        }
+                    }
                     if (expandOuter > 0f) {
                         // 160: 원본 긴소매면 팔 영역을 마스크에 넣어 맨팔로
                         // 다시 그린다. 트림(마스크 제거)은 원본 소매 복원이라
@@ -2446,6 +2497,7 @@ public final class ImageEngine {
                     }
                 }
             }
+            lastRefArmFillPct = w * h == 0 ? 0f : armFill * 100f / (w * h);
             copy.setPixels(px, 0, w, 0, 0, w, h);
             if (keepFace) {
                 android.graphics.Canvas guard = new android.graphics.Canvas(copy);
