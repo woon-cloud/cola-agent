@@ -142,15 +142,16 @@ public final class RefDeepVPass {
     // 160: 참고 깊은V pass2는 닫힌 상의를 여는 판이라 강도·깊이를 올린다.
     // 159 실기기: 강도 0.78·띠 jaw+0.24에서 닫힌 긴소매 그대로였다.
     public static final float BAND_BOTTOM_OFFSET = 0.36f;
-    // 162: 161에서 강도 0.86·반폭 0.30 띠는 1패스가 만든 검은 오프숄더를
-    // 중앙만 건드려 몸통 색·어깨를 못 바꿨다. 띠를 넓히고 강도를 되올린다.
-    // 칼라 토큰이 프롬프트 앞쪽이라 칼라 재생성으로 지킨다.
-    public static final float PASS2_STRENGTH = 0.90f;
+    // 164 피클 처방: 강도 0.90→0.80. 163에서 pass2가 중앙 셔츠를
+    // 통째로 재생성해 흰색화·단추 기둥 중복을 만들었다. 띠도 아래로
+    // 좁혀(V형) 1패스가 만든 칼라·단추·플래킷을 건드리지 않는다.
+    public static final float PASS2_STRENGTH = 0.80f;
     public static final float BAND_TOP_OFFSET = 0.03f; // 162 피클: 0.08이면 칼라띠 커버리지 0%
     /** 162 피클: 코리도/어두운옷 채움 하한. jaw+0.08이면 칼라띠가 잠긴다. */
     public static final float CORRIDOR_TOP_OFFSET = 0.03f;
     public static final float BAND_HALF_TOP_FACEW = 0.40f;
-    public static final float BAND_HALF_BOTTOM_FACEW = 0.44f;
+    /** 164 피클: 띠 하단 반폭 0.44→0.18 faceW(0.16~0.20 범위). V형 띠. */
+    public static final float BAND_HALF_BOTTOM_FACEW = 0.18f;
     // 162: 참고옷 1패스 강도 하한·CFG. 원본 어두운 옷 맥락이 강해
     // 슬라이더 95%·CFG 8.5로는 검은 긴소매로 복원됐다.
     public static final float REF_STRENGTH_FLOOR = 0.98f;
@@ -283,51 +284,24 @@ public final class RefDeepVPass {
     }
 
     /**
-     * 1패스 프롬프트에 실제로 있는 색·소매·디테일만 상속한 pass2 프롬프트.
-     * 161 피클 22:44: 추정 91토큰이라 꼬리가 잘렸다. 핵심(색·옷·칼라·
-     * 단추·스트라이프·소매·가슴골·레이스)을 앞에 두고, 추정 77토큰
-     * 예산을 넘으면 꼬리 장식부터 떨어뜨린다(실제 CLIP 토크나이저 미확인).
+     * 164 피클 처방 pass2 프롬프트: 칼라·단추·플래킷·커프스·줄무늬를
+     * 빼고 V·가슴골·피부·색만 남긴다. 163에서 pass2가 셔츠 구조를
+     * 다시 그리며 단추 기둥이 양쪽으로 중복되고 흰 셔츠로 밀렸다.
+     * 구조는 1패스가 만든 것을 init 조건으로 지키고, pass2는 좁은
+     * V형 띠 안에서 넥라인 개방만 담당한다. 색은 1패스 명도를 그대로
+     * 상속한다(dark gray를 medium gray로 강등하지 않는다).
+     * white buttons도 넣지 않는다: 목표가 흰색일 때만 쓰는 토큰이고,
+     * 회색 목표에서는 흰 셔츠 방향으로 끈다(164 피클).
      */
     public static String prompt(String firstPrompt) {
         String lower = low(firstPrompt);
         String color = garmentColor(lower);
-        boolean gray = isGrayFamily(color);
-        String sleeve = sleeveKind(lower);
-        boolean blouse = hasBlouse(lower) && !hasShirt(lower);
         java.util.List<String> phrases = new java.util.ArrayList<>();
-        // (a) 164: 회색을 medium gray로 강등하지 않는다. 163에서 dark gray
-        // 참고 셔츠가 pass2 medium gray + 밝은 채움으로 흰 셔츠가 됐다.
-        // 1패스에 실제로 있는 명도(dark/medium/light/charcoal)를 그대로 상속.
-        if (gray) {
-            String shade = color.isEmpty() ? "gray" : color;
-            String sleeveWord = sleeve.isEmpty() ? "" : sleeve + "-sleeve ";
-            phrases.add(shade + " cotton " + sleeveWord
-                    + (blouse ? "blouse" : "button shirt"));
-        } else {
-            StringBuilder head = new StringBuilder();
-            if (!color.isEmpty()) head.append(color).append(' ');
-            if (!sleeve.isEmpty()) head.append(sleeve).append("-sleeve ");
-            head.append(blouse ? "blouse" : "button shirt");
-            phrases.add(head.toString());
-        }
-        phrases.add("open folded shirt collar");
-        phrases.add("white buttons");
-        if (lower.contains("stripe")) {
-            phrases.add(lower.contains("black stripe")
-                    ? "double black stripe trim" : "double stripe trim");
-        }
+        phrases.add(color.isEmpty() ? "cotton fabric" : color + " cotton fabric");
         phrases.add("deep plunging V-neckline");
-        phrases.add("visible cleavage");
-        if (hasLaceEdge(lower)) phrases.add("thin lace neckline edge");
-        if ("short".equals(sleeve)) {
-            phrases.add("bare forearms");
-            phrases.add("short sleeve cuffs");
-        }
-        // 장식: 예산이 남을 때만. white buttons가 있어 unbuttoned 중복 삭제,
-        // bright even lighting·softly lit skin은 삭제(피클 22:44).
-        phrases.add("button placket");
-        phrases.add("large full breasts");
-        phrases.add("round soft natural curves");
+        phrases.add("visible cleavage gathered at center");
+        phrases.add("bare skin at the neckline");
+        phrases.add("soft natural skin");
         StringBuilder out = new StringBuilder();
         for (String phrase : phrases) {
             String candidate = out.length() == 0
@@ -339,37 +313,59 @@ public final class RefDeepVPass {
         return out.toString();
     }
 
-    private static int estimateTokens(String s) {
+    /** 추정 토큰(문자수/4.3). 실제 CLIP 토크나이저가 아닌 예산 가드용. */
+    public static int estimateTokens(String s) {
         if (s == null || s.trim().isEmpty()) return 0;
         return Math.max(1, Math.round(s.trim().length() / 4.3f));
     }
 
-    /** black lace를 넣지 않는 참고 깊은V pass2 네거티브(74토큰 예산). */
+    /**
+     * AdultOutfitIntent.LOWER_GUARD_NEG와 같은 문자열. 순수 하네스가
+     * 이 파일만 컴파일할 수 있게 복사해 둔다(바뀌면 같이 바꿀 것).
+     */
+    public static final String P2_LOWER_GUARD_NEG =
+            "transparent lower body, sheer skirt, sheer pants, "
+                    + "see-through lower body, exposed genitals";
+
+    /**
+     * 참고 깊은V pass2 네거티브(추정 74토큰 예산).
+     * 164 피클 처방: exposed nipples와 하반신 가드를 맨 앞에 예약해
+     * 예산 절단으로 빠지는 일이 없게 하고, 나머지를 우선순위 순으로
+     * 예산 안에서만 붙인다. 회색 목표면 흰 셔츠·연파랑 방향을 막고
+     * (163 흰 긴소매 셔츠 실패), navy sleeves/green shirt는 뺀다.
+     * black lace는 넣지 않는다(레이스 톤 약화 방지, 159 재검증).
+     */
     public static String negative(String firstPrompt) {
         String lower = low(firstPrompt);
         boolean shortSleeves = "short".equals(sleeveKind(lower));
         String color = garmentColor(lower);
         boolean gray = isGrayFamily(color);
-        // 162: 검은 오프숄더 재생성 방향을 맨 앞에, 긴소매 금지를
-        // 예산 탈락 전에 둔다. 분리·비대칭 같은 장식 네거티브는 뺀다.
-        String[] phrases = {
-                gray ? (shortSleeves ? "long sleeves, " : "") + "black fabric, black top, black sleeves, "
-                        + "off-shoulder, strapless, one shoulder, dark clothing, "
-                        + "navy sleeves, green shirt" : "off-shoulder, strapless, one shoulder",
-                shortSleeves
-                        ? "t-shirt, modest, closed shirt"
-                        : "t-shirt, modest, closed shirt",
-                "high neckline, turtleneck, crew neck",
-                "sleeveless, exposed bra, bra as outerwear",
-                "flat chest, small bust, modest bust",
-                hasLaceEdge(lower) ? "" : "sheer, see-through",
-                "blurry, deformed, plastic, exposed nipples"};
+        java.util.List<String> phrases = new java.util.ArrayList<>();
+        // 앞단 예약: 과노출·하반신 가드는 어떤 예산에서도 빠지지 않는다.
+        phrases.add("exposed nipples");
+        phrases.add(P2_LOWER_GUARD_NEG);
+        if (gray) {
+            // 163 실패 방향(흰 셔츠)과 검은 오프숄더 방향을 먼저 막는다.
+            phrases.add("white shirt, light blue shirt, pale blue blouse");
+            phrases.add("black fabric, black top, black sleeves, dark clothing");
+        }
+        if (shortSleeves) phrases.add("long sleeves");
+        phrases.add("off-shoulder, strapless, one shoulder");
+        phrases.add("high neckline, turtleneck, crew neck, closed shirt");
+        phrases.add("flat chest, small bust, modest bust");
+        phrases.add("t-shirt, modest");
+        phrases.add("sleeveless, exposed bra, bra as outerwear");
+        if (!hasLaceEdge(lower)) phrases.add("sheer, see-through");
+        phrases.add("blurry, deformed, plastic");
         StringBuilder out = new StringBuilder();
-        for (String phrase : phrases) {
+        for (int i = 0; i < phrases.size(); i++) {
+            String phrase = phrases.get(i);
             if (phrase.isEmpty()) continue;
             String candidate = out.length() == 0
                     ? phrase : out + ", " + phrase;
-            if (estimateTokens(candidate) > 74) continue;
+            // 앞단 예약 두 구(exposed nipples·하반신 가드)는 예산과
+            // 무관하게 반드시 포함한다.
+            if (i >= 2 && estimateTokens(candidate) > 74) continue;
             out.setLength(0);
             out.append(candidate);
         }
