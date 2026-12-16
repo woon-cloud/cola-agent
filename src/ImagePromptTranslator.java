@@ -156,16 +156,29 @@ public final class ImagePromptTranslator {
                     // 참고 깊은V 셔츠 목표를 프롬프트 맨 앞에 둔다.
                     String low158 = positive.toLowerCase(java.util.Locale.ROOT);
                     StringBuilder front = new StringBuilder();
-                    if (low158.contains("gray") && !low158.contains("gray fabric")) {
+                    // 161 피클: dark gray에 light gray 겹침 금지, exposed arms는
+                    // 민소매를 만들어 삭제(bare forearms만).
+                    if (low158.contains("gray") && !low158.contains("dark gray")
+                            && !low158.contains("gray fabric")) {
                         front.append("light gray fabric, ");
                     }
-                    if (exLow.contains("short sleeves") && !low158.contains("bare forearms")) {
-                        front.append("bare forearms, exposed arms, ");
+                    if (low158.contains("shirt") && exLow.contains("deep plunging")) {
+                        front.append("open folded shirt collar, white buttons, "
+                                + "button placket, short sleeve cuffs, ");
                     }
-                    if (low158.contains("shirt") && exLow.contains("deep plunging")
-                            && !low158.contains("stripe")) {
-                        front.append("black stripe trim, unbuttoned buttons, "
-                                + "lace bra trim slightly visible, ");
+                    if (exLow.contains("short sleeves") && !low158.contains("bare forearms")) {
+                        front.append("bare forearms, ");
+                    }
+                    // 161: stripe가 이미 있어도 단추 풀림·레이스 브라 앞토큰은
+                    // 따로 붙인다(160에서 stripe 존재 시 둘 다 빠졌다).
+                    if (low158.contains("shirt") && exLow.contains("deep plunging")) {
+                        if (!low158.contains("stripe")) {
+                            front.append(exLow.contains("gray stripe")
+                                    ? "double gray stripe trim, "
+                                    : "double black stripe trim, ");
+                        }
+                        front.append("unbuttoned buttons, "
+                                + "thin lace edge at neckline barely visible, ");
                     }
                     if (exLow.contains("deep plunging") && !low158.contains("visible cleavage")) {
                         front.append("deep plunging V-neckline, visible cleavage, ");
@@ -176,9 +189,13 @@ public final class ImagePromptTranslator {
             // 159 재검증(클릭이): 1패스 positive에 레이스 브라를 넣었으면
             // 기존 네거티브의 black lace가 그 톤을 약하게 하지 않게 뺀다.
             String outfitNegative = outfit.negative;
-            if (positive.toLowerCase(Locale.ROOT).contains("lace bra")
+            if ((positive.toLowerCase(Locale.ROOT).contains("lace bra")
+                    || positive.toLowerCase(Locale.ROOT).contains("lace edge"))
                     && outfitNegative != null) {
+                // 161: refTopMode 네거티브 첫 chunk "lace"가 positive lace bra와
+                // 정면 충돌했다. black lace만이 아니라 lace 단독도 뺀다.
                 outfitNegative = outfitNegative
+                        .replaceAll("(?i)(^|,)\\s*lace\\s*(,|$)", "$1")
                         .replaceAll("(?i),?\\s*black lace\\b", "")
                         .replaceAll(",\\s*,", ",").replaceAll("^[,\\s]+", "").trim();
             }
@@ -188,8 +205,15 @@ public final class ImagePromptTranslator {
             if (!hasPhoto) {
                 positive = AdultOutfitIntent.prependLowerGuard(positive);
             }
+            // 161: 회색 참고옷이 남색/초록으로 밀린 방향만 옷 한정으로 막는다.
+            String neg161 = outfitNegative == null ? "" : outfitNegative;
+            if (refMode && positive.toLowerCase(Locale.ROOT).contains("light gray fabric")
+                    && !neg161.contains("navy sleeves")) {
+                neg161 = "navy sleeves, blue sleeves, green shirt, dark top"
+                        + (neg161.isEmpty() ? "" : ", " + neg161);
+            }
             Result r = new Result(positive,
-                    budgetNegative(outfitNegative, AdultOutfitIntent.LOWER_GUARD_NEG),
+                    budgetNegative(neg161, AdultOutfitIntent.LOWER_GUARD_NEG),
                     "옷 사전");
             r.lookId = lookId;
             ImageEngine.lastLookId = lookId;
