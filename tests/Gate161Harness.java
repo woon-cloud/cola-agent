@@ -5,7 +5,7 @@ import kr.personalagent.app.RefDeepVPass;
  *  Pickle 21:50 flow regressions: plural trigger, shirt-collar color
  *  contamination, long-sleeve reference converted to short.
  *  Translator flow checks run the real translate() with minimal stubs
- *  (tests/stubs). Expected: total=38 fail=0 */
+ *  (tests/stubs). Expected: total=41 fail=0 */
 public class Gate161Harness {
     static int fail=0,total=0;
     static void check(String n,boolean ok){total++;System.out.println(n+" "+(ok?"OK":"FAIL"));if(!ok)fail++;}
@@ -25,9 +25,9 @@ public class Gate161Harness {
         String p1="light gray fabric, bare forearms, gray shirt, short sleeves, black stripes, deep plunging V-neckline, visible cleavage, lace bra";
         String p2=RefDeepVPass.prompt(p1);
         System.out.println("pass2="+p2);
-        check("pass2 light gray front",p2.startsWith("light gray short-sleeve button shirt, light gray cotton fabric"));
+        check("pass2 light gray front",p2.startsWith("light gray cotton button shirt"));
         check("pass2 bare forearms",p2.contains("bare forearms")&&!p2.contains("exposed arms"));
-        check("pass2 stripe+lace kept",p2.contains("double black stripe trim")&&p2.contains("thin lace edge"));
+        check("pass2 stripe+lace kept",p2.contains("double black stripe trim")&&p2.contains("thin lace neckline edge"));
         check("pass2 collar white buttons",p2.contains("open folded shirt collar")&&p2.contains("white buttons")&&p2.contains("button placket"));
         check("pass2 sleeve cuffs",p2.contains("short sleeve cuffs"));
         check("pass2 lace weakened",!p2.contains("lace bra"));
@@ -84,7 +84,7 @@ public class Gate161Harness {
         System.out.println("flowGrayP2="+grayP2);
         check("flow gray short cuffs kept",
             grayPos.contains("short sleeve cuffs")
-            && grayP2.startsWith("light gray short-sleeve button shirt"));
+            && grayP2.startsWith("light gray cotton button shirt"));
         String longPos=ImagePromptTranslator.translate(null,ins,true,null,
             "gray shirt, long sleeves, deep plunging V-neckline, visible cleavage").englishPrompt;
         String longP2=RefDeepVPass.prompt(longPos);
@@ -93,7 +93,7 @@ public class Gate161Harness {
         check("flow long pos keeps long, no cuffs",
             longPos.contains("long sleeves") && !longPos.contains("short sleeve cuffs"));
         check("flow long p2 stays long",
-            longP2.startsWith("light gray long-sleeve button shirt")
+            longP2.startsWith("light gray cotton button shirt") && longP2.contains("long sleeves")
             && !longP2.contains("bare forearms") && !longP2.contains("short sleeve cuffs"));
         check("flow long neg keeps sleeves",
             !RefDeepVPass.negative(longPos).contains("long sleeves, t-shirt"));
@@ -101,10 +101,32 @@ public class Gate161Harness {
         int cleavTok=ImagePromptTranslator.estimateTokens(
             grayP2.substring(0,grayP2.indexOf("visible cleavage")));
         System.out.println("pass2TokEst="+p2Tok+" cleavageAtEst="+cleavTok);
-        check("pass2 cleavage within 77 est",cleavTok<=77);
+        check("pass2 total within 77 est",p2Tok<=77 && cleavTok<=77);
         check("white buttons not garment color",
             "navy".equals(RefDeepVPass.garmentColor(
                 "open folded shirt collar, white buttons, button placket, person, navy shirt, short sleeves")));
+        // --- Pickle 22:44 residual 3 ---
+        boolean sleeveForms=true;
+        for(String form:new String[]{"short-sleeved","short sleeved","short-sleeves","half sleeves"}){
+            String fp="gray shirt, "+form+", deep plunging V-neckline, visible cleavage, lace bra";
+            String pp=RefDeepVPass.prompt(fp);
+            sleeveForms &= pp.contains("short sleeves") && pp.contains("bare forearms")
+                && pp.contains("short sleeve cuffs")
+                && RefDeepVPass.negative(fp).contains("long sleeves");
+        }
+        check("sleeveKind 4 forms unified",sleeveForms);
+        check("pass2 worst-case tokens <=77 est",
+            ImagePromptTranslator.estimateTokens(grayP2)<=77
+            && grayP2.contains("light gray cotton button shirt")
+            && grayP2.contains("open folded shirt collar")
+            && grayP2.contains("visible cleavage")
+            && grayP2.contains("thin lace neckline edge")
+            && !grayP2.contains("bright even lighting"));
+        check("hairMask pixel excluded",
+            RefDeepVPass.hairMaskPixel(0xFFFFFFFF)
+            && RefDeepVPass.hairMaskPixel(0xFF210000)
+            && !RefDeepVPass.hairMaskPixel(0xFF200000)
+            && !RefDeepVPass.hairMaskPixel(0xFF000000));
         System.out.printf("total=%d fail=%d%n",total,fail);
         if(fail!=0)System.exit(1);
     }
