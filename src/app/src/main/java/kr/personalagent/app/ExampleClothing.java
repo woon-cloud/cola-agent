@@ -254,8 +254,15 @@ public final class ExampleClothing {
             dropped.add("demoted-long-sleeves-alone");
         }
         lastMergeDropped = String.join("|", dropped);
+        // 164 피클: 최종 방출 토큰 목록을 진단에 남긴다. stripe 같은
+        // 토큰이 분석기→병합→프롬프트 중 어디서 소실됐는지 구분용.
+        java.util.List<String> emit = new java.util.ArrayList<>();
+        for (String piece : result.split(",")) {
+            if (!piece.trim().isEmpty()) emit.add(piece.trim());
+        }
         lastExampleDiag = "exampleBase=[" + b + "] exampleExtra=[" + e
                 + "] demoted=" + (demoted ? 1 : 0)
+                + " emitTokens=[" + String.join("|", emit) + "]"
                 + (lastMergeDropped.isEmpty() ? "" : " dropped=" + lastMergeDropped);
         return result;
     }
