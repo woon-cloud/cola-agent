@@ -73,7 +73,9 @@ public final class RefDeepVPass {
     // 160: 참고 깊은V pass2는 닫힌 상의를 여는 판이라 강도·깊이를 올린다.
     // 159 실기기: 강도 0.78·띠 jaw+0.24에서 닫힌 긴소매 그대로였다.
     public static final float BAND_BOTTOM_OFFSET = 0.36f;
-    public static final float PASS2_STRENGTH = 0.92f;
+    public static final float PASS2_STRENGTH = 0.86f; // 161 피클: 0.92는 칼라 대역까지 지움, 가슴골은 이미 열림
+    public static final float BAND_TOP_OFFSET = 0.08f; // 칼라 날개 보존
+    public static final float BAND_HALF_TOP_FACEW = 0.30f; // V자 띠
     public static final int PASS2_STEPS = 20;
 
     /** 참고 모드 + 상의 + 깊은V + 가슴골일 때 2패스를 연다.
@@ -115,6 +117,29 @@ public final class RefDeepVPass {
         if (wristClothRatio >= 0.60f) return 0.48f;
         if (wristClothRatio > 0.30f) return 0.42f;
         return -1f;
+    }
+
+    /**
+     * 161: 160 실기기에서 가슴골은 열렸으나 긴소매·다른 색이 남았다.
+     * 팔 확장은 boundary~0.48 띠뿐이라 몸통 마스크(torsoHalf 0.34~0.40)
+     * 안쪽~경계 사이와 띠 아래 전완의 원본 긴소매가 마스크 밖에 남아
+     * composite가 원본 픽셀을 그대로 복원했다. 손목 비율 오판이면
+     * 트림이 원본 소매를 복원하는 방향으로까지 갔다.
+     * 그래서 참고 반소매면 비율과 무관하게, 팔·몸통 옆 영역의
+     * 어두운 옷 픽셀(원본 긴소매/어두운 상의)만 마스크에 채운다.
+     * 피부·초록 배경·갈색 컵/나무는 색으로 제외해 배경·컵·손을 지킨다.
+     */
+    public static boolean armGarmentPixel(float nx, float ny, float fcx,
+                                          float jaw, int r, int g, int b) {
+        float adx = Math.abs(nx - fcx);
+        if (ny <= jaw + 0.08f || ny >= Math.min(0.97f, jaw + 0.62f)) return false; // 피클: 전완 ny 0.76~0.95 잠김
+        if (adx < 0.15f || adx > 0.58f) return false;
+        int max = Math.max(r, Math.max(g, b));
+        if (max > 125) return false;                 // 밝은 피부·배경·회색 셔츠 자리
+        if (g > r + 15 && g > b + 10) return false;  // 초록 배경/그늘
+        if (r - b >= 30) return false;               // 갈색 컵·나무·피부 그늘
+        if (r > g && g > b && r - b >= 25) return false; // 피부
+        return true;
     }
 
     private static final String[] COLORS = {
@@ -165,19 +190,27 @@ public final class RefDeepVPass {
         String lower = low(firstPrompt);
         StringBuilder out = new StringBuilder();
         String color = garmentColor(lower);
-        if (!color.isEmpty()) out.append(color).append(' ');
+        // 161: gray는 어두운 원본·공원 맥락에 밀려 남색/회녹색이 됐다.
+        // 참고 회색은 light gray로 밝히고 fabric 토큰으로 한 번 더 반복한다.
+        boolean gray = "gray".equals(color) || "light gray".equals(color);
+        if (!color.isEmpty()) out.append(gray ? "light gray" : color).append(' ');
         String sleeve = sleeveKind(lower);
         if (!sleeve.isEmpty()) out.append(sleeve).append("-sleeve ");
         out.append(hasBlouse(lower) && !hasShirt(lower)
                 ? "blouse" : "button shirt");
+        if (gray) out.append(", light gray cotton fabric");
+        if ("short".equals(sleeve)) out.append(", bare forearms");
+        // 161 피클: 셔츠 구조 토큰이 0이라 레이스 브라가 겉으로 나왔다.
+        out.append(", open folded shirt collar, white buttons, button placket");
         if (lower.contains("stripe")) {
             out.append(lower.contains("black stripe")
-                    ? ", black stripe trim" : ", stripe trim");
+                    ? ", double black stripe trim" : ", double stripe trim");
         }
+        if ("short".equals(sleeve)) out.append(", short sleeve cuffs");
         if (lower.contains("unbuttoned")) out.append(", unbuttoned buttons");
         out.append(", deep plunging V-neckline");
         if (lower.contains("lace bra")) {
-            out.append(", lace bra trim slightly visible");
+            out.append(", thin lace edge at neckline barely visible"); // 브라 겉드러남 억제
         }
         out.append(", visible cleavage gathered at center, large full breasts, "
                 + "round soft natural curves, bright even lighting, softly lit skin");
@@ -193,12 +226,17 @@ public final class RefDeepVPass {
     public static String negative(String firstPrompt) {
         String lower = low(firstPrompt);
         boolean shortSleeves = "short".equals(sleeveKind(lower));
+        String color = garmentColor(lower);
+        boolean gray = "gray".equals(color) || "light gray".equals(color);
         String[] phrases = {
-                "high neckline, turtleneck, closed collar",
+                // 161: 색이 밀린 방향(남색 소매·초록 몸통)만 옷 한정으로 막는다.
+                // 배경 전체를 막는 green/black fabric 전역 네거티브는 쓰지 않는다.
+                gray ? "navy sleeves, blue sleeves, green shirt, dark top" : "",
+                "high neckline, turtleneck, crew neck",
                 "flat chest, small bust, modest bust",
                 "separated breasts, wide gap",
                 "asymmetric breasts, uneven bust, lopsided",
-                "muddy gray skin",
+                "sleeveless, exposed bra, bra as outerwear",
                 shortSleeves
                         ? "long sleeves, t-shirt, crew neck, modest, closed shirt"
                         : "t-shirt, crew neck, modest, closed shirt",
