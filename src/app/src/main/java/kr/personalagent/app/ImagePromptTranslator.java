@@ -182,9 +182,8 @@ public final class ImagePromptTranslator {
             // Cue 지적: 텍스트-이미지 경로에서 하반신 불투명 가드가 빠졌다.
             // 네거티브에는 항상 넣고, txt2img(네이티브가 네거티브를 못 받음)는
             // 긍정문에도 opaque lower body clothing을 붙인다.
-            if (!hasPhoto && !positive.toLowerCase(Locale.ROOT)
-                    .contains(AdultOutfitIntent.LOWER_GUARD_POS)) {
-                positive = AdultOutfitIntent.LOWER_GUARD_POS + ", " + positive;
+            if (!hasPhoto) {
+                positive = AdultOutfitIntent.prependLowerGuard(positive);
             }
             Result r = new Result(positive,
                     budgetNegative(outfitNegative, AdultOutfitIntent.LOWER_GUARD_NEG),
@@ -912,11 +911,10 @@ public final class ImagePromptTranslator {
             }
             return out.toString();
         }
-        if (!lower.contains(AdultOutfitIntent.LOWER_GUARD_POS)) {
-            out.append(", ").append(AdultOutfitIntent.LOWER_GUARD_POS);
-        }
         if (!lower.contains("high quality")) out.append(", high quality, detailed");
         if (!lower.contains("soft light")) out.append(", soft light");
-        return out.toString();
+        // 클릭이 19:23: 일반 txt2img 경로도 보호 문구를 뒤가 아니라 선두에
+        // 정확히 한 번만 둔다(긴 입력 뒤쪽 절단 방지).
+        return AdultOutfitIntent.prependLowerGuard(out.toString());
     }
 }
