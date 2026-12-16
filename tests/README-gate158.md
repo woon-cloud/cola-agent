@@ -1,7 +1,10 @@
 # 158 gate harness
 
-36-case prompt-assembly check (9 instructions x 4 reference descriptions).
-Expected on the 158 source: `total=36 conflict=0 neckLost=0`.
+36-case prompt-assembly check (9 instructions x 4 reference descriptions)
+plus 5 extended cases (off-shoulder knit, reference without a top noun,
+white shirt + deep V without a reference).
+Expected on the 158 source: `total=36 conflict=0 neckLost=0` and
+`extraTotal=5 extraFail=0`.
 
 - conflict: `cleavage` appears in both the positive and the negative prompt.
 - neckLost: cleavage/deep-V was instructed but is missing from the positive prompt.
