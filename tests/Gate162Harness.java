@@ -17,24 +17,38 @@ public class Gate162Harness {
         System.out.println("posTokEst="+ImagePromptTranslator.estimateTokens(pos)
             +" negTokEst="+ImagePromptTranslator.estimateTokens(neg));
         check("garment first",pos.startsWith("light gray button shirt, short sleeves"));
-        check("covered shoulders bare arms",pos.contains("covered shoulders")&&pos.contains("bare arms"));
+        check("shoulder seam no bare arms",pos.contains("shoulder seam on shoulders")&&pos.contains("shirt over shoulders")&&!pos.contains("bare arms")&&!pos.contains("covered shoulders"));
         check("collar buttons stripe cleavage",pos.contains("open collar")&&pos.contains("white buttons")
             &&pos.contains("double black stripe trim")&&pos.contains("visible cleavage"));
-        check("no lace/person/detail frontload",!pos.contains("lace")&&!pos.contains("person")
+        check("lace restored no person/detail",pos.contains("thin lace neckline edge")&&!pos.contains("person")
             &&!pos.contains("button placket")&&!pos.contains("unbuttoned"));
-        check("pos compact <=45 tok est",ImagePromptTranslator.estimateTokens(pos)<=45);
-        check("neg black off-shoulder priority",neg.contains("black shirt")&&neg.contains("black sleeves")
-            &&neg.contains("off-shoulder")&&neg.contains("long sleeves")
-            &&neg.indexOf("black shirt")<neg.indexOf("dress"));
+        check("neg no standalone lace",!neg.matches("(?s)(^|.*, )lace(,.*|$)"));
+        check("pos compact <=58 tok est",ImagePromptTranslator.estimateTokens(pos)<=58);
+        check("gray shirt token <=6",pos.indexOf("gray button shirt")>=0&&pos.indexOf("gray button shirt")<=6);
+        check("neg black off-shoulder priority",neg.contains("black fabric")&&neg.contains("black top")
+            &&neg.contains("black sleeves")&&neg.contains("off-shoulder")&&neg.contains("strapless")
+            &&neg.contains("one shoulder")&&neg.contains("long sleeves"));
+        // long sleeves is first item after the 5-item lower-body guard
+        check("neg long sleeves first after guard",neg.indexOf("long sleeves")>=0
+            &&neg.substring(0,neg.indexOf("long sleeves")).split(",").length<=6);
         check("neg within budget est",ImagePromptTranslator.estimateTokens(neg)<=77);
         String p2=RefDeepVPass.prompt(pos), p2neg=RefDeepVPass.negative(pos);
         System.out.println("p2="+p2); System.out.println("p2neg="+p2neg);
         check("p2 garment first",p2.startsWith("light gray cotton button shirt"));
-        check("p2neg black off-shoulder long",p2neg.startsWith("black shirt")
-            &&p2neg.contains("off-shoulder")&&p2neg.contains("long sleeves"));
+        check("p2neg long black off-shoulder",p2neg.startsWith("long sleeves")
+            &&p2neg.contains("black fabric")&&p2neg.contains("off-shoulder")&&p2neg.contains("strapless"));
         check("band widened",RefDeepVPass.BAND_HALF_TOP_FACEW>=0.38f
             &&RefDeepVPass.BAND_HALF_BOTTOM_FACEW>=0.42f&&RefDeepVPass.PASS2_STRENGTH>=0.90f);
-        check("strength floor cfg",RefDeepVPass.REF_STRENGTH_FLOOR>=0.98f&&RefDeepVPass.REF_CFG>=10.0f);
+        check("strength floor cfg 8.5",RefDeepVPass.REF_STRENGTH_FLOOR>=0.98f&&RefDeepVPass.REF_CFG==8.5f);
+        check("band top offset <=0.04",RefDeepVPass.BAND_TOP_OFFSET<=0.04f);
+        check("halfTop >=0.36faceW",RefDeepVPass.BAND_HALF_TOP_FACEW>=0.36f);
+        check("corridor top <=jaw+0.03",RefDeepVPass.CORRIDOR_TOP_OFFSET<=0.03f);
+        // collar band jaw+0.02..+0.08 vs pass2 band top: vertical coverage
+        double collarCov=(0.08-RefDeepVPass.BAND_TOP_OFFSET)/(0.08-0.02)*100;
+        System.out.printf("collarBandCovEst=%.1f%%%n",collarCov);
+        check("collar band coverage >=60%",collarCov>=60);
+        check("p2 lace preserved",p2.contains("thin lace neckline edge"));
+        check("armGarment collar row open",RefDeepVPass.armGarmentPixel(0.75f,0.45f,0.5f,0.40f,20,20,25));
         // color/sleeve preservation flows
         String dark=ImagePromptTranslator.translate(null,ins,true,null,
             "dark gray shirt, short sleeves, black stripe trim, deep plunging V-neckline, visible cleavage").englishPrompt;
