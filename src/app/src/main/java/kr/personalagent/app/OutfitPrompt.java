@@ -57,7 +57,7 @@ public final class OutfitPrompt {
         Result out = new Result();
         if (req == null) return out;
         String text = req.instruction == null ? "" : req.instruction.trim();
-        String example = req.exampleDesc == null ? "" : req.exampleDesc.trim();
+        String example = req.exampleDesc == null ? "" : req.exampleDesc.trim().replace('_', ' '); // 154: 진단형 dark_gray 표기도 색으로 읽는다
 
         String gender = resolveGender(req, text, example);
         out.gender = gender;
@@ -96,6 +96,18 @@ public final class OutfitPrompt {
         List<String> guardRemovals = new ArrayList<>();
         for (OutfitTaxonomy.Part p : parts) {
             applyPart(seg, p, guardRemovals, text);
+        }
+        // 154: 지시가 셔츠/블라우스면 기본룩 원피스를 이긴다(셔츠 남성큐 제거와 한 묶음).
+        if ((text.contains("셔츠") || text.contains("블라우스"))
+                && !text.contains("원피스") && !text.contains("드레스")) {
+            String g = seg.get("garment") == null ? "" : seg.get("garment").toLowerCase(Locale.ROOT);
+            if (g.contains("dress") || g.contains("different outfit") || g.contains("sweatshirt")) {
+                seg.put("garment", text.contains("블라우스") ? "blouse" : "shirt");
+                seg.remove("neck"); seg.remove("fit");
+                if (seg.get("material") != null && seg.get("material").contains("knit")) seg.remove("material");
+                out.lookId = ""; out.lookLabel = ""; out.sourceLabel = "지시";
+                look = null;
+            }
         }
         // 3) 색: 지시 > 참고 옷
         String color = colorFrom(seg.get("garment"), parts, example);
@@ -181,6 +193,16 @@ public final class OutfitPrompt {
         if (byText != null) return byText;
         OutfitTaxonomy.Look byAttr = OutfitTaxonomy.fromAttributes(example, g);
         if (byAttr != null) return byAttr;
+        // 154(피클 02:36 다섯 번째 원인): 참고옷이 셔츠/니트 상의인데 룩 사전이
+        // garment 명사를 버리고 여성 기본룩(니트 원피스)으로 갈아타던 구조를 막는다.
+        // 참고 상의가 있고 하의·원피스 관측이 없으면 기본룩을 쓰지 않고
+        // applyExampleToSlots가 참고 garment를 직접 슬롯에 넣는다.
+        String ex = example == null ? "" : example.toLowerCase(Locale.ROOT);
+        boolean refTop = ex.contains("shirt") || ex.contains("blouse")
+                || ex.contains("knit top") || ex.matches("(?s).*\\btop\\b.*");
+        boolean refBottomOrDress = ex.contains("skirt") || ex.contains("pants")
+                || ex.contains("dress") || ex.contains("jeans");
+        if (refTop && !refBottomOrDress) return null;
         // 성별만 정해졌고 룩이 없으면 안전한 기본값
         if ("M".equals(g)) return OutfitTaxonomy.byId("m_casual");
         if ("F".equals(g)) return OutfitTaxonomy.byId("date_offshoulder_knit");
@@ -200,7 +222,20 @@ public final class OutfitPrompt {
         else if (ex.contains("tube") || ex.contains("strapless")) seg.put("neck", "strapless, bare shoulders");
         else if (ex.contains("square")) seg.put("neck", "square neckline");
         else if ((ex.contains("high neckline") || ex.contains("collar")) && !sexyCue) seg.put("neck", "high neckline");
-        if (ex.contains("long sleeves")) seg.put("garment", append(seg.get("garment"), "long sleeves"));
+        // 154: 참고 garment 명사가 룩 garment보다 우선한다(셔츠→원피스 교체 금지).
+        String garment = seg.get("garment") == null ? "" : seg.get("garment");
+        String gLow = garment.toLowerCase(Locale.ROOT);
+        if ((ex.contains("shirt") || ex.contains("blouse") || ex.contains("knit top"))
+                && (gLow.contains("dress") || gLow.contains("sweatshirt")
+                        || gLow.contains("different outfit"))) {
+            String noun = ex.contains("blouse") ? "blouse"
+                    : (ex.contains("knit top") ? "knit top" : "shirt");
+            seg.put("garment", noun);
+            seg.remove("neck"); seg.remove("fit"); seg.remove("material");
+            if (ex.contains("knit")) seg.put("material", "knit");
+        }
+        if (ex.contains("long sleeves")) seg.put("garment", append(stripSleeveWords(seg.get("garment")), "long sleeves"));
+        else if (ex.contains("short sleeves")) seg.put("garment", append(stripSleeveWords(seg.get("garment")), "short sleeves"));
         else if (ex.contains("sleeveless")) seg.put("garment", stripSleeveWords(seg.get("garment")) + ", sleeveless");
         if (ex.contains("pleated")) seg.put("extra", append(seg.get("extra"), "pleated skirt"));
         else if (ex.contains("pants") || ex.contains("slacks") || ex.contains("jeans")) {
@@ -263,13 +298,19 @@ public final class OutfitPrompt {
     }
 
     // ── 색 ──────────────────────────────────────────────────────────
-    private static final String[] COLORS = {"black", "white", "ivory", "cream", "beige", "gray",
-            "navy blue", "navy", "red", "pink", "purple", "silver", "light blue", "blue", "green"};
+    // 154: 두 낱말 색(dark gray 등)을 앞에 둬야 "dark gray"가 gray로 잘리지 않는다.
+    private static final String[] COLORS = {"dark gray", "light gray", "navy blue", "light blue",
+            "black", "white", "ivory", "cream", "beige", "gray", "charcoal", "burgundy",
+            "brown", "navy", "red", "pink", "purple", "silver", "blue", "green", "orange"};
 
     private static String colorFrom(String garment, List<OutfitTaxonomy.Part> parts, String example) {
         for (OutfitTaxonomy.Part p : parts) if ("color".equals(p.kind)) return p.en;
+        // 154(피클): startsWith("gray")는 "dark gray ..."에서 null이라 룩 기본색이
+        // 그대로 갔다. 색 토큰을 어디에 있든 낱말 경계로 찾는다.
         String ex = example == null ? "" : example.toLowerCase(Locale.ROOT);
-        for (String c : COLORS) if (ex.startsWith(c)) return c;
+        for (String c : COLORS) {
+            if (ex.matches("(?s).*\\b" + c.replace(" ", "\\s+") + "\\b.*")) return c;
+        }
         return null;
     }
 
@@ -302,6 +343,11 @@ public final class OutfitPrompt {
                            List<String> removals, Map<String, String> seg, String text,
                            List<String> dropped) {
         List<String> chunks = new ArrayList<>();
+        // 154: 목걸이 임의 생성 금지(네거티브 예산 29/71로 자리 있음).
+        // 지시에 목걸이가 명시된 경우만 빼지 않는다.
+        if (text == null || !(text.contains("목걸이") || text.toLowerCase(Locale.ROOT).contains("necklace"))) {
+            chunks.add("necklace"); chunks.add("pendant"); chunks.add("jewelry");
+        }
         for (String c : OutfitTaxonomy.DEFAULT_NEG_BASE.split(",")) {
             String t = c.trim();
             if (!t.isEmpty()) chunks.add(t);
