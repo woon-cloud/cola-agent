@@ -63,6 +63,46 @@ public final class RefDeepVPass {
     }
 
     /**
+     * 163 피클: 참고 상의 판정 단일 헬퍼. 곳마다 식이 달라
+     * dark_gray_long_sleeves가 어느 곳에서도 상의로 안 잡혔다.
+     * 하의 신호가 없으면 long sleeves도 상의 신호로 본다.
+     */
+    public static boolean isReferenceTop(String exampleDesc) {
+        String ex = low(exampleDesc).replace('_', ' ');
+        if (ex.contains("shirt") || ex.contains("blouse")
+                || ex.contains("knit top") || isShortSleeves(ex)
+                || ex.matches("(?s).*\\btop\\b.*")) return true;
+        boolean bottom = ex.contains("skirt") || ex.contains("pants")
+                || ex.contains("dress") || ex.contains("jeans");
+        return !bottom && ex.contains("long sleeves");
+    }
+
+    /**
+     * 163 피클: 명사 없는 long sleeves 단독 결과를 셔츠 폴백으로 교체.
+     * 교체했으면 끝에 \u0001demoted 표식을 붙인다(호출측이 떼고 진단에 남김).
+     */
+    public static String fixDemotedExample(String result) {
+        if (result == null) return "";
+        String rLow = result.toLowerCase(java.util.Locale.ROOT);
+        boolean hasNoun = rLow.contains("shirt") || rLow.contains("blouse")
+                || rLow.contains("dress") || rLow.contains("skirt")
+                || rLow.contains("pants") || rLow.contains("knit")
+                || rLow.matches("(?s).*\\btop\\b.*");
+        if (!hasNoun && rLow.contains("long sleeves")) {
+            return result.replaceAll("(?i)long sleeves",
+                    "shirt, short sleeves, deep plunging V-neckline, visible cleavage")
+                    + "\u0001demoted";
+        }
+        return result;
+    }
+
+    /** 163 피클: 회색 가족 전체(dark/medium/charcoal 포함). */
+    public static boolean isGrayFamily(String prompt) {
+        String p = low(prompt);
+        return p.contains("gray") || p.contains("grey") || p.contains("charcoal");
+    }
+
+    /**
      * 소매 판정: 옷 명사에 가장 가깝게 붙은 소매 표현이 이긴다.
      * "long sleeves, gray short sleeves shirt"는 반소매,
      * "short sleeves, gray long sleeves shirt"는 긴소매다.
@@ -191,7 +231,7 @@ public final class RefDeepVPass {
     }
 
     private static final String[] COLORS = {
-            "dark gray", "light gray", "gray", "grey", "black", "white",
+            "dark gray", "medium gray", "light gray", "charcoal", "gray", "grey", "black", "white",
             "cream", "beige", "brown", "navy", "blue", "green", "red",
             "pink", "yellow", "purple", "orange"};
 
@@ -251,14 +291,14 @@ public final class RefDeepVPass {
     public static String prompt(String firstPrompt) {
         String lower = low(firstPrompt);
         String color = garmentColor(lower);
-        boolean gray = "gray".equals(color) || "light gray".equals(color);
+        boolean gray = isGrayFamily(color);
         String sleeve = sleeveKind(lower);
         boolean blouse = hasBlouse(lower) && !hasShirt(lower);
         java.util.List<String> phrases = new java.util.ArrayList<>();
         // (a) light gray cotton 한 번으로 (중복 fabric 문구 삭제)
         if (gray) {
-            phrases.add(blouse ? "light gray cotton blouse"
-                    : "light gray cotton button shirt");
+            phrases.add(blouse ? "medium gray cotton blouse"
+                    : "medium gray cotton button shirt");
         } else {
             StringBuilder head = new StringBuilder();
             if (!color.isEmpty()) head.append(color).append(' ');
@@ -306,7 +346,7 @@ public final class RefDeepVPass {
         String lower = low(firstPrompt);
         boolean shortSleeves = "short".equals(sleeveKind(lower));
         String color = garmentColor(lower);
-        boolean gray = "gray".equals(color) || "light gray".equals(color);
+        boolean gray = isGrayFamily(color);
         // 162: 검은 오프숄더 재생성 방향을 맨 앞에, 긴소매 금지를
         // 예산 탈락 전에 둔다. 분리·비대칭 같은 장식 네거티브는 뺀다.
         String[] phrases = {
