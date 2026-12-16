@@ -514,11 +514,9 @@ public final class AgentForegroundService extends Service {
                 else LocalBrain.download(this, progress);
                 NotificationHelper.clearProgressSilent(this);
                 NotificationHelper.showResult(this,
-                        kind == 3 ? "Qwen3.5-4B 시험 두뇌 준비 완료"
-                        : kind == 2 ? "작은 두뇌 Kanana-2-3B 준비 완료"
+                        kind == 3 || kind == 2 ? "작은 두뇌 Qwen3.5-4B 준비 완료"
                         : gemma ? "Gemma 작은 두뇌 준비 완료" : "새 두뇌 준비 완료",
-                        kind == 3 ? "설정에서 시험을 켜면 빠른 경로에서 먼저 써요. 끄면 Kanana 그대로예요."
-                        : kind == 2 ? "작은 두뇌가 Kanana-2-3B로 바뀌었어요. 큰 두뇌 9B는 그대로예요."
+                        kind == 3 || kind == 2 ? "작은 두뇌가 Qwen3.5-4B예요. Qwen3.5-2B 폴백과 큰 두뇌 9B는 그대로예요."
                         : gemma ? "설정에서 직접 선택할 때만 Gemma로 바뀌어요. 지금은 Qwen 그대로예요."
                         : "콜라가 새 두뇌로 답해요.");
             } catch (Exception e) {
@@ -731,6 +729,10 @@ public final class AgentForegroundService extends Service {
                     return AgentAccessibilityService.setFocusedText(arg) ? "입력했어요." : "입력칸을 못 찾았어요.";
                 case "입력칸채우기":
                     return AgentAccessibilityService.fillFields(arg);
+                case "계산": {
+                    String answer = LocalTools.arithmeticAnswer(arg + " 계산해줘");
+                    return answer == null ? "계산식을 못 알아들었어요. 예: [도구:계산:123×456]" : answer;
+                }
                 case "웹검색": return Tools.webSearch(arg);
                 case "웹읽기": return Tools.webRead(arg);
                 case "기억": db.addMemory(arg, "scheduled"); return "기억해둘게요.";
