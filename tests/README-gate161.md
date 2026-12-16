@@ -38,7 +38,7 @@ java -cp /tmp/gate161-out Gate159Pass2Harness
 java -cp /tmp/gate161-out Gate160Harness
 ```
 
-기대값: Gate161 total=45 fail=0, Gate159Pass2 total=14 fail=0,
+기대값: Gate161 total=46 fail=0, Gate159Pass2 total=14 fail=0,
 Gate160 total=16 fail=0. 합성 숫자이며 생성 품질 통과가 아니다.
 피클 22:44 잔여 3건 (161 안에 묶음):
 - `sleeveKind`를 `isShortSleeves`와 같은 표기 집합으로 통일
@@ -62,3 +62,6 @@ Gate160 total=16 fail=0. 합성 숫자이며 생성 품질 통과가 아니다.
   cuffs·긴소매 네거티브가 켜진다.
 - Gate161에 네 표기 full translate→pass2 흐름 검사 4개 추가
   (수정 전 total=45 fail=4로 재현, 수정 후 fail=0).
+- 피클 23:44 잔여·Cue 23:52 지시: `stripSleeveWords` 정규식을
+  `sleeve[ds]?`로 고쳐 `-ed` 끝 `d` 잔류(gray shirtd) 제거,
+  Gate161에 helper 직접 검사 1개 추가(total 46).
