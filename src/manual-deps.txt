@@ -2,10 +2,13 @@
 /home/hatch/workspace/personal-agent-app/manual-deps/guava-33.4.8-android.jar
 /home/hatch/workspace/personal-agent-app/manual-deps/genai-prompt-1.0.0.aar
 /home/hatch/workspace/personal-agent-app/manual-deps/llama-android-6.0.0.aar
+/home/hatch/workspace/personal-agent-app/manual-deps/litert-1.4.2.aar
+/home/hatch/workspace/personal-agent-app/manual-deps/litert-api-1.4.2.aar
 /home/hatch/workspace/personal-agent-app/manual-deps/jackson-databind-2.18.2.jar
 /home/hatch/workspace/personal-agent-app/manual-deps/jackson-core-2.18.2.jar
 /home/hatch/workspace/personal-agent-app/manual-deps/jackson-annotations-2.18.2.jar
 /home/hatch/workspace/personal-agent-app/manual-deps/kotlin-stdlib-2.0.0.jar
+/home/hatch/workspace/personal-agent-app/manual-deps/kotlinx-coroutines-core-jvm-1.10.1.jar
 /home/hatch/workspace/personal-agent-app/manual-deps/tracing-1.2.0.aar
 /home/hatch/workspace/personal-agent-app/manual-deps/jspecify-1.0.0.jar
 /home/hatch/workspace/personal-agent-app/manual-deps/annotation-1.8.1.jar
@@ -36,6 +39,7 @@
 /home/hatch/workspace/personal-agent-app/manual-deps/annotation-jvm-1.8.1.jar
 /home/hatch/workspace/personal-agent-app/manual-deps/core-common-2.2.0.jar
 /home/hatch/workspace/personal-agent-app/manual-deps/core-runtime-2.2.0.aar
+/home/hatch/workspace/personal-agent-app/manual-deps/lifecycle-common-2.6.2.jar
 /home/hatch/workspace/personal-agent-app/manual-deps/profileinstaller-1.3.0.aar
 /home/hatch/workspace/personal-agent-app/manual-deps/collection-jvm-1.4.2.jar
 /home/hatch/workspace/personal-agent-app/manual-deps/javax.inject-1.jar
@@ -44,11 +48,13 @@
 /home/hatch/workspace/personal-agent-app/manual-deps/play-services-base-18.5.0.aar
 /home/hatch/workspace/personal-agent-app/manual-deps/firebase-components-16.1.0.aar
 /home/hatch/workspace/personal-agent-app/manual-deps/kotlin-stdlib-jdk8-1.5.0.jar
+/home/hatch/workspace/personal-agent-app/manual-deps/kotlinx-coroutines-android-1.6.4.jar
 /home/hatch/workspace/personal-agent-app/manual-deps/startup-runtime-1.1.1.aar
 /home/hatch/workspace/personal-agent-app/manual-deps/viewpager-1.0.0.aar
 /home/hatch/workspace/personal-agent-app/manual-deps/loader-1.0.0.aar
 /home/hatch/workspace/personal-agent-app/manual-deps/activity-1.0.0.aar
 /home/hatch/workspace/personal-agent-app/manual-deps/lifecycle-viewmodel-2.0.0.aar
+/home/hatch/workspace/personal-agent-app/manual-deps/appcompat-resources-1.6.1.aar
 /home/hatch/workspace/personal-agent-app/manual-deps/core-ktx-1.8.0.aar
 /home/hatch/workspace/personal-agent-app/manual-deps/cursoradapter-1.0.0.aar
 /home/hatch/workspace/personal-agent-app/manual-deps/drawerlayout-1.0.0.aar
@@ -60,8 +66,7 @@
 /home/hatch/workspace/personal-agent-app/manual-deps/kotlin-stdlib-jdk7-1.5.0.jar
 /home/hatch/workspace/personal-agent-app/manual-deps/customview-1.0.0.aar
 /home/hatch/workspace/personal-agent-app/manual-deps/lifecycle-livedata-2.0.0.aar
+/home/hatch/workspace/personal-agent-app/manual-deps/vectordrawable-1.1.0.aar
+/home/hatch/workspace/personal-agent-app/manual-deps/vectordrawable-animated-1.1.0.aar
 /home/hatch/workspace/personal-agent-app/manual-deps/lifecycle-process-2.4.1.aar
 /home/hatch/workspace/personal-agent-app/manual-deps/lifecycle-livedata-core-2.0.0.aar
-/home/hatch/workspace/personal-agent-app/manual-deps/lifecycle-common-2.6.2.jar
-/home/hatch/workspace/personal-agent-app/manual-deps/appcompat-resources-1.6.1.aar
-/home/hatch/workspace/personal-agent-app/manual-deps/llmedge-0.3.9.aar
