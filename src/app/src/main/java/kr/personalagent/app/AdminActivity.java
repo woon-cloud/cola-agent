@@ -584,13 +584,13 @@ public final class AdminActivity extends Activity {
         if (LocalBrain.downloading) return "두뇌 받는 중… 상단바에서 진행률 확인";
         String big = LocalBrain.ready9(this) ? "큰두뇌 준비됨" : "큰두뇌 받기 필요(약 5.7GB)";
         String small;
-        if (LocalBrain.readyKanana(this)) small = "작은두뇌 Kanana-2-3B 사용 중";
-        else if (LocalBrain.kananaPartBytes(this) > 0) {
+        if (LocalBrain.readyQwen4(this)) small = "작은두뇌 Qwen3.5-4B 사용 중";
+        else if (LocalBrain.qwen4PartBytes(this) > 0) {
             small = "작은두뇌 이어받기 "
-                    + (LocalBrain.kananaPartBytes(this) * 100 / LocalBrain.KANANA_BYTES) + "% 받음";
+                    + (LocalBrain.qwen4PartBytes(this) * 100 / LocalBrain.QWEN4_BYTES) + "% 받음";
         } else if (LocalBrain.readyFast(this)) {
-            small = "작은두뇌 " + LocalBrain.fastBrainName(this) + " 준비됨";
-        } else small = "작은두뇌 Kanana 받기 필요(약 2.2GB)";
+            small = "작은두뇌 " + LocalBrain.fastBrainName(this) + " 준비됨 · 4B 받기 가능";
+        } else small = "작은두뇌 Qwen3.5-4B 받기 필요(약 2.6GB)";
         return big + " · " + small;
     }
 
@@ -606,19 +606,14 @@ public final class AdminActivity extends Activity {
     private void showPhoneBrainDialog() {
         String[] items = {
                 "큰두뇌 받기" + (LocalBrain.ready9(this) ? " · 준비됨 ✓ 최신" : " · 약 5.7GB"),
-                "작은두뇌 Kanana-2-3B 받기" + (LocalBrain.readyKanana(this)
-                        ? " · 사용 중 ✓" : " · 약 2.2GB"),
-                // 164: Qwen3.5-4B는 통합 확정이 아니라 한국어 속도·품질 측정용 시험이다.
-                LocalBrain.readyQwen4(this)
-                        ? "Qwen3.5-4B 시험 " + (LocalBrain.qwen4Trial(this) ? "끄기 · 켜짐" : "켜기 · 꺼짐")
-                        : "Qwen3.5-4B 시험 받기 · 약 2.6GB",
+                "작은두뇌 Qwen3.5-4B 받기" + (LocalBrain.readyQwen4(this)
+                        ? " · 사용 중 ✓" : " · 약 2.6GB"),
                 "두뇌 모드 · " + brainModeLabel(prefs.getString("brain_mode", "auto"))};
         new AlertDialog.Builder(this)
                 .setTitle("폰 두뇌")
                 .setItems(items, (dialog, which) -> {
                     if (which == 0) downloadBigBrain();
                     else if (which == 1) downloadSmallBrain();
-                    else if (which == 2) qwen4TrialAction();
                     else showBrainModeDialog();
                 })
                 .setNegativeButton("닫기", null)
@@ -661,8 +656,8 @@ public final class AdminActivity extends Activity {
     }
 
     private void downloadSmallBrain() {
-        if (LocalBrain.readyKanana(this)) {
-            Toast.makeText(this, "작은 두뇌는 이미 Kanana-2-3B예요. Qwen 폴백과 큰 두뇌 9B는 그대로예요. Powered by Kanana", Toast.LENGTH_LONG).show();
+        if (LocalBrain.readyQwen4(this)) {
+            Toast.makeText(this, "작은 두뇌는 이미 Qwen3.5-4B예요. Qwen3.5-2B 폴백과 큰 두뇌 9B는 그대로예요.", Toast.LENGTH_LONG).show();
             return;
         }
         if (LocalBrain.downloading) {
@@ -673,47 +668,16 @@ public final class AdminActivity extends Activity {
             return;
         }
         long free = getFilesDir().getUsableSpace();
-        long part = LocalBrain.kananaPartBytes(this);
-        boolean enough = free > (LocalBrain.KANANA_BYTES - part) + 500_000_000L;
-        new AlertDialog.Builder(this).setTitle("작은 두뇌 바꾸기")
+        long part = LocalBrain.qwen4PartBytes(this);
+        boolean enough = free > (LocalBrain.QWEN4_BYTES - part) + 500_000_000L;
+        new AlertDialog.Builder(this).setTitle("작은 두뇌 받기")
                 .setMessage(String.format(java.util.Locale.KOREA,
-                        "Kanana-2-3B 약 2.2GB를 받아 해시 검증 후 작은두뇌로 써요(Powered by Kanana, 개인 사용). Qwen3.5-2B는 폴백으로 유지돼요. 지금 남은 공간 약 %.1fGB예요. 실패하면 기존 두뇌 그대로예요.%s",
+                        "Qwen3.5-4B 약 2.6GB를 받아 해시 검증 후 작은두뇌로 써요. Qwen3.5-2B는 폴백으로 유지돼요. 지금 남은 공간 약 %.1fGB예요. 실패하면 기존 두뇌 그대로예요.%s",
                         free / 1e9, enough ? "" : "\n\n공간이 부족해요."))
                 .setPositiveButton(enough ? "받기" : "확인", (d, w) -> {
                     if (!enough) return;
                     android.content.Intent i = new android.content.Intent(this, AgentForegroundService.class);
                     i.setAction(AgentForegroundService.ACTION_DOWNLOAD_SMALL);
-                    if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
-                })
-                .setNegativeButton("취소", null).show();
-    }
-
-    /** 164: Qwen3.5-4B 시험 받기/켜기/끄기. 측정 전에는 통합하지 않는다. */
-    private void qwen4TrialAction() {
-        if (LocalBrain.readyQwen4(this)) {
-            boolean on = !LocalBrain.qwen4Trial(this);
-            LocalBrain.setQwen4Trial(this, on);
-            Toast.makeText(this, on
-                    ? "Qwen3.5-4B 시험을 켰어요. 빠른 답에서 먼저 써보고, 끄면 Kanana로 돌아가요."
-                    : "Qwen3.5-4B 시험을 껐어요. 작은두뇌는 Kanana예요.", Toast.LENGTH_LONG).show();
-            refresh();
-            return;
-        }
-        if (LocalBrain.downloading) {
-            Toast.makeText(this, "이미 두뇌를 받는 중이에요.", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        long free = getFilesDir().getUsableSpace();
-        long part = LocalBrain.qwen4PartBytes(this);
-        boolean enough = free > (LocalBrain.QWEN4_BYTES - part) + 500_000_000L;
-        new AlertDialog.Builder(this).setTitle("Qwen3.5-4B 시험 받기")
-                .setMessage(String.format(java.util.Locale.KOREA,
-                        "측정용 시험 두뇌 약 2.6GB를 받아 해시 검증해요. 받아도 바로 바뀌지 않고, 시험을 켰을 때만 빠른 답에서 먼저 써요. 지금 남은 공간 약 %.1fGB예요.%s",
-                        free / 1e9, enough ? "" : "\n\n공간이 부족해요."))
-                .setPositiveButton(enough ? "받기" : "확인", (d, w) -> {
-                    if (!enough) return;
-                    android.content.Intent i = new android.content.Intent(this, AgentForegroundService.class);
-                    i.setAction(AgentForegroundService.ACTION_DOWNLOAD_QWEN4);
                     if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
                 })
                 .setNegativeButton("취소", null).show();
