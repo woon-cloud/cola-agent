@@ -633,7 +633,9 @@ public final class OutfitPrompt {
 
     private static String stripSleeveWords(String garment) {
         if (garment == null) return "";
-        return garment.replaceAll("(?i),?\\s*(long[- ]sleeves?|long[- ]sleeved|short[- ]sleeves?|short[- ]sleeved|half sleeves|sleeveless|cap sleeves)", "").trim();
+        // 161 피클 23:44 잔여: sleeves?를 sleeved보다 앞에 두면 -ed 끝 d가
+        // 남았다(gray shirtd). sleeve[ds]?로 복수·-ed를 한 번에 걷어낸다.
+        return garment.replaceAll("(?i),?\\s*(long[- ]sleeve[ds]?|short[- ]sleeve[ds]?|half sleeves|sleeveless|cap sleeves)", "").trim();
     }
 
     /** 남성 분기에서 여성 전용 토큰을 걷어낸다(방어적 이중 확인). */
