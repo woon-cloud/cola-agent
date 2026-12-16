@@ -116,7 +116,7 @@ public final class ImagePromptTranslator {
                 && (outfit.positive.contains("shirt") || outfit.positive.contains("blouse")
                         || outfit.positive.contains("knit top")
                         || outfit.positive.contains(" top")
-                        || outfit.positive.contains("short sleeves"));
+                        || RefDeepVPass.isShortSleeves(outfit.positive));
         // 156: 참고 모드에서는 참고 유래 sexy_ 룩을 차단한다. lookId가 sexy_deepv면
         // refGarment 분기가 평가되지 않아 사전 경로(셔츠 11토큰)로 못 가던 구멍이다.
         boolean refSexyBlocked = refMode && outfit != null && isSexyLook(outfit.lookId);
@@ -136,7 +136,7 @@ public final class ImagePromptTranslator {
             if (refMode) {
                 String exLow = exampleDesc == null ? "" : exampleDesc.toLowerCase(Locale.ROOT);
                 boolean refTop = exLow.contains("shirt") || exLow.contains("blouse")
-                        || exLow.contains("short sleeves")
+                        || RefDeepVPass.isShortSleeves(exLow)
                         || exLow.matches("(?s).*\\btop\\b.*");
                 if (refTop) {
                     positive = positive
@@ -870,7 +870,7 @@ public final class ImagePromptTranslator {
         // 155: 참고옷이 상의/셔츠/반소매면 deep plunging 오판이 있어도
         // SEXY_CORE를 붙이지 않는다(154 실기기: 회색 반팔 셔츠→레이스 원피스).
         boolean refTop = ex.contains("shirt") || ex.contains("blouse")
-                || ex.contains("short sleeves") || ex.matches("(?s).*\\btop\\b.*");
+                || RefDeepVPass.isShortSleeves(ex) || ex.matches("(?s).*\\btop\\b.*");
         if (ex.contains("deep plunging") && !refTop) {
             out = ensureSexyCore(out);
         }
@@ -892,7 +892,7 @@ public final class ImagePromptTranslator {
         }
         if (ref.sleeves && !lower.contains("sleeve") && estimateTokens(out) <= 68) {
             // 154: 반소매 참고옷을 long sleeves로 늘리지 않는다.
-            if (ex.contains("short sleeves")) out = out + ", short sleeves";
+            if (RefDeepVPass.isShortSleeves(ex)) out = out + ", short sleeves";
             else if (ex.contains("sleeveless")) out = out + ", sleeveless";
             else out = out + (ref.sheer ? ", long sheer lace sleeves" : ", long sleeves");
         }
