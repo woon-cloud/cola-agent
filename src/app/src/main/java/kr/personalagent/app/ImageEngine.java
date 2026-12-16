@@ -1367,6 +1367,8 @@ public final class ImageEngine {
             throw new IllegalStateException("미성년자 관련 성적 내용은 만들 수 없어요.");
         }
         lastKeepFace = keepFace;
+        // 162: 참고옷이면 강도 하한 98%. 원본 어두운 옷으로 복원되는 것을 막는다.
+        if (lastReferenceAsIs) strength = Math.max(strength, RefDeepVPass.REF_STRENGTH_FLOOR);
         if (!NativeSd.available() && !KleinEngine.ready(context)) throw new IllegalStateException(IMG2IMG_UNSUPPORTED_MESSAGE);
         if (!ready(context) && !KleinEngine.ready(context)) throw new IllegalStateException(
                 "사진 수정 전용 모델이 아직 없어요. 이미지 AI 화면에서 Klein 약 5.36GB(또는 SD 약 1.75GB) 모델을 한 번 받아주세요.");
@@ -1518,7 +1520,8 @@ public final class ImageEngine {
                 out = AdultOutfitIntent.runEngineIfAllowed(enginePrompt,
                         () -> NativeSd.nativeInpaint(handle, enginePrompt,
                                 negativePrompt == null ? "" : negativePrompt, rgb, maskGray,
-                                size, size, useStrength, steps, modelCfg(context),
+                                size, size, useStrength, steps,
+                                lastReferenceAsIs ? RefDeepVPass.REF_CFG : modelCfg(context),
                                 System.currentTimeMillis() % 100000000L));
             } catch (IllegalStateException e) {
                 if (generationToken.get() != token) throw e;
@@ -1684,7 +1687,8 @@ public final class ImageEngine {
                     () -> NativeSd.nativeInpaint(handle, prompt,
                             negativePrompt == null ? "" : negativePrompt, rgb, maskGray,
                             cropSize, cropSize, useStrength,
-                            steps, 8.5f, System.currentTimeMillis() % 100000000L)); // 105 P4 크롭 CFG
+                            steps, lastReferenceAsIs ? RefDeepVPass.REF_CFG : 8.5f,
+                            System.currentTimeMillis() % 100000000L)); // 162 참고옷 CFG 10
             checkToken(token);
             if (out == null || out.length != cropSize * cropSize * 3) {
                 return null;
@@ -1821,7 +1825,7 @@ public final class ImageEngine {
             float bandBottom = Math.min(1f, jaw + (refDeepVPass
                     ? RefDeepVPass.BAND_BOTTOM_OFFSET : 0.24f));
             float halfTop = (refDeepVPass ? RefDeepVPass.BAND_HALF_TOP_FACEW : 0.42f) * fb[2];
-            float halfBottom = 0.36f * fb[2];
+            float halfBottom = (refDeepVPass ? RefDeepVPass.BAND_HALF_BOTTOM_FACEW : 0.36f) * fb[2]; // 162 띠 하단 확장
             // 피클 14:15 재검산: side·캔버스 모두 448 고정으로 진짜 1:1.
             // 사진 자체가 448보다 작으면 side를 사진 크기로 줄이고
             // 캔버스도 side에 맞춰 확대·축소 없는 1:1을 유지한다.
