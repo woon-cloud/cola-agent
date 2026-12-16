@@ -1,0 +1,73 @@
+package kr.personalagent.app;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import java.io.File;
+
+/**
+ * 153: 최선안 확정 뒤 기존 엔진 충돌 잔재를 한 번에 밀어버린다.
+ * 남기는 것: 작은두뇌 Kanana-2-3B(폴백 Qwen3.5-2B), 큰두뇌 Qwen3.5-9B,
+ * 이미지 SD1.5 인페인팅 기본, Klein 모델 세트(시험 격리, 엔진은 APK 내장).
+ * 지우는 것: 옛 Gemma 두뇌 파일, SDXS·DreamShaper·SDXL-Turbo 이미지 모델,
+ * 다운로드 방식 Klein .so 잔재(filesDir/codeCache), 그 선택을 가리키던 설정.
+ * 대화·기억·사진·미니앱은 건드리지 않는다. 한 번만 돌고 숫자를 남긴다.
+ */
+final class EngineSweep {
+    private EngineSweep() {}
+
+    static volatile String lastDiag = "";
+
+    static synchronized void runOnce(Context c) {
+        SharedPreferences prefs = c.getSharedPreferences("owner", Context.MODE_PRIVATE);
+        if (prefs.getBoolean("engine_sweep_153_done", false)) {
+            lastDiag = prefs.getString("engine_sweep_153_diag", "");
+            return;
+        }
+        int files = 0;
+        long bytes = 0L;
+        File filesDir = c.getFilesDir();
+        File imageDir = new File(filesDir, "image");
+        File kleinDir = new File(filesDir, "klein");
+        File[] targets = {
+                new File(filesDir, "brain_gemma.gguf"),
+                new File(filesDir, "brain_gemma.gguf.part"),
+                new File(filesDir, "brain_gemma.trying"),
+                new File(imageDir, "sdxs-512.gguf"),
+                new File(imageDir, "sdxs-512.gguf.part"),
+                new File(imageDir, "dreamshaper-7-lcm-q4_0.gguf"),
+                new File(imageDir, "dreamshaper-7-lcm-q4_0.gguf.part"),
+                new File(imageDir, "sdxl-turbo-q4_0.gguf"),
+                new File(imageDir, "sdxl-turbo-q4_0.gguf.part"),
+                new File(kleinDir, "libcola_sd_klein.so"),
+                new File(kleinDir, "libcola_sd_klein.so.part00"),
+                new File(kleinDir, "libcola_sd_klein.so.part01"),
+                new File(kleinDir, "libcola_sd_klein.so.part02"),
+                new File(kleinDir, "libcola_sd_klein.so.part03"),
+                new File(c.getCodeCacheDir(), "libcola_sd_klein.so"),
+                new File(c.getCodeCacheDir(), "libcola_sd.so"),
+                new File(filesDir, "libcola_sd.so"),
+                new File(filesDir, "libcola_sd_klein.so"),
+        };
+        for (File f : targets) {
+            try {
+                if (f != null && f.isFile()) {
+                    long len = f.length();
+                    if (f.delete()) { files++; bytes += len; }
+                }
+            } catch (Throwable ignored) {}
+        }
+        SharedPreferences.Editor e = prefs.edit();
+        // 옛 선택이 지운 엔진을 가리키면 최선안 기본값으로 되돌린다.
+        if ("gemma".equals(prefs.getString("fast_brain_choice", ""))) {
+            e.putString("fast_brain_choice", "kanana");
+        }
+        e.putBoolean("gemma_disabled", true);
+        e.putBoolean("gpu_enabled", false); // OpenCL은 시험 토글 분리, 기본은 CPU
+        e.putString("image_model", ImageEngine.MODEL_INPAINT);
+        lastDiag = "153 엔진 정리: 옛 파일 " + files + "개·" + bytes + "바이트 삭제";
+        e.putBoolean("engine_sweep_153_done", true)
+                .putString("engine_sweep_153_diag", lastDiag)
+                .apply();
+    }
+}
