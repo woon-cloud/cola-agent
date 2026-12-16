@@ -152,22 +152,25 @@ public final class ImagePromptTranslator {
                     // 158: 157 실기기에서 회색 반소매 셔츠가 짙은 녹색 긴소매로
                     // 밀리고 가슴골도 없었다. 색·맨팔·깊은 V를 프롬프트 앞쪽
                     // 토큰으로 반복해 SD1.5 편향과 배경 녹색 맥락을 이긴다.
+                    // 160: 핵심 토큰을 뒤에 붙이면 CLIP 뒤쪽에서 약해진다.
+                    // 참고 깊은V 셔츠 목표를 프롬프트 맨 앞에 둔다.
                     String low158 = positive.toLowerCase(java.util.Locale.ROOT);
+                    StringBuilder front = new StringBuilder();
                     if (low158.contains("gray") && !low158.contains("gray fabric")) {
-                        positive = positive + ", light gray fabric";
+                        front.append("light gray fabric, ");
                     }
                     if (exLow.contains("short sleeves") && !low158.contains("bare forearms")) {
-                        positive = positive + ", bare forearms, exposed arms";
+                        front.append("bare forearms, exposed arms, ");
+                    }
+                    if (low158.contains("shirt") && exLow.contains("deep plunging")
+                            && !low158.contains("stripe")) {
+                        front.append("black stripe trim, unbuttoned buttons, "
+                                + "lace bra trim slightly visible, ");
                     }
                     if (exLow.contains("deep plunging") && !low158.contains("visible cleavage")) {
-                        positive = positive + ", deep plunging V-neckline, visible cleavage";
+                        front.append("deep plunging V-neckline, visible cleavage, ");
                     }
-                    // 159: 참고 셔츠 목표(검은 줄무늬·단추 풀림·레이스 브래지어)를
-                    // 프롬프트에 명시한다. 없으면 건전 티셔츠로 닫힌다.
-                    if (low158.contains("shirt") && exLow.contains("deep plunging")
-                            && !positive.toLowerCase(java.util.Locale.ROOT).contains("stripe")) {
-                        positive = positive + ", black stripe trim, unbuttoned buttons, lace bra trim slightly visible";
-                    }
+                    if (front.length() > 0) positive = front + positive;
                 }
             }
             // 159 재검증(클릭이): 1패스 positive에 레이스 브라를 넣었으면
