@@ -101,3 +101,17 @@ Clicki boundary cases applied, still NOT released (public stays 158):
 Checks (actual code): Gate159WristHarness total=10 fail=0,
 Gate159Pass2Harness total=14 fail=0, Gate159AdultHarness total=12
 fail=0. Generation quality remains unproven until a device run.
+
+## 159 Cue safety fixes (2026-12-16)
+- Minor-sexual gate: `AdultOutfitIntent.isSexualTerm/isMinorSexual`
+  (pure, actual code in harness) now includes bra / 브라 / underwear
+  (브라운 and library are not sexual terms). Translator delegates to it;
+  PhotoPrivacy sensitive list also gained bra/underwear terms.
+- Text-to-image path: lower-body opaque guard negative is now applied
+  in `negativePrompt` for !hasPhoto and in the outfit early-return
+  (always, via budgetNegative); because native txt2img takes no
+  negative, positive prompt also gains `opaque lower body clothing`
+  (outfit path and withQuality txt2img path).
+- Checks: Gate159AdultHarness total=20 fail=0 (8 new Cue regression
+  cases), Gate159Pass2Harness total=14 fail=0,
+  Gate159WristHarness total=10 fail=0. Still NOT released (158 public).
