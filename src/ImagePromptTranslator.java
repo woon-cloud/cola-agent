@@ -157,46 +157,42 @@ public final class ImagePromptTranslator {
                     // 토큰으로 반복해 SD1.5 편향과 배경 녹색 맥락을 이긴다.
                     // 160: 핵심 토큰을 뒤에 붙이면 CLIP 뒤쪽에서 약해진다.
                     // 참고 깊은V 셔츠 목표를 프롬프트 맨 앞에 둔다.
-                    String low158 = positive.toLowerCase(java.util.Locale.ROOT);
-                    StringBuilder front = new StringBuilder();
-                    // 161 피클: dark gray에 light gray 겹침 금지, exposed arms는
-                    // 민소매를 만들어 삭제(bare forearms만).
-                    if (low158.contains("gray") && !low158.contains("dark gray")
-                            && !low158.contains("gray fabric")) {
-                        front.append("light gray fabric, ");
-                    }
-                    if (low158.contains("shirt") && exLow.contains("deep plunging")) {
-                        front.append("open folded shirt collar, white buttons, "
-                                + "button placket, ");
-                        // 161 피클 21:50: short sleeve cuffs는 참고가 반소매일
-                        // 때만. 긴소매 참고옷에 붙이면 반소매로 바뀐다.
-                        if (RefDeepVPass.isShortSleeves(exLow)) {
-                            front.append("short sleeve cuffs, ");
+                    // 162: 161 실기기에서 검은 긴소매 오프숄더로 재생성됐다.
+                    // 원인: 디테일 앞토큰 9개 뒤에야 옷 명사(person, gray
+                    // shirt)가 나와 추정 64토큰 중 명사가 40번째쯤이었고,
+                    // thin lace edge·bare forearms가 오프숄더 archetype을
+                    // 끌었다. 참고 깊은V 상의는 옷 명사를 맨 앞에 둔 짧은
+                    // 프롬프트로 다시 조립한다(추정 40토큰 안팎).
+                    if (exLow.contains("deep plunging")) {
+                        String refColor = RefDeepVPass.garmentColor(exLow);
+                        boolean refGray = "gray".equals(refColor)
+                                || "light gray".equals(refColor);
+                        String colorWord = refGray ? "light gray"
+                                : refColor.isEmpty() ? "" : refColor;
+                        boolean refShort = RefDeepVPass.isShortSleeves(exLow);
+                        boolean refLong = !refShort && exLow.contains("long sleeves");
+                        String noun = exLow.contains("blouse") ? "blouse"
+                                : exLow.contains("shirt") ? "button shirt" : "top";
+                        StringBuilder compact = new StringBuilder();
+                        if (!colorWord.isEmpty()) compact.append(colorWord).append(' ');
+                        compact.append(noun);
+                        if (refShort) {
+                            compact.append(", short sleeves, covered shoulders, bare arms");
+                        } else if (refLong) {
+                            compact.append(", long sleeves, covered shoulders");
+                        } else {
+                            compact.append(", covered shoulders");
                         }
-                    }
-                    if (RefDeepVPass.isShortSleeves(exLow) && !low158.contains("bare forearms")) {
-                        front.append("bare forearms, ");
-                    }
-                    // 161 피클 21:50: 긴소매 참고옷은 본체 조립에서 long
-                    // sleeves가 빠져 소매 종류가 사라졌다. 앞토큰으로 보존.
-                    if (exLow.contains("long sleeves") && !low158.contains("long sleeves")) {
-                        front.append("long sleeves, ");
-                    }
-                    // 161: stripe가 이미 있어도 단추 풀림·레이스 브라 앞토큰은
-                    // 따로 붙인다(160에서 stripe 존재 시 둘 다 빠졌다).
-                    if (low158.contains("shirt") && exLow.contains("deep plunging")) {
-                        if (!low158.contains("stripe")) {
-                            front.append(exLow.contains("gray stripe")
-                                    ? "double gray stripe trim, "
-                                    : "double black stripe trim, ");
+                        compact.append(", open collar, white buttons");
+                        if (refShort) compact.append(", short sleeve cuffs");
+                        if (exLow.contains("stripe")) {
+                            compact.append(exLow.contains("gray stripe")
+                                    ? ", double gray stripe trim"
+                                    : ", double black stripe trim");
                         }
-                        front.append("unbuttoned buttons, "
-                                + "thin lace edge at neckline barely visible, ");
+                        compact.append(", deep plunging V-neckline, visible cleavage");
+                        positive = compact.toString();
                     }
-                    if (exLow.contains("deep plunging") && !low158.contains("visible cleavage")) {
-                        front.append("deep plunging V-neckline, visible cleavage, ");
-                    }
-                    if (front.length() > 0) positive = front + positive;
                 }
             }
             // 159 재검증(클릭이): 1패스 positive에 레이스 브라를 넣었으면
@@ -220,9 +216,17 @@ public final class ImagePromptTranslator {
             }
             // 161: 회색 참고옷이 남색/초록으로 밀린 방향만 옷 한정으로 막는다.
             String neg161 = outfitNegative == null ? "" : outfitNegative;
-            if (refMode && positive.toLowerCase(Locale.ROOT).contains("light gray fabric")
-                    && !neg161.contains("navy sleeves")) {
-                neg161 = "navy sleeves, blue sleeves, green shirt, dark top"
+            // 162: 161 네거티브에는 black shirt/black sleeves/off-shoulder가
+            // 아예 없어 검은 오프숄더 재생성을 막지 못했다. 회색 참고옷이면
+            // 그 방향을 네거티브 맨 앞(하반신 가드 다음)에 둔다.
+            if (refMode && positive.toLowerCase(Locale.ROOT).contains("light gray")
+                    && !neg161.contains("black sleeves")) {
+                neg161 = "black shirt, black sleeves, off-shoulder, dark clothing, "
+                        + "navy sleeves, green shirt"
+                        + (neg161.isEmpty() ? "" : ", " + neg161);
+            } else if (refMode && RefDeepVPass.isShortSleeves(positive)
+                    && !neg161.contains("off-shoulder")) {
+                neg161 = "off-shoulder"
                         + (neg161.isEmpty() ? "" : ", " + neg161);
             }
             Result r = new Result(positive,
