@@ -67,9 +67,13 @@ public final class OutfitPrompt {
         // legacy sheer/skirt 토큰이 sexy_sheer·date 룩을 골라 lace material과
         // 치마형 extra를 남기던 것이 156 실기기 '검은 레이스 긴소매+치마형'의 경로다.
         String exLow = example.toLowerCase(Locale.ROOT);
+        // 161 피클 23:12·Cue 23:14: 리터럴 "short sleeves"만 보면
+        // short-sleeved/short sleeved/short-sleeves/half sleeves 표기에서
+        // 본체 소매 토큰이 빠져 pass2 sleeveKind까지 빈값이 됐다.
+        // 소매 판정은 RefDeepVPass 공통 판정 하나로 통일한다.
         boolean refTopMode = req.referenceAsIs
                 && (exLow.contains("shirt") || exLow.contains("blouse")
-                        || exLow.contains("short sleeves")
+                        || RefDeepVPass.isShortSleeves(exLow)
                         || exLow.matches("(?s).*\\btop\\b.*"));
         OutfitTaxonomy.Look look = refTopMode ? null : selectLook(req, text, example, gender);
         if (look != null) {
@@ -129,7 +133,7 @@ public final class OutfitPrompt {
             String noun = exLow.contains("blouse") ? "blouse"
                     : (exLow.contains("knit top") ? "knit top"
                     : (exLow.contains("shirt") ? "shirt" : "top"));
-            String sleeves = exLow.contains("short sleeves") ? ", short sleeves"
+            String sleeves = RefDeepVPass.isShortSleeves(exLow) ? ", short sleeves"
                     : (exLow.contains("sleeveless") ? ", sleeveless" : "");
             seg.put("garment", noun + sleeves);
             seg.remove("material"); seg.remove("extra"); seg.remove("fit");
@@ -249,7 +253,7 @@ public final class OutfitPrompt {
         // 155: 참고 상의/셔츠/반소매에서는 deep plunging 오판이 cleavage 토큰으로
         // 번지지 않게 V-neckline까지만 둔다(cleavage가 있으면 pass2가 무조건 돈다).
         boolean refTop = ex.contains("shirt") || ex.contains("blouse")
-                || ex.contains("knit top") || ex.contains("short sleeves")
+                || ex.contains("knit top") || RefDeepVPass.isShortSleeves(ex)
                 || ex.matches("(?s).*\\btop\\b.*");
         // 157(승운님 캡처 방향): 참고옷 자체의 깊은 V·가슴골은 지우지 않는다.
         // 빼야 할 건 레이스·원피스·긴소매 변환뿐, 단정한 셔츠로 닫으면 안 된다.
@@ -282,10 +286,11 @@ public final class OutfitPrompt {
             seg.remove("fit"); seg.remove("material");
             if (ex.contains("knit")) seg.put("material", "knit");
         }
-        // 157: 참고 상의에서는 분석기 short sleeves가 legacy long sleeves를 이긴다.
-        if (refTopMode && ex.contains("short sleeves")) seg.put("garment", append(stripSleeveWords(seg.get("garment")), "short sleeves"));
+        // 157: 참고 상의에서는 분석기 반소매가 legacy long sleeves를 이긴다.
+        // 161: 표기 변형도 공통 판정으로 잡아 본체에 정규형 short sleeves를 남긴다.
+        if (refTopMode && RefDeepVPass.isShortSleeves(ex)) seg.put("garment", append(stripSleeveWords(seg.get("garment")), "short sleeves"));
         else if (ex.contains("long sleeves")) seg.put("garment", append(stripSleeveWords(seg.get("garment")), "long sleeves"));
-        else if (ex.contains("short sleeves")) seg.put("garment", append(stripSleeveWords(seg.get("garment")), "short sleeves"));
+        else if (RefDeepVPass.isShortSleeves(ex)) seg.put("garment", append(stripSleeveWords(seg.get("garment")), "short sleeves"));
         else if (ex.contains("sleeveless")) seg.put("garment", stripSleeveWords(seg.get("garment")) + ", sleeveless");
         if (!refTopMode && ex.contains("pleated")) seg.put("extra", append(seg.get("extra"), "pleated skirt"));
         else if (ex.contains("pants") || ex.contains("slacks") || ex.contains("jeans")) {
@@ -628,7 +633,7 @@ public final class OutfitPrompt {
 
     private static String stripSleeveWords(String garment) {
         if (garment == null) return "";
-        return garment.replaceAll("(?i),?\\s*(long sleeves|short sleeves|sleeveless|cap sleeves)", "").trim();
+        return garment.replaceAll("(?i),?\\s*(long[- ]sleeves?|long[- ]sleeved|short[- ]sleeves?|short[- ]sleeved|half sleeves|sleeveless|cap sleeves)", "").trim();
     }
 
     /** 남성 분기에서 여성 전용 토큰을 걷어낸다(방어적 이중 확인). */
