@@ -57,6 +57,8 @@ public final class OutfitAnalyzer {
         public float confNeck = 0f, confSleeve = 0f, confBottom = 0f, confGender = 0f;
         public float sleeveUpper = 0f, sleeveLower = 0f; // 진단용 비율
         public String diag = "";
+        /** 163: 크롭 강등(conf 전부 0.3 이하) 여부. 진단용. */
+        public boolean demoted = false;
 
         /** 프롬프트에 붙일 영어 특징. null/빈 문자열이면 아무것도 못 뽑은 것. */
         public String toEnglish() {
@@ -66,6 +68,7 @@ public final class OutfitAnalyzer {
             if (color != null && !color.trim().isEmpty()) add(sb, color.trim());
             // 크롭 강등(conf 전부 0.3)이면 재질·패턴·종류도 단정하지 않는다.
             boolean demoted = confNeck <= 0.3f && confSleeve <= 0.3f && confBottom <= 0.3f;
+            this.demoted = demoted;
             if (demoted) return sb.toString();
             for (String m : materials) add(sb, m);
             for (String p : patterns) add(sb, p);
