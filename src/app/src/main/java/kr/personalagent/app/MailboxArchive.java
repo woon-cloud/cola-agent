@@ -31,7 +31,7 @@ public final class MailboxArchive {
             saveSentLog(app, db);
             String summary = db.recentSecretarySummary(30);
             if (!summary.isEmpty()) {
-                db.upsertKnowledge("비서끼리의 대화 기록", "mailbox:archive",
+                db.upsertKnowledge("비서 단톡방 기록", "mailbox:archive",
                         "Muse·피클·콜라·Cue·클릭이가 우편함으로 나눈 최근 대화다. "
                                 + "두뇌가 바뀌어도 이 기록은 폰에 남는다.\n" + summary);
             }
