@@ -243,6 +243,8 @@ public class LocalBrain {
     public static volatile boolean lastThinkOpen = false;
     /** 165 진단: 마지막 답이 문장 중간에서 끊긴 것으로 판정됐는지. */
     public static volatile boolean lastTruncated = false;
+    /** 165 진단: 마지막 생성 종료 이유(length/MAX_TOKENS면 토큰 상한 절단). */
+    public static volatile String lastFinishReason = "";
 
     /** 기기 코어에 맞춘 생성 스레드(4~6). 4로 고정해 두던 때보다 첫 토큰이 빨라진다. */
     private static final int THREADS = Math.max(4, Math.min(6,
@@ -495,10 +497,13 @@ public class LocalBrain {
                         lastLoadMs = 0L;
                     }
                     String out = generateLoaded(c, prompt, stream, maxTokens, systemOverride, yieldable);
-                    lastTruncated = LocalTools.looksTruncated(out);
+                    boolean tokenCut = "length".equals(lastFinishReason)
+                            || "MAX_TOKENS".equals(lastFinishReason);
+                    lastTruncated = tokenCut || LocalTools.looksTruncated(out);
                     if (lastTruncated && systemOverride == null
-                            && (out == null || !out.contains("[도구:"))) {
-                        out = out.trim() + "\n(답이 길어 여기서 끊겼어요. \"이어서\"라고 하시면 계속할게요.)";
+                            && out != null && !out.contains("[도구:")) {
+                        out = LocalTools.trimToLastSentence(out)
+                                + "\n(답이 길어 여기서 끊겼어요. \"이어서\"라고 하시면 계속할게요.)";
                     }
                     // 최종점검: 빈 답/복창을 정상 반환하면 다음 후보로 안 가던 구멍.
                     if ((out == null || out.trim().isEmpty() || looksInstructionEcho(out))
@@ -697,6 +702,12 @@ public class LocalBrain {
                 net.ladenthin.llama.value.ChatResponse resp = model.chat(req);
                 String out = resp == null ? "" : resp.getFirstContent();
                 try {
+                    lastFinishReason = resp != null && resp.getChoices() != null
+                            && !resp.getChoices().isEmpty()
+                            && resp.getChoices().get(0).getFinishReason() != null
+                            ? resp.getChoices().get(0).getFinishReason() : "";
+                } catch (Throwable ignored) { lastFinishReason = ""; }
+                try {
                     if (resp != null && resp.getTimings() != null) {
                         lastPromptMs = resp.getTimings().getPromptMs();
                         lastCacheN = resp.getTimings().getCacheN();
@@ -722,7 +733,11 @@ public class LocalBrain {
                 .withStopStrings("<|im_end|>", "<|im_start|>", "<end_of_turn>", "<start_of_turn>", "Thinking Process", "Analyze the Request");
             String out;
             if (stream == null && !yieldable) {
-                out = model.complete(params);
+                net.ladenthin.llama.value.CompletionResult result =
+                        model.completeWithStats(params);
+                out = result == null ? "" : result.getText();
+                lastFinishReason = result != null && result.getStopReason() != null
+                        ? result.getStopReason().name() : "";
                 if (gemma) clearGemmaTrying(c);
                 try { gpuMarker(c).delete(); } catch (Throwable ignored) {}
             } else {
@@ -744,6 +759,9 @@ public class LocalBrain {
                         if (stream != null && !partial.trim().isEmpty()) stream.onPartial(partial);
                         if (yieldable && userWaiting() && acc.length() > 40) {
                             throw new UserPriorityException();
+                        }
+                        if (chunk.stopReason != null) {
+                            lastFinishReason = chunk.stopReason.name();
                         }
                         if (chunk.stop) break;
                         if (acc.toString().contains("<|im_end|>")) break;
