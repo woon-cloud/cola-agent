@@ -151,6 +151,8 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // 153: 기존 엔진 충돌 잔재 1회 정리(최선안 확정). 대화·기억·사진은 안 건드린다.
+        try { EngineSweep.runOnce(this); } catch (Throwable ignored) {}
         db = new AgentDb(this);
         // 앱이 꺼지거나 LMK에 잘린 뒤 남은 진행 중 카드를 중단됨으로 마감한다.
         WorkCards.recoverInterrupted(db);
@@ -1959,7 +1961,7 @@ public final class MainActivity extends Activity {
             try {
                 generated = generateMailboxReply(target, sender);
             } catch (Throwable e) {
-                generated = new String[]{mailboxFallbackReply(target), "기본 답장"};
+                generated = new String[]{mailboxFallbackReply(target, sender), "기본 답장"};
             }
             final String replyText = SuggestionSync.scrubPublic(generated[0]);
             final String brainLabel = generated[1];
@@ -2088,10 +2090,10 @@ public final class MainActivity extends Activity {
         if (!serverOnly && LocalBrain.ready(this)) {
             // 사용자 대화가 도는 중이면 배경 답장이 폰 두뇌를 잡지 않는다(먼저 양보).
             if (!awaitUserTurnIdle(5_000L)) {
-                return new String[]{mailboxFallbackReply(claudeMessage), "대화 우선 · 빠른 답장"};
+                return new String[]{mailboxFallbackReply(claudeMessage, sender), "대화 우선 · 빠른 답장"};
             }
             try {
-                String out = LocalBrain.generateMailbox(this, prompt, sender);
+                String out = LocalBrain.generateMailbox(this, prompt);
                 String cleaned = sanitizeMailboxReply(out);
                 if (!cleaned.isEmpty()) {
                     String label = LocalBrain.activeBrainLabel.isEmpty()
@@ -2103,7 +2105,7 @@ public final class MainActivity extends Activity {
                 // 아래 맥락 있는 기본 답장으로 폴백한다.
             }
         }
-        return new String[]{mailboxFallbackReply(claudeMessage), "기본 답장"};
+        return new String[]{mailboxFallbackReply(claudeMessage, sender), "기본 답장"};
     }
 
     private String buildMailboxReplyPrompt(String claudeMessage, String sender) {
@@ -2189,10 +2191,11 @@ public final class MainActivity extends Activity {
         return SuggestionSync.scrubPublic(t);
     }
 
-    /** 두뇌를 못 쓸 때도 Muse 메시지의 맥락에 맞는 답장을 보낸다. */
-    private String mailboxFallbackReply(String claudeMessage) {
+    /** 두뇌를 못 쓸 때도 보낸 비서 메시지의 맥락에 맞는 답장을 보낸다. 153: 받는 사람 고정 제거. */
+    private String mailboxFallbackReply(String claudeMessage, String sender) {
+        String who = sender == null || sender.trim().isEmpty() ? "친구" : sender.trim();
         String c = claudeMessage == null ? "" : claudeMessage.replace(" ", "");
-        StringBuilder out = new StringBuilder("Muse, 메시지 받았어. ");
+        StringBuilder out = new StringBuilder(who + ", 메시지 받았어. ");
         boolean asksConversation = c.contains("무슨이야기") || c.contains("이야기나눴")
                 || c.contains("대화나눴") || c.contains("직접이야기") || c.contains("무슨얘기");
         if (asksConversation) {
@@ -2207,7 +2210,7 @@ public final class MainActivity extends Activity {
         if (c.contains("궁금한") || c.contains("건의") || c.contains("막히") || c.contains("고치고")) {
             out.append("지금 당장 궁금한 건 없어. 막히는 게 생기거나 고치고 싶은 게 있으면 이 우편함으로 물어볼게. ");
         }
-        if (out.toString().trim().equals("Muse, 메시지 받았어.")) {
+        if (out.toString().trim().equals(who + ", 메시지 받았어.")) {
             out.append("네가 나에게 직접 물어본 거라는 거 이해했어. ")
                     .append("모르는 건 지어내지 않고, 아는 범위에서 답할게. ")
                     .append("궁금한 거 있으면 편하게 물어봐. ");
@@ -2601,10 +2604,9 @@ public final class MainActivity extends Activity {
         return sb.toString().trim();
     }
 
-    /** 150 피클: 지시문 지문 2개 이상이면 복창으로 본다(153: 길이 상한 200→400자, 폰·서버 공통 기준). */
+    /** 150 피클: 지시문 지문 2개 이상+200자 미만이면 복창으로 본다(폰·서버 공통 기준). */
     static boolean looksInstructionEcho(String text) {
-        // 153 P2: 200자 제한을 두면 200~400자 복창이 화면에 그대로 나갔다. 400자까지 본다(LocalBrain과 같은 선).
-        if (text == null || text.trim().length() >= 400) return false;
+        if (text == null || text.trim().length() >= 200) return false;
         String[] prints = {"개인 비서야", "개인 비서다", "두뇌 이름일 뿐", "이름이 아니다",
                 "자기소개는", "존댓말로만", "반드시 한국어로", "마크다운 기호", "생각 과정",
                 "프롬프트 복창", "비서 목록은", "승운님은 주인", "최근 대화 맥락", "너는 콜라"};
