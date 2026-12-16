@@ -315,7 +315,7 @@ public final class MailboxWorker {
             return generateWithRouting(app, shortPrompt, message, sender, false);
         }
         String prompt = owner
-                ? "너는 콜라야. 승운님이 비서끼리의 대화 우편함에 직접 요청을 남기셨다. "
+                ? "너는 콜라야. 승운님이 비서 단톡방에 직접 요청을 남기셨다. "
                 + "승운님께 밝고 친근한 존댓말로 2~4문장으로 답장 본문만 써라. "
                 + "요청을 접수했는지, 콜라가 바로 할 수 있는 일인지, Muse·피클·Cue·클릭이와 상의가 필요한 일인지 구분해 말해라. "
                 + "하지 않은 일을 한 것처럼 말하지 마라. 패치·코드 수정 요청이면 Muse·피클·Cue·클릭이와 상의해 한 번에 반영하겠다고 말해라. "
