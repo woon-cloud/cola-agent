@@ -671,6 +671,7 @@ public final class ImageEngine {
     }
 
     private static long beginGeneration(Context context, String mode) {
+        ExampleClothing.lastExampleDiag = ""; // 163 피클: 이전 판 진단 잔류 방지
         android.app.ActivityManager am = context.getSystemService(android.app.ActivityManager.class);
         if (am != null) {
             android.app.ActivityManager.MemoryInfo info = new android.app.ActivityManager.MemoryInfo();
