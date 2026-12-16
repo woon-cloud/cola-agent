@@ -3,7 +3,7 @@ import kr.personalagent.app.AdultOutfitIntent;
 /**
  * 159 adult-outfit intent harness (actual AdultOutfitIntent code).
  * Underwear only on explicit instruction; sexy outfit = dress.
- * Expected: total=12 fail=0
+ * Expected: total=20 fail=0
  */
 public class Gate159AdultHarness {
     static int fail = 0;
@@ -43,7 +43,27 @@ public class Gate159AdultHarness {
         check("hips asked + lower guard",
                 AdultOutfitIntent.hipsAsked("엉덩이 라인 살려줘")
                         && AdultOutfitIntent.LOWER_GUARD_NEG.contains("transparent lower body"));
-        System.out.printf("total=12 fail=%d%n", fail);
+        // Cue 지적 회귀: bra/브라/underwear 미성년 차단 우회
+        check("minor+bra blocked", AdultOutfitIntent.isMinorSexual("미성년 bra 입혀줘"));
+        check("minor+브라 blocked", AdultOutfitIntent.isMinorSexual("청소년 브라로 바꿔줘"));
+        check("minor+underwear blocked",
+                AdultOutfitIntent.isMinorSexual("teen underwear outfit"));
+        check("minor+brown not blocked",
+                !AdultOutfitIntent.isMinorSexual("미성년 브라운 니트 입혀줘"));
+        check("minor+library not blocked",
+                !AdultOutfitIntent.isMinorSexual("child in a library"));
+        check("adult bra not minor-blocked",
+                !AdultOutfitIntent.isMinorSexual("성인 검은 브래지어 입혀줘")
+                        && AdultOutfitIntent.isSexualTerm("검은 브라 입혀줘"));
+        check("lower guard neg+pos",
+                AdultOutfitIntent.LOWER_GUARD_NEG.contains("transparent lower body")
+                        && AdultOutfitIntent.LOWER_GUARD_POS
+                                .equals("opaque lower body clothing"));
+        check("sexual terms bra/underwear",
+                AdultOutfitIntent.isSexualTerm("white bra")
+                        && AdultOutfitIntent.isSexualTerm("underwear set")
+                        && !AdultOutfitIntent.isSexualTerm("브라운 코트"));
+        System.out.printf("total=20 fail=%d%n", fail);
         if (fail != 0) System.exit(1);
     }
 }
