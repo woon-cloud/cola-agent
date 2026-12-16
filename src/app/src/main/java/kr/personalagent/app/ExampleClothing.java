@@ -143,6 +143,8 @@ public final class ExampleClothing {
      */
     /** 154: mergeDesc에서 버린 토큰(진단용). */
     static volatile String lastMergeDropped = "";
+    /** 163 피클 진단: exampleBase/exampleExtra/demoted. 사진 자체 아님. */
+    public static volatile String lastExampleDiag = "";
 
     static String mergeDesc(String base, String extra, String genderToken) {
         // 154(피클 02:36): 레거시(base)가 먼저 와서 조용히 이기던 구조를 뒤집는다.
@@ -241,8 +243,21 @@ public final class ExampleClothing {
                 cur = out.toString().toLowerCase(Locale.ROOT);
             }
         }
+        String result = out.toString().replaceAll(",\\s*,", ",").replaceAll("^,\\s*", "").trim();
+        // 163 피클: 강등으로 legacy long sleeves만 단독 잔류하면
+        // dark_gray_long_sleeves처럼 옷 명사·넥라인이 통째로 사라진다.
+        // 명사 없는 long sleeves 단독 반환을 금지하고 셔츠 폴백으로 바꾼다.
+        String fixed = RefDeepVPass.fixDemotedExample(result);
+        boolean demoted = fixed.endsWith("\u0001demoted");
+        if (demoted) {
+            result = fixed.substring(0, fixed.length() - "\u0001demoted".length());
+            dropped.add("demoted-long-sleeves-alone");
+        }
         lastMergeDropped = String.join("|", dropped);
-        return out.toString().replaceAll(",\\s*,", ",").replaceAll("^,\\s*", "").trim();
+        lastExampleDiag = "exampleBase=[" + b + "] exampleExtra=[" + e
+                + "] demoted=" + (demoted ? 1 : 0)
+                + (lastMergeDropped.isEmpty() ? "" : " dropped=" + lastMergeDropped);
+        return result;
     }
 
     // ── 133: A단계(옷 마스크) 정밀 분석 캐시 ─────────────────────────
