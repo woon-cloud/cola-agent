@@ -3,7 +3,7 @@ import kr.personalagent.app.AdultOutfitIntent;
 /**
  * 159 adult-outfit intent harness (actual AdultOutfitIntent code).
  * Underwear only on explicit instruction; sexy outfit = dress.
- * Expected: total=32 fail=0
+ * Expected: total=36 fail=0
  */
 public class Gate159AdultHarness {
     static int fail = 0;
@@ -98,9 +98,35 @@ public class Gate159AdultHarness {
                 longNeg.contains("transparent lower body")
                         && longNeg.contains("exposed genitals")
                         && AdultOutfitIntent.estimateTokens(longNeg) <= 74);
+        // 클릭이 19:23: 뒤에 붙은 보호 문구도 선두로, 정확히 한 번만
+        String tailGuard = AdultOutfitIntent.finalEnginePrompt(
+                "a woman in a gray shirt, " + "detailed fabric texture, ".repeat(20)
+                        + AdultOutfitIntent.LOWER_GUARD_POS, true);
+        check("tail guard moved to front once",
+                tailGuard != null
+                        && tailGuard.startsWith(AdultOutfitIntent.LOWER_GUARD_POS + ", ")
+                        && tailGuard.indexOf(AdultOutfitIntent.LOWER_GUARD_POS)
+                                == tailGuard.lastIndexOf(AdultOutfitIntent.LOWER_GUARD_POS));
+        String dupGuard = AdultOutfitIntent.prependLowerGuard(
+                "Opaque Lower Body Clothing, woman, opaque lower body clothing, "
+                        + "high quality, opaque lower body clothing");
+        check("duplicate/case guard normalized to front once",
+                dupGuard.startsWith(AdultOutfitIntent.LOWER_GUARD_POS + ", woman")
+                        && dupGuard.toLowerCase(java.util.Locale.ROOT)
+                                .indexOf(AdultOutfitIntent.LOWER_GUARD_POS)
+                                == dupGuard.toLowerCase(java.util.Locale.ROOT)
+                                        .lastIndexOf(AdultOutfitIntent.LOWER_GUARD_POS)
+                        && !dupGuard.contains(", ,"));
+        check("guard-only prompt stays single",
+                AdultOutfitIntent.prependLowerGuard(
+                        " opaque lower body clothing ")
+                        .equals(AdultOutfitIntent.LOWER_GUARD_POS));
+        check("empty txt2img prompt gets guard",
+                AdultOutfitIntent.finalEnginePrompt("", true)
+                        .equals(AdultOutfitIntent.LOWER_GUARD_POS));
         check("adult final prompt allowed",
                 AdultOutfitIntent.finalEnginePrompt("woman, lace bra, cleavage", false) != null);
-        System.out.printf("total=32 fail=%d%n", fail);
+        System.out.printf("total=36 fail=%d%n", fail);
         if (fail != 0) System.exit(1);
     }
 }
