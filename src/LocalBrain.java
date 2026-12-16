@@ -258,6 +258,10 @@ public class LocalBrain {
     public static volatile long lastGenerateMs = -1L;
     public static volatile int lastOutChars = 0;
     public static volatile int lastMaxTokens = 0;
+    /** 164 진단: 마지막 원본 출력 앞 64자(줄바꿈은 공백으로). think 누출 확인용. */
+    public static volatile String lastRawFirst64 = "";
+    /** 164 진단: 마지막 출력에 닫히지 않은 <think>가 있었는지. */
+    public static volatile boolean lastThinkOpen = false;
 
     /** 기기 코어에 맞춘 생성 스레드(4~6). 4로 고정해 두던 때보다 첫 토큰이 빨라진다. */
     private static final int THREADS = Math.max(4, Math.min(6,
@@ -749,9 +753,7 @@ public class LocalBrain {
                         } else {
                             acc.append(piece);
                         }
-                        String partial = acc.toString()
-                            .replaceAll("(?s)<think>.*?</think>", "")
-                            .replace("<think>", "").replace("</think>", "");
+                        String partial = stripThink(acc.toString());
                         int cut = partial.indexOf("<|im_end|>");
                         if (cut >= 0) partial = partial.substring(0, cut);
                         if (stream != null && !partial.trim().isEmpty()) stream.onPartial(partial);
@@ -773,12 +775,32 @@ public class LocalBrain {
         }
     }
 
+    /**
+     * 164 피클 처방: 닫힌 think 쌍을 지우고, 닫히지 않은 <think>가
+     * 남으면 그 뒤 전부를 버린다. 생각만 하다 답을 못 내는 판에서
+     * 사고 과정이 답변으로 새는 것을 막는다(순수 함수, 하네스 검증용).
+     */
+    static String stripThink(String text) {
+        if (text == null) return "";
+        String stripped = text.replaceAll("(?s)<think>.*?</think>", "");
+        int open = stripped.indexOf("<think>");
+        if (open >= 0) stripped = stripped.substring(0, open);
+        return stripped.replace("</think>", "");
+    }
+
     private static String cleanGenerated(String out) {
-        if (out == null) return "";
+        if (out == null) {
+            lastRawFirst64 = "";
+            lastThinkOpen = false;
+            return "";
+        }
         int end = out.indexOf("<|im_end|>");
         String text = end >= 0 ? out.substring(0, end) : out;
-        return text.replaceAll("(?s)<think>.*?</think>", "")
-                .replace("<think>", "").replace("</think>", "").replace("/no_think", "").trim();
+        // 진단: 원본 앞부분과 미닫힘 think 여부를 남긴다.
+        String raw = text.length() > 64 ? text.substring(0, 64) : text;
+        lastRawFirst64 = raw.replace('\n', ' ').replace('\r', ' ');
+        lastThinkOpen = text.lastIndexOf("<think>") > text.lastIndexOf("</think>");
+        return stripThink(text).replace("/no_think", "").trim();
     }
 
 }
