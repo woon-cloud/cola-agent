@@ -1729,8 +1729,12 @@ public final class ImageEngine {
             // button-up shirt 금지가 있어 셔츠를 원피스로 밀어낸다(154 실기기).
             // 156(피클 14:09): 단어 게이트는 실패 판에서 안 걸리고 정당한 섹시에서
             // 걸리는 양방향 오류라 의도 플래그로 교체. 참고 모드면 무조건 금지.
-            boolean cleavagePass = lastSexyRequested && !lastReferenceAsIs
-                    && lower.contains("cleavage");
+            // 159: 참고옷 깊은V도 가슴골 패스가 필요하다(158 건전 티셔츠 실패).
+            // 단 pass2 프롬프트는 참고 garment를 상속하고 셔츠 금지를 뺀다.
+            boolean refDeepVPass = lastReferenceAsIs && lower.contains("cleavage")
+                    && lower.contains("shirt");
+            boolean cleavagePass = (lastSexyRequested && !lastReferenceAsIs
+                    && lower.contains("cleavage")) || refDeepVPass;
             String detail = detailPass == null ? "" : detailPass.trim();
             if (!cleavagePass && detail.isEmpty()) return null;
             // 128: 2패스는 1패스 결과 위에 448 생성을 한 번 더 얹는다(모델은 그대로 들고 있음).
@@ -1837,6 +1841,11 @@ public final class ImageEngine {
                 // 룩별 디테일: ImagePromptTranslator가 주제·의상·넥라인+디테일 문구로
                 // 이미짧게 만든 프롬프트를 그대로 쓴다(여기서 색·재질을 지어내지 않는다).
                 pass2Prompt = detail;
+            } else if (refDeepVPass) {
+                pass2Prompt = color + " short-sleeve button shirt, black stripe trim, "
+                        + "unbuttoned deep plunging V-neckline, lace bra trim slightly visible, "
+                        + "visible cleavage gathered at center, large full breasts, "
+                        + "round soft natural curves, bright even lighting, softly lit skin";
             } else if (refFabric) {
                 pass2Prompt = ImagePromptTranslator.SEXY_CORE + ", "
                         + ImagePromptTranslator.fabricOutfit(p1Fabric, color, false)
@@ -1855,14 +1864,16 @@ public final class ImageEngine {
             String pass2Negative = (!cleavagePass && !detail.isEmpty())
                     ? (negativePrompt == null ? "" : negativePrompt)
                     : ImagePromptTranslator.budgetNegative(
-                    "high neckline, collar, turtleneck",
+                    refDeepVPass ? "high neckline, turtleneck, closed collar"
+                            : "high neckline, collar, turtleneck",
                     "flat chest, small bust, modest bust",
                     "separated breasts, wide gap",
                     "asymmetric breasts, uneven bust, lopsided",
                     blackAsked ? "" : "black lace",
                     blackAsked ? "" : "dark shadow on chest",
                     "muddy gray skin",
-                    "button-up shirt, buttons, placket",
+                    refDeepVPass ? "long sleeves, t-shirt, crew neck, modest, closed shirt"
+                            : "button-up shirt, buttons, placket",
                     refFabric ? "" : "sheer, see-through",
                     refFabric
                             ? "smooth plain fabric, flat matte cotton, hard seam line" : "",
@@ -2335,6 +2346,9 @@ public final class ImageEngine {
                 int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
                 boolean skin = r > g && g > b && r - b >= 25 && r - b <= 130
                         && r >= 90;
+                // 159: 공원 배경(초록 우세)은 옷이 아니다. 배경이 섞이면
+                // wristCloth가 부풀어 무트림(0.40)으로 잘못 간다.
+                if (g > r + 12 && g > b + 8) continue;
                 total++;
                 if (!skin) cloth++;
             }
