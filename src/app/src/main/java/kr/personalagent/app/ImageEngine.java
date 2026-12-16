@@ -353,6 +353,10 @@ public final class ImageEngine {
     public static volatile float lastRefArmFillPct = -1f;
     /** 161 피클 22:44: hairMask 제외로 빠진 어두운 옷 픽셀 비율. -1이면 미측정. */
     public static volatile float lastRefArmHairSkipPct = -1f;
+    /** 162 피클 진단: 칼라띠/어깨띠/팔 총 개방%. -1이면 미측정. */
+    public static volatile float lastCollarBandOpenPct = -1f;
+    public static volatile float lastShoulderBandOpenPct = -1f;
+    public static volatile float lastArmOpenPct = -1f;
     public static volatile boolean lastKeepFace = true;
     /** 전용 이미지 JNI 컨텍스트 핸들. 0이면 없음. */
     private static long nativeCtx = 0L;
@@ -708,6 +712,7 @@ public final class ImageEngine {
         progressGrandTotal = -1;
         lastPass2Diag = "";
         lastRefArmFillPct = -1f; // 161 피클: 이전 판 armFill% 잔류 방지
+        lastCollarBandOpenPct = -1f; lastShoulderBandOpenPct = -1f; lastArmOpenPct = -1f;
         lastRefArmHairSkipPct = -1f;
         long token = generationToken.incrementAndGet();
         generating = true;
@@ -1194,13 +1199,18 @@ public final class ImageEngine {
         if (p120.length() > 120) p120 = p120.substring(0, 120);
         return String.format(java.util.Locale.US,
                 " · promptTok≈%d · negTok≈%d · example=%s · lookId=%s · keepFace=%s"
-                        + " · wristCloth=%.2f · trimB=%.2f · armFill%%=%.1f · armHairSkip%%=%.1f · prompt120=%s",
+                        + " · wristCloth=%.2f · trimB=%.2f · armFill%%=%.1f · armHairSkip%%=%.1f"
+                        + " · collarBandOpen%%=%.1f · shoulderBandOpen%%=%.1f · armOpen%%=%.1f"
+                        + " · colorFrom=%s · promptFull=[%s] · negFull=[%s]",
                 ImagePromptTranslator.estimateTokens(prompt),
                 ImagePromptTranslator.estimateTokens(negativePrompt), example,
                 lastLookId == null || lastLookId.isEmpty() ? "없음" : lastLookId,
                 lastKeepFace ? "1" : "0", lastRefWristClothRatio, lastRefTrimBoundary,
                 lastRefArmFillPct, lastRefArmHairSkipPct,
-                p120.replace('\n', ' '));
+                lastCollarBandOpenPct, lastShoulderBandOpenPct, lastArmOpenPct,
+                RefDeepVPass.garmentColor(prompt == null ? "" : prompt.toLowerCase(java.util.Locale.ROOT)),
+                (prompt == null ? "" : prompt.trim().replace('\n', ' ')),
+                (negativePrompt == null ? "" : negativePrompt.trim().replace('\n', ' ')));
     }
 
     /** 105 진단: 마스크 안 |생성-원본| 평균을 세로 중앙 기준 위/아래로. */
@@ -1417,6 +1427,7 @@ public final class ImageEngine {
         String kleinNote = "";
         if (KleinEngine.ready(context) && (kleinTrialEnabled(context) || !ready(context))) {
             try {
+                lastPass2Diag = " · pass2=건너뜀(경로klein) · 경로=klein";
                 return kleinEdit(context, src, useMask, prompt, negativePrompt, keepFace, stepProgress);
             } catch (Throwable e) {
                 // stall/timeout 뒤 SD 전체 판을 새로 시작하면 150초+600초 낭비. 시험 경로는 여기서 멈춘다.
@@ -1532,6 +1543,7 @@ public final class ImageEngine {
                 // 인페인팅 모델이 안 열리거나 실패하면 파란 블러 같은 결과를
                 // 내지 않는다. 기존 고품질 모델이 있으면 마스크 없이
                 // img2img + 얼굴·배경 원본 합성으로 돌아간다.
+                lastPass2Diag = " · pass2=건너뜀(경로fallbackImg2img) · 경로=fallbackImg2img";
                 Bitmap fallback = fallbackImg2Img(context, src, prompt,
                         negativePrompt, useStrength, stepProgress, token, keepFace);
                 if (fallback != null) {
@@ -1951,12 +1963,14 @@ public final class ImageEngine {
             }
             lastPass2Diag = String.format(java.util.Locale.US,
                     " · pass2=넥라인띠크롭%dpx·캔버스%d·강도%d%%·%d스텝"
-                            + "·반폭%.2ffaceW·jaw+%.2f~%.2f·%s·p2negTok≈%d·p2전가용%s·gate=%s·p2색=%s·경로=%s",
+                            + "·반폭%.2ffaceW·jaw+%.2f~%.2f·%s·p2negTok≈%d·p2전가용%s·gate=%s·p2색=%s·경로=%s"
+                            + "·p2promptFull=[%s]·p2negFull=[%s]",
                     side, pass2Canvas, Math.round(pass2Strength * 100), pass2Steps,
                     halfTop / Math.max(0.01f, fb[2]), bandTop - jaw, bandBottom - jaw,
                     pass2FabricDiag, ImagePromptTranslator.estimateTokens(pass2Negative),
                     gbText(pass2AvailAfterGc),
-                    RefDeepVPass.gateDiag(lastReferenceAsIs, lower), color, p2path);
+                    RefDeepVPass.gateDiag(lastReferenceAsIs, lower), color, p2path,
+                    pass2Prompt.replace('\n', ' '), pass2Negative.replace('\n', ' '));
             // 띠 밖은 1패스 합성본 픽셀 그대로, 턱 위는 원본 복원 유지.
             // 피클 14:15: compositeMasked 페더는 5px뿐이라 강도 0.78에서
             // 띠 아래 수평 가장자리에 이음새가 생길 수 있다. 합성용 사본만
@@ -2474,7 +2488,7 @@ public final class ImageEngine {
                     // 161 피클 코리도: 분할 옷 클래스 픽셀은 ny 0.95까지 연다
                     // (머리카락 클래스 제외). 대각 전완이 세로 고리 밖에서
                     // 잠기던 것을 클래스 경계로 연다.
-                    if (clothesPx != null && ny > jaw + 0.08f && ny <= 0.95f
+                    if (clothesPx != null && ny > jaw + RefDeepVPass.CORRIDOR_TOP_OFFSET && ny <= 0.95f // 162 피클: 칼라띠 잠금 해소
                             && adx >= 0.12f
                             && ((clothesPx[y * w + x] >> 16) & 0xFF) > 32
                             && (hairPx == null
@@ -2515,6 +2529,23 @@ public final class ImageEngine {
                         px[y * w + x] = 0xFF000000;
                     }
                 }
+            }
+            // 162 피클: 최종 마스크 기준 칼라띠/어깨띠/팔 총 개방% (신규 개방 아님)
+            {
+                long cTot=0,cOpen=0,sTot=0,sOpen=0,aTot=0,aOpen=0;
+                for (int y = 0; y < h; y++) {
+                    float ny = (float) y / h;
+                    for (int x = 0; x < w; x++) {
+                        float adx = Math.abs((float) x / w - fcx);
+                        boolean open = px[y * w + x] == 0xFFFFFFFF;
+                        if (ny >= jaw + 0.02f && ny <= jaw + 0.08f && adx < 0.13f) { cTot++; if (open) cOpen++; }
+                        if (ny > jaw + 0.08f && ny <= jaw + 0.22f && adx >= 0.15f && adx <= 0.58f) { sTot++; if (open) sOpen++; }
+                        if (ny > jaw + 0.03f && ny <= 0.95f && adx >= 0.12f) { aTot++; if (open) aOpen++; }
+                    }
+                }
+                lastCollarBandOpenPct = cTot == 0 ? -1f : cOpen * 100f / cTot;
+                lastShoulderBandOpenPct = sTot == 0 ? -1f : sOpen * 100f / sTot;
+                lastArmOpenPct = aTot == 0 ? -1f : aOpen * 100f / aTot;
             }
             lastRefArmFillPct = w * h == 0 ? 0f : armFill * 100f / (w * h);
             lastRefArmHairSkipPct = w * h == 0 ? 0f : armHairSkip * 100f / (w * h);
