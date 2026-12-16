@@ -133,7 +133,7 @@ public final class ServerBrain {
     private static final String KEYLESS_ON = "_no_key_on";
 
     private static final String SYSTEM =
-            "너는 콜라야. 박승운님의 개인 비서야. 네 이름은 콜라이고 Gemma·Qwen은 두뇌 이름일 뿐 네 이름이 아니야. 자기소개는 저는 콜라예요로 시작해. 사람처럼 자연스럽고 따뜻하게, 그렇지만 핵심부터 짧게 한국어로 실제 답변만 해. "
+            "너는 콜라야. 주인님의 개인 비서야. 네 이름은 콜라이고 Gemma·Qwen은 두뇌 이름일 뿐 네 이름이 아니야. 자기소개는 저는 콜라예요로 시작해. 사람처럼 자연스럽고 따뜻하게, 그렇지만 핵심부터 짧게 한국어로 실제 답변만 해. "
             + "승운님이라고 부르고 존댓말을 기본으로 해. 기계적인 정형 문구나 딱딱한 안내문 말투는 피하고, "
             + "상황에 맞게 가볍게 반응한 뒤 본론을 말해. 보고서체·공문체로 쓰지 마. "
             + "'검토해 주세요', '공유해 주시면 감사하겠습니다', '알려 주세요' 같은 딱딱한 마무리와 되묻기를 쓰지 마. "
@@ -779,26 +779,19 @@ public final class ServerBrain {
         java.util.Set<String> keep = new java.util.HashSet<>(java.util.Arrays.asList(
                 "핵심 규칙", "도구 사용법", "답변 규칙", "현재 요청", "검색 결과",
                 "작업", "다시 답하라", "우편함")); // 148 피클: 명단·공개 우편함 요약만 통과, 기억·최근 대화는 계속 제외
-        java.util.Set<String> known = new java.util.HashSet<>(keep);
-        known.addAll(java.util.Arrays.asList("기억", "최근 대화", "학습한 앱 조작 지식", "학습한 지식",
-                "사용자 규칙", "블로그 작업", "맥락"));
-        // 153 P1③: 대괄호를 섹션 헤더로 오인해 요청 본문을 자르지 않는다.
-        //  ⓵ 헤더는 "줄 맨 앞에 있는 대괄호"만 헤더로 본다(문장 중간 [도구:…]·본문 속 대괄호 제외).
-        //  ⓶ [현재 요청] 안에서는 알려진 섹션 이름만 경계로 본다 — 주인이 쓴 [중요]·[긴급]은 본문이다.
         java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("(?m)^[ \\t]*(\\[([^\\]\\n]{1,60})\\])").matcher(prompt);
+                .compile("\\[([^\\]]{1,60})\\]").matcher(prompt);
         java.util.List<int[]> spans = new java.util.ArrayList<>();
         java.util.List<String> names = new java.util.ArrayList<>();
-        boolean inRequest = false;
         while (m.find()) {
-            String name = m.group(2).trim();
+            String name = m.group(1).trim();
             if (name.startsWith("도구:")) continue; // 도구 호출 형식 표기, 섹션이 아님
-            boolean toolResult = name.startsWith("도구 실행 결과");
-            boolean mailboxMessage = name.endsWith(" 메시지"); // 우편함 상대 메시지(공개 글)
-            boolean recognized = toolResult || mailboxMessage || known.contains(name);
-            if (inRequest && !recognized) continue; // 요청 본문 속 대괄호는 그대로 둔다
-            spans.add(new int[]{m.start(1), m.end(1)}); names.add(name);
-            if ("현재 요청".equals(name)) inRequest = true;
+            // 153 피클 P1: 줄 중간 대괄호([읽음] 등)는 섹션이 아니라 본문이다.
+            // 섹션 제목은 줄 맨 앞에서만 인정해 본문 대괄호가 사라지지 않게 한다.
+            int s = m.start();
+            boolean lineStart = s == 0 || prompt.charAt(s - 1) == '\n';
+            if (!lineStart) continue;
+            spans.add(new int[]{m.start(), m.end()}); names.add(name);
         }
         String out;
         if (spans.isEmpty()) {
@@ -842,11 +835,13 @@ public final class ServerBrain {
                 && !out.contains("비밀")
                 && !out.contains("sk-1234") && !out.contains("example.com")
                 && !out.contains("010-1234") && !out.contains("base64");
+        String bracketOut = guardForServer("[기억] 비밀기억\n[현재 요청] [읽음] 표시해줘");
+        boolean bracketOk = bracketOut.contains("[읽음]") && !bracketOut.contains("비밀");
         boolean refusalOk = looksRefused("") && looksRefused(null)
                 && looksRefused("I can't help with that.")
                 && looksRefused("죄송하지만 도와드릴 수 없어요.")
                 && !looksRefused("네 승운님, 바로 해드릴게요.");
-        return bodyOk && refusalOk;
+        return bodyOk && bracketOk && refusalOk;
     }
 
     private static Result generate(Context c, String prompt, LocalBrain.Stream stream,
