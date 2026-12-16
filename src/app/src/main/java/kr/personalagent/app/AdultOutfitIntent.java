@@ -101,11 +101,18 @@ public final class AdultOutfitIntent {
      */
     public static boolean isSexualTerm(String text) {
         String lower = low(text);
-        String[] terms = {"성인", "섹시", "야한", "노출", "비키니", "속옷",
-                "브래지어", "팬티", "란제리", "가슴", "가슴골", "몸매", "엉덩이",
-                "sexy", "bikini", "lingerie", "underwear", "panties", "panty",
-                "cleavage", "nude", "naked", "erotic"};
+        // 클릭이 19:09 오탐: "성인"은 나이 묘사일 뿐이고 "가슴"은
+        // 가슴 주머니 같은 정상 표현에도 붙는다. 약한 단어는 빼고
+        // 성적 의도가 분명한 표현만 남긴다(가슴골은 유지).
+        String[] terms = {"섹시", "야한", "노출", "비키니", "속옷",
+                "브래지어", "팬티", "란제리", "가슴골", "몸매", "엉덩이",
+                "bikini", "lingerie", "underwear", "cleavage", "erotic"};
         for (String term : terms) if (lower.contains(term)) return true;
+        // 영어는 낱말 경계로 본다(pantyhose·denude 부분일치 오탐 방지).
+        if (java.util.regex.Pattern.compile(
+                "\\b(sexy|panties|panty|nude|naked)\\b").matcher(lower).find()) {
+            return true;
+        }
         // 브라: 브라운 제외
         int from = 0;
         while (true) {
@@ -121,10 +128,16 @@ public final class AdultOutfitIntent {
     public static boolean isMinorSexual(String text) {
         String lower = low(text);
         String[] minors = {"미성년", "아동", "어린이", "초등학생", "중학생",
-                "고등학생", "청소년", "로리", "child", "minor", "teen",
-                "underage", "loli", "schoolgirl", "schoolboy"};
+                "고등학생", "청소년", "로리"};
         boolean minor = false;
         for (String m : minors) if (lower.contains(m)) { minor = true; break; }
+        // 영어 미성년 표현은 낱말 경계(canteen의 teen 등 부분일치 오탐 방지).
+        if (!minor) {
+            minor = java.util.regex.Pattern.compile(
+                    "\\b(child|children|minor|minors|teen|teens|teenager|teenagers"
+                            + "|underage|loli|schoolgirl|schoolboy)\\b")
+                    .matcher(lower).find();
+        }
         return minor && isSexualTerm(text);
     }
 
@@ -168,4 +181,50 @@ public final class AdultOutfitIntent {
     /** 엉덩이 명시 시 붙이는 불투명 하의 곡선 문구. */
     public static final String HIPS_PHRASE =
             "curvy hips, round buttocks, narrow waist, opaque fitted skirt";
+
+    /**
+     * 최종 엔진 입력 게이트(클릭이·Cue 19:09/19:13). 번역·조립을 거친
+     * 최종 프롬프트를 네이티브 호출 직전에 다시 검사한다.
+     * 차단이면 null을 돌려 호출부가 엔진 호출 0회로 중단하게 하고,
+     * txt2img(네거티브 미전달)는 하반신 가드를 맨 앞에 붙여
+     * CLIP 뒤쪽 절단에도 보호 문구가 남게 한다.
+     */
+    public static String finalEnginePrompt(String prompt, boolean txt2img) {
+        if (isMinorSexual(prompt)) return null;
+        String p = prompt == null ? "" : prompt.trim();
+        if (txt2img && !p.toLowerCase(Locale.ROOT).contains(LOWER_GUARD_POS)) {
+            p = p.isEmpty() ? LOWER_GUARD_POS : LOWER_GUARD_POS + ", " + p;
+        }
+        return p;
+    }
+
+    /** CLIP 토큰 추정(예산 가드용). */
+    public static int estimateTokens(String s) {
+        if (s == null || s.trim().isEmpty()) return 0;
+        return Math.max(1, Math.round(s.trim().length() / 4.3f));
+    }
+
+    /**
+     * 네거티브 예산 조립: 하반신 가드를 먼저 예약해 긴 합성 부정문에서도
+     * 보호 문구가 후순위로 잘리지 않게 한다(클릭이 19:09).
+     */
+    public static String budgetNegative(String... phrases) {
+        java.util.List<String> items = new java.util.ArrayList<>();
+        for (String item : LOWER_GUARD_NEG.split(",")) items.add(item.trim());
+        for (String phrase : phrases) {
+            if (phrase == null) continue;
+            for (String item : phrase.split(",")) {
+                String v = item.trim();
+                if (!v.isEmpty() && !items.contains(v)) items.add(v);
+            }
+        }
+        StringBuilder out = new StringBuilder();
+        for (String item : items) {
+            String candidate = out.length() == 0 ? item : out + ", " + item;
+            if (estimateTokens(candidate) > 74 && out.length() > 0) continue;
+            out.setLength(0);
+            out.append(candidate);
+        }
+        return out.toString();
+    }
 }
