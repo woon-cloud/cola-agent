@@ -350,10 +350,7 @@ public final class MailboxActivity extends Activity {
 
     /** 원격에 올라갈 모습(호출 기본값 포함)을 미리 만들어 중복 판정이 맞게 한다. */
     private String displayBody(String combined) {
-        boolean hasMention = combined.contains("@Muse") || combined.contains("@피클")
-                || combined.contains("@콜라") || combined.contains("@Cue")
-                || combined.contains("@클릭이") || combined.contains("@클릭");
-        return hasMention ? combined : "@Muse @피클 @콜라 " + combined;
+        return MailboxSender.displayBody(combined);
     }
 
     private void dispatchSend(Entry entry) {
@@ -580,13 +577,7 @@ public final class MailboxActivity extends Activity {
 
     /** 이 글을 아직 안 읽은 비서 수(카카오톡 말풍선 옆 숫자). */
     private int unreadCountFor(Entry entry) {
-        int unread = 0;
-        for (String who : new String[]{"Muse", "pickle", "cola"}) {
-            if (who.equals(entry.sender)) continue;
-            String upTo = readUpTo.get(who);
-            if (upTo == null || upTo.compareTo(entry.stamp) < 0) unread++;
-        }
-        return unread;
+        return MailboxSender.unreadCount(entry.sender, readUpTo, entry.stamp);
     }
 
     /**
@@ -1200,7 +1191,7 @@ public final class MailboxActivity extends Activity {
                         + "사진 자체는 공개 GitHub 우편함에 절대 올리지 않아요.\n\n"
                         + "· 사진은 이 폰 내부 저장소에만 보관하고, 위치정보(EXIF)는 지워서 저장해요.\n"
                         + "· 우편함 글에는 '[사진 첨부: 폰 안에만 보관, 가로×세로, 용량]' 표기만 올라가요. "
-                        + "그래서 Muse·피클·Cue·클릭이는 사진을 볼 수 없어요.\n"
+                        + "그래서 Muse·피클·콜라는 사진을 볼 수 없어요.\n"
                         + "· 벼리 사진이나 개인 사진은 외부에 공유하지 않아요. 이 첨부도 폰 밖으로 나가지 않아요.\n\n"
                         + "폰에만 첨부할까요?")
                 .setPositiveButton("폰에만 첨부", (dialog, which) -> pickPhoto())
