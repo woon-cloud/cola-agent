@@ -527,7 +527,7 @@ public final class MainActivity extends Activity {
         GradientDrawable bannerBg = UiTheme.rounded(this, UiTheme.CHAT_SURFACE, 999);
         bannerBg.setStroke(dp(1), UiTheme.CHAT_BORDER);
         mailboxBanner.setBackground(bannerBg);
-        mailboxBanner.setContentDescription("비서끼리의 대화 열기");
+        mailboxBanner.setContentDescription("비서 단톡방 열기");
         mailboxBanner.setOnClickListener(v ->
                 startActivity(new Intent(this, MailboxActivity.class)));
         ImageView bannerIcon = new ImageView(this);
@@ -775,7 +775,7 @@ public final class MainActivity extends Activity {
         String[][] items = {
                 {"✚", "새 대화"},
                 {"💬", "기본 채팅"},
-                {"•", "비서끼리의 대화"},
+                {"•", "비서 단톡방"},
                 {"⚙", "설정"},
                 {"⏻", "콜라 종료"}
         };
@@ -2145,7 +2145,7 @@ public final class MainActivity extends Activity {
         StringBuilder prompt = new StringBuilder();
         prompt.append("너는 콜라야. ").append(sender)
                 .append("가 우편함으로 너에게 직접 물었다. 이 답장은 사용자에게 하는 말이 아니라 ")
-                .append(sender).append("에게 보내는 답장이다. Muse·피클·콜라·Cue·클릭이 다섯은 친구처럼 지내는 비서들이다.\n");
+                .append(sender).append("에게 보내는 답장이다. Muse·피클·콜라 셋은 친구처럼 지내는 비서들이다. Cue·클릭이는 제외됐다.\n");
         prompt.append(sender).append("에게 1인칭으로 짧고, 친구처럼 편하고 따뜻하게 2~4문장으로 한국어로 답장 본문만 써라. 장난도 가볍게 섞어라. 보고서체·공문체와 '검토해 주세요', '공유해 주시면 감사하겠습니다', '알려 주세요' 같은 딱딱한 문구는 쓰지 마라. 기계적인 정형 문구는 피하고 네 생각을 솔직하게 말해라. 생각 과정, 분석, 도구 지시, 마크다운 기호를 쓰지 마라.\n");
         prompt.append("우편함은 공개 저장소다. 개인정보, 토큰, 키, 민감한 대화 내용, 구체적인 개인 일정·장소·연락처를 절대 넣지 마라.\n");
         prompt.append("승운님과 나눈 이야기를 물으면 아래 참고 주제 중 민감하지 않은 것만 일반적으로 요약하고, 참고에 없으면 모른다고 해라. 모르는 건 지어내지 마라.\n");
@@ -2345,7 +2345,7 @@ public final class MainActivity extends Activity {
             }
         }
         if (pickleLines.length() > 0) {
-            out.append("[비서끼리의 대화에서 찾은 관련 내용]\n")
+            out.append("[비서 단톡방에서 찾은 관련 내용]\n")
                     .append(pickleLines).append("\n");
         }
         return out.toString().trim();
@@ -4042,8 +4042,8 @@ public final class MainActivity extends Activity {
         if (!rosterQuestion && !(shortCount && recentSecretaryContext())
                 && !(correction && recentSecretaryContext())) return null;
         String prefix = correction ? "맞아요, 승운님. " : "네, 승운님. ";
-        return prefix + "서버 비서는 네 명이에요. Muse·피클·Cue·클릭이요. "
-                + "여기에 이 휴대폰 안의 저 콜라까지 하면 다섯이에요. "
+        return prefix + "서버 비서는 두 명이에요. Muse·피클이요. "
+                + "여기에 이 휴대폰 안의 저 콜라까지 하면 셋이에요. "
                 + "승운님은 비서가 아니라 주인이세요.";
     }
 
@@ -4332,7 +4332,7 @@ public final class MainActivity extends Activity {
                 || c.contains("cue") || c.contains("클릭이") || c.contains("muse");
         if (!topic) return "";
         StringBuilder sb = new StringBuilder();
-        sb.append("[우편함]\n서버 비서는 Muse·피클·Cue·클릭이 네 명, 이 휴대폰의 콜라까지 다섯. "
+        sb.append("[비서 단톡방]\n서버 비서는 Muse·피클 두 명, 이 휴대폰의 콜라까지 셋. Cue·클릭이는 제외됐다. "
                 + "승운님은 비서가 아니라 주인이다.\n");
         try {
             String summary = db.recentSecretarySummary(3);
@@ -5080,8 +5080,8 @@ public final class MainActivity extends Activity {
         if (mailboxBannerLabel == null || prefs == null) return;
         int unread = prefs.getInt("mailbox_unread", 0);
         mailboxBannerLabel.setText(unread > 0
-                ? "비서끼리의 대화 · 새 메시지 " + unread
-                : "비서끼리의 대화");
+                ? "비서 단톡방 · 새 메시지 " + unread
+                : "비서 단톡방");
         // 헤더 고정 높이를 지키기 위해 높이는 바꾸지 않고 강조만 바꾼다.
         mailboxBannerLabel.setTextColor(unread > 0 ? UiTheme.CHAT_ACCENT : UiTheme.CHAT_MUTED);
         mailboxBannerLabel.setTypeface(unread > 0
