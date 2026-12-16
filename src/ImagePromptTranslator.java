@@ -162,6 +162,12 @@ public final class ImagePromptTranslator {
                     if (exLow.contains("deep plunging") && !low158.contains("visible cleavage")) {
                         positive = positive + ", deep plunging V-neckline, visible cleavage";
                     }
+                    // 159: 참고 셔츠 목표(검은 줄무늬·단추 풀림·레이스 브래지어)를
+                    // 프롬프트에 명시한다. 없으면 건전 티셔츠로 닫힌다.
+                    if (low158.contains("shirt") && exLow.contains("deep plunging")
+                            && !positive.toLowerCase(java.util.Locale.ROOT).contains("stripe")) {
+                        positive = positive + ", black stripe trim, unbuttoned buttons, lace bra trim slightly visible";
+                    }
                 }
             }
             Result r = new Result(positive, hasPhoto ? outfit.negative : "", "옷 사전");
