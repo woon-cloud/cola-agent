@@ -2326,34 +2326,13 @@ public final class ImageEngine {
         return ny > jaw + 0.10f && Math.abs(nx - fcx) > boundary;
     }
 
-    /** 손목 띠(턱+0.24~턱+0.40, |dx| 0.24~0.40)에서 피부색이 아닌 픽셀 비율. */
+    /** 손목 띠 옷 비율. 판정은 순수 클래스 WristClothRatio가 한다. */
     private static float wristClothRatio(Bitmap src, float fcx, float jaw) {
         if (src == null) return 0.45f;
         int w = src.getWidth(), h = src.getHeight();
         int[] px = new int[w * h];
         src.getPixels(px, 0, w, 0, 0, w, h);
-        long total = 0, cloth = 0;
-        for (int y = 0; y < h; y++) {
-            float ny = (float) y / h;
-            if (ny < jaw + 0.24f || ny > jaw + 0.40f) continue;
-            for (int x = 0; x < w; x++) {
-                float adx = Math.abs((float) x / w - fcx);
-                if (adx < 0.24f || adx > 0.40f) continue;
-                int p = px[y * w + x];
-                int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
-                boolean skin = r > g && g > b && r - b >= 25 && r - b <= 130
-                        && r >= 90;
-                // 159: 공원 배경(초록 우세)은 옷이 아니다. 배경이 섞이면
-                // wristCloth가 부풀어 무트림(0.40)으로 잘못 간다.
-                // 159 재검증(클릭이): 초록 옷까지 제외되던 한계 — 몸통 쪽
-                // 안쪽 띠(|dx|<=0.32)의 초록은 소매일 수 있어 옷으로 세고,
-                // 바깥 띠의 초록만 배경으로 제외한다.
-                if (g > r + 12 && g > b + 8 && adx > 0.32f) continue;
-                total++;
-                if (!skin) cloth++;
-            }
-        }
-        return total == 0 ? 0.45f : (float) cloth / total;
+        return WristClothRatio.ratio(px, w, h, fcx, jaw);
     }
 
     private static Bitmap refTopMaskAdjust(Bitmap src, Bitmap mask, String prompt,
