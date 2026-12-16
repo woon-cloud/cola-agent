@@ -24,6 +24,9 @@ public final class ImagePromptTranslator {
         public String gender = "";
         /** 133: 참고 옷 특징을 이미 프롬프트에 반영했는지(ImageJobs가 중복 적용하지 않게). */
         public boolean exampleApplied = false;
+        /** 156: 의도 플래그. pass2 게이트는 옷 단어가 아니라 이 값으로 건다(피클 14:09). */
+        public boolean sexyRequested = false;
+        public boolean referenceAsIs = false;
 
         Result(String englishPrompt, String sourceLabel) {
             this(englishPrompt, "", sourceLabel);
@@ -104,18 +107,66 @@ public final class ImagePromptTranslator {
         // 154: 참고옷이 셔츠/니트 상의라 기본룩을 금지한 경우 lookId가 비어 있어도
         // 참고 garment로 조립된 프롬프트를 버리지 않는다(버리면 사전 경로로 새어
         // 참고옷이 통째로 사라진다).
+        // 155: 분석기 top이 generic "top"이면 refGarment 게이트를 못 통과해
+        // 기본 스타일(깊은V 레이스 긴소매 원피스)로 떨어지던 구멍을 닫는다.
+        // 참고옷 그대로 지시에서는 룩이 비어도 참고 조립 프롬프트를 쓴다.
+        boolean refMode = isReferenceAsIs(text, exampleDesc);
         boolean refGarment = outfit != null && outfit.lookId.isEmpty()
                 && exampleDesc != null && !exampleDesc.trim().isEmpty()
                 && (outfit.positive.contains("shirt") || outfit.positive.contains("blouse")
-                        || outfit.positive.contains("knit top"));
-        if (outfit != null && (!outfit.lookId.isEmpty() || refGarment)
-                && !isSexyLook(outfit.lookId)) {
-            Result r = new Result(outfit.positive, hasPhoto ? outfit.negative : "", "옷 사전");
-            r.lookId = outfit.lookId;
-            ImageEngine.lastLookId = outfit.lookId;
+                        || outfit.positive.contains("knit top")
+                        || outfit.positive.contains(" top")
+                        || outfit.positive.contains("short sleeves"));
+        // 156: 참고 모드에서는 참고 유래 sexy_ 룩을 차단한다. lookId가 sexy_deepv면
+        // refGarment 분기가 평가되지 않아 사전 경로(셔츠 11토큰)로 못 가던 구멍이다.
+        boolean refSexyBlocked = refMode && outfit != null && isSexyLook(outfit.lookId);
+        if (outfit != null && (!outfit.lookId.isEmpty() || refGarment || refMode)
+                && (!isSexyLook(outfit.lookId) || refSexyBlocked)) {
+            String positive = outfit.positive;
+            String lookId = outfit.lookId;
+            String pass2 = hasPhoto ? detailPassPrompt(outfit.positive, outfit.pass2, outfit.lookId) : "";
+            // 157: 참고 모드 최종 가드 + 의도 플래그를 조기반환에도 세운다.
+            // 플래그가 비면 ImageEngine pass2 게이트가 이전 판 값을 본다.
+            if (refMode) {
+                String exLow = exampleDesc == null ? "" : exampleDesc.toLowerCase(Locale.ROOT);
+                boolean refTop = exLow.contains("shirt") || exLow.contains("blouse")
+                        || exLow.matches("(?s).*\\btop\\b.*");
+                if (refTop) {
+                    positive = positive
+                            .replaceAll("(?i),?\\s*(sheer floral lace fabric|lace fabric|lace trim[^,]*)", "")
+                            .replaceAll("(?i)\\blace\\b\\s*", "")
+                            .replaceAll("(?i)long sheer lace sleeves|long lace sleeves|long sleeves",
+                                    exLow.contains("short sleeves") ? "short sleeves" : "")
+                            .replaceAll("(?i)\\bdress\\b", exLow.contains("shirt") ? "shirt" : "top")
+                            .replaceAll("(?i),?\\s*(pleated skirt|fitted mini skirt|skirt)", "")
+                            .replaceAll(",\\s*,", ",").replaceAll("^[,\\s]+", "").trim();
+                    if (isSexyLook(lookId)) lookId = "";
+                    pass2 = "";
+                    // 158: 157 실기기에서 회색 반소매 셔츠가 짙은 녹색 긴소매로
+                    // 밀리고 가슴골도 없었다. 색·맨팔·깊은 V를 프롬프트 앞쪽
+                    // 토큰으로 반복해 SD1.5 편향과 배경 녹색 맥락을 이긴다.
+                    String low158 = positive.toLowerCase(java.util.Locale.ROOT);
+                    if (low158.contains("gray") && !low158.contains("gray fabric")) {
+                        positive = positive + ", light gray fabric";
+                    }
+                    if (exLow.contains("short sleeves") && !low158.contains("bare forearms")) {
+                        positive = positive + ", bare forearms, exposed arms";
+                    }
+                    if (exLow.contains("deep plunging") && !low158.contains("visible cleavage")) {
+                        positive = positive + ", deep plunging V-neckline, visible cleavage";
+                    }
+                }
+            }
+            Result r = new Result(positive, hasPhoto ? outfit.negative : "", "옷 사전");
+            r.lookId = lookId;
+            ImageEngine.lastLookId = lookId;
             r.gender = outfit.gender;
-            r.pass2 = hasPhoto ? detailPassPrompt(outfit.positive, outfit.pass2, outfit.lookId) : "";
+            r.pass2 = pass2;
             r.exampleApplied = true;   // 참고 옷 특징은 조립기가 슬롯에 이미 넣었다
+            r.referenceAsIs = refMode;
+            r.sexyRequested = !refMode && isSexyClothing(text);
+            ImageEngine.lastSexyRequested = r.sexyRequested;
+            ImageEngine.lastReferenceAsIs = r.referenceAsIs;
             return r;
         }
 
@@ -144,8 +195,13 @@ public final class ImagePromptTranslator {
                 && exampleDesc.toLowerCase(Locale.ROOT).contains("deep plunging");
         english = sanitizeClothingPrompt(english, text, hasPhoto, stylePrompt, exampleDeepV,
                 exampleDesc);
-        return new Result(withQuality(english, text, hasPhoto, exampleDeepV),
+        Result out = new Result(withQuality(english, text, hasPhoto, exampleDeepV),
                 negativePrompt(text, hasPhoto, exampleDesc), source);
+        out.referenceAsIs = isReferenceAsIs(text, exampleDesc);
+        out.sexyRequested = !out.referenceAsIs && isSexyClothing(text);
+        ImageEngine.lastSexyRequested = out.sexyRequested;
+        ImageEngine.lastReferenceAsIs = out.referenceAsIs;
+        return out;
     }
 
     /**
@@ -175,6 +231,14 @@ public final class ImagePromptTranslator {
                         + "deep plunging V-neckline, visible cleavage";
             }
         }
+        // 155: 참고옷 그대로 지시인데 exampleDesc에 deep plunging이 섞이면
+        // (분석기 deep_v 오판/레거시 designPhrases) SEXY_CORE와 cleavage
+        // pass2가 붙어 셔츠가 레이스 원피스로 바뀌었다(154 실기기 확정).
+        // 참고 모드에서는 넥라인을 V-neckline까지만 남기고 cleavage를 뺀다.
+        // 157(승운님 캡처 방향): 참고옷 그대로여도 참고옷 자체의 깊은 V·가슴골은
+        // 반영한다. 강등하면 단정한 일반 셔츠로 닫혀 참고옷과 달라진다.
+        // 레이스·원피스·긴소매 변환 차단은 OutfitPrompt 참고 상의 가드가 맡는다.
+        req.referenceAsIs = isReferenceAsIs(t, req.exampleDesc);
         req.gender = "";              // 화면 토글 없이 지시 문구·참고 옷 분석으로만 판단한다
         req.lookId = null;
         req.hasPhoto = hasPhoto;
@@ -401,6 +465,22 @@ public final class ImagePromptTranslator {
                 "가슴", "볼륨", "크게", "bust"});
     }
 
+    /**
+     * 155: 참고옷 그대로 입혀 달라는 지시인지. 섹시·속옷 명시가 있으면 아니고,
+     * 참고 설명이 있으면서 지시가 참고옷을 가리키거나 옷 변경 일반 지시면 참이다.
+     * 이 모드에서는 SEXY_CORE·기본 스타일·cleavage pass2를 붙이지 않는다.
+     */
+    static boolean isReferenceAsIs(String text, String exampleDesc) {
+        if (exampleDesc == null || exampleDesc.trim().isEmpty()) return false;
+        String t = text == null ? "" : text.trim();
+        if (isSexyClothing(t) || isExplicitLingerie(t) || isExplicitAdult(t)) return false;
+        if (containsAny(t, new String[]{"참고", "그대로", "같은 옷", "이 옷", "입혀", "입어"})) {
+            return true;
+        }
+        // 특정 룩 이름 없이 옷만 바꿔 달라는 일반 지시 + 참고옷이면 참고가 목표다.
+        return isClothingChange(t) && OutfitTaxonomy.find(t, "") == null;
+    }
+
     private static String sanitizeClothingPrompt(String english, String original,
                                                  boolean hasPhoto, String stylePrompt,
                                                  boolean exampleDeepV, String exampleDesc) {
@@ -414,7 +494,8 @@ public final class ImagePromptTranslator {
         // 지시가 명시되면 그쪽을 따른다.
         boolean modestAsked = containsAny(original,
                 new String[]{"단정", "얌전", "modest", "high neckline"});
-        if (isSexyClothing(original) || (exampleDeepV && !modestAsked)) {
+        if (isSexyClothing(original)
+                || (exampleDeepV && !modestAsked && !isReferenceAsIs(original, exampleDesc))) {
             // 두뇌가 "A sexy woman in a elegant outfit"처럼 흐리게 번역하면 저스텝 모델에서는
             // 옷이 거의 안 바뀌었다. 색을 안 정했으면 눈에 확실히 띄는 옷을 콕 집어 준다.
             return explicitSexyOutfit(original, stylePrompt, exampleDesc);
@@ -612,7 +693,9 @@ public final class ImagePromptTranslator {
         }
         boolean exampleDeepV = exampleDesc != null
                 && exampleDesc.toLowerCase(Locale.ROOT).contains("deep plunging");
-        if ((isSexyClothing(original) || exampleDeepV) && isClothingChange(original)
+        if ((isSexyClothing(original)
+                || (exampleDeepV && !isReferenceAsIs(original, exampleDesc)))
+                && isClothingChange(original)
                 && !isExplicitAdult(original)) {
             // 130: 참고 옷이 시스루 레이스인데 네거티브에 sheer/see-through를 그대로
             // 두면 1패스·2패스 모두 레이스를 매끈한 검은 천으로 덮어 버린다
@@ -624,6 +707,7 @@ public final class ImagePromptTranslator {
                     blackAsked ? "" : "black lace",
                     blackAsked ? "" : "dark shadow on chest",
                     "muddy gray skin",
+                    "asymmetric, uneven bust",
                     "collar", "high neckline", "turtleneck",
                     "buttons", "button-up shirt", "placket",
                     ref.sheer ? "" : "sheer",
@@ -733,7 +817,11 @@ public final class ImagePromptTranslator {
         // 116: 예전에는 프롬프트에 cleavage가 이미 있을 때만 깊은 V를
         // 붙여서, 참고 판정이 맞아도 일반 옷 프롬프트면 넥라인이 안 들어갔다.
         // 참고가 깊은 V면 핵심 문구 전체를 맨 앞에 보장한다.
-        if (ex.contains("deep plunging")) {
+        // 155: 참고옷이 상의/셔츠/반소매면 deep plunging 오판이 있어도
+        // SEXY_CORE를 붙이지 않는다(154 실기기: 회색 반팔 셔츠→레이스 원피스).
+        boolean refTop = ex.contains("shirt") || ex.contains("blouse")
+                || ex.contains("short sleeves") || ex.matches("(?s).*\\btop\\b.*");
+        if (ex.contains("deep plunging") && !refTop) {
             out = ensureSexyCore(out);
         }
         if (!color.isEmpty() && !color.equals("white")) {
@@ -743,11 +831,12 @@ public final class ImagePromptTranslator {
         }
         Fabric ref = fabricOf(exampleDesc);
         String lower = out.toLowerCase(Locale.ROOT);
-        if (ref.textured() && !lower.contains("lace") && estimateTokens(out) <= 66) {
+        // 157: 참고 상의에서는 legacy sheer/lace를 프롬프트에 덧붙이지 않는다.
+        if (!refTop && ref.textured() && !lower.contains("lace") && estimateTokens(out) <= 66) {
             out = out + ", " + (ref.sheer ? "sheer floral lace fabric" : "lace fabric");
             lower = out.toLowerCase(Locale.ROOT);
         }
-        if (ref.trim && !lower.contains("trim") && estimateTokens(out) <= 68) {
+        if (!refTop && ref.trim && !lower.contains("trim") && estimateTokens(out) <= 68) {
             out = out + ", lace trim along the V-neckline";
             lower = out.toLowerCase(Locale.ROOT);
         }
