@@ -14,9 +14,9 @@ final class PhotoPrivacy {
     private PhotoPrivacy() {}
 
     private static final String[] SENSITIVE_WORDS = {
-            "성인", "노출", "속옷", "수영복", "비키니", "가슴", "몸매", "섹시",
+            "성인", "노출", "속옷", "브래지어", "브라", "팬티", "란제리", "수영복", "비키니", "가슴", "몸매", "섹시",
             "여자친구", "벼리", "얼굴", "신분증", "여권", "카드", "계좌",
-            "adult", "nude", "lingerie", "bikini", "sexy", "cleavage"
+            "adult", "nude", "lingerie", "underwear", "panties", "bikini", "sexy", "cleavage"
     };
 
     /** 지시나 맥락이 성인·민감 사진으로 보이면 true. 애매하면 민감으로 본다. */
