@@ -3,7 +3,7 @@ import kr.personalagent.app.RefDeepVPass;
 /**
  * 159 pass2 gate/prompt/negative harness. Runs the actual
  * RefDeepVPass code (no private photos).
- * Expected: total=8 fail=0
+ * Expected: total=14 fail=0
  */
 public class Gate159Pass2Harness {
     static int fail = 0;
@@ -41,7 +41,29 @@ public class Gate159Pass2Harness {
                 + " deep plunging V-neckline, visible cleavage");
         check("negative long-sleeve ref keeps sleeves",
                 !negLong.contains("long sleeves"));
-        System.out.printf("total=8 fail=%d%n", fail);
+        // clicki boundaries
+        check("gate t-shirt not shirt", !RefDeepVPass.gate(true,
+                "gray t-shirt, deep plunging V-neckline, visible cleavage"));
+        check("color garment-adjacent beats background",
+                "gray".equals(RefDeepVPass.garmentColor(
+                        "green background, gray shirt, black stripe trim")));
+        check("prompt gray despite green background",
+                RefDeepVPass.prompt("green background, gray short sleeves shirt, "
+                        + "deep plunging V-neckline, visible cleavage")
+                        .startsWith("gray short-sleeve button shirt"));
+        check("both sleeves garment-adjacent long wins",
+                RefDeepVPass.prompt("short sleeves, gray long sleeves shirt, "
+                        + "deep plunging V-neckline, visible cleavage")
+                        .startsWith("gray long-sleeve button shirt"));
+        check("both sleeves garment-adjacent short wins",
+                RefDeepVPass.prompt("long sleeves, gray short sleeves shirt, "
+                        + "deep plunging V-neckline, visible cleavage")
+                        .startsWith("gray short-sleeve button shirt"));
+        check("negative both-sleeves long keeps sleeves",
+                !RefDeepVPass.negative("short sleeves, gray long sleeves shirt, "
+                        + "deep plunging V-neckline, visible cleavage")
+                        .contains("long sleeves, t-shirt"));
+        System.out.printf("total=14 fail=%d%n", fail);
         if (fail != 0) System.exit(1);
     }
 }
