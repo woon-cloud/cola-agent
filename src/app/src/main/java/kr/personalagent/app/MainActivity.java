@@ -1757,6 +1757,8 @@ public final class MainActivity extends Activity {
                 if (!item.startsWith("- ")) continue;
                 String body = item.substring(2).trim();
                 if (body.isEmpty()) continue;
+                // 157: 타임스탬프 없는 불릿 줄은 새 글로 세지 않는다(공지 본문 오인 방지).
+                if (!body.matches("^\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}\\]\\s*.*")) continue;
                 String text = body.replaceFirst("^\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}\\]\\s*", "");
                 MailboxSender.Result result = MailboxSender.classify(text, "Muse");
                 if (!"Muse".equals(result.sender)) continue;
@@ -1815,6 +1817,8 @@ public final class MainActivity extends Activity {
                 if (!item.startsWith("- ")) continue;
                 String body = item.substring(2).trim();
                 if (body.isEmpty()) continue;
+                // 157: 타임스탬프 없는 불릿 줄은 새 글로 세지 않는다(공지 본문 오인 방지).
+                if (!body.matches("^\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}\\]\\s*.*")) continue;
                 latest = body;
                 String text = body.replaceFirst("^\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}\\]\\s*", "");
                 MailboxSender.Result result = MailboxSender.classify(text, "pickleFile");
@@ -1862,6 +1866,8 @@ public final class MainActivity extends Activity {
                 if (!item.startsWith("- ")) continue;
                 String body = item.substring(2).trim();
                 if (body.isEmpty()) continue;
+                // 157: 타임스탬프 없는 불릿 줄은 새 글로 세지 않는다(공지 본문 오인 방지).
+                if (!body.matches("^\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}\\]\\s*.*")) continue;
                 latest = body;
                 String text = body.replaceFirst("^\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}\\]\\s*", "");
                 MailboxSender.Result result = MailboxSender.classify(text, "clickiFile");
@@ -1908,6 +1914,18 @@ public final class MainActivity extends Activity {
     private void queueMailboxReply(String claudeMessage, boolean manual, String sender,
                                    int deferCount) {
         if (claudeMessage == null || claudeMessage.trim().isEmpty()) return;
+        // 156: 자동 답장은 @콜라 호출에만. 승운님이 직접 시킨 답장(manual)은 그대로.
+        // 평소 새 글은 배너 배지로만 알리고 서버 두뇌를 쓰지 않는다.
+        if (!MailboxGate.shouldWrite(claudeMessage, manual, false)) return;
+        // 156 크래시 가드: 이미지 작업 중 우편함 답장 연기(작은두뇌 동시 실행 방지).
+        if (MailboxGate.shouldDeferReply(ImageEngine.isGenerating(),
+                HeavyWorkGate.imageWorkActive(), ImageJobs.isRunning())) {
+            if (deferCount < 20) {
+                workCardHandler.postDelayed(() -> queueMailboxReply(claudeMessage, manual, sender,
+                        deferCount + 1), 60_000L);
+            }
+            return;
+        }
         final String target = claudeMessage.trim();
         final String prefix = "피클".equals(sender) ? "pickle:"
                 : "클릭이".equals(sender) ? "clicki:"
