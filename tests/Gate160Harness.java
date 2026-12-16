@@ -1,13 +1,20 @@
+import kr.personalagent.app.OutfitPrompt;
 import kr.personalagent.app.RefDeepVPass;
 
 /** 160: 159 device failure (closed long sleeve, no cleavage) fixes.
- *  Expected: total=10 fail=0 */
+ *  Expected: total=16 fail=0 */
 public class Gate160Harness {
     static int fail = 0, total = 0;
     static void check(String name, boolean ok) {
         total++;
         System.out.println(name + " " + (ok ? "OK" : "FAIL"));
         if (!ok) fail++;
+    }
+    static String pos(String example) {
+        OutfitPrompt.Request r = new OutfitPrompt.Request();
+        r.instruction = ""; r.exampleDesc = example; r.gender = "F";
+        r.referenceAsIs = true; r.hasPhoto = true;
+        return OutfitPrompt.build(r).positive;
     }
     public static void main(String[] args) {
         check("gate top noun opens", RefDeepVPass.gate(true,
@@ -29,6 +36,27 @@ public class Gate160Harness {
         check("pass2 strength raised", RefDeepVPass.PASS2_STRENGTH >= 0.90f);
         check("pass2 band deeper", RefDeepVPass.BAND_BOTTOM_OFFSET >= 0.34f
                 && RefDeepVPass.PASS2_STEPS >= 20);
+        // Pickle 20:30: colorFrom picked black (COLORS order) over the
+        // gray shirt when black stripes were present, splitting pass1
+        // (black) from pass2 (gray). Garment-adjacent color must win.
+        check("color gray shirt black stripes", pos(
+                "gray shirt, short sleeves, black stripes, deep plunging V-neckline, visible cleavage, lace bra")
+                .contains("gray shirt"));
+        check("color stripes first still gray", pos(
+                "black stripes, gray shirt, short sleeves, deep plunging V-neckline, visible cleavage")
+                .contains("gray shirt"));
+        check("color green background ignored", pos(
+                "green background, gray shirt, short sleeves, deep plunging V-neckline, visible cleavage")
+                .contains("gray shirt"));
+        check("color dark gray kept", pos(
+                "dark gray shirt, short sleeves, black stripe trim, deep plunging V-neckline, visible cleavage")
+                .contains("dark gray shirt"));
+        check("color black shirt gray stripes", pos(
+                "black shirt, short sleeves, gray stripes, deep plunging V-neckline, visible cleavage")
+                .contains("black shirt"));
+        check("color white blouse kept", pos(
+                "white blouse, short sleeves, deep plunging V-neckline, visible cleavage")
+                .contains("white blouse"));
         System.out.printf("total=%d fail=%d%n", total, fail);
         if (fail != 0) System.exit(1);
     }
