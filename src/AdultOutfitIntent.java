@@ -211,6 +211,45 @@ public final class AdultOutfitIntent {
         return p;
     }
 
+    /**
+     * 결합 최종 입력 검사(Cue 19:30). inpaint의 prompt와 detailPass를
+     * 따로 보면 "teen portrait" + "lingerie outfit"처럼 각각은 통과하지만
+     * 합치면 차단될 입력이 엔진까지 간다. 엔진 경계에서는 모든 긍정
+     * 입력 조각을 합쳐 한 번에 검사한다(네거티브는 금지 문구라 제외).
+     */
+    public static boolean isMinorSexualCombined(String... parts) {
+        StringBuilder joined = new StringBuilder();
+        if (parts != null) {
+            for (String part : parts) {
+                if (part == null || part.trim().isEmpty()) continue;
+                if (joined.length() > 0) joined.append(", ");
+                joined.append(part.trim());
+            }
+        }
+        return isMinorSexual(joined.toString());
+    }
+
+    /** 실제 네이티브 생성 호출 계수(진단·시험용). 래퍼를 통해서만 오른다. */
+    public static final java.util.concurrent.atomic.AtomicLong ENGINE_CALLS =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    public interface EngineCall<T> {
+        T run() throws Exception;
+    }
+
+    /**
+     * 네이티브 생성 호출 래퍼(Cue 19:30). 결합 최종 입력을 검사해
+     * 차단이면 호출 자체를 실행하지 않고 null을 돌려준다. 허용일 때만
+     * ENGINE_CALLS를 올리고 실제 호출을 실행하므로, 하네스가 시뮬레이션이
+     * 아니라 이 생산 코드 경로로 호출 0회를 검증할 수 있다.
+     */
+    public static <T> T runEngineIfAllowed(String combinedPositiveInput,
+                                           EngineCall<T> call) throws Exception {
+        if (isMinorSexual(combinedPositiveInput)) return null;
+        ENGINE_CALLS.incrementAndGet();
+        return call.run();
+    }
+
     /** CLIP 토큰 추정(예산 가드용). */
     public static int estimateTokens(String s) {
         if (s == null || s.trim().isEmpty()) return 0;
@@ -220,6 +259,9 @@ public final class AdultOutfitIntent {
     /**
      * 네거티브 예산 조립: 하반신 가드를 먼저 예약해 긴 합성 부정문에서도
      * 보호 문구가 후순위로 잘리지 않게 한다(클릭이 19:09).
+     * 상한은 OutfitTaxonomy.NEG_EST_LIMIT(71, 추정값 기준)로 통일한다.
+     * 예전 74는 NEG_EST_LIMIT 71과 불일치했다(Cue 19:30). 추정식은
+     * 실제 CLIP 토크나이저가 아니므로 여유를 둔 상한을 쓴다.
      */
     public static String budgetNegative(String... phrases) {
         java.util.List<String> items = new java.util.ArrayList<>();
@@ -234,7 +276,7 @@ public final class AdultOutfitIntent {
         StringBuilder out = new StringBuilder();
         for (String item : items) {
             String candidate = out.length() == 0 ? item : out + ", " + item;
-            if (estimateTokens(candidate) > 74 && out.length() > 0) continue;
+            if (estimateTokens(candidate) > OutfitTaxonomy.NEG_EST_LIMIT && out.length() > 0) continue;
             out.setLength(0);
             out.append(candidate);
         }
