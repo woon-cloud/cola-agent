@@ -445,7 +445,12 @@ public final class AutoSegmentation {
                 int i = y * workW + x;
                 // 107(피클): 쐐기 안에서는 팔 보호(몸 피부)를 빼지 않는다. 턱 아래
                 // 몸 피부가 쐐기 한가운데를 잘라 연속 폭이 조각나던 원인이다.
-                if (Math.abs(nx - wedgeCx) <= half && !faceProtected[i]) {
+                // 154(피클 02:36 팔 3가닥): 다만 쐐기 가장자리의 옆쪽 몸피부(팔)는
+                // 열지 않는다. 중앙 가슴 피부(|dx|<=0.30×얼굴폭)만 쐐기가 열고,
+                // 그 밖 팔 피부는 armProtected가 그대로 지켜 경계가 갈리지 않는다.
+                boolean lateralArmSkin = bodySkin[i]
+                        && Math.abs(nx - wedgeCx) > 0.30f * trimmedFaceBox[2];
+                if (Math.abs(nx - wedgeCx) <= half && !faceProtected[i] && !lateralArmSkin) {
                     chosenMask[i] = true;
                 }
             }
@@ -465,7 +470,8 @@ public final class AutoSegmentation {
                 int i = y * workW + x;
                 if (!chosenMask[i]) continue;
                 float nx = (x + 0.5f) / workW;
-                boolean inWedge = inWedgeRow && Math.abs(nx - wedgeCx) <= wedgeHalf;
+                boolean inWedge = inWedgeRow && Math.abs(nx - wedgeCx) <= wedgeHalf
+                        && Math.abs(nx - wedgeCx) <= 0.30f * trimmedFaceBox[2];
                 if (armProtected[i] && !inWedge) {
                     chosenMask[i] = false; armKept++;
                 } else if (ny >= trimmedJawY && ny <= trimmedJawY + 0.08f
