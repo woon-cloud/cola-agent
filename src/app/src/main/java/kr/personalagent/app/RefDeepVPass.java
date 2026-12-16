@@ -70,14 +70,51 @@ public final class RefDeepVPass {
         return best.isEmpty() ? last : best;
     }
 
-    /** 참고 모드 + 셔츠 + 깊은V + 가슴골이 모두 있을 때만 2패스를 연다. */
+    // 160: 참고 깊은V pass2는 닫힌 상의를 여는 판이라 강도·깊이를 올린다.
+    // 159 실기기: 강도 0.78·띠 jaw+0.24에서 닫힌 긴소매 그대로였다.
+    public static final float BAND_BOTTOM_OFFSET = 0.36f;
+    public static final float PASS2_STRENGTH = 0.92f;
+    public static final int PASS2_STEPS = 20;
+
+    /** 참고 모드 + 상의 + 깊은V + 가슴골일 때 2패스를 연다.
+     *  160: 분석기가 shirt가 아닌 top/short sleeves로 낸 판에서도
+     *  게이트가 조용히 닫혀 pass2가 아예 안 돌던 구멍을 연다. */
     public static boolean gate(boolean referenceAsIs, String prompt) {
         String lower = low(prompt);
         boolean deepV = lower.contains("deep plunging")
                 || lower.contains("deep v-neckline")
                 || lower.contains("plunging neckline");
-        return referenceAsIs && deepV && lower.contains("cleavage")
-                && (hasShirt(lower) || hasBlouse(lower));
+        boolean top = hasShirt(lower) || hasBlouse(lower)
+                || lower.matches("(?s).*\\btop\\b.*")
+                || lower.contains("short sleeves");
+        return referenceAsIs && deepV && lower.contains("cleavage") && top;
+    }
+
+    /** 게이트 판정 사유. 실기기 진단에 그대로 남겨 실행 여부를 확정한다. */
+    public static String gateDiag(boolean referenceAsIs, String prompt) {
+        String lower = low(prompt);
+        boolean deepV = lower.contains("deep plunging")
+                || lower.contains("deep v-neckline")
+                || lower.contains("plunging neckline");
+        boolean top = hasShirt(lower) || hasBlouse(lower)
+                || lower.matches("(?s).*\\btop\\b.*")
+                || lower.contains("short sleeves");
+        return "ref=" + (referenceAsIs ? 1 : 0)
+                + ",deepV=" + (deepV ? 1 : 0)
+                + ",cleav=" + (lower.contains("cleavage") ? 1 : 0)
+                + ",top=" + (top ? 1 : 0);
+    }
+
+    /**
+     * 160 팔 마스크: 원본이 긴소매(손목 옷 비율 높음)면 마스크에서 팔을
+     * 빼는 트림은 원본 긴소매를 복원할 뿐이라 반소매가 될 수 없다.
+     * 그 경우 팔 영역까지 마스크를 넓혀 맨팔로 다시 그리게 한다.
+     * 반환값은 확장 외곽 |dx| 경계, -1이면 확장 없음(맨팔 원본 트림 유지).
+     */
+    public static float armExpandOuter(float wristClothRatio) {
+        if (wristClothRatio >= 0.60f) return 0.48f;
+        if (wristClothRatio > 0.30f) return 0.42f;
+        return -1f;
     }
 
     private static final String[] COLORS = {
