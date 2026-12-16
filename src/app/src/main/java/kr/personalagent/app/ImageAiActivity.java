@@ -49,7 +49,6 @@ public final class ImageAiActivity extends Activity {
     private EditText promptView;
     private ImageView resultView;
     private Button downloadButton;
-    private Button kleinButton;
     private Button generateButton;
     private Button saveButton;
     private Button shareButton;
@@ -213,16 +212,6 @@ public final class ImageAiActivity extends Activity {
         downloadParams.setMargins(0, 0, 0, dp(10));
         downloadButton.setLayoutParams(downloadParams);
         downloadButton.setVisibility(View.GONE);
-
-        // 142: 새 엔진 받기는 한 줄 슬림 버튼. 받으면 사라진다.
-        kleinButton = new Button(this);
-        kleinButton.setTextSize(13);
-        kleinButton.setAllCaps(false);
-        kleinButton.setOnClickListener(v -> downloadKlein());
-        LinearLayout.LayoutParams kleinParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
-        kleinParams.setMargins(0, 0, 0, dp(10));
-        root.addView(kleinButton, kleinParams);
 
         // ── 카드 1: 바꿀 사진 · 참고 옷 사진 ────────────────────────────
         LinearLayout photoCard = card(root);
@@ -608,57 +597,7 @@ public final class ImageAiActivity extends Activity {
             downloadButton.setText(have > 0 ? "모델 이어받기"
                     : "이미지 모델 받기 (약 " + mb(ImageEngine.selectedModelBytes(this)) + ")");
         }
-        generateButton.setEnabled((ready || KleinEngine.ready(this)) && !busy);
-        refreshKleinButton();
-    }
-
-    private void refreshKleinButton() {
-        if (kleinButton == null) return;
-        if (KleinEngine.ready(this)) {
-            kleinButton.setVisibility(View.VISIBLE);
-            kleinButton.setText(ImageEngine.kleinTrialEnabled(this)
-                    ? "Klein 시험 켜짐 (느림) · 눌러서 끄기" : "Klein 시험 꺼짐 · 눌러서 켜기");
-            return;
-        }
-        kleinButton.setVisibility(View.VISIBLE);
-        long have = KleinEngine.downloadedBytes(this);
-        kleinButton.setText(KleinEngine.downloading ? "새 이미지 엔진 받는 중… (상단바에서 진행률)"
-                : have > 0 ? "새 이미지 엔진 이어받기 · " + (have * 100 / KleinEngine.TOTAL_BYTES) + "% 받음"
-                : "새 이미지 엔진 받기 (약 5.3GB)");
-    }
-
-    private void downloadKlein() {
-        if (KleinEngine.ready(this)) {
-            boolean on = !ImageEngine.kleinTrialEnabled(this);
-            ImageEngine.setKleinTrialEnabled(this, on);
-            android.widget.Toast.makeText(this, on
-                    ? "Klein 시험을 켰어요. 한 판이 오래 걸릴 수 있어요."
-                    : "Klein 시험을 껐어요. 기본 엔진으로 바로 가요.", android.widget.Toast.LENGTH_LONG).show();
-            refreshKleinButton();
-            return;
-        }
-        if (KleinEngine.downloading) {
-            new android.app.AlertDialog.Builder(this).setTitle("새 이미지 엔진 받는 중")
-                    .setMessage("취소해도 받은 만큼 남아 이어받을 수 있어요.")
-                    .setPositiveButton("취소하기", (d, w) -> { KleinEngine.cancelDownload(); refreshKleinButton(); })
-                    .setNegativeButton("계속 받기", null).show();
-            return;
-        }
-        long free = getFilesDir().getUsableSpace();
-        long have = KleinEngine.downloadedBytes(this);
-        boolean enough = free > (KleinEngine.TOTAL_BYTES - have) + 500_000_000L;
-        new android.app.AlertDialog.Builder(this).setTitle("새 이미지 엔진 받기")
-                .setMessage(String.format(Locale.KOREA,
-                        "엔진과 모델 합쳐 약 %.1fGB, 남은 공간 약 %.1fGB예요. 이어받기·해시 검증을 하고 실패해도 기존 엔진은 그대로예요.%s",
-                        KleinEngine.TOTAL_BYTES / 1e9, free / 1e9, enough ? "" : "\n공간이 부족해요."))
-                .setPositiveButton(enough ? "받기" : "확인", (d, w) -> {
-                    if (!enough) return;
-                    android.content.Intent i = new android.content.Intent(this, AgentForegroundService.class);
-                    i.setAction(AgentForegroundService.ACTION_DOWNLOAD_KLEIN);
-                    if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
-                    kleinButton.setText("새 이미지 엔진 받는 중… (상단바에서 진행률)");
-                })
-                .setNegativeButton("취소", null).show();
+        generateButton.setEnabled(ready && !busy);
     }
 
     private String mb(long bytes) {
