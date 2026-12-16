@@ -101,9 +101,18 @@ public final class ImagePromptTranslator {
         //        지금 잘 도는 경로를 사전 값으로 갈아치우면 재질·넥라인이 다시 흔들리기 때문이다.
         //      - 속옷 명시·성인 노출 지시는 종전 전용 경로를 유지한다.
         OutfitPrompt.Result outfit = outfitFor(text, exampleDesc, hasPhoto);
-        if (outfit != null && !outfit.lookId.isEmpty() && !isSexyLook(outfit.lookId)) {
+        // 154: 참고옷이 셔츠/니트 상의라 기본룩을 금지한 경우 lookId가 비어 있어도
+        // 참고 garment로 조립된 프롬프트를 버리지 않는다(버리면 사전 경로로 새어
+        // 참고옷이 통째로 사라진다).
+        boolean refGarment = outfit != null && outfit.lookId.isEmpty()
+                && exampleDesc != null && !exampleDesc.trim().isEmpty()
+                && (outfit.positive.contains("shirt") || outfit.positive.contains("blouse")
+                        || outfit.positive.contains("knit top"));
+        if (outfit != null && (!outfit.lookId.isEmpty() || refGarment)
+                && !isSexyLook(outfit.lookId)) {
             Result r = new Result(outfit.positive, hasPhoto ? outfit.negative : "", "옷 사전");
             r.lookId = outfit.lookId;
+            ImageEngine.lastLookId = outfit.lookId;
             r.gender = outfit.gender;
             r.pass2 = hasPhoto ? detailPassPrompt(outfit.positive, outfit.pass2, outfit.lookId) : "";
             r.exampleApplied = true;   // 참고 옷 특징은 조립기가 슬롯에 이미 넣었다
@@ -578,7 +587,10 @@ public final class ImagePromptTranslator {
 
     /** 왜곡·과노출을 줄이는 네거티브 프롬프트. 명시적 성인 지시와 옷 변경을 구분한다. */
     private static String negativePrompt(String original, boolean hasPhoto, String exampleDesc) {
-        String base = "blurry, deformed, artifacts, extra limbs, low quality";
+        String base = "blurry, deformed, artifacts, extra limbs, low quality"
+                + (original != null && (original.contains("목걸이")
+                        || original.toLowerCase(Locale.ROOT).contains("necklace"))
+                        ? "" : ", necklace, pendant, jewelry"); // 154 목걸이 임의 생성 금지
         if (!hasPhoto) return base;
         // 115: 참고 옷 사진이 검은색이면 그 색이 지시된 것이다. 114에서는
         // example=black 프리픽스와 white 프롬프트, black lace 네거티브가
@@ -691,7 +703,12 @@ public final class ImagePromptTranslator {
     /** 참고 옷 설명 맨 앞의 색(describe()는 색으로 시작한다). 없으면 빈 문자열. */
     public static String referenceColor(String exampleDesc) {
         if (exampleDesc == null || exampleDesc.trim().isEmpty()) return "";
-        String first = exampleDesc.trim().toLowerCase(Locale.ROOT).split("[ ,]")[0];
+        String ex = exampleDesc.trim().toLowerCase(Locale.ROOT);
+        // 154(피클): "dark gray ..."를 첫 낱말 "dark"로 자르던 것을 두 낱말 색으로 고친다.
+        for (String c : new String[]{"dark gray", "light gray", "navy blue", "light blue"}) {
+            if (ex.startsWith(c) || ex.contains(", " + c)) return c;
+        }
+        String first = ex.split("[ ,]")[0];
         if (first.isEmpty() || !first.matches("[a-z]+")) return "";
         return first.equals("colorful") ? "" : first;
     }
@@ -721,6 +738,7 @@ public final class ImagePromptTranslator {
         }
         if (!color.isEmpty() && !color.equals("white")) {
             out = out.replaceAll("(?i)\\bivory\\b", color)
+                     .replaceAll("(?i)\\bcream\\b", color)
                      .replaceAll("(?i)\\bwhite\\b", color);
         }
         Fabric ref = fabricOf(exampleDesc);
@@ -734,7 +752,10 @@ public final class ImagePromptTranslator {
             lower = out.toLowerCase(Locale.ROOT);
         }
         if (ref.sleeves && !lower.contains("sleeve") && estimateTokens(out) <= 68) {
-            out = out + (ref.sheer ? ", long sheer lace sleeves" : ", long sleeves");
+            // 154: 반소매 참고옷을 long sleeves로 늘리지 않는다.
+            if (ex.contains("short sleeves")) out = out + ", short sleeves";
+            else if (ex.contains("sleeveless")) out = out + ", sleeveless";
+            else out = out + (ref.sheer ? ", long sheer lace sleeves" : ", long sleeves");
         }
         return out;
     }
