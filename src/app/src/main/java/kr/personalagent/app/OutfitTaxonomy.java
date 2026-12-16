@@ -131,7 +131,8 @@ public final class OutfitTaxonomy {
     };
 
     public static final Part[] PARTS = {
-            new Part("neck", "딥브이|깊은 브이|깊은v|deep v", "deep plunging V-neckline", "", "4토큰. 짧게는 deep v-neck"),
+            new Part("neck", "가슴골|클리비지|cleavage", "deep plunging V-neckline, visible cleavage", "cleavage, high neckline, collar", "158 게이트: 지시된 가슴골이 neck 슬롯에서 사라지던 2/36 수정"),
+            new Part("neck", "딥브이|깊은 브이|깊은v|deep v", "deep plunging V-neckline, visible cleavage", "cleavage, high neckline, collar", "4토큰. 짧게는 deep v-neck"),
             new Part("neck", "브이넥|v넥|브이 넥", "V-neckline", "", ""),
             new Part("neck", "오프숄더|오프 숄더|off shoulder", "off-shoulder, bare shoulders", "", "어깨선까지 함께"),
             new Part("neck", "홀터넥|홀터", "halter-neck", "straps", ""),
