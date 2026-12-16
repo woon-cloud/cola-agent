@@ -15,9 +15,10 @@ public final class Scheduler {
         return manager != null && manager.canScheduleExactAlarms();
     }
 
-    public static void scheduleTask(Context context, long taskId, long runAtMillis) {
+    /** 165: 알람 등록 성공 여부를 돌려준다. 거짓 완료 문구를 막기 위한 검증용. */
+    public static boolean scheduleTask(Context context, long taskId, long runAtMillis) {
         AlarmManager manager = context.getSystemService(AlarmManager.class);
-        if (manager == null) return;
+        if (manager == null) return false;
 
         Intent intent = new Intent(context, TaskAlarmReceiver.class)
                 .putExtra(TaskAlarmReceiver.EXTRA_TASK_ID, taskId);
@@ -26,10 +27,15 @@ public final class Scheduler {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
         long triggerAt = Math.max(runAtMillis, System.currentTimeMillis() + 1000);
-        if (canScheduleExact(context)) {
-            manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent);
-        } else {
-            manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent);
+        try {
+            if (canScheduleExact(context)) {
+                manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent);
+            } else {
+                manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent);
+            }
+            return true;
+        } catch (Throwable e) {
+            return false;
         }
     }
 
