@@ -358,6 +358,10 @@ public final class ImageEngine {
     public static volatile float lastShoulderBandOpenPct = -1f;
     public static volatile float lastArmOpenPct = -1f;
     public static volatile boolean lastKeepFace = true;
+    /** 163 진단: 참고옷 init 중화 채움색·재시도 여부. */
+    public static volatile String lastRepaintDiag = "";
+    /** 163: 재시도 때만 CFG를 덮는다. 0이면 기본 규칙. */
+    private static volatile float cfgOverride = 0f;
     /** 전용 이미지 JNI 컨텍스트 핸들. 0이면 없음. */
     private static long nativeCtx = 0L;
     private static String nativeModelPath = null;
@@ -714,6 +718,8 @@ public final class ImageEngine {
         lastRefArmFillPct = -1f; // 161 피클: 이전 판 armFill% 잔류 방지
         lastCollarBandOpenPct = -1f; lastShoulderBandOpenPct = -1f; lastArmOpenPct = -1f;
         lastRefArmHairSkipPct = -1f;
+        lastRepaintDiag = "";
+        cfgOverride = 0f;
         long token = generationToken.incrementAndGet();
         generating = true;
         generationPhase = "prepare";
@@ -1208,7 +1214,10 @@ public final class ImageEngine {
                 lastKeepFace ? "1" : "0", lastRefWristClothRatio, lastRefTrimBoundary,
                 lastRefArmFillPct, lastRefArmHairSkipPct,
                 lastCollarBandOpenPct, lastShoulderBandOpenPct, lastArmOpenPct,
-                RefDeepVPass.garmentColor(prompt == null ? "" : prompt.toLowerCase(java.util.Locale.ROOT)),
+                RefDeepVPass.garmentColor(prompt == null ? "" : prompt.toLowerCase(java.util.Locale.ROOT))
+                        + lastRepaintDiag
+                        + (ExampleClothing.lastExampleDiag.isEmpty() ? ""
+                                : " · " + ExampleClothing.lastExampleDiag),
                 (prompt == null ? "" : prompt.trim().replace('\n', ' ')),
                 (negativePrompt == null ? "" : negativePrompt.trim().replace('\n', ' ')));
     }
@@ -1248,6 +1257,47 @@ public final class ImageEngine {
                     upN == 0 ? 0 : upSum / upN, dnN == 0 ? 0 : dnSum / dnN);
         } catch (Throwable e) {
             return "";
+        }
+    }
+
+    /** 163: init 사본의 마스크 안쪽을 목표 옷 색으로 중화해 돌려준다. 실패하면 원본. */
+    private static Bitmap neutralizeInit(Bitmap init, Bitmap mask, String prompt) {
+        try {
+            if (init == null || mask == null
+                    || init.getWidth() != mask.getWidth()
+                    || init.getHeight() != mask.getHeight()) return init;
+            int w = init.getWidth(), h = init.getHeight();
+            int[] initPx = new int[w * h];
+            int[] maskPx = new int[w * h];
+            init.getPixels(initPx, 0, w, 0, 0, w, h);
+            mask.getPixels(maskPx, 0, w, 0, 0, w, h);
+            int fill = RefRepaint.fillColorFor(prompt);
+            long changed = RefRepaint.neutralize(initPx, maskPx, fill);
+            if (changed == 0) return init;
+            lastRepaintDiag = String.format(java.util.Locale.US,
+                    " · repaintFill=#%06X(%.1f%%)", fill & 0xFFFFFF,
+                    changed * 100.0 / Math.max(1, w * h)) + lastRepaintDiag;
+            return Bitmap.createBitmap(initPx, w, h, Bitmap.Config.ARGB_8888);
+        } catch (Throwable e) {
+            return init;
+        }
+    }
+
+    /** 163: 마스크 안 변화량 숫자판(256px 축소). 측정 실패 -1. */
+    private static double maskDeltaBitmap(Bitmap source, Bitmap generated, Bitmap mask) {
+        try {
+            int w = Math.min(256, source.getWidth());
+            int h = Math.max(1, Math.round(source.getHeight() * (float) w / source.getWidth()));
+            Bitmap s = Bitmap.createScaledBitmap(source, w, h, true);
+            Bitmap g = Bitmap.createScaledBitmap(generated, w, h, true);
+            Bitmap m = Bitmap.createScaledBitmap(mask, w, h, true);
+            int[] sp = new int[w * h], gp = new int[w * h], mp = new int[w * h];
+            s.getPixels(sp, 0, w, 0, 0, w, h);
+            g.getPixels(gp, 0, w, 0, 0, w, h);
+            m.getPixels(mp, 0, w, 0, 0, w, h);
+            return RefRepaint.maskDelta(sp, gp, mp);
+        } catch (Throwable e) {
+            return -1;
         }
     }
 
@@ -1465,6 +1515,35 @@ public final class ImageEngine {
             if (cropBox != null) {
                 Bitmap cropped = inpaintCropped(context, src, useMask, cropBox,
                         prompt, negativePrompt, strength, token, cropSize, steps);
+                // 163: 참고 모드에서 마스크 안 변화량이 문턱 미만이면
+                // 거의 안 바뀐 판이다. 강도 1.0·CFG 상향·스텝 추가로 한 번만 재시도.
+                if (cropped != null && lastReferenceAsIs) {
+                    double delta = maskDeltaBitmap(src, cropped, useMask);
+                    if (RefRepaint.shouldRetry(true, delta)) {
+                        cfgOverride = RefRepaint.RETRY_CFG;
+                        Bitmap retry = null;
+                        try {
+                            retry = inpaintCropped(context, src, useMask, cropBox,
+                                    prompt, negativePrompt, 1.0f, token, cropSize,
+                                    steps + RefRepaint.RETRY_EXTRA_STEPS);
+                        } finally {
+                            cfgOverride = 0f;
+                        }
+                        double retryDelta = retry == null ? -1
+                                : maskDeltaBitmap(src, retry, useMask);
+                        lastRepaintDiag = String.format(java.util.Locale.US,
+                                " · repaintRetry=1(delta %.1f→%.1f)", delta, retryDelta);
+                        if (retry != null && retryDelta > delta) {
+                            recycleIfOther(cropped, retry);
+                            cropped = retry;
+                        } else if (retry != null) {
+                            recycleIfOther(retry, cropped);
+                        }
+                    } else {
+                        lastRepaintDiag = String.format(java.util.Locale.US,
+                                " · repaintRetry=0(delta %.1f)", delta);
+                    }
+                }
                 if (cropped != null) {
                     lastGenDelta = genDelta(src, cropped, useMask);
                     diagnosticContext = kleinNote + "강도 "
@@ -1513,6 +1592,10 @@ public final class ImageEngine {
             int size = cropSize;
             Letterbox box = letterbox(src, size);
             Letterbox maskBox = letterboxMask(useMask, size, box);
+            if (lastReferenceAsIs) {
+                Bitmap neutral = neutralizeInit(box.canvas, maskBox.canvas, prompt);
+                if (neutral != null) box.canvas = neutral;
+            }
             byte[] rgb = bitmapToRgb(box.canvas);
             byte[] maskGray = bitmapToGray(maskBox.canvas);
             // 기본 강도 95%. 75%에서는 원본 검은 옷 형태로 복원돼 버렸다.
@@ -1669,6 +1752,15 @@ public final class ImageEngine {
                 maskCrop = maskRaw;
                 maskRaw = null;
             }
+            // 163: 참고 모드면 마스크 안 init 픽셀을 목표 옷 색으로 중화한다.
+            // 원본 검은 옷이 init 조건에 실려 프롬프트를 이기던 구조를 끊는다.
+            if (lastReferenceAsIs) {
+                Bitmap neutral = neutralizeInit(initCrop, maskCrop, prompt);
+                if (neutral != null && neutral != initCrop) {
+                    if (initCrop != src) recycleQuietly(initCrop);
+                    initCrop = neutral;
+                }
+            }
             byte[] rgb = bitmapToRgb(initCrop);
             byte[] maskGray = bitmapToGray(maskCrop);
             // 128: 네이티브에 넘길 rgb·maskGray 바이트가 이미 있으니 크롭 비트맵 넷은
@@ -1699,7 +1791,8 @@ public final class ImageEngine {
                     () -> NativeSd.nativeInpaint(handle, prompt,
                             negativePrompt == null ? "" : negativePrompt, rgb, maskGray,
                             cropSize, cropSize, useStrength,
-                            steps, lastReferenceAsIs ? RefDeepVPass.REF_CFG : 8.5f,
+                            steps, cfgOverride > 0f ? cfgOverride
+                                    : lastReferenceAsIs ? RefDeepVPass.REF_CFG : 8.5f,
                             System.currentTimeMillis() % 100000000L)); // 162 참고옷 CFG 10
             checkToken(token);
             if (out == null || out.length != cropSize * cropSize * 3) {
