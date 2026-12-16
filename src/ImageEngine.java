@@ -705,6 +705,7 @@ public final class ImageEngine {
         progressStepOffset = 0;
         progressGrandTotal = -1;
         lastPass2Diag = "";
+        lastRefArmFillPct = -1f; // 161 피클: 이전 판 armFill% 잔류 방지
         long token = generationToken.incrementAndGet();
         generating = true;
         generationPhase = "prepare";
@@ -2390,7 +2391,8 @@ public final class ImageEngine {
                                            boolean keepFace) {
         if (mask == null || !lastReferenceAsIs || prompt == null) return mask;
         String lower = prompt.toLowerCase(java.util.Locale.ROOT);
-        boolean shortSleeves = lower.matches("(?s).*\\b(short[- ]sleeved?|half sleeves)\\b.*"); // 161 피클 트리거 정규화
+        // 161 피클 21:50: 복수형 short sleeves를 못 잡던 정규식 교체.
+        boolean shortSleeves = RefDeepVPass.isShortSleeves(lower);
         boolean deepV = lower.contains("deep plunging") || lower.contains("visible cleavage");
         if (!shortSleeves && !deepV) return mask;
         Bitmap copy = mask.copy(Bitmap.Config.ARGB_8888, true);
