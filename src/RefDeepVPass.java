@@ -69,15 +69,22 @@ public final class RefDeepVPass {
      * 명사에 붙은 표현이 없으면 뒤에 나온 표현(정정)을 따른다.
      */
     static String sleeveKind(String lower) {
+        // 161 피클 22:44: isShortSleeves와 같은 표기 집합을 본다.
+        // short-sleeved·short sleeved·short-sleeves·half sleeves에서
+        // 게이트·코리도는 열리는데 pass2 소매 토큰만 빠지던 불일치 해소.
         String[] kinds = {"short", "long"};
+        String[] patterns = {
+                "\\b(short[- ]sleeves?|short[- ]sleeved|half sleeves)\\b",
+                "\\b(long[- ]sleeves?|long[- ]sleeved)\\b"};
         int garment = garmentIndex(lower);
         String best = "";
         int bestEnd = -1;
         String last = "";
         int lastAt = -1;
-        for (String kind : kinds) {
+        for (int k = 0; k < kinds.length; k++) {
+            String kind = kinds[k];
             java.util.regex.Matcher m = java.util.regex.Pattern
-                    .compile("\\b" + kind + "[- ]sleeves?\\b").matcher(lower);
+                    .compile(patterns[k]).matcher(lower);
             while (m.find()) {
                 // "short sleeve cuffs" 구조 토큰이 긴소매 본체를 이기지 않게.
                 if (lower.startsWith(" cuffs", m.end())) continue;
@@ -164,6 +171,15 @@ public final class RefDeepVPass {
         return true;
     }
 
+    /**
+     * 161 피클 22:44: 어두운 옷 채움 경로도 코리도와 같은 hairMask
+     * 제외를 쓴다. 어깨로 흘러내린 긴 흑발이 옷으로 오분류돼 열리는 것 방지.
+     * hairMask 픽셀의 R 채널이 32를 넘으면 머리카락으로 본다.
+     */
+    public static boolean hairMaskPixel(int pixel) {
+        return ((pixel >> 16) & 0xFF) > 32;
+    }
+
     private static final String[] COLORS = {
             "dark gray", "light gray", "gray", "grey", "black", "white",
             "cream", "beige", "brown", "navy", "blue", "green", "red",
@@ -210,35 +226,63 @@ public final class RefDeepVPass {
         return best.isEmpty() ? fallback : best;
     }
 
-    /** 1패스 프롬프트에 실제로 있는 색·소매·디테일만 상속한 pass2 프롬프트. */
+    /** 번역기가 lace bra를 thin lace edge로 바꿔 내므로 둘 다 본다. */
+    static boolean hasLaceEdge(String lower) {
+        return lower.contains("lace bra") || lower.contains("thin lace")
+                || lower.contains("lace edge") || lower.contains("lace neckline");
+    }
+
+    /**
+     * 1패스 프롬프트에 실제로 있는 색·소매·디테일만 상속한 pass2 프롬프트.
+     * 161 피클 22:44: 추정 91토큰이라 꼬리가 잘렸다. 핵심(색·옷·칼라·
+     * 단추·스트라이프·소매·가슴골·레이스)을 앞에 두고, 추정 77토큰
+     * 예산을 넘으면 꼬리 장식부터 떨어뜨린다(실제 CLIP 토크나이저 미확인).
+     */
     public static String prompt(String firstPrompt) {
         String lower = low(firstPrompt);
-        StringBuilder out = new StringBuilder();
         String color = garmentColor(lower);
-        // 161: gray는 어두운 원본·공원 맥락에 밀려 남색/회녹색이 됐다.
-        // 참고 회색은 light gray로 밝히고 fabric 토큰으로 한 번 더 반복한다.
         boolean gray = "gray".equals(color) || "light gray".equals(color);
-        if (!color.isEmpty()) out.append(gray ? "light gray" : color).append(' ');
         String sleeve = sleeveKind(lower);
-        if (!sleeve.isEmpty()) out.append(sleeve).append("-sleeve ");
-        out.append(hasBlouse(lower) && !hasShirt(lower)
-                ? "blouse" : "button shirt");
-        if (gray) out.append(", light gray cotton fabric");
-        if ("short".equals(sleeve)) out.append(", bare forearms");
-        // 161 피클: 셔츠 구조 토큰이 0이라 레이스 브라가 겉으로 나왔다.
-        out.append(", open folded shirt collar, white buttons, button placket");
+        boolean blouse = hasBlouse(lower) && !hasShirt(lower);
+        java.util.List<String> phrases = new java.util.ArrayList<>();
+        // (a) light gray cotton 한 번으로 (중복 fabric 문구 삭제)
+        if (gray) {
+            phrases.add(blouse ? "light gray cotton blouse"
+                    : "light gray cotton button shirt");
+        } else {
+            StringBuilder head = new StringBuilder();
+            if (!color.isEmpty()) head.append(color).append(' ');
+            if (!sleeve.isEmpty()) head.append(sleeve).append("-sleeve ");
+            head.append(blouse ? "blouse" : "button shirt");
+            phrases.add(head.toString());
+        }
+        if (gray && !sleeve.isEmpty()) phrases.add(sleeve + " sleeves");
+        phrases.add("open folded shirt collar");
+        phrases.add("white buttons");
         if (lower.contains("stripe")) {
-            out.append(lower.contains("black stripe")
-                    ? ", double black stripe trim" : ", double stripe trim");
+            phrases.add(lower.contains("black stripe")
+                    ? "double black stripe trim" : "double stripe trim");
         }
-        if ("short".equals(sleeve)) out.append(", short sleeve cuffs");
-        if (lower.contains("unbuttoned")) out.append(", unbuttoned buttons");
-        out.append(", deep plunging V-neckline");
-        if (lower.contains("lace bra")) {
-            out.append(", thin lace edge at neckline barely visible"); // 브라 겉드러남 억제
+        phrases.add("deep plunging V-neckline");
+        phrases.add("visible cleavage");
+        if (hasLaceEdge(lower)) phrases.add("thin lace neckline edge");
+        if ("short".equals(sleeve)) {
+            phrases.add("bare forearms");
+            phrases.add("short sleeve cuffs");
         }
-        out.append(", visible cleavage gathered at center, large full breasts, "
-                + "round soft natural curves, bright even lighting, softly lit skin");
+        // 장식: 예산이 남을 때만. white buttons가 있어 unbuttoned 중복 삭제,
+        // bright even lighting·softly lit skin은 삭제(피클 22:44).
+        phrases.add("button placket");
+        phrases.add("large full breasts");
+        phrases.add("round soft natural curves");
+        StringBuilder out = new StringBuilder();
+        for (String phrase : phrases) {
+            String candidate = out.length() == 0
+                    ? phrase : out + ", " + phrase;
+            if (estimateTokens(candidate) > 77) continue;
+            out.setLength(0);
+            out.append(candidate);
+        }
         return out.toString();
     }
 
@@ -265,7 +309,7 @@ public final class RefDeepVPass {
                 shortSleeves
                         ? "long sleeves, t-shirt, crew neck, modest, closed shirt"
                         : "t-shirt, crew neck, modest, closed shirt",
-                lower.contains("lace bra") ? "" : "sheer, see-through",
+                hasLaceEdge(lower) ? "" : "sheer, see-through",
                 "blurry, deformed, plastic, exposed nipples"};
         StringBuilder out = new StringBuilder();
         for (String phrase : phrases) {
