@@ -1247,7 +1247,7 @@ public final class MainActivity extends Activity {
             String imagePrompt = extractImagePrompt(text);
             db.addMessage("agent", ImageEngine.ready(this)
                     ? "이미지 AI 화면을 열었어요. 말한 내용을 채워뒀으니 확인하고 그려주기 버튼을 눌러주세요."
-                    : "이미지 AI 화면을 열었어요. 먼저 사진 수정 전용 모델(약 5.36GB(Klein) 또는 1.75GB(SD))을 한 번 받아주세요.");
+                    : "이미지 AI 화면을 열었어요. 먼저 사진 수정 모델(SD1.5 인페인팅, 약 1.75GB)을 한 번 받아주세요.");
             Intent imageIntent = new Intent(this, ImageAiActivity.class);
             if (!imagePrompt.isEmpty()) imageIntent.putExtra("prompt", imagePrompt);
             startActivity(imageIntent);
