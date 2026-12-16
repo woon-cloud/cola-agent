@@ -37,6 +37,17 @@ final class MailboxSender {
 
     private MailboxSender() {}
 
+    /** 말풍선마다 붙는 작성자 표시 이름. 제외된 Cue·클릭이 옛 글도 이름을 그대로 보여준다. */
+    static String label(String sender) {
+        if ("owner".equals(sender)) return "승운님";
+        if ("Muse".equals(sender)) return "Muse";
+        if ("pickle".equals(sender)) return "피클";
+        if ("cue".equals(sender)) return "Cue";
+        if ("clicki".equals(sender)) return "클릭이";
+        if ("cola".equals(sender)) return "콜라";
+        return sender == null || sender.isEmpty() ? "알 수 없음" : sender;
+    }
+
     /**
      * 중복 판정용 본문 정규화.
      * 수신 표기([피클에게]/(피클에게) 등), 보낸 사람 표기, 두뇌 표기((Groq 두뇌) 등)를
