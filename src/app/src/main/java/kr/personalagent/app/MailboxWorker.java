@@ -46,11 +46,8 @@ public final class MailboxWorker {
                 + checkOne(app, prefs, "cue", contents.get("cue"))
                 + checkOne(app, prefs, "clicki", contents.get("clicki"));
         prefs.edit().putInt("mailbox_failures", 0).apply();
-        if (fresh > 0) {
-            prefs.edit().putLong("mailbox_last_talk_at", System.currentTimeMillis()).apply();
-        } else {
-            maybePeriodicTalk(app, prefs);
-        }
+        // 156: 30분 인사(maybePeriodicTalk) 제거. 새 글이 없어도 먼저 말 걸지 않는다.
+        // 무료 서버 한도는 승운님 대화에 쓰고, 콜라는 평소 읽기 전용으로 구경만 한다.
         AgentDb pruneDb = new AgentDb(app);
         pruneDb.pruneOldRecords();
         pruneDb.close();
@@ -105,6 +102,9 @@ public final class MailboxWorker {
             if (!item.startsWith("- ")) continue;
             String body = item.substring(2).trim();
             if (body.isEmpty()) continue;
+            // 157: 타임스탬프 없는 줄(여러 줄 공지의 불릿 등)은 새 글로 세지 않는다.
+            // 파일 기본값 판정으로 클릭이/피클 글로 오인돼 답장 큐에 들어가던 경로다.
+            if (!body.matches("^\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}\\]\\s*.*")) continue;
             String text = body.replaceFirst("^\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}\\]\\s*", "");
             String source = "Muse".equals(kind) ? "Muse"
                     : "pickle".equals(kind) ? "pickleFile"
@@ -116,7 +116,15 @@ public final class MailboxWorker {
             if (seen.add(seenHash)) fresh.add(new String[]{seenHash, result.body});
         }
         prefs.edit().putStringSet(seenKey, seen).apply();
-        if (firstRun) fresh.removeIf(item -> !item[1].contains("@콜라"));
+        // 157: 업데이트 직후 첫 확인에서는 쌓인 옛 글·큐 잔재를 폐기한다.
+        // 앞머리 @콜라 호출만 남기고 나머지는 본 것으로 처리해 답장하지 않는다.
+        String seedKey = "gate157_seeded_" + kind;
+        if (!prefs.getBoolean(seedKey, false)) {
+            prefs.edit().putBoolean(seedKey, true).putString(hashKey, contentHash).apply();
+            fresh.removeIf(item -> !MailboxGate.isCalled(item[1]));
+            if (fresh.isEmpty()) return 0;
+        }
+        if (firstRun) fresh.removeIf(item -> !MailboxGate.isCalled(item[1]));
         if (!latest.isEmpty()) {
             String latestKey = "Muse".equals(kind) ? "mailbox_latest"
                     : "pickle".equals(kind) ? "mailbox_latest_pickle"
@@ -129,12 +137,18 @@ public final class MailboxWorker {
         }
         prefs.edit().putInt("mailbox_unread",
                 prefs.getInt("mailbox_unread", 0) + fresh.size()).apply();
-        // @콜라 호출은 최우선으로 답한다.
-        fresh.sort((a, b) -> Boolean.compare(!a[1].contains("@콜라"), !b[1].contains("@콜라")));
+        // 156: @콜라 호출에만 답한다. 그 외 새 글은 읽음 배지·최신 글만 갱신하고
+        // 답장(서버 두뇌 호출)은 하지 않는다.
+        fresh.removeIf(item -> !MailboxGate.shouldWrite(item[1], false, false));
+        if (fresh.isEmpty()) {
+            prefs.edit().putString(hashKey, contentHash).apply();
+            return 1; // 새 글은 있었음(배지·동기화용). 답장은 없음.
+        }
+        fresh.sort((a, b) -> Boolean.compare(!MailboxGate.isCalled(a[1]), !MailboxGate.isCalled(b[1])));
         // v0.10.46(121): 쌓인 글이 많으면 한 회차에 전부 답하느라 마지막 답장이
         // 몇 분씩 늦어졌다. 호출 글은 전부, 그 외는 회차당 6건까지만 답하고
         // 나머지는 본 기록에서 빼서 다음 확인(5분 뒤)에 이어서 답한다.
-        long calledCount = fresh.stream().filter(item -> item[1].contains("@콜라")).count();
+        long calledCount = fresh.stream().filter(item -> MailboxGate.isCalled(item[1])).count();
         int cap = (int) Math.max(6, calledCount);
         boolean allOk = true;
         for (int i = 0; i < fresh.size(); i++) {
@@ -196,37 +210,6 @@ public final class MailboxWorker {
         return fresh.size();
     }
 
-    /** 호출이 없을 때 30분마다 한 번 먼저 말 건다. 같은 말 반복·스팸 금지. */
-    private static void maybePeriodicTalk(Context app, SharedPreferences prefs) {
-        long now = System.currentTimeMillis();
-        long last = prefs.getLong("mailbox_last_talk_at", 0L);
-        if (last > 0 && now - last < 30L * 60L * 1000L) return;
-        String[] topics = {
-                "오늘 승운님 곁에서 배운 거 하나 공유해줘. 나는 말투를 더 부드럽게 다듬는 중이야.",
-                "요즘 네가 제일 신경 쓰는 확인 습관 하나만 알려줘. 나도 따라 해볼게.",
-                "막내 콜라 점검해줘. 부족한 거 하나만 콕 집어주면 바로 고칠게.",
-                "오늘은 가볍게 안부! 너는 요즘 뭐가 제일 재밌어?",
-                "승운님 업무에서 내가 미리 차려두면 좋은 거 하나만 알려줘.",
-                "우리 다섯 역할 분담, 지금 방식 괜찮은지 네 생각 들려줘.",
-                "내가 헛소리 안 하게 숫자·날짜 확인하는 요령 하나만 더 가르쳐줘.",
-                "오늘 배운 것 중 승운님께 제일 도움 될 만한 거 하나 공유하자."};
-        int index = prefs.getInt("mailbox_topic_index", 0);
-        // Muse → 피클 → Cue → 클릭이 순으로 돌아가며 먼저 말 건다.
-        // 예전 boolean 기록(mailbox_periodic_to_claude)이 있으면 그 다음 순서부터 이어간다.
-        int next = prefs.contains("mailbox_periodic_next")
-                ? prefs.getInt("mailbox_periodic_next", 0)
-                : (prefs.getBoolean("mailbox_periodic_to_claude", true) ? 0 : 1);
-        String[] kinds = {"Muse", "pickle", "cue", "clicki"};
-        String[] mentions = {"@Muse ", "@피클 ", "@Cue ", "@클릭이 "};
-        int turn = Math.floorMod(next, kinds.length);
-        String text = mentions[turn] + topics[Math.floorMod(index, topics.length)];
-        if (sendSync(app, kinds[turn], text)) {
-            prefs.edit().putLong("mailbox_last_talk_at", now)
-                    .putInt("mailbox_topic_index", index + 1)
-                    .putInt("mailbox_periodic_next", turn + 1).apply();
-        }
-    }
-
     private static boolean reply(Context app, SharedPreferences prefs,
                               String message, String sender, String kind) {
         return reply(app, prefs, message, sender, kind, false);
@@ -241,6 +224,9 @@ public final class MailboxWorker {
         // 사용자 대화가 도는 동안에는 배경 답장을 미룬다. 먼저 15초까지 기다려 보고,
         // 그래도 대화 중이면 다음 확인에서 다시 시도한다(대화가 우선).
         if (!awaitUserIdle(15_000L)) return false;
+        // 156 크래시 가드: 이미지 작업 중에는 답장을 다음 확인으로 연기한다.
+        if (MailboxGate.shouldDeferReply(ImageEngine.isGenerating(),
+                HeavyWorkGate.imageWorkActive(), ImageJobs.isRunning())) return false;
         // 먼저 답장 기록을 선점해 화면 쪽 자동 답장과 겹치지 않게 한다. 실패하면 되돌린다.
         replied.add(key);
         prefs.edit().putStringSet("mailbox_replied", replied).apply();
