@@ -7,7 +7,7 @@ import java.io.File;
 
 /**
  * 153: 최선안 확정 뒤 기존 엔진 충돌 잔재를 한 번에 밀어버린다.
- * 남기는 것: 작은두뇌 Kanana-2-3B(폴백 Qwen3.5-2B), 큰두뇌 Qwen3.5-9B,
+ * 남기는 것: 작은두뇌 Qwen3.5-4B(폴백 Qwen3.5-2B), 큰두뇌 Qwen3.5-9B,
  * 이미지 SD1.5 인페인팅 기본.
  * 지우는 것: 옛 Gemma 두뇌 파일, SDXS·DreamShaper·SDXL-Turbo 이미지 모델,
  * 다운로드 방식 Klein .so 잔재(filesDir/codeCache), 그 선택을 가리키던 설정.
@@ -34,6 +34,57 @@ final class EngineSweep {
                 lastDiag = lastDiag.isEmpty() ? diag164 : lastDiag + " · " + diag164;
             }
         }
+        if (!prefs.getBoolean("engine_sweep_165_done", false)) {
+            run165(c, prefs);
+        } else {
+            String diag165 = prefs.getString("engine_sweep_165_diag", "");
+            if (!diag165.isEmpty()) {
+                lastDiag = lastDiag.isEmpty() ? diag165 : lastDiag + " · " + diag165;
+            }
+        }
+    }
+
+    /**
+     * 165 승운님 결정: Kanana 모델 파일·이어받기 파일과 시험 설정을 지워 용량을 회수한다.
+     * 단, 대체 작은두뇌(4B 또는 2B 폴백)가 준비됐을 때만 지운다. 준비 전이면
+     * 파일을 남기고 다음 실행에 다시 시도해 폰 두뇌가 비는 사고를 막는다.
+     * 대화·기억·사진은 건드리지 않는다.
+     */
+    private static void run165(Context c, SharedPreferences prefs) {
+        File filesDir = c.getFilesDir();
+        File[] targets = {
+                new File(filesDir, "brain_kanana.gguf"),
+                new File(filesDir, "brain_kanana.gguf.part"),
+        };
+        boolean replacementReady = LocalBrain.readyQwen4(c)
+                || LocalBrain.readySmall(c) || LocalBrain.readyLegacy4(c);
+        boolean anyLeft = false;
+        for (File f : targets) if (f.isFile()) anyLeft = true;
+        if (anyLeft && !replacementReady) {
+            lastDiag = (lastDiag.isEmpty() ? "" : lastDiag + " · ")
+                    + "165 Kanana 정리 보류: 대체 작은두뇌 준비 전이라 파일 유지";
+            return;
+        }
+        int files = 0;
+        long bytes = 0L;
+        for (File f : targets) {
+            try {
+                if (f.isFile()) {
+                    long len = f.length();
+                    if (f.delete()) { files++; bytes += len; }
+                }
+            } catch (Throwable ignored) {}
+        }
+        SharedPreferences.Editor e = prefs.edit();
+        e.remove("qwen4_trial");
+        if ("kanana".equals(prefs.getString("fast_brain_choice", ""))) {
+            e.putString("fast_brain_choice", "qwen");
+        }
+        String diag = "165 Kanana 정리: 파일 " + files + "개·" + bytes + "바이트 삭제";
+        e.putBoolean("engine_sweep_165_done", true)
+                .putString("engine_sweep_165_diag", diag)
+                .apply();
+        lastDiag = lastDiag.isEmpty() ? diag : lastDiag + " · " + diag;
     }
 
     /** 164 1회 정리: Klein 모델 디렉터리 전체와 시험 설정을 지운다. */
@@ -109,7 +160,7 @@ final class EngineSweep {
         SharedPreferences.Editor e = prefs.edit();
         // 옛 선택이 지운 엔진을 가리키면 최선안 기본값으로 되돌린다.
         if ("gemma".equals(prefs.getString("fast_brain_choice", ""))) {
-            e.putString("fast_brain_choice", "kanana");
+            e.putString("fast_brain_choice", "qwen");
         }
         e.putBoolean("gemma_disabled", true);
         e.putBoolean("gpu_enabled", false); // OpenCL은 시험 토글 분리, 기본은 CPU
