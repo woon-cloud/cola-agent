@@ -120,8 +120,14 @@ public final class ImagePromptTranslator {
         // 156: 참고 모드에서는 참고 유래 sexy_ 룩을 차단한다. lookId가 sexy_deepv면
         // refGarment 분기가 평가되지 않아 사전 경로(셔츠 11토큰)로 못 가던 구멍이다.
         boolean refSexyBlocked = refMode && outfit != null && isSexyLook(outfit.lookId);
-        if (outfit != null && (!outfit.lookId.isEmpty() || refGarment || refMode)
-                && (!isSexyLook(outfit.lookId) || refSexyBlocked)) {
+        // 피클 16:41: 참고 없는 "흰 셔츠에 깊은 V로 가슴골"은 lookId가
+        // sexy_라 사전 경로를 못 타고 기존 섹시 경로에서 white lace
+        // long-sleeve dress가 됐다. 셔츠/블라우스 명시 지시는 사전 조립
+        // (셔츠 보존 분기)을 쓴다.
+        boolean shirtAsked = (text.contains("셔츠") || text.contains("블라우스"))
+                && !text.contains("원피스") && !text.contains("드레스");
+        if (outfit != null && (!outfit.lookId.isEmpty() || refGarment || refMode || shirtAsked)
+                && (!isSexyLook(outfit.lookId) || refSexyBlocked || shirtAsked)) {
             String positive = outfit.positive;
             String lookId = outfit.lookId;
             String pass2 = hasPhoto ? detailPassPrompt(outfit.positive, outfit.pass2, outfit.lookId) : "";
@@ -130,6 +136,7 @@ public final class ImagePromptTranslator {
             if (refMode) {
                 String exLow = exampleDesc == null ? "" : exampleDesc.toLowerCase(Locale.ROOT);
                 boolean refTop = exLow.contains("shirt") || exLow.contains("blouse")
+                        || exLow.contains("short sleeves")
                         || exLow.matches("(?s).*\\btop\\b.*");
                 if (refTop) {
                     positive = positive
