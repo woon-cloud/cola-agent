@@ -1004,9 +1004,11 @@ public final class ImageEngine {
             diagnosticContext = modelDiag(context);
             if (stepProgress != null) stepProgress.on(0, steps);
             markSamplingStart(token);
-            byte[] out = NativeSd.nativeTxt2Img(handle, prompt, size, size,
-                    steps, modelCfg(context),
-                    System.currentTimeMillis() % 100000000L);
+            final String enginePrompt = prompt;
+            byte[] out = AdultOutfitIntent.runEngineIfAllowed(enginePrompt,
+                    () -> NativeSd.nativeTxt2Img(handle, enginePrompt, size, size,
+                            steps, modelCfg(context),
+                            System.currentTimeMillis() % 100000000L));
             checkToken(token);
             if (out == null || out.length != size * size * 3) {
                 throw new IllegalStateException("이미지를 만들지 못했어요. "
@@ -1352,8 +1354,10 @@ public final class ImageEngine {
                                               boolean keepFace,
                                               String detailPass) throws Exception {
         // 최종 엔진 입력 게이트: 차단이면 네이티브 호출 0회로 중단.
+        // 결합 최종 입력 검사: prompt+detailPass를 합쳐 봐야 우회가 없다(Cue 19:30).
+        boolean combinedBlocked = AdultOutfitIntent.isMinorSexualCombined(prompt, detailPass);
         prompt = AdultOutfitIntent.finalEnginePrompt(prompt, false);
-        if (prompt == null || AdultOutfitIntent.isMinorSexual(detailPass)) {
+        if (prompt == null || combinedBlocked) {
             throw new IllegalStateException("미성년자 관련 성적 내용은 만들 수 없어요.");
         }
         lastKeepFace = keepFace;
@@ -1504,10 +1508,12 @@ public final class ImageEngine {
                         + maskDiag(src, useMask, null);
                 checkToken(token);
                 markSamplingStart(token);
-                out = NativeSd.nativeInpaint(handle, prompt,
-                        negativePrompt == null ? "" : negativePrompt, rgb, maskGray,
-                        size, size, useStrength, steps, modelCfg(context),
-                        System.currentTimeMillis() % 100000000L);
+                final String enginePrompt = prompt;
+                out = AdultOutfitIntent.runEngineIfAllowed(enginePrompt,
+                        () -> NativeSd.nativeInpaint(handle, enginePrompt,
+                                negativePrompt == null ? "" : negativePrompt, rgb, maskGray,
+                                size, size, useStrength, steps, modelCfg(context),
+                                System.currentTimeMillis() % 100000000L));
             } catch (IllegalStateException e) {
                 if (generationToken.get() != token) throw e;
                 inpaintError = e.getMessage() == null ? "" : e.getMessage();
@@ -1663,10 +1669,11 @@ public final class ImageEngine {
             } else {
                 markSamplingStart(token);
             }
-            byte[] out = NativeSd.nativeInpaint(handle, prompt,
-                    negativePrompt == null ? "" : negativePrompt, rgb, maskGray,
-                    cropSize, cropSize, useStrength,
-                    steps, 8.5f, System.currentTimeMillis() % 100000000L); // 105 P4 크롭 CFG
+            byte[] out = AdultOutfitIntent.runEngineIfAllowed(prompt,
+                    () -> NativeSd.nativeInpaint(handle, prompt,
+                            negativePrompt == null ? "" : negativePrompt, rgb, maskGray,
+                            cropSize, cropSize, useStrength,
+                            steps, 8.5f, System.currentTimeMillis() % 100000000L)); // 105 P4 크롭 CFG
             checkToken(token);
             if (out == null || out.length != cropSize * cropSize * 3) {
                 return null;
@@ -2090,10 +2097,11 @@ public final class ImageEngine {
             byte[] rgb = bitmapToRgb(box.canvas);
             if (stepProgress != null) stepProgress.on(0, 4);
             markSamplingStart(token);
-            byte[] out = NativeSd.nativeImg2Img(handle, prompt,
-                    negativePrompt == null ? "" : negativePrompt, rgb,
-                    size, size, Math.min(0.65f, strength), 4, 1.5f,
-                    System.currentTimeMillis() % 100000000L);
+            byte[] out = AdultOutfitIntent.runEngineIfAllowed(prompt,
+                    () -> NativeSd.nativeImg2Img(handle, prompt,
+                            negativePrompt == null ? "" : negativePrompt, rgb,
+                            size, size, Math.min(0.65f, strength), 4, 1.5f,
+                            System.currentTimeMillis() % 100000000L));
             checkToken(token);
             if (out == null || out.length != size * size * 3) return null;
             if (stepProgress != null) stepProgress.on(4, 4);
@@ -3041,7 +3049,9 @@ public final class ImageEngine {
                     + " · unload후가용 " + gbText(avail) + maskDiag(src, useMask, cropBox);
             checkToken(token); markSamplingStart(token);
             long sampleStart = System.currentTimeMillis();
-            byte[] out = NativeSd.nativeRefEdit(kleinCtx, editPrompt, rgb, size, size, steps, System.currentTimeMillis() % 100000000L);
+            // editPrompt에는 Avoid 네거티브가 섞여 있어 결합 검사는 원본 prompt로 한다.
+            byte[] out = AdultOutfitIntent.runEngineIfAllowed(prompt,
+                    () -> NativeSd.nativeRefEdit(kleinCtx, editPrompt, rgb, size, size, steps, System.currentTimeMillis() % 100000000L));
             long sampleMs = System.currentTimeMillis() - sampleStart;
             checkToken(token);
             if (out == null || out.length != size * size * 3) throw new IllegalStateException("Klein 생성 실패 " + NativeSd.nativeLastError());
