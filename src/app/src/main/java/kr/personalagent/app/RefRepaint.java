@@ -69,8 +69,45 @@ public final class RefRepaint {
     }
 
     /**
-     * init 픽셀 배열에서 마스크(최대 채널>32) 안쪽만 채움색으로 바꾼다.
-     * 바꾼 픽셀 수를 돌려준다. 배열 길이가 다르면 아무것도 하지 않는다.
+     * 164 피클 처방: 피부처럼 보이는 픽셀 판정(순수 함수, 하네스 검증용).
+     * sampleSkin의 피부 근사와 같은 기준을 쓴다: r>g>b, 붉은기 적당,
+     * 너무 어둡거나(머리카락) 너무 밝은(배경·흰 옷) 픽셀 제외.
+     * 회색·검정·흰색 옷은 r≈g≈b라 걸리지 않는다.
+     */
+    public static boolean isSkinLike(int r, int g, int b) {
+        if (r < 90 || r > 252 || r <= g || g <= b) return false;
+        if (r - b < 15 || r - b > 95 || r - g > 55) return false;
+        return true;
+    }
+
+    public static boolean isSkinLikePixel(int pixel) {
+        return isSkinLike((pixel >> 16) & 0xFF, (pixel >> 8) & 0xFF, pixel & 0xFF);
+    }
+
+    /**
+     * 164 피클 처방: 단색 채움 대신 원본 휘도를 압축 보존하는 tint.
+     * 목표색 채널 비율(색 방향)은 그대로 두고, 밝기만 원본 휘도에 따라
+     * 0.82~1.18배로 흔들어 옷 주름·명암이 init 조건에 남게 한다.
+     * 원본 휘도를 1:1로 보존하면 검은 긴소매(휘도~30)가 검은 덩어리
+     * 그대로 조건에 실려 복원되므로, 범위를 압축하는 것이 핵심이다.
+     * 원본이 밝을수록 결과도 밝아지는 단조성은 유지한다.
+     */
+    public static int tintPreservingLuminance(int originalPixel, int targetColor) {
+        int lum = ((((originalPixel >> 16) & 0xFF) * 77
+                + ((originalPixel >> 8) & 0xFF) * 151
+                + (originalPixel & 0xFF) * 28) >> 8);
+        float factor = 0.82f + 0.36f * (lum / 255f);
+        int r = Math.min(255, Math.round(((targetColor >> 16) & 0xFF) * factor));
+        int g = Math.min(255, Math.round(((targetColor >> 8) & 0xFF) * factor));
+        int b = Math.min(255, Math.round((targetColor & 0xFF) * factor));
+        return rgb(r, g, b);
+    }
+
+    /**
+     * init 픽셀 배열에서 마스크(최대 채널>32) 안쪽을 중화한다.
+     * 164 피클 처방: 피부처럼 보이는 픽셀은 원래 피부로 보고 덮지 않고,
+     * 옷 픽셀은 단색이 아니라 휘도 압축 tint로 물들인다.
+     * 바꾼(tint한) 픽셀 수를 돌려준다. 배열 길이가 다르면 아무것도 하지 않는다.
      */
     public static long neutralize(int[] initPx, int[] maskPx, int fillColor) {
         if (initPx == null || maskPx == null || initPx.length != maskPx.length) return 0;
@@ -79,7 +116,8 @@ public final class RefRepaint {
             int v = Math.max((maskPx[i] >> 16) & 0xFF,
                     Math.max((maskPx[i] >> 8) & 0xFF, maskPx[i] & 0xFF));
             if (v > 32) {
-                initPx[i] = fillColor;
+                if (isSkinLikePixel(initPx[i])) continue; // 원래 피부 유지
+                initPx[i] = tintPreservingLuminance(initPx[i], fillColor);
                 changed++;
             }
         }
@@ -150,10 +188,7 @@ public final class RefRepaint {
                 int r = (initPx[i] >> 16) & 0xFF;
                 int g = (initPx[i] >> 8) & 0xFF;
                 int b = initPx[i] & 0xFF;
-                // 피부 근사: r>g>b, 붉은기 적당, 너무 어둡거나(머리카락)
-                // 너무 밝은(배경·흰 옷) 픽셀 제외.
-                if (r < 90 || r > 252 || r <= g || g <= b) continue;
-                if (r - b < 15 || r - b > 95 || r - g > 55) continue;
+                if (!isSkinLike(r, g, b)) continue;
                 rs.add(r); gs.add(g); bs.add(b);
             }
         }
@@ -182,15 +217,21 @@ public final class RefRepaint {
      * 기하는 init 좌표계 정규화값이다: cx=몸 중심x, jawY=턱 y,
      * faceW=얼굴폭(너비 비율). 세로 거리는 faceW*w/h로 환산해
      * 비정사각 캔버스에서도 물리 비율을 지킨다.
-     * 반환 {바꾼 픽셀, V피부 픽셀, 전완피부 픽셀, 플래킷 픽셀}.
-     * 입력이 어긋나면 전부 0(호출측이 단색 중화로 폴백).
+     * 164 피클 처방: 어느 구역이든 피부처럼 보이는 원본 픽셀은 덮지
+     * 않는다(원래 피부 유지). V/전완 구역에서는 그 픽셀이 이미 피부라
+     * 선점 목적이 그대로 달성되고, 옷 구역의 맨살(목·가슴·팔)도
+     * 옷색으로 지워지지 않는다. 옷 픽셀은 단색이 아니라 휘도 압축
+     * tint, V/전완의 비피부 픽셀은 피부톤 tint로 칠한다.
+     * 반환 {바꾼 픽셀, V피부 칠한 픽셀, 전완피부 칠한 픽셀, 플래킷 픽셀,
+     *       피부 유지 픽셀, 옷 tint 픽셀}.
+     * 입력이 어긋나면 전부 0(호출측이 중화로 폴백).
      */
     public static long[] scaffold(int[] initPx, int[] maskPx, int w, int h,
                                   int clothColor, int skinColor,
                                   float cx, float jawY, float faceW,
                                   boolean shortSleeves, boolean deepV,
                                   boolean buttonShirt) {
-        long[] counts = new long[4];
+        long[] counts = new long[6];
         if (initPx == null || maskPx == null || w <= 0 || h <= 0
                 || initPx.length != w * h || maskPx.length != w * h
                 || faceW <= 0.02f || faceW > 0.80f
@@ -219,16 +260,24 @@ public final class RefRepaint {
                 if (!maskOpen(maskPx[i])) continue;
                 float nx = (x + 0.5f) / w;
                 float adx = Math.abs(nx - cx);
-                int paint = clothColor;
+                // 피부 픽셀 불변: 구역과 무관하게 원래 피부를 유지한다.
+                if (isSkinLikePixel(initPx[i])) { counts[4]++; continue; }
+                int paint = tintPreservingLuminance(initPx[i], clothColor);
                 int zone = 0;
                 if (shortSleeves && ny > forearmTop) {
                     float t = Math.min(1f, (ny - forearmTop) / (0.90f * faceH));
                     float outer = faceW * (1.05f - 0.35f * t);
-                    if (adx > outer) { paint = skinColor; zone = 2; }
+                    if (adx > outer) {
+                        paint = tintPreservingLuminance(initPx[i], skinColor);
+                        zone = 2;
+                    }
                 }
                 if (deepV && ny >= vTop && ny <= vApex) {
                     float t = (ny - vTop) / Math.max(0.0001f, vApex - vTop);
-                    if (adx <= vHalfTop * (1f - t)) { paint = skinColor; zone = 1; }
+                    if (adx <= vHalfTop * (1f - t)) {
+                        paint = tintPreservingLuminance(initPx[i], skinColor);
+                        zone = 1;
+                    }
                 }
                 if (buttonShirt && ny >= placketTop
                         && Math.abs(x + 0.5f - cx * w) <= placketHalfPx) {
@@ -237,6 +286,7 @@ public final class RefRepaint {
                 initPx[i] = paint;
                 counts[0]++;
                 if (zone > 0) counts[zone]++;
+                else counts[5]++;
             }
         }
         return counts;
