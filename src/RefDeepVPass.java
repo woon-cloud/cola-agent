@@ -102,9 +102,17 @@ public final class RefDeepVPass {
     // 160: 참고 깊은V pass2는 닫힌 상의를 여는 판이라 강도·깊이를 올린다.
     // 159 실기기: 강도 0.78·띠 jaw+0.24에서 닫힌 긴소매 그대로였다.
     public static final float BAND_BOTTOM_OFFSET = 0.36f;
-    public static final float PASS2_STRENGTH = 0.86f; // 161 피클: 0.92는 칼라 대역까지 지움, 가슴골은 이미 열림
+    // 162: 161에서 강도 0.86·반폭 0.30 띠는 1패스가 만든 검은 오프숄더를
+    // 중앙만 건드려 몸통 색·어깨를 못 바꿨다. 띠를 넓히고 강도를 되올린다.
+    // 칼라 토큰이 프롬프트 앞쪽이라 칼라 재생성으로 지킨다.
+    public static final float PASS2_STRENGTH = 0.90f;
     public static final float BAND_TOP_OFFSET = 0.08f; // 칼라 날개 보존
-    public static final float BAND_HALF_TOP_FACEW = 0.30f; // V자 띠
+    public static final float BAND_HALF_TOP_FACEW = 0.40f;
+    public static final float BAND_HALF_BOTTOM_FACEW = 0.44f;
+    // 162: 참고옷 1패스 강도 하한·CFG. 원본 어두운 옷 맥락이 강해
+    // 슬라이더 95%·CFG 8.5로는 검은 긴소매로 복원됐다.
+    public static final float REF_STRENGTH_FLOOR = 0.98f;
+    public static final float REF_CFG = 10.0f;
     public static final int PASS2_STEPS = 20;
 
     /** 참고 모드 + 상의 + 깊은V + 가슴골일 때 2패스를 연다.
@@ -297,18 +305,17 @@ public final class RefDeepVPass {
         boolean shortSleeves = "short".equals(sleeveKind(lower));
         String color = garmentColor(lower);
         boolean gray = "gray".equals(color) || "light gray".equals(color);
+        // 162: 검은 오프숄더 재생성 방향을 맨 앞에, 긴소매 금지를
+        // 예산 탈락 전에 둔다. 분리·비대칭 같은 장식 네거티브는 뺀다.
         String[] phrases = {
-                // 161: 색이 밀린 방향(남색 소매·초록 몸통)만 옷 한정으로 막는다.
-                // 배경 전체를 막는 green/black fabric 전역 네거티브는 쓰지 않는다.
-                gray ? "navy sleeves, blue sleeves, green shirt, dark top" : "",
-                "high neckline, turtleneck, crew neck",
-                "flat chest, small bust, modest bust",
-                "separated breasts, wide gap",
-                "asymmetric breasts, uneven bust, lopsided",
-                "sleeveless, exposed bra, bra as outerwear",
+                gray ? "black shirt, black sleeves, off-shoulder, dark clothing, "
+                        + "navy sleeves, green shirt" : "off-shoulder",
                 shortSleeves
-                        ? "long sleeves, t-shirt, crew neck, modest, closed shirt"
-                        : "t-shirt, crew neck, modest, closed shirt",
+                        ? "long sleeves, t-shirt, modest, closed shirt"
+                        : "t-shirt, modest, closed shirt",
+                "high neckline, turtleneck, crew neck",
+                "sleeveless, exposed bra, bra as outerwear",
+                "flat chest, small bust, modest bust",
                 hasLaceEdge(lower) ? "" : "sheer, see-through",
                 "blurry, deformed, plastic, exposed nipples"};
         StringBuilder out = new StringBuilder();
