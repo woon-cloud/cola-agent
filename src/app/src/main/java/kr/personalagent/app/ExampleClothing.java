@@ -197,6 +197,25 @@ public final class ExampleClothing {
             b = b.replaceAll("(?i),?\\s*skirt", "").trim().replaceAll("^,\\s*", "");
             dropped.add("skirt-vs-dress");
         }
+        // 157: 분석기가 상의+반소매를 확정하면 legacy sheer/lace/deep/long/skirt는
+        // 버린다. 남으면 fromAttributes가 sexy_sheer 룩을 골라 레이스로 번진다(156 실기기).
+        boolean analyzerTop = (eLow.contains("shirt") || eLow.contains("blouse")
+                || eLow.matches("(?s).*\\btop\\b.*")) && eLow.contains("short sleeves");
+        if (analyzerTop) {
+            java.util.List<String> keptPieces = new java.util.ArrayList<>();
+            for (String piece : b.split(",")) {
+                String low = piece.trim().toLowerCase(Locale.ROOT);
+                // deep plunging은 버리지 않는다(참고옷 자체 깊은 V 유지).
+                if (low.contains("sheer") || low.contains("lace")
+                        || low.contains("long sleeves")
+                        || low.contains("mini skirt")) {
+                    dropped.add("legacy:" + piece.trim());
+                    continue;
+                }
+                if (!piece.trim().isEmpty()) keptPieces.add(piece.trim());
+            }
+            b = String.join(", ", keptPieces);
+        }
         StringBuilder out = new StringBuilder(b);
         String cur = out.toString().toLowerCase(Locale.ROOT);
         if (genderToken != null && !genderToken.isEmpty() && !cur.contains(genderToken)) {
@@ -596,7 +615,10 @@ public final class ExampleClothing {
      * 색상 순서(r&gt;g&gt;b)와 r-b 차이는 유지해 갈색 머리·배경 오인을 줄인다.
      */
     private static boolean isSkinToneSoft(int r, int g, int b) {
-        return r > 78 && r > g && g >= b && (r - b) > 26 && (r - g) < 95;
+        // 156 후보(피클 합성 실측): 회색 셔츠 r-g 10~24가 피부로 읽혀 deep plunging·
+        // sheer lace를 발명했다. 실제 피부 r-g≈44라 하한 30을 둔다. 어두운 피부
+        // 오판 위험은 합성 스윕으로 확인 전이라 후보로 표시한다.
+        return r > 78 && r > g && g >= b && (r - b) > 26 && (r - g) >= 30 && (r - g) < 95;
     }
 
     private static String colorName(int r, int g, int b) {
