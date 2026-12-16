@@ -177,11 +177,11 @@ public final class ImagePromptTranslator {
                         if (!colorWord.isEmpty()) compact.append(colorWord).append(' ');
                         compact.append(noun);
                         if (refShort) {
-                            compact.append(", short sleeves, covered shoulders, bare arms");
+                            compact.append(", short sleeves, shoulder seam on shoulders, shirt over shoulders");
                         } else if (refLong) {
-                            compact.append(", long sleeves, covered shoulders");
+                            compact.append(", long sleeves, shoulder seam on shoulders, shirt over shoulders");
                         } else {
-                            compact.append(", covered shoulders");
+                            compact.append(", shoulder seam on shoulders, shirt over shoulders");
                         }
                         compact.append(", open collar, white buttons");
                         if (refShort) compact.append(", short sleeve cuffs");
@@ -191,6 +191,13 @@ public final class ImagePromptTranslator {
                                     : ", double black stripe trim");
                         }
                         compact.append(", deep plunging V-neckline, visible cleavage");
+                        // 162 피클: lace bra 참고의 레이스 축을 지우면
+                        // pass2까지 레이스가 소실된다. 짧은 구로 복원.
+                        if (exLow.contains("lace bra") || exLow.contains("thin lace")
+                                || exLow.contains("lace edge")
+                                || exLow.contains("lace neckline")) {
+                            compact.append(", thin lace neckline edge");
+                        }
                         positive = compact.toString();
                     }
                 }
@@ -199,7 +206,9 @@ public final class ImagePromptTranslator {
             // 기존 네거티브의 black lace가 그 톤을 약하게 하지 않게 뺀다.
             String outfitNegative = outfit.negative;
             if ((positive.toLowerCase(Locale.ROOT).contains("lace bra")
-                    || positive.toLowerCase(Locale.ROOT).contains("lace edge"))
+                    || positive.toLowerCase(Locale.ROOT).contains("thin lace")
+                    || positive.toLowerCase(Locale.ROOT).contains("lace edge")
+                    || positive.toLowerCase(Locale.ROOT).contains("lace neckline"))
                     && outfitNegative != null) {
                 // 161: refTopMode 네거티브 첫 chunk "lace"가 positive lace bra와
                 // 정면 충돌했다. black lace만이 아니라 lace 단독도 뺀다.
@@ -221,12 +230,14 @@ public final class ImagePromptTranslator {
             // 그 방향을 네거티브 맨 앞(하반신 가드 다음)에 둔다.
             if (refMode && positive.toLowerCase(Locale.ROOT).contains("light gray")
                     && !neg161.contains("black sleeves")) {
-                neg161 = "black shirt, black sleeves, off-shoulder, dark clothing, "
+                neg161 = (RefDeepVPass.isShortSleeves(positive) ? "long sleeves, " : "")
+                        + "black fabric, black top, black sleeves, "
+                        + "off-shoulder, strapless, one shoulder, dark clothing, "
                         + "navy sleeves, green shirt"
                         + (neg161.isEmpty() ? "" : ", " + neg161);
             } else if (refMode && RefDeepVPass.isShortSleeves(positive)
                     && !neg161.contains("off-shoulder")) {
-                neg161 = "off-shoulder"
+                neg161 = "off-shoulder, strapless, one shoulder"
                         + (neg161.isEmpty() ? "" : ", " + neg161);
             }
             Result r = new Result(positive,
