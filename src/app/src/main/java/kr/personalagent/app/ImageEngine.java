@@ -351,6 +351,8 @@ public final class ImageEngine {
     public static volatile float lastRefWristClothRatio = -1f;
     public static volatile float lastRefTrimBoundary = -1f;
     public static volatile float lastRefArmFillPct = -1f;
+    /** 161 피클 22:44: hairMask 제외로 빠진 어두운 옷 픽셀 비율. -1이면 미측정. */
+    public static volatile float lastRefArmHairSkipPct = -1f;
     public static volatile boolean lastKeepFace = true;
     /** 전용 이미지 JNI 컨텍스트 핸들. 0이면 없음. */
     private static long nativeCtx = 0L;
@@ -706,6 +708,7 @@ public final class ImageEngine {
         progressGrandTotal = -1;
         lastPass2Diag = "";
         lastRefArmFillPct = -1f; // 161 피클: 이전 판 armFill% 잔류 방지
+        lastRefArmHairSkipPct = -1f;
         long token = generationToken.incrementAndGet();
         generating = true;
         generationPhase = "prepare";
@@ -1191,12 +1194,12 @@ public final class ImageEngine {
         if (p120.length() > 120) p120 = p120.substring(0, 120);
         return String.format(java.util.Locale.US,
                 " · promptTok≈%d · negTok≈%d · example=%s · lookId=%s · keepFace=%s"
-                        + " · wristCloth=%.2f · trimB=%.2f · armFill%%=%.1f · prompt120=%s",
+                        + " · wristCloth=%.2f · trimB=%.2f · armFill%%=%.1f · armHairSkip%%=%.1f · prompt120=%s",
                 ImagePromptTranslator.estimateTokens(prompt),
                 ImagePromptTranslator.estimateTokens(negativePrompt), example,
                 lastLookId == null || lastLookId.isEmpty() ? "없음" : lastLookId,
                 lastKeepFace ? "1" : "0", lastRefWristClothRatio, lastRefTrimBoundary,
-                lastRefArmFillPct,
+                lastRefArmFillPct, lastRefArmHairSkipPct,
                 p120.replace('\n', ' '));
     }
 
@@ -2447,14 +2450,17 @@ public final class ImageEngine {
                     && lastSegmentation.clothesMask.getHeight() == h) {
                 clothesPx = new int[w * h];
                 lastSegmentation.clothesMask.getPixels(clothesPx, 0, w, 0, 0, w, h);
-                if (lastSegmentation.hairMask != null
-                        && lastSegmentation.hairMask.getWidth() == w
-                        && lastSegmentation.hairMask.getHeight() == h) {
-                    hairPx = new int[w * h];
-                    lastSegmentation.hairMask.getPixels(hairPx, 0, w, 0, 0, w, h);
-                }
+            }
+            // 161 피클 22:44: hairMask는 코리도 유무와 무관하게 읽어
+            // 어두운 옷 채움 경로에서도 흑발을 제외한다.
+            if (lastSegmentation != null && lastSegmentation.hairMask != null
+                    && lastSegmentation.hairMask.getWidth() == w
+                    && lastSegmentation.hairMask.getHeight() == h) {
+                hairPx = new int[w * h];
+                lastSegmentation.hairMask.getPixels(hairPx, 0, w, 0, 0, w, h);
             }
             long armFill = 0;
+            long armHairSkip = 0;
             float armBottom = Math.min(torsoBottom, jaw + 0.38f);
             for (int y = 0; y < h; y++) {
                 float ny = (float) y / h;
@@ -2468,7 +2474,7 @@ public final class ImageEngine {
                             && adx >= 0.12f
                             && ((clothesPx[y * w + x] >> 16) & 0xFF) > 32
                             && (hairPx == null
-                                || ((hairPx[y * w + x] >> 16) & 0xFF) <= 32)) {
+                                || !RefDeepVPass.hairMaskPixel(hairPx[y * w + x]))) {
                         if (px[y * w + x] != 0xFFFFFFFF) armFill++;
                         px[y * w + x] = 0xFFFFFFFF;
                         continue;
@@ -2480,8 +2486,15 @@ public final class ImageEngine {
                         int sp = srcPx[y * w + x];
                         if (RefDeepVPass.armGarmentPixel(nx, ny, fcx, jaw,
                                 (sp >> 16) & 0xFF, (sp >> 8) & 0xFF, sp & 0xFF)) {
-                            if (px[y * w + x] != 0xFFFFFFFF) armFill++;
-                            px[y * w + x] = 0xFFFFFFFF;
+                            // 161 피클 22:44: 코리도와 같은 hairMask 제외.
+                            // 빠진 픽셀 수를 진단에 남겨 과열림/부족을 가린다.
+                            if (hairPx != null
+                                    && RefDeepVPass.hairMaskPixel(hairPx[y * w + x])) {
+                                armHairSkip++;
+                            } else {
+                                if (px[y * w + x] != 0xFFFFFFFF) armFill++;
+                                px[y * w + x] = 0xFFFFFFFF;
+                            }
                             continue;
                         }
                     }
@@ -2500,6 +2513,7 @@ public final class ImageEngine {
                 }
             }
             lastRefArmFillPct = w * h == 0 ? 0f : armFill * 100f / (w * h);
+            lastRefArmHairSkipPct = w * h == 0 ? 0f : armHairSkip * 100f / (w * h);
             copy.setPixels(px, 0, w, 0, 0, w, h);
             if (keepFace) {
                 android.graphics.Canvas guard = new android.graphics.Canvas(copy);
