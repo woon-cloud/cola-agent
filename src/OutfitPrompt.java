@@ -71,10 +71,7 @@ public final class OutfitPrompt {
         // short-sleeved/short sleeved/short-sleeves/half sleeves 표기에서
         // 본체 소매 토큰이 빠져 pass2 sleeveKind까지 빈값이 됐다.
         // 소매 판정은 RefDeepVPass 공통 판정 하나로 통일한다.
-        boolean refTopMode = req.referenceAsIs
-                && (exLow.contains("shirt") || exLow.contains("blouse")
-                        || RefDeepVPass.isShortSleeves(exLow)
-                        || exLow.matches("(?s).*\\btop\\b.*"));
+        boolean refTopMode = req.referenceAsIs && RefDeepVPass.isReferenceTop(exLow);
         OutfitTaxonomy.Look look = refTopMode ? null : selectLook(req, text, example, gender);
         if (look != null) {
             out.lookId = look.id;
@@ -233,8 +230,7 @@ public final class OutfitPrompt {
         // 참고 상의가 있고 하의·원피스 관측이 없으면 기본룩을 쓰지 않고
         // applyExampleToSlots가 참고 garment를 직접 슬롯에 넣는다.
         String ex = example == null ? "" : example.toLowerCase(Locale.ROOT);
-        boolean refTop = ex.contains("shirt") || ex.contains("blouse")
-                || ex.contains("knit top") || ex.matches("(?s).*\\btop\\b.*");
+        boolean refTop = RefDeepVPass.isReferenceTop(ex);
         boolean refBottomOrDress = ex.contains("skirt") || ex.contains("pants")
                 || ex.contains("dress") || ex.contains("jeans");
         if (refTop && !refBottomOrDress) return null;
@@ -252,9 +248,7 @@ public final class OutfitPrompt {
         String ex = example.toLowerCase(Locale.ROOT);
         // 155: 참고 상의/셔츠/반소매에서는 deep plunging 오판이 cleavage 토큰으로
         // 번지지 않게 V-neckline까지만 둔다(cleavage가 있으면 pass2가 무조건 돈다).
-        boolean refTop = ex.contains("shirt") || ex.contains("blouse")
-                || ex.contains("knit top") || RefDeepVPass.isShortSleeves(ex)
-                || ex.matches("(?s).*\\btop\\b.*");
+        boolean refTop = RefDeepVPass.isReferenceTop(ex);
         // 157(승운님 캡처 방향): 참고옷 자체의 깊은 V·가슴골은 지우지 않는다.
         // 빼야 할 건 레이스·원피스·긴소매 변환뿐, 단정한 셔츠로 닫으면 안 된다.
         if (ex.contains("deep plunging") && refTopMode) seg.put("neck", "deep plunging V-neckline, visible cleavage");
