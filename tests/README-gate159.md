@@ -76,3 +76,28 @@ Checks (actual code where possible):
 - Local rebuild APK_READY 159/0.10.84, 40,098,501 bytes,
   SHA-256 `a9a4f7cf5d80a89f92d5e5efebd68869a19b67aff756f83c81bbc0e886de6b64`.
   Generation quality remains unproven until a device run.
+
+## 159 boundary + adult-outfit fixes (2026-12-16 18:45 KST decision)
+
+Clicki boundary cases applied, still NOT released (public stays 158):
+- `WristClothRatio` (new pure class, actual code in harness): background
+  reference color is sampled from the far sides (|dx|>0.44) of the same
+  height band; only background-like pixels are skipped. Outer green
+  sleeve on gray background counts (0.47), inner green background is
+  skipped (0.00), bare arm + gray background is 0.00 (was 0.75), inner
+  gray shirt is protected (1.00). Limitation: sleeve color equal to
+  background color is still skipped (green-on-green 0.00).
+- `RefDeepVPass`: t-shirt no longer counts as shirt; garment color is
+  the color adjacent to the garment noun ("green background, gray
+  shirt" -> gray); when short and long sleeves both appear, the sleeve
+  phrase adjacent to the garment noun wins.
+- `AdultOutfitIntent` (new pure class): underwear only on explicit
+  instruction, bra-only / panties-only / set distinguished (bra keeps a
+  modest skirt, panties are opaque with a modest top); "sexy outfit"
+  stays a dress, never underwear; cleavage and hips phrases added;
+  lower-body see-through guard negative always applied. Minor-sexual
+  blocking in the translator is unchanged.
+
+Checks (actual code): Gate159WristHarness total=10 fail=0,
+Gate159Pass2Harness total=14 fail=0, Gate159AdultHarness total=12
+fail=0. Generation quality remains unproven until a device run.
