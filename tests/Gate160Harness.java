@@ -33,7 +33,7 @@ public class Gate160Harness {
         check("arm expand long sleeve orig", RefDeepVPass.armExpandOuter(0.9f) == 0.48f);
         check("arm expand middle", RefDeepVPass.armExpandOuter(0.45f) == 0.42f);
         check("arm no expand bare orig", RefDeepVPass.armExpandOuter(0.1f) == -1f);
-        check("pass2 strength raised", RefDeepVPass.PASS2_STRENGTH >= 0.90f);
+        check("pass2 strength raised", RefDeepVPass.PASS2_STRENGTH >= 0.82f); // 161 피클: 0.92->0.86 칼라 보존
         check("pass2 band deeper", RefDeepVPass.BAND_BOTTOM_OFFSET >= 0.34f
                 && RefDeepVPass.PASS2_STEPS >= 20);
         // Pickle 20:30: colorFrom picked black (COLORS order) over the
