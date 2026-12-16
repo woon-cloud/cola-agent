@@ -23,10 +23,16 @@ public final class RefDeepVPass {
         return prompt == null ? "" : prompt.toLowerCase(Locale.ROOT);
     }
 
-    /** t-shirt의 shirt 부분일치를 셔츠로 세지 않는다(클릭이 경계). */
+    /** t-shirt의 shirt 부분일치를 셔츠로 세지 않는다(클릭이 경계).
+     *  161 피클 21:50: 앞토큰 "shirt collar"의 shirt도 옷 명사가 아니다.
+     *  그걸 집으면 garmentColor가 white buttons를 옷 색으로 오염시킨다. */
     static boolean hasShirt(String lower) {
-        return java.util.regex.Pattern.compile("(?<![a-z-])shirt\\b")
-                .matcher(lower).find();
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(?<![a-z-])shirt\\b").matcher(lower);
+        while (m.find()) {
+            if (!lower.startsWith(" collar", m.end())) return true;
+        }
+        return false;
     }
 
     static boolean hasBlouse(String lower) {
@@ -35,11 +41,25 @@ public final class RefDeepVPass {
     }
 
     private static int garmentIndex(String lower) {
-        int best = -1;
         java.util.regex.Matcher m = java.util.regex.Pattern
                 .compile("(?<![a-z-])(shirt|blouse)\\b").matcher(lower);
-        if (m.find()) best = m.start();
-        return best;
+        while (m.find()) {
+            // "shirt collar"는 구조 토큰이지 옷 명사가 아니다(피클 21:50).
+            if ("shirt".equals(m.group(1))
+                    && lower.startsWith(" collar", m.end())) continue;
+            return m.start();
+        }
+        return -1;
+    }
+
+    /**
+     * 161 피클 21:50 치명 회귀: 옛 정규식 short[- ]sleeved?는 복수형
+     * "short sleeves"를 못 잡아 앞토큰 없는 참고옷(블라우스·top)에서
+     * 팔 코리도 분기 전체가 건너뛰어졌다. 복수·단수·하이픈·half 전부.
+     */
+    public static boolean isShortSleeves(String prompt) {
+        return low(prompt).matches(
+                "(?s).*\\b(short[- ]sleeves?|short[- ]sleeved|half sleeves)\\b.*");
     }
 
     /**
@@ -59,6 +79,8 @@ public final class RefDeepVPass {
             java.util.regex.Matcher m = java.util.regex.Pattern
                     .compile("\\b" + kind + "[- ]sleeves?\\b").matcher(lower);
             while (m.find()) {
+                // "short sleeve cuffs" 구조 토큰이 긴소매 본체를 이기지 않게.
+                if (lower.startsWith(" cuffs", m.end())) continue;
                 if (m.start() > lastAt) { lastAt = m.start(); last = kind; }
                 if (garment >= 0 && m.end() <= garment
                         && garment - m.end() <= 30 && m.end() > bestEnd) {
@@ -88,7 +110,7 @@ public final class RefDeepVPass {
                 || lower.contains("plunging neckline");
         boolean top = hasShirt(lower) || hasBlouse(lower)
                 || lower.matches("(?s).*\\btop\\b.*")
-                || lower.contains("short sleeves");
+                || isShortSleeves(lower);
         return referenceAsIs && deepV && lower.contains("cleavage") && top;
     }
 
@@ -100,7 +122,7 @@ public final class RefDeepVPass {
                 || lower.contains("plunging neckline");
         boolean top = hasShirt(lower) || hasBlouse(lower)
                 || lower.matches("(?s).*\\btop\\b.*")
-                || lower.contains("short sleeves");
+                || isShortSleeves(lower);
         return "ref=" + (referenceAsIs ? 1 : 0)
                 + ",deepV=" + (deepV ? 1 : 0)
                 + ",cleav=" + (lower.contains("cleavage") ? 1 : 0)
@@ -175,7 +197,10 @@ public final class RefDeepVPass {
                         Math.min(lower.length(), m.end() + 18));
                 boolean modifier = after.contains("background")
                         || after.contains("stripe") || after.contains("trim")
-                        || after.contains("hair") || after.contains("bra");
+                        || after.contains("hair") || after.contains("bra")
+                        // 161: "white buttons"는 단추 색이지 옷 색이 아니다.
+                        || after.contains("button") || after.contains("collar")
+                        || after.contains("cuff") || after.contains("placket");
                 if (!modifier && m.start() < fallbackIdx) {
                     fallbackIdx = m.start();
                     fallback = name;
