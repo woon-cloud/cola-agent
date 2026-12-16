@@ -295,10 +295,14 @@ public final class RefDeepVPass {
         String sleeve = sleeveKind(lower);
         boolean blouse = hasBlouse(lower) && !hasShirt(lower);
         java.util.List<String> phrases = new java.util.ArrayList<>();
-        // (a) light gray cotton 한 번으로 (중복 fabric 문구 삭제)
+        // (a) 164: 회색을 medium gray로 강등하지 않는다. 163에서 dark gray
+        // 참고 셔츠가 pass2 medium gray + 밝은 채움으로 흰 셔츠가 됐다.
+        // 1패스에 실제로 있는 명도(dark/medium/light/charcoal)를 그대로 상속.
         if (gray) {
-            phrases.add(blouse ? "medium gray cotton blouse"
-                    : "medium gray cotton button shirt");
+            String shade = color.isEmpty() ? "gray" : color;
+            String sleeveWord = sleeve.isEmpty() ? "" : sleeve + "-sleeve ";
+            phrases.add(shade + " cotton " + sleeveWord
+                    + (blouse ? "blouse" : "button shirt"));
         } else {
             StringBuilder head = new StringBuilder();
             if (!color.isEmpty()) head.append(color).append(' ');
@@ -306,7 +310,6 @@ public final class RefDeepVPass {
             head.append(blouse ? "blouse" : "button shirt");
             phrases.add(head.toString());
         }
-        if (gray && !sleeve.isEmpty()) phrases.add(sleeve + " sleeves");
         phrases.add("open folded shirt collar");
         phrases.add("white buttons");
         if (lower.contains("stripe")) {
