@@ -337,6 +337,8 @@ public final class ImageEngine {
     private static volatile String lastPass2Diag = "";
     /** 115 진단용: 이번 작업의 참고 옷 사진 설명(색·디자인). 사진 자체 아님. */
     public static volatile String lastExampleDesc = "";
+    public static volatile String lastLookId = "";
+    public static volatile boolean lastKeepFace = true;
     /** 전용 이미지 JNI 컨텍스트 핸들. 0이면 없음. */
     private static long nativeCtx = 0L;
     private static String nativeModelPath = null;
@@ -1162,10 +1164,15 @@ public final class ImageEngine {
     private static String tokenDiag(String prompt, String negativePrompt) {
         String example = (lastExampleDesc == null || lastExampleDesc.trim().isEmpty())
                 ? "없음" : lastExampleDesc.trim().replace(' ', '_');
+        // 154(피클): 토큰 수만으로는 경로 재구성이 안 돼 prompt 앞 120자·lookId·keepFace를 남긴다.
+        String p120 = prompt == null ? "" : prompt.trim();
+        if (p120.length() > 120) p120 = p120.substring(0, 120);
         return String.format(java.util.Locale.US,
-                " · promptTok≈%d · negTok≈%d · example=%s",
+                " · promptTok≈%d · negTok≈%d · example=%s · lookId=%s · keepFace=%s · prompt120=%s",
                 ImagePromptTranslator.estimateTokens(prompt),
-                ImagePromptTranslator.estimateTokens(negativePrompt), example);
+                ImagePromptTranslator.estimateTokens(negativePrompt), example,
+                lastLookId == null || lastLookId.isEmpty() ? "없음" : lastLookId,
+                lastKeepFace ? "1" : "0", p120.replace('\n', ' '));
     }
 
     /** 105 진단: 마스크 안 |생성-원본| 평균을 세로 중앙 기준 위/아래로. */
@@ -1324,6 +1331,7 @@ public final class ImageEngine {
                                               StepProgress stepProgress,
                                               boolean keepFace,
                                               String detailPass) throws Exception {
+        lastKeepFace = keepFace;
         if (!NativeSd.available() && !KleinEngine.ready(context)) throw new IllegalStateException(IMG2IMG_UNSUPPORTED_MESSAGE);
         if (!ready(context) && !KleinEngine.ready(context)) throw new IllegalStateException(
                 "사진 수정 전용 모델이 아직 없어요. 이미지 AI 화면에서 Klein 약 5.36GB(또는 SD 약 1.75GB) 모델을 한 번 받아주세요.");
