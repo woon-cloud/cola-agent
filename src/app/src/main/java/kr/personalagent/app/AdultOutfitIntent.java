@@ -189,12 +189,25 @@ public final class AdultOutfitIntent {
      * txt2img(네거티브 미전달)는 하반신 가드를 맨 앞에 붙여
      * CLIP 뒤쪽 절단에도 보호 문구가 남게 한다.
      */
+    /**
+     * txt2img 보호 문구는 위치와 무관하게 선두에 정확히 한 번만 둔다.
+     * 일반 경로가 뒤에 붙였거나 중복·대소문자 변형이 있어도 모두 걷어낸 뒤
+     * 맨 앞에 다시 붙여 긴 입력의 뒤쪽 절단에 걸리지 않게 한다(클릭이 19:23).
+     */
+    public static String prependLowerGuard(String prompt) {
+        String p = prompt == null ? "" : prompt.trim();
+        p = p.replaceAll("(?i),?\\s*" + java.util.regex.Pattern.quote(LOWER_GUARD_POS)
+                        + "\\s*,?", ", ")
+                .replaceAll("\\s*,\\s*,+\\s*", ", ")
+                .replaceAll("^[\\s,]+|[\\s,]+$", "")
+                .trim();
+        return p.isEmpty() ? LOWER_GUARD_POS : LOWER_GUARD_POS + ", " + p;
+    }
+
     public static String finalEnginePrompt(String prompt, boolean txt2img) {
         if (isMinorSexual(prompt)) return null;
         String p = prompt == null ? "" : prompt.trim();
-        if (txt2img && !p.toLowerCase(Locale.ROOT).contains(LOWER_GUARD_POS)) {
-            p = p.isEmpty() ? LOWER_GUARD_POS : LOWER_GUARD_POS + ", " + p;
-        }
+        if (txt2img) p = prependLowerGuard(p);
         return p;
     }
 
