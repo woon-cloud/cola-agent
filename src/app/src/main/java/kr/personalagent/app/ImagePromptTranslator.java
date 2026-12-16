@@ -184,7 +184,7 @@ public final class ImagePromptTranslator {
             // 긍정문에도 opaque lower body clothing을 붙인다.
             if (!hasPhoto && !positive.toLowerCase(Locale.ROOT)
                     .contains(AdultOutfitIntent.LOWER_GUARD_POS)) {
-                positive = positive + ", " + AdultOutfitIntent.LOWER_GUARD_POS;
+                positive = AdultOutfitIntent.LOWER_GUARD_POS + ", " + positive;
             }
             Result r = new Result(positive,
                     budgetNegative(outfitNegative, AdultOutfitIntent.LOWER_GUARD_NEG),
@@ -661,8 +661,7 @@ public final class ImagePromptTranslator {
      * 정확한 BPE 카운트는 아니고 ±몇 토큰 오차의 예산 가드용 추정이다.
      */
     public static int estimateTokens(String s) {
-        if (s == null || s.trim().isEmpty()) return 0;
-        return Math.max(1, Math.round(s.trim().length() / 4.3f));
+        return AdultOutfitIntent.estimateTokens(s);
     }
 
     /**
@@ -670,16 +669,7 @@ public final class ImagePromptTranslator {
      * 순서가 곧 우선순위다. 예산을 넘으면 뒤쪽(덜 중요한 것)부터 빠진다.
      */
     public static String budgetNegative(String... phrases) {
-        StringBuilder out = new StringBuilder();
-        for (String phrase : phrases) {
-            if (phrase == null || phrase.trim().isEmpty()) continue;
-            String candidate = out.length() == 0
-                    ? phrase.trim() : out + ", " + phrase.trim();
-            if (estimateTokens(candidate) > 74) continue;
-            out.setLength(0);
-            out.append(candidate);
-        }
-        return out.toString();
+        return AdultOutfitIntent.budgetNegative(phrases);
     }
 
     /** 왜곡·과노출을 줄이는 네거티브 프롬프트. 명시적 성인 지시와 옷 변경을 구분한다. */
@@ -738,8 +728,9 @@ public final class ImagePromptTranslator {
                     AdultOutfitIntent.LOWER_GUARD_NEG);
         }
         if (isClothingChange(original) && !isExplicitAdult(original)) {
-            return base + ", nude, naked, underwear, bra, panties, exposed nipples, topless, "
-                    + AdultOutfitIntent.LOWER_GUARD_NEG;
+            return budgetNegative(base,
+                    "nude, naked, underwear, bra, panties, exposed nipples, topless",
+                    AdultOutfitIntent.LOWER_GUARD_NEG);
         }
         return budgetNegative(base, AdultOutfitIntent.LOWER_GUARD_NEG);
     }
