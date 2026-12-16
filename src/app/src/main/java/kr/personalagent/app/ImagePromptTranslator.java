@@ -183,9 +183,12 @@ public final class ImagePromptTranslator {
                         String refColor = RefDeepVPass.garmentColor(exLow);
                         // 163 피클: dark gray가 회색 분기에서 빠져 black
                         // 네거티브까지 탈락했다. 회색 가족 전체를 한 분기로.
-                        // 검정 원본 대비 medium gray+재질(cotton)을 맨 앞에 둔다.
+                        // 164: 단, dark gray를 medium gray로 강등하지 않는다.
+                        // 163 실기기에서 강등+밝은 채움이 흰 셔츠를 만들었다.
+                        // 분석기가 낸 명도를 그대로 맨 앞에 둔다.
                         boolean refGray = RefDeepVPass.isGrayFamily(refColor);
-                        String colorWord = refGray ? "medium gray cotton"
+                        String colorWord = refGray
+                                ? (refColor.isEmpty() ? "gray" : refColor) + " cotton"
                                 : refColor.isEmpty() ? (genericFallback ? "medium gray cotton" : "")
                                 : refColor;
                         boolean refShort = RefDeepVPass.isShortSleeves(exLow)
@@ -206,7 +209,11 @@ public final class ImagePromptTranslator {
                         }
                         compact.append(", open collar, white buttons");
                         if (refShort) compact.append(", short sleeve cuffs");
-                        if (exLow.contains("stripe") || genericFallback) {
+                        // 164: example에 stripe 신호가 없으면 지어내지 않는다.
+                        // 163에서 줄무늬 토큰이 소실됐는데, 분석기가 stripe를
+                        // 낸 판과 번역기가 지어낸 판을 구분할 수 없었다.
+                        // 분석기(ExampleClothing)가 stripe를 내면 그대로 실린다.
+                        if (exLow.contains("stripe")) {
                             compact.append(exLow.contains("gray stripe")
                                     ? ", double gray stripe trim"
                                     : ", double black stripe trim");
