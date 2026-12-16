@@ -48,3 +48,31 @@ total=4 fail=0
 This directory is outside `src/**`, so pushing it does not trigger the APK
 build workflow. Generation quality on a real photo is not proven by these
 numbers.
+
+## 159 re-verification fixes (2026-12-16 18:34 KST decision)
+
+Secretary findings applied locally, still NOT released (public stays 158):
+- `RefDeepVPass` (new pure class): gate now requires deep-V itself
+  (deep plunging / deep v-neckline / plunging neckline) + cleavage +
+  shirt/blouse in reference mode (Cue). Pass2 prompt inherits only the
+  color/sleeve/details actually present in pass1 (green long-sleeve no
+  longer becomes black short-sleeve with lace bra; no color/sleeve is
+  fixed when absent) (clicki). Pass2 negative no longer contains
+  `black lace` (pickle/Cue/clicki); long-sleeve negative only when
+  short sleeves were asked.
+- Pass1: when lace bra trim is added to positive, `black lace` is
+  stripped from the outfit negative (clicki).
+- `wristClothRatio`: green is skipped only in the outer band
+  (|dx|>0.32, park background); inner-band green counts as cloth so a
+  green sleeve is not excluded (clicki). Gray background still cannot
+  be distinguished from gray cloth by color — known limitation.
+
+Checks (actual code where possible):
+- `Gate159WristHarness`: total=6 fail=0
+  (bare+park 0.75->0.00, long+park 1.00, greenSleeve 0.75,
+  greenCloth 1.00, bare 0.00, long 1.00)
+- `Gate159Pass2Harness` (compiles real `RefDeepVPass.java`):
+  total=8 fail=0
+- Local rebuild APK_READY 159/0.10.84, 40,098,501 bytes,
+  SHA-256 `a9a4f7cf5d80a89f92d5e5efebd68869a19b67aff756f83c81bbc0e886de6b64`.
+  Generation quality remains unproven until a device run.
