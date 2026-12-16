@@ -170,7 +170,16 @@ public final class ImagePromptTranslator {
                     }
                 }
             }
-            Result r = new Result(positive, hasPhoto ? outfit.negative : "", "옷 사전");
+            // 159 재검증(클릭이): 1패스 positive에 레이스 브라를 넣었으면
+            // 기존 네거티브의 black lace가 그 톤을 약하게 하지 않게 뺀다.
+            String outfitNegative = outfit.negative;
+            if (positive.toLowerCase(Locale.ROOT).contains("lace bra")
+                    && outfitNegative != null) {
+                outfitNegative = outfitNegative
+                        .replaceAll("(?i),?\\s*black lace\\b", "")
+                        .replaceAll(",\\s*,", ",").replaceAll("^[,\\s]+", "").trim();
+            }
+            Result r = new Result(positive, hasPhoto ? outfitNegative : "", "옷 사전");
             r.lookId = lookId;
             ImageEngine.lastLookId = lookId;
             r.gender = outfit.gender;
