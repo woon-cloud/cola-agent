@@ -134,3 +134,18 @@ fail=0. Generation quality remains unproven until a device run.
   APK_READY 159/0.10.84, 40,102,597 bytes, SHA-256
   b69e44bb2ea867e7cdd908ef77bffaadad3141c03a32156bb33a92ca934bdf9f.
   Still NOT released (158 public, no phone share).
+
+## 159 clicki 19:23 guard-front fix (2026-12-16)
+- txt2img lower-body guard (`opaque lower body clothing`) is now
+  normalized to the front exactly once on every txt2img path:
+  `AdultOutfitIntent.prependLowerGuard` strips existing occurrences
+  (any position, duplicates, case variants) and prepends one copy.
+  `finalEnginePrompt(txt2img)` and the general `withQuality` txt2img
+  path (previously appended at the tail) and the outfit early-return
+  all use it, so a long input cannot truncate the guard off the tail.
+- Checks: Gate159AdultHarness total=36 fail=0 (4 new: tail guard moved
+  to front once, duplicate/case normalization, guard-only, empty).
+  Local rebuild APK_READY 159/0.10.84, 40,102,597 bytes, SHA-256
+  c432a7fd8dbe3e88dd869a98224c88bf5de6c0f7131e3d54958027c607d62d53.
+  Still NOT released (158 public, no phone share). Output inspection
+  and real-tokenizer / actual engine-call counting remain unimplemented.
