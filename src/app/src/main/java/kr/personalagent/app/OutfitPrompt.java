@@ -364,18 +364,56 @@ public final class OutfitPrompt {
     // ── 색 ──────────────────────────────────────────────────────────
     // 154: 두 낱말 색(dark gray 등)을 앞에 둬야 "dark gray"가 gray로 잘리지 않는다.
     private static final String[] COLORS = {"dark gray", "light gray", "navy blue", "light blue",
-            "black", "white", "ivory", "cream", "beige", "gray", "charcoal", "burgundy",
-            "brown", "navy", "red", "pink", "purple", "silver", "blue", "green", "orange"};
+            "black", "white", "ivory", "cream", "beige", "gray", "grey", "charcoal", "burgundy",
+            "brown", "navy", "red", "pink", "purple", "silver", "blue", "green", "orange", "yellow"};
 
     private static String colorFrom(String garment, List<OutfitTaxonomy.Part> parts, String example) {
         for (OutfitTaxonomy.Part p : parts) if ("color".equals(p.kind)) return p.en;
-        // 154(피클): startsWith("gray")는 "dark gray ..."에서 null이라 룩 기본색이
-        // 그대로 갔다. 색 토큰을 어디에 있든 낱말 경계로 찾는다.
+        // 160(피클 20:30): COLORS 순서대로 찾으면 "gray shirt, black
+        // stripes"에서 black이 gray보다 먼저 걸려 1패스가 black shirt가
+        // 되고 pass2 회색과 색이 갈라진다. RefDeepVPass.garmentColor와
+        // 같은 기준으로, 옷 명사에 가장 가깝게 붙은 색을 고른다.
+        // 명사에 붙은 색이 없으면 배경·줄무늬·머리·브라 수식이 아닌
+        // 첫 색(등장 순서)을 쓴다.
         String ex = example == null ? "" : example.toLowerCase(Locale.ROOT);
+        int garmentAt = -1;
+        java.util.regex.Matcher gm = java.util.regex.Pattern.compile(
+                "(?<![a-z-])(shirt|blouse|top|dress|skirt|pants|sweater|cardigan|jacket|coat|hoodie|suit)\\b")
+                .matcher(ex);
+        if (gm.find()) garmentAt = gm.start();
+        String best = null;
+        int bestEnd = -1;
+        String fallback = null;
+        int fallbackAt = Integer.MAX_VALUE;
+        java.util.List<int[]> spans = new ArrayList<>();
         for (String c : COLORS) {
-            if (ex.matches("(?s).*\\b" + c.replace(" ", "\\s+") + "\\b.*")) return c;
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                    "\\b" + c.replace(" ", "\\s+") + "\\b").matcher(ex);
+            while (m.find()) {
+                boolean overlap = false;
+                for (int[] s : spans) {
+                    if (m.start() < s[1] && s[0] < m.end()) { overlap = true; break; }
+                }
+                if (overlap) continue; // dark gray 안의 gray 중복 방지
+                spans.add(new int[]{m.start(), m.end()});
+                String name = "grey".equals(c) ? "gray" : c;
+                if (garmentAt >= 0 && m.end() <= garmentAt
+                        && garmentAt - m.end() <= 36 && m.end() > bestEnd) {
+                    bestEnd = m.end();
+                    best = name;
+                }
+                String after = ex.substring(m.end(),
+                        Math.min(ex.length(), m.end() + 18));
+                boolean modifier = after.contains("background")
+                        || after.contains("stripe") || after.contains("trim")
+                        || after.contains("hair") || after.contains("bra");
+                if (!modifier && m.start() < fallbackAt) {
+                    fallbackAt = m.start();
+                    fallback = name;
+                }
+            }
         }
-        return null;
+        return best != null ? best : fallback;
     }
 
     /** 옷 문구의 색 단어만 갈아 끼운다. 색이 없으면 앞에 붙인다.
