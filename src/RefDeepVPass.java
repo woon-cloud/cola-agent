@@ -1,0 +1,119 @@
+package kr.personalagent.app;
+
+import java.util.Locale;
+
+/**
+ * 159 재검증(피클·Cue·클릭이): 참고 깊은V 2패스 게이트/프롬프트/네거티브.
+ * 순수 문자열 로직만 둬서 합성 하네스가 실제 코드를 그대로 실행할 수 있다.
+ *
+ * 고친 것:
+ * ① 게이트가 cleavage+shirt만 보고 deep-V 자체를 요구하지 않았다(Cue).
+ * ② pass2 프롬프트가 검은 줄무늬·단추 풀림·레이스 브라·반소매를 고정
+ *    포함하고, 색은 black stripe의 black에 끌려 검정이 되거나 색이 없으면
+ *    흰색으로 고정됐다(클릭이). 이제 1패스 프롬프트에 실제로 있는
+ *    색·소매·디테일만 상속한다.
+ * ③ 네거티브의 black lace가 positive의 검은 줄무늬/레이스 브라 톤을
+ *    약하게 할 수 있었다(피클·Cue·클릭이). 참고 깊은V 네거티브에서는 뺀다.
+ */
+public final class RefDeepVPass {
+    private RefDeepVPass() {
+    }
+
+    private static String low(String prompt) {
+        return prompt == null ? "" : prompt.toLowerCase(Locale.ROOT);
+    }
+
+    /** 참고 모드 + 셔츠 + 깊은V + 가슴골이 모두 있을 때만 2패스를 연다. */
+    public static boolean gate(boolean referenceAsIs, String prompt) {
+        String lower = low(prompt);
+        boolean deepV = lower.contains("deep plunging")
+                || lower.contains("deep v-neckline")
+                || lower.contains("plunging neckline");
+        return referenceAsIs && deepV && lower.contains("cleavage")
+                && (lower.contains("shirt") || lower.contains("blouse"));
+    }
+
+    private static final String[] COLORS = {
+            "dark gray", "light gray", "gray", "grey", "black", "white",
+            "cream", "beige", "brown", "navy", "blue", "green", "red",
+            "pink", "yellow", "purple", "orange"};
+
+    /**
+     * 옷 색은 프롬프트에서 가장 먼저 나오는 색 단어로 잡는다.
+     * "green shirt, black stripe trim"이면 green, 색이 없으면 ""(고정 금지).
+     */
+    public static String garmentColor(String prompt) {
+        String lower = low(prompt);
+        String best = "";
+        int bestIdx = Integer.MAX_VALUE;
+        for (String color : COLORS) {
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("\\b" + color + "\\b").matcher(lower);
+            if (m.find() && m.start() < bestIdx) {
+                bestIdx = m.start();
+                best = "grey".equals(color) ? "gray" : color;
+            }
+        }
+        return best;
+    }
+
+    /** 1패스 프롬프트에 실제로 있는 색·소매·디테일만 상속한 pass2 프롬프트. */
+    public static String prompt(String firstPrompt) {
+        String lower = low(firstPrompt);
+        StringBuilder out = new StringBuilder();
+        String color = garmentColor(lower);
+        if (!color.isEmpty()) out.append(color).append(' ');
+        if (lower.contains("short sleeves") || lower.contains("short-sleeve")) {
+            out.append("short-sleeve ");
+        } else if (lower.contains("long sleeves") || lower.contains("long-sleeve")) {
+            out.append("long-sleeve ");
+        }
+        out.append(lower.contains("blouse") && !lower.contains("shirt")
+                ? "blouse" : "button shirt");
+        if (lower.contains("stripe")) {
+            out.append(lower.contains("black stripe")
+                    ? ", black stripe trim" : ", stripe trim");
+        }
+        if (lower.contains("unbuttoned")) out.append(", unbuttoned buttons");
+        out.append(", deep plunging V-neckline");
+        if (lower.contains("lace bra")) {
+            out.append(", lace bra trim slightly visible");
+        }
+        out.append(", visible cleavage gathered at center, large full breasts, "
+                + "round soft natural curves, bright even lighting, softly lit skin");
+        return out.toString();
+    }
+
+    private static int estimateTokens(String s) {
+        if (s == null || s.trim().isEmpty()) return 0;
+        return Math.max(1, Math.round(s.trim().length() / 4.3f));
+    }
+
+    /** black lace를 넣지 않는 참고 깊은V pass2 네거티브(74토큰 예산). */
+    public static String negative(String firstPrompt) {
+        String lower = low(firstPrompt);
+        boolean shortSleeves = lower.contains("short sleeves")
+                || lower.contains("short-sleeve");
+        String[] phrases = {
+                "high neckline, turtleneck, closed collar",
+                "flat chest, small bust, modest bust",
+                "separated breasts, wide gap",
+                "asymmetric breasts, uneven bust, lopsided",
+                "muddy gray skin",
+                shortSleeves
+                        ? "long sleeves, t-shirt, crew neck, modest, closed shirt"
+                        : "t-shirt, crew neck, modest, closed shirt",
+                lower.contains("lace bra") ? "" : "sheer, see-through",
+                "blurry, deformed, plastic, exposed nipples"};
+        StringBuilder out = new StringBuilder();
+        for (String phrase : phrases) {
+            if (phrase.isEmpty()) continue;
+            String candidate = out.length() == 0
+                    ? phrase : out + ", " + phrase;
+            if (estimateTokens(candidate) > 74) continue;
+            out.setLength(0);
+            out.append(candidate);
+        }
+        return out.toString();
+    }
+}
