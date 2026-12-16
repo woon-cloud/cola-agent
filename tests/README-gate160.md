@@ -18,16 +18,18 @@ auto-release 160.
   redrawn. Bare-arm originals keep existing trim.
 - Gray fabric / bare forearms / stripes / unbuttoned / lace bra tokens
   moved to the front of the prompt.
+- OutfitPrompt.colorFrom: garment-adjacent color wins (gray shirt +
+  black stripes no longer becomes black shirt in pass1; Pickle 20:30).
 
 ## Expected numbers (local, synthetic)
 
-- Gate160Harness: total=10 fail=0
+- Gate160Harness: total=16 fail=0 (incl. 6 color cases, Pickle 20:30)
 - Gate159Pass2Harness: total=14 fail=0
 - Gate159WristHarness: total=10 fail=0
 - Gate159AdultHarness: total=42 fail=0 (actual checks 41 per Cue correction)
 
 Local APK: 40,106,693 bytes,
-SHA-256 f1d437495a4a673a22a4f8f5919539ca013c2101ee4833fc28cf66d9e2825c1a
+SHA-256 b4f2699695d7dd60114c4af953d26254cf7df726ce3690d7b972ae61701473ba (rebuilt 20:48 KST with colorFrom fix; previous f1d43749... superseded, not shared)
 
 Synthetic/assembly numbers are not generation-quality proof. Remaining
 device check: gray short sleeves, deep V, cleavage, and the pass2
