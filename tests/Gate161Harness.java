@@ -5,7 +5,7 @@ import kr.personalagent.app.RefDeepVPass;
  *  Pickle 21:50 flow regressions: plural trigger, shirt-collar color
  *  contamination, long-sleeve reference converted to short.
  *  Translator flow checks run the real translate() with minimal stubs
- *  (tests/stubs). Expected: total=41 fail=0 */
+ *  (tests/stubs). Expected: total=45 fail=0 */
 public class Gate161Harness {
     static int fail=0,total=0;
     static void check(String n,boolean ok){total++;System.out.println(n+" "+(ok?"OK":"FAIL"));if(!ok)fail++;}
@@ -122,6 +122,22 @@ public class Gate161Harness {
             && grayP2.contains("visible cleavage")
             && grayP2.contains("thin lace neckline edge")
             && !grayP2.contains("bright even lighting"));
+        // --- Pickle 23:12 / Cue 23:14: full translate->pass2 flow, 4 forms ---
+        // OutfitPrompt used to check the literal "short sleeves" only, so
+        // these exampleDesc forms lost the body sleeve token and pass2
+        // sleeveKind came back empty (no bare forearms/cuffs/long neg).
+        for(String form:new String[]{"short-sleeved","short sleeved","short-sleeves","half sleeves"}){
+            String fpos=ImagePromptTranslator.translate(null,ins,true,null,
+                "gray shirt, "+form+", black stripes, deep plunging V-neckline, visible cleavage, lace bra").englishPrompt;
+            String fp2=RefDeepVPass.prompt(fpos);
+            System.out.println("flowForm["+form+"]Pos="+fpos);
+            System.out.println("flowForm["+form+"]P2="+fp2);
+            check("flow form "+form+" body+pass2 sleeves",
+                fpos.contains("short sleeves")
+                && fp2.contains("short sleeves") && fp2.contains("bare forearms")
+                && fp2.contains("short sleeve cuffs")
+                && RefDeepVPass.negative(fpos).contains("long sleeves"));
+        }
         check("hairMask pixel excluded",
             RefDeepVPass.hairMaskPixel(0xFFFFFFFF)
             && RefDeepVPass.hairMaskPixel(0xFF210000)
