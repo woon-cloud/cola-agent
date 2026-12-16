@@ -141,31 +141,89 @@ public final class ExampleClothing {
      * 133: 레거시 판정과 분석기 판정을 합친다. 같은 것을 두 번 쓰면 CLIP 토큰만 먹고
      * 서로 부딪히므로, 넥라인·소매·하의는 이미 말한 쪽을 남기고 건너뛴다.
      */
+    /** 154: mergeDesc에서 버린 토큰(진단용). */
+    static volatile String lastMergeDropped = "";
+
     static String mergeDesc(String base, String extra, String genderToken) {
-        StringBuilder out = new StringBuilder(base == null ? "" : base.trim());
+        // 154(피클 02:36): 레거시(base)가 먼저 와서 조용히 이기던 구조를 뒤집는다.
+        // 분석기(extra: 마스크/픽셀 속성+clothColor)가 소매·넥라인·하의·색에서 우선하고,
+        // 레거시는 분석기가 말하지 않은 것만 보탠다. dress↔skirt는 배타다.
+        String b = base == null ? "" : base.trim();
+        String e = extra == null ? "" : extra.trim();
+        java.util.List<String> dropped = new java.util.ArrayList<>();
+        String eLow = e.toLowerCase(Locale.ROOT);
+        // 색 통일: 분석기 색이 맨 앞 토큰이면 레거시 대표색을 그 색으로 교체한다.
+        String[] colors = {"dark gray", "light gray", "navy blue", "light blue", "black",
+                "white", "ivory", "cream", "beige", "gray", "navy", "red", "pink",
+                "purple", "silver", "blue", "green", "brown", "burgundy", "orange"};
+        String extraColor = null;
+        for (String c : colors) if (eLow.startsWith(c)) { extraColor = c; break; }
+        if (extraColor != null) {
+            String bLow = b.toLowerCase(Locale.ROOT);
+            for (String c : colors) {
+                if (bLow.startsWith(c) && !c.equals(extraColor)) {
+                    dropped.add("color:" + c);
+                    b = extraColor + b.substring(c.length());
+                    break;
+                }
+            }
+        }
+        // 소매: 분석기가 말하면 레거시 소매를 버린다(반소매가 long으로 증발하던 문제).
+        if (eLow.contains("sleeve") || eLow.contains("sleeveless")) {
+            String nb = b.replaceAll("(?i),?\\s*long sheer lace sleeves", "")
+                    .replaceAll("(?i),?\\s*long sleeves", "")
+                    .replaceAll("(?i),?\\s*short sleeves", "")
+                    .replaceAll("(?i),?\\s*sleeveless", "").trim()
+                    .replaceAll("^,\\s*", "");
+            if (!nb.equals(b)) dropped.add("legacy-sleeve");
+            b = nb;
+        }
+        // 넥라인: 분석기가 말하면 레거시 넥라인 조각을 버린다.
+        if (eLow.contains("neckline") || eLow.contains("deep v") || eLow.contains("turtleneck")) {
+            String nb = b.replaceAll("(?i),?\\s*deep plunging V-neckline", "")
+                    .replaceAll("(?i),?\\s*high neckline", "").trim().replaceAll("^,\\s*", "");
+            if (!nb.equals(b)) dropped.add("legacy-neck");
+            b = nb;
+        }
+        // dress↔skirt 배타: 분석기 쪽을 남긴다.
+        boolean eSkirt = eLow.matches("(?s).*\\bskirt\\b.*");
+        boolean eDress = eLow.contains("dress");
+        if (eSkirt && !eDress && b.toLowerCase(Locale.ROOT).contains("dress")) {
+            b = b.replaceAll("(?i),?\\s*(knit )?dress", "").trim().replaceAll("^,\\s*", "");
+            dropped.add("dress-vs-skirt");
+        }
+        if (eDress && b.toLowerCase(Locale.ROOT).contains("skirt")
+                && !b.toLowerCase(Locale.ROOT).contains("mini skirt")) {
+            b = b.replaceAll("(?i),?\\s*skirt", "").trim().replaceAll("^,\\s*", "");
+            dropped.add("skirt-vs-dress");
+        }
+        StringBuilder out = new StringBuilder(b);
         String cur = out.toString().toLowerCase(Locale.ROOT);
         if (genderToken != null && !genderToken.isEmpty() && !cur.contains(genderToken)) {
             if (out.length() > 0) out.append(", ");
             out.append(genderToken);
             cur = out.toString().toLowerCase(Locale.ROOT);
         }
-        if (extra == null || extra.trim().isEmpty()) return out.toString();
-        for (String piece : extra.split(",")) {
-            String p = piece.trim();
-            if (p.isEmpty()) continue;
-            String low = p.toLowerCase(Locale.ROOT);
-            if (cur.contains(low)) continue;
-            boolean neck = low.contains("neckline") || low.contains("deep v") || low.contains("turtleneck");
-            if (neck && (cur.contains("neckline") || cur.contains("v-neck"))) continue;
-            if (low.contains("sleeve") && cur.contains("sleeve")) continue;
-            if ((low.equals("skirt") || low.equals("pants"))
-                    && (cur.contains("skirt") || cur.contains("pants"))) continue;
-            if (low.contains("mini length") && cur.contains("mini skirt")) continue;
-            if (out.length() > 0) out.append(", ");
-            out.append(p);
-            cur = out.toString().toLowerCase(Locale.ROOT);
+        if (!e.isEmpty()) {
+            for (String piece : e.split(",")) {
+                String pieceTrim = piece.trim();
+                if (pieceTrim.isEmpty()) continue;
+                String low = pieceTrim.toLowerCase(Locale.ROOT);
+                if (cur.contains(low)) { continue; }
+                boolean neck = low.contains("neckline") || low.contains("deep v") || low.contains("turtleneck");
+                if (neck && (cur.contains("neckline") || cur.contains("v-neck"))) { dropped.add(pieceTrim); continue; }
+                if (low.contains("sleeve") && cur.contains("sleeve")) { dropped.add(pieceTrim); continue; }
+                if ((low.equals("skirt") || low.equals("pants"))
+                        && (cur.contains("skirt") || cur.contains("pants"))) { dropped.add(pieceTrim); continue; }
+                if (low.equals("dress") && cur.contains("skirt")) { dropped.add(pieceTrim); continue; }
+                if (low.contains("mini length") && cur.contains("mini skirt")) { dropped.add(pieceTrim); continue; }
+                if (out.length() > 0) out.append(", ");
+                out.append(pieceTrim);
+                cur = out.toString().toLowerCase(Locale.ROOT);
+            }
         }
-        return out.toString();
+        lastMergeDropped = String.join("|", dropped);
+        return out.toString().replaceAll(",\\s*,", ",").replaceAll("^,\\s*", "").trim();
     }
 
     // ── 133: A단계(옷 마스크) 정밀 분석 캐시 ─────────────────────────
@@ -253,9 +311,14 @@ public final class ExampleClothing {
             int x0 = (int) (w * 0.20f), x1 = (int) (w * 0.80f);
             int y0 = (int) (h * 0.25f), y1 = (int) (h * 0.90f);
             int step = Math.max(1, Math.min(w, h) / 120);
+            // 154: 레터박스·UI 띠·배경을 색 버킷에서 뺀다(검은 띠가 대표색이 되던 문제).
+            int[] allPx = new int[w * h];
+            bitmap.getPixels(allPx, 0, w, 0, 0, w, h);
+            boolean[] bg = OutfitAnalyzer.backgroundMask(allPx, w, h);
             java.util.Map<Integer, long[]> buckets = new java.util.HashMap<>();
             for (int y = y0; y < y1; y += step) {
                 for (int x = x0; x < x1; x += step) {
+                    if (bg[y * w + x]) continue;
                     int px = bitmap.getPixel(x, y);
                     int r = (px >> 16) & 0xFF, g = (px >> 8) & 0xFF, b = px & 0xFF;
                     if (isSkinTone(r, g, b)) continue;
@@ -351,14 +414,18 @@ public final class ExampleClothing {
         }
 
         long sideCloth = 0, sideN = 0, texN = 0, texHit = 0;
+        long lowSideCloth = 0, lowSideN = 0;
+        boolean[] bgMask = OutfitAnalyzer.backgroundMask(px, w, h);
         for (int y = (int) (h * 0.35f); y < h * 0.92f; y += step) {
             for (int x = 0; x < w; x += step) {
+                if (bgMask[y * w + x]) continue; // 154: 배경·레터박스를 소매로 세지 않는다
                 float nx = (float) x / w;
                 int p = px[y * w + x];
                 int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
                 boolean skin = isSkinToneSoft(r, g, b);
                 if (nx < 0.16f || nx > 0.84f) {
                     sideN++; if (!skin) sideCloth++;
+                    if (y >= h * 0.62f) { lowSideN++; if (!skin) lowSideCloth++; }
                 }
                 int lum = (r * 77 + g * 151 + b * 28) >> 8;
                 if (!skin && lum < 150 && x + step < w) {
@@ -376,10 +443,12 @@ public final class ExampleClothing {
         //      'black lace dress'로 수렴한 것이다. 그래서 ① 시스루(오픈워크)
         //      ② V넥 테두리 레이스 ③ 레이스 소매 ④ 미니스커트를 따로 판정한다.
         boolean lace = texN > 0 && (double) texHit / texN > 0.22;
-        boolean sheer = openworkRatio(px, w, h, step, bestCx) >= 0.10;
+        boolean sheer = openworkRatio(px, w, h, step, bestCx, bgMask) >= 0.10;
         lace = lace || sheer;
         boolean trim = deepV && lace;
-        boolean sleeves = sideN > 0 && (double) sideCloth / sideN > 0.62;
+        // 154: 아래팔 띠까지 옷일 때만 긴소매(반소매+팔/배경을 긴소매로 오판 방지).
+        boolean sleeves = sideN > 0 && (double) sideCloth / sideN > 0.62
+                && lowSideN > 0 && (double) lowSideCloth / lowSideN > 0.50;
         boolean skirt = hasMiniSkirt(px, w, h, step, bestCx);
         StringBuilder out = new StringBuilder();
         if (deepV) appendPart(out, "deep plunging V-neckline");
@@ -406,7 +475,7 @@ public final class ExampleClothing {
      * 한계: 피부 판정이 r>78이라 아주 어둡게 찍힌 피부는 세지 못한다(그때는
      * 시스루로 판정하지 않고 기존 'lace fabric'으로 남는다 — 틀려도 손해가 작다).
      */
-    private static double openworkRatio(int[] px, int w, int h, int step, float cx) {
+    private static double openworkRatio(int[] px, int w, int h, int step, float cx, boolean[] bgMask) {
         int tile = Math.max(3, step * 3);
         long clothTiles = 0, openTiles = 0;
         int y0 = (int) (h * 0.38f), y1 = (int) (h * 0.86f);
@@ -417,6 +486,7 @@ public final class ExampleClothing {
                 int dark = 0, skin = 0, n = 0;
                 for (int y = ty; y < ty + tile; y += 2) {
                     for (int x = tx; x < tx + tile; x += 2) {
+                        if (bgMask != null && bgMask[y * w + x]) continue; // 154: 레터박스 띠를 시스루로 세지 않는다
                         int p = px[y * w + x];
                         int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
                         boolean isSkin = isSkinToneSoft(r, g, b);
@@ -518,7 +588,7 @@ public final class ExampleClothing {
     }
 
     private static boolean isSkinTone(int r, int g, int b) {
-        return r > 110 && r > g && g > b && (r - b) > 35 && (r - g) < 90;
+        return r > 110 && r > g && g > b && (r - b) > 45 && (r - g) < 90; // 154: 따뜻한 회색 옷을 피부로 지우지 않게 채도 하한 상향
     }
 
     /**
@@ -537,7 +607,7 @@ public final class ExampleClothing {
         if (max - min < 28) return max > 150 ? "light gray" : "dark gray";
         if (r >= g && r >= b) {
             if (g > b + 45 && r - g < 70) return "orange";
-            if (b > g + 25) return "pink";
+            if (b > g + 18 && r > 170) return "pink"; // 154: 연분홍이 red로 가던 경계
             return "red";
         }
         if (g >= r && g >= b) return "green";
