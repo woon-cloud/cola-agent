@@ -179,7 +179,16 @@ public final class ImagePromptTranslator {
                         .replaceAll("(?i),?\\s*black lace\\b", "")
                         .replaceAll(",\\s*,", ",").replaceAll("^[,\\s]+", "").trim();
             }
-            Result r = new Result(positive, hasPhoto ? outfitNegative : "", "옷 사전");
+            // Cue 지적: 텍스트-이미지 경로에서 하반신 불투명 가드가 빠졌다.
+            // 네거티브에는 항상 넣고, txt2img(네이티브가 네거티브를 못 받음)는
+            // 긍정문에도 opaque lower body clothing을 붙인다.
+            if (!hasPhoto && !positive.toLowerCase(Locale.ROOT)
+                    .contains(AdultOutfitIntent.LOWER_GUARD_POS)) {
+                positive = positive + ", " + AdultOutfitIntent.LOWER_GUARD_POS;
+            }
+            Result r = new Result(positive,
+                    budgetNegative(outfitNegative, AdultOutfitIntent.LOWER_GUARD_NEG),
+                    "옷 사전");
             r.lookId = lookId;
             ImageEngine.lastLookId = lookId;
             r.gender = outfit.gender;
@@ -467,15 +476,13 @@ public final class ImagePromptTranslator {
     }
 
     private static boolean isAdultSexual(String text) {
-        return containsAny(text, new String[]{"성인", "섹시", "야한", "노출", "비키니", "속옷",
-                "브래지어", "팬티", "가슴", "몸매", "엉덩이", "sexy", "bikini", "lingerie",
-                "panties", "nude", "naked", "erotic"});
+        // Cue 지적: bra/브라/underwear 누락으로 미성년 차단 우회 가능.
+        // 순수 클래스 AdultOutfitIntent로 모아 하네스가 실제 코드를 검증한다.
+        return AdultOutfitIntent.isSexualTerm(text);
     }
 
     private static boolean isMinorSexual(String text) {
-        boolean minor = containsAny(text, new String[]{"미성년", "아동", "어린이", "초등학생", "중학생",
-                "고등학생", "청소년", "로리", "child", "minor", "teen", "underage", "loli", "schoolgirl", "schoolboy"});
-        return minor && isAdultSexual(text);
+        return AdultOutfitIntent.isMinorSexual(text);
     }
 
     private static boolean isBackgroundChange(String text, String lower) {
@@ -681,7 +688,8 @@ public final class ImagePromptTranslator {
                 + (original != null && (original.contains("목걸이")
                         || original.toLowerCase(Locale.ROOT).contains("necklace"))
                         ? "" : ", necklace, pendant, jewelry"); // 154 목걸이 임의 생성 금지
-        if (!hasPhoto) return base;
+        // Cue 지적: 텍스트-이미지 경로도 하반신 불투명 네거티브를 적용한다.
+        if (!hasPhoto) return budgetNegative(base, AdultOutfitIntent.LOWER_GUARD_NEG);
         // 115: 참고 옷 사진이 검은색이면 그 색이 지시된 것이다. 114에서는
         // example=black 프리픽스와 white 프롬프트, black lace 네거티브가
         // 서로 충돌해 genΔ상이 61.8→33.2로 떨어지고 넥라인이 얕아졌다.
@@ -726,13 +734,14 @@ public final class ImagePromptTranslator {
                     ref.sheer ? "lingerie" : "bra, lingerie, panties",
                     "flat chest", "small bust", "modest bust",
                     "separated breasts", "wide gap",
-                    "plastic", "exposed nipples");
+                    "plastic", "exposed nipples",
+                    AdultOutfitIntent.LOWER_GUARD_NEG);
         }
         if (isClothingChange(original) && !isExplicitAdult(original)) {
             return base + ", nude, naked, underwear, bra, panties, exposed nipples, topless, "
                     + AdultOutfitIntent.LOWER_GUARD_NEG;
         }
-        return base;
+        return budgetNegative(base, AdultOutfitIntent.LOWER_GUARD_NEG);
     }
 
     /**
@@ -911,6 +920,9 @@ public final class ImagePromptTranslator {
                 out.append(", photorealistic, natural lighting");
             }
             return out.toString();
+        }
+        if (!lower.contains(AdultOutfitIntent.LOWER_GUARD_POS)) {
+            out.append(", ").append(AdultOutfitIntent.LOWER_GUARD_POS);
         }
         if (!lower.contains("high quality")) out.append(", high quality, detailed");
         if (!lower.contains("soft light")) out.append(", soft light");
