@@ -106,13 +106,15 @@ public final class RefDeepVPass {
     // 중앙만 건드려 몸통 색·어깨를 못 바꿨다. 띠를 넓히고 강도를 되올린다.
     // 칼라 토큰이 프롬프트 앞쪽이라 칼라 재생성으로 지킨다.
     public static final float PASS2_STRENGTH = 0.90f;
-    public static final float BAND_TOP_OFFSET = 0.08f; // 칼라 날개 보존
+    public static final float BAND_TOP_OFFSET = 0.03f; // 162 피클: 0.08이면 칼라띠 커버리지 0%
+    /** 162 피클: 코리도/어두운옷 채움 하한. jaw+0.08이면 칼라띠가 잠긴다. */
+    public static final float CORRIDOR_TOP_OFFSET = 0.03f;
     public static final float BAND_HALF_TOP_FACEW = 0.40f;
     public static final float BAND_HALF_BOTTOM_FACEW = 0.44f;
     // 162: 참고옷 1패스 강도 하한·CFG. 원본 어두운 옷 맥락이 강해
     // 슬라이더 95%·CFG 8.5로는 검은 긴소매로 복원됐다.
     public static final float REF_STRENGTH_FLOOR = 0.98f;
-    public static final float REF_CFG = 10.0f;
+    public static final float REF_CFG = 8.5f; // 162 피클: CFG 10 근거 없음, 강도만 조정
     public static final int PASS2_STEPS = 20;
 
     /** 참고 모드 + 상의 + 깊은V + 가슴골일 때 2패스를 연다.
@@ -169,7 +171,7 @@ public final class RefDeepVPass {
     public static boolean armGarmentPixel(float nx, float ny, float fcx,
                                           float jaw, int r, int g, int b) {
         float adx = Math.abs(nx - fcx);
-        if (ny <= jaw + 0.08f || ny >= Math.min(0.97f, jaw + 0.62f)) return false; // 피클: 전완 ny 0.76~0.95 잠김
+        if (ny <= jaw + CORRIDOR_TOP_OFFSET || ny >= Math.min(0.97f, jaw + 0.62f)) return false; // 피클: 전완 ny 0.76~0.95 잠김
         if (adx < 0.15f || adx > 0.58f) return false;
         int max = Math.max(r, Math.max(g, b));
         if (max > 125) return false;                 // 밝은 피부·배경·회색 셔츠 자리
@@ -308,10 +310,11 @@ public final class RefDeepVPass {
         // 162: 검은 오프숄더 재생성 방향을 맨 앞에, 긴소매 금지를
         // 예산 탈락 전에 둔다. 분리·비대칭 같은 장식 네거티브는 뺀다.
         String[] phrases = {
-                gray ? "black shirt, black sleeves, off-shoulder, dark clothing, "
-                        + "navy sleeves, green shirt" : "off-shoulder",
+                gray ? (shortSleeves ? "long sleeves, " : "") + "black fabric, black top, black sleeves, "
+                        + "off-shoulder, strapless, one shoulder, dark clothing, "
+                        + "navy sleeves, green shirt" : "off-shoulder, strapless, one shoulder",
                 shortSleeves
-                        ? "long sleeves, t-shirt, modest, closed shirt"
+                        ? "t-shirt, modest, closed shirt"
                         : "t-shirt, modest, closed shirt",
                 "high neckline, turtleneck, crew neck",
                 "sleeveless, exposed bra, bra as outerwear",
