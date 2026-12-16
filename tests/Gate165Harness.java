@@ -80,7 +80,31 @@ public class Gate165Harness {
         check("calc tool registered", src.contains("\"계산\"")&&src.contains("계산(식)"));
         check("owner memory filter", src.contains("searchOwnerMemories")&&src.contains("mailbox:%"));
         check("false completion guard", src.contains("alarmToolSucceeded"));
-        check("alarm cancel not work cancel", src.contains("(c.contains(\"예약\") || c.contains(\"알람\")) && c.contains(\"취소\")"));
+        check("alarm cancel not work cancel", src.contains("c.contains(\"리마인더\")")&&src.contains("c.contains(\"알림\")"));
+        // 피클 차단 결함 5건 회귀 케이스
+        check("calc date rejected", LocalTools.arithmeticAnswer("오늘 2026-12-17 날짜 맞아?")==null);
+        check("calc phone rejected", LocalTools.arithmeticAnswer("010-1234-5678 계산해줘")==null);
+        check("calc negative", LocalTools.arithmeticAnswer("-5+3 얼마야").contains("= -2"));
+        check("calc unicode minus", LocalTools.arithmeticAnswer("\u22125+3 얼마야").contains("= -2"));
+        check("gf ya tail stripped", "테스트".equals(LocalTools.girlfriendNameFromMemories(
+            Arrays.asList("여자친구 이름은 테스트야"))));
+        check("gf adverb not name", LocalTools.girlfriendNameFromMemories(
+            Arrays.asList("여자친구는 항상 예뻐"))==null);
+        check("gf daily not name", LocalTools.girlfriendNameFromMemories(
+            Arrays.asList("여자친구는 매일 아침 운동해"))==null);
+        Calendar runCal=Calendar.getInstance(); runCal.set(2026,11,18,7,0,0); runCal.set(Calendar.MILLISECOND,0);
+        Calendar runCal2=Calendar.getInstance(); runCal2.set(2026,11,18,9,0,0); runCal2.set(Calendar.MILLISECOND,0);
+        List<String[]> tasks=Arrays.asList(
+            new String[]{"11","아침 알람","","scheduled",String.valueOf(runCal.getTimeInMillis())},
+            new String[]{"12","회의","","scheduled",String.valueOf(runCal2.getTimeInMillis())});
+        check("cancel time match", LocalTools.resolveCancelTaskId("내일 7시 알람 취소해줘",12,tasks,now)==11);
+        check("cancel time no match", LocalTools.resolveCancelTaskId("내일 8시 알람 취소해줘",12,tasks,now)==-1);
+        check("trim last sentence", LocalTools.trimToLastSentence("첫 문장이에요. 둘째는 중간에서 끊긴 상태로 그").equals("첫 문장이에요. …"));
+        check("alarm howto not register", !LocalTools.isAlarmRequest("내일 7시 알람 맞추는 방법 알려줘",now));
+        check("known tools calc both", src.split("KNOWN_TOOLS")[1].contains("\"계산\"")
+            && src.split("KNOWN_TOOLS")[2].contains("\"계산\""));
+        check("finish reason recorded", src.contains("lastFinishReason")&&src.contains("getFinishReason")
+            &&src.contains("MAX_TOKENS")&&src.contains("completeWithStats"));
         System.out.println("Gate165 total="+total+" fail="+fail);
         if(fail>0) System.exit(1);
     }
