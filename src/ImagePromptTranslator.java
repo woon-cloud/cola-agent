@@ -135,10 +135,26 @@ public final class ImagePromptTranslator {
             // 플래그가 비면 ImageEngine pass2 게이트가 이전 판 값을 본다.
             if (refMode) {
                 String exLow = exampleDesc == null ? "" : exampleDesc.toLowerCase(Locale.ROOT);
-                boolean refTop = exLow.contains("shirt") || exLow.contains("blouse")
-                        || RefDeepVPass.isShortSleeves(exLow)
-                        || exLow.matches("(?s).*\\btop\\b.*");
-                if (refTop) {
+                boolean refTop = RefDeepVPass.isReferenceTop(exLow);
+                // 163 진단 원문: example=dark_gray_long_sleeves로 오분류돼
+                // 프롬프트가 "person, dark gray different outfit, long sleeves"
+                // 11토큰만 들어가고 pass2 게이트(deepV/cleav/top 전부 0)가
+                // 통째로 닫혔다. 참고 모드인데 옷 명사가 하나도 없으면
+                // 분석 오분류로 보고 셔츠 폴백을 켠다. 분류가 프롬프트를
+                // 덮지 않게, generic 판정만으로는 긴소매를 확정하지 않는다.
+                // 163: isReferenceTop은 long sleeves도 상의로 보지만,
+                // generic 폴백은 옷 명사 부재 기준을 따로 유지한다.
+                // 안 그러면 dark_gray_long_sleeves에서 폴백이 꺼진다.
+                boolean genericFallback = !exLow.contains("shirt")
+                        && !exLow.contains("blouse")
+                        && !exLow.matches("(?s).*\\btop\\b.*")
+                        && !exLow.contains("dress") && !exLow.contains("skirt")
+                        && !exLow.contains("pants") && !exLow.contains("knit")
+                        && !exLow.contains("sweater") && !exLow.contains("jacket")
+                        && !exLow.contains("coat") && !exLow.contains("hoodie")
+                        && !exLow.contains("suit") && !exLow.contains("lingerie")
+                        && !exLow.contains("bikini");
+                if (refTop || genericFallback) {
                     positive = positive
                             .replaceAll("(?i),?\\s*(sheer floral lace fabric|lace fabric|lace trim[^,]*)", "")
                             .replaceAll("(?i)\\blace\\b\\s*", "")
@@ -163,16 +179,21 @@ public final class ImagePromptTranslator {
                     // thin lace edge·bare forearms가 오프숄더 archetype을
                     // 끌었다. 참고 깊은V 상의는 옷 명사를 맨 앞에 둔 짧은
                     // 프롬프트로 다시 조립한다(추정 40토큰 안팎).
-                    if (exLow.contains("deep plunging")) {
+                    if (exLow.contains("deep plunging") || genericFallback) {
                         String refColor = RefDeepVPass.garmentColor(exLow);
-                        boolean refGray = "gray".equals(refColor)
-                                || "light gray".equals(refColor);
-                        String colorWord = refGray ? "light gray"
-                                : refColor.isEmpty() ? "" : refColor;
-                        boolean refShort = RefDeepVPass.isShortSleeves(exLow);
+                        // 163 피클: dark gray가 회색 분기에서 빠져 black
+                        // 네거티브까지 탈락했다. 회색 가족 전체를 한 분기로.
+                        // 검정 원본 대비 medium gray+재질(cotton)을 맨 앞에 둔다.
+                        boolean refGray = RefDeepVPass.isGrayFamily(refColor);
+                        String colorWord = refGray ? "medium gray cotton"
+                                : refColor.isEmpty() ? (genericFallback ? "medium gray cotton" : "")
+                                : refColor;
+                        boolean refShort = RefDeepVPass.isShortSleeves(exLow)
+                                || genericFallback;
                         boolean refLong = !refShort && exLow.contains("long sleeves");
                         String noun = exLow.contains("blouse") ? "blouse"
-                                : exLow.contains("shirt") ? "button shirt" : "top";
+                                : (exLow.contains("shirt") || genericFallback)
+                                ? "button shirt" : "top";
                         StringBuilder compact = new StringBuilder();
                         if (!colorWord.isEmpty()) compact.append(colorWord).append(' ');
                         compact.append(noun);
@@ -185,7 +206,7 @@ public final class ImagePromptTranslator {
                         }
                         compact.append(", open collar, white buttons");
                         if (refShort) compact.append(", short sleeve cuffs");
-                        if (exLow.contains("stripe")) {
+                        if (exLow.contains("stripe") || genericFallback) {
                             compact.append(exLow.contains("gray stripe")
                                     ? ", double gray stripe trim"
                                     : ", double black stripe trim");
@@ -193,7 +214,8 @@ public final class ImagePromptTranslator {
                         compact.append(", deep plunging V-neckline, visible cleavage");
                         // 162 피클: lace bra 참고의 레이스 축을 지우면
                         // pass2까지 레이스가 소실된다. 짧은 구로 복원.
-                        if (exLow.contains("lace bra") || exLow.contains("thin lace")
+                        if (genericFallback || exLow.contains("lace bra")
+                                || exLow.contains("thin lace")
                                 || exLow.contains("lace edge")
                                 || exLow.contains("lace neckline")) {
                             compact.append(", thin lace neckline edge");
@@ -228,7 +250,7 @@ public final class ImagePromptTranslator {
             // 162: 161 네거티브에는 black shirt/black sleeves/off-shoulder가
             // 아예 없어 검은 오프숄더 재생성을 막지 못했다. 회색 참고옷이면
             // 그 방향을 네거티브 맨 앞(하반신 가드 다음)에 둔다.
-            if (refMode && positive.toLowerCase(Locale.ROOT).contains("light gray")
+            if (refMode && RefDeepVPass.isGrayFamily(positive)
                     && !neg161.contains("black sleeves")) {
                 neg161 = (RefDeepVPass.isShortSleeves(positive) ? "long sleeves, " : "")
                         + "black fabric, black top, black sleeves, "
@@ -884,8 +906,7 @@ public final class ImagePromptTranslator {
         // 참고가 깊은 V면 핵심 문구 전체를 맨 앞에 보장한다.
         // 155: 참고옷이 상의/셔츠/반소매면 deep plunging 오판이 있어도
         // SEXY_CORE를 붙이지 않는다(154 실기기: 회색 반팔 셔츠→레이스 원피스).
-        boolean refTop = ex.contains("shirt") || ex.contains("blouse")
-                || RefDeepVPass.isShortSleeves(ex) || ex.matches("(?s).*\\btop\\b.*");
+        boolean refTop = RefDeepVPass.isReferenceTop(ex);
         if (ex.contains("deep plunging") && !refTop) {
             out = ensureSexyCore(out);
         }
