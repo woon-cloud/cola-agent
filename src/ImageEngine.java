@@ -1545,10 +1545,15 @@ public final class ImageEngine {
             lastGenDelta = genDelta(src, restored, useMask);
             diagnosticContext = diagnosticContext + lastGenDelta;
             lastDiagnostic = runDiagnostic();
-            Bitmap composited2 = trimBlackBorders(
-                    compositeMasked(src, restored, useMask, prompt, keepFace));
+            Bitmap composited2 = compositeMasked(src, restored, useMask, prompt, keepFace);
+            // 160: 전체프레임 경로에도 pass2를 연결한다(크롭 경로에만 있었다).
+            Bitmap pass2Full = necklineSecondPass(context, composited2, useMask,
+                    prompt, negativePrompt, token, cropSize, steps, keepFace,
+                    detailPass);
+            if (pass2Full != null) composited2 = pass2Full;
+            composited2 = trimBlackBorders(composited2);
             diagnosticContext = diagnosticContext + tokenDiag(prompt, negativePrompt)
-                    + genDeltaHair(src, composited2);
+                    + lastPass2Diag + genDeltaHair(src, composited2);
             lastDiagnostic = runDiagnostic();
             return composited2;
         } finally {
@@ -1754,7 +1759,14 @@ public final class ImageEngine {
             boolean cleavagePass = (lastSexyRequested && !lastReferenceAsIs
                     && lower.contains("cleavage")) || refDeepVPass;
             String detail = detailPass == null ? "" : detailPass.trim();
-            if (!cleavagePass && detail.isEmpty()) return null;
+            if (!cleavagePass && detail.isEmpty()) {
+                // 160: 게이트에서 조용히 반환하면 실기기에서 pass2 실행
+                // 여부를 알 수 없었다. 사유를 진단에 반드시 남긴다.
+                lastPass2Diag = " · pass2=건너뜀(게이트:"
+                        + RefDeepVPass.gateDiag(lastReferenceAsIs, lower)
+                        + ",sexy=" + (lastSexyRequested ? 1 : 0) + ")";
+                return null;
+            }
             // 128: 2패스는 1패스 결과 위에 448 생성을 한 번 더 얹는다(모델은 그대로 들고 있음).
             //      승운님 12-15: "2패스 안 하면 가슴골 작업이 안 된다" — 그래서 안전 단계
             //      (비정상 종료 뒤)·600MB 기준으로는 더 이상 건너뛰지 않는다.
@@ -1766,26 +1778,39 @@ public final class ImageEngine {
                 lastPass2Diag = " · pass2=건너뜀(메모리극한" + gbText(pass2Avail) + ")";
                 return null;
             }
-            if (!lastAutoSegUsed || lastSegmentation == null
-                    || lastSegmentation.wedge == null) {
-                lastPass2Diag = " · pass2=건너뜀(분할없음)";
-                return null;
-            }
             int w = composited.getWidth(), h = composited.getHeight();
             if (Math.min(w, h) < 256) {
                 lastPass2Diag = " · pass2=건너뜀(사진작음)";
                 return null;
             }
-            float[] wg = lastSegmentation.wedge;
-            float[] fb = lastSegmentation.faceBoxFor(w, h);
+            // 160: 분할 쐐기가 없으면 얼굴 검출 기하로 대체한다.
+            // 분할 실패 판에서 pass2가 통째로 빠지던 구멍을 닫는다.
+            float[] wg;
+            float[] fb;
+            float jaw;
+            if (lastAutoSegUsed && lastSegmentation != null
+                    && lastSegmentation.wedge != null) {
+                wg = lastSegmentation.wedge;
+                fb = lastSegmentation.faceBoxFor(w, h);
+                jaw = lastSegmentation.jawYFor(w, h);
+            } else {
+                float[] face = detectFace(composited);
+                float fcx = face != null ? face[0] : 0.5f;
+                float fcy = face != null ? face[1] : 0.24f;
+                float fr = face != null ? face[2] : 0.20f;
+                float fy = faceFy(fr, w, h);
+                jaw = jawY(fcy, fy);
+                wg = new float[]{fcx, jaw + 0.02f, jaw + 0.24f, fr * 0.6f, fr * 0.9f};
+                fb = new float[]{fcx - fr, fcy - fy, fr * 2f, fy * 2f};
+            }
             float faceWpx = fb[2] * w;
             if (faceWpx < 80f) {
                 lastPass2Diag = " · pass2=건너뜀(얼굴작음)";
                 return null;
             }
-            float jaw = lastSegmentation.jawYFor(w, h);
             float bandTop = jaw + 0.02f;
-            float bandBottom = Math.min(1f, jaw + 0.24f);
+            float bandBottom = Math.min(1f, jaw + (refDeepVPass
+                    ? RefDeepVPass.BAND_BOTTOM_OFFSET : 0.24f));
             float halfTop = 0.42f * fb[2];
             float halfBottom = 0.36f * fb[2];
             // 피클 14:15 재검산: side·캔버스 모두 448 고정으로 진짜 1:1.
@@ -1828,8 +1853,8 @@ public final class ImageEngine {
                 return null;
             }
             Bitmap mask2 = bandCrop;
-            int pass2Steps = 16;
-            float pass2Strength = 0.78f;
+            int pass2Steps = refDeepVPass ? RefDeepVPass.PASS2_STEPS : 16;
+            float pass2Strength = refDeepVPass ? RefDeepVPass.PASS2_STRENGTH : 0.78f;
             // 진행 표시: 1패스 스텝 뒤에 이어 붙인다(실제 스텝은 강도만큼).
             progressStepOffset = firstSteps;
             progressGrandTotal = firstSteps
@@ -2382,9 +2407,10 @@ public final class ImageEngine {
             // 158 재검증: 쐐기 상단 반폭 0.20(화면 40%)은 머리카락·어깨·
             // 배경까지 열었다. 반폭 0.11(화면 22%), 깊이 턱+0.28로 좁힌다.
             android.graphics.Path wedge = new android.graphics.Path();
-            wedge.moveTo(w * (fcx - 0.11f), h * jaw);
-            wedge.lineTo(w * (fcx + 0.11f), h * jaw);
-            wedge.lineTo(w * fcx, h * Math.min(torsoBottom, jaw + 0.28f));
+            // 160: 159 실기기에서 쐐기가 닫힌 상의를 못 열었다. 반폭·깊이 상향.
+            wedge.moveTo(w * (fcx - 0.13f), h * jaw);
+            wedge.lineTo(w * (fcx + 0.13f), h * jaw);
+            wedge.lineTo(w * fcx, h * Math.min(torsoBottom, jaw + 0.34f));
             wedge.close();
             canvas.drawPath(wedge, white);
             if (keepFace) {
@@ -2397,17 +2423,34 @@ public final class ImageEngine {
             float boundary = refTrimBoundary(ratio);
             lastRefWristClothRatio = ratio;
             lastRefTrimBoundary = boundary;
+            float expandOuter = RefDeepVPass.armExpandOuter(ratio);
             int[] px = new int[w * h];
             copy.getPixels(px, 0, w, 0, 0, w, h);
+            float armBottom = Math.min(torsoBottom, jaw + 0.38f);
             for (int y = 0; y < h; y++) {
                 float ny = (float) y / h;
                 for (int x = 0; x < w; x++) {
-                    if (refShortSleeveTrim((float) x / w, ny, fcx, jaw, boundary)) {
+                    float nx = (float) x / w;
+                    float adx = Math.abs(nx - fcx);
+                    if (expandOuter > 0f) {
+                        // 160: 원본 긴소매면 팔 영역을 마스크에 넣어 맨팔로
+                        // 다시 그린다. 트림(마스크 제거)은 원본 소매 복원이라
+                        // 반소매가 될 수 없었다(159 실기기). 어깨 캡 아래부터
+                        // 손·컵 보호 구간 전까지만 연다.
+                        if (ny > jaw + 0.10f && ny < armBottom
+                                && adx > boundary && adx <= expandOuter) {
+                            px[y * w + x] = 0xFFFFFFFF;
+                        }
+                    } else if (refShortSleeveTrim(nx, ny, fcx, jaw, boundary)) {
                         px[y * w + x] = 0xFF000000;
                     }
                 }
             }
             copy.setPixels(px, 0, w, 0, 0, w, h);
+            if (keepFace) {
+                android.graphics.Canvas guard = new android.graphics.Canvas(copy);
+                guard.drawRect(new android.graphics.RectF(0f, 0f, w, h * jaw), black);
+            }
         }
         return copy;
     }
