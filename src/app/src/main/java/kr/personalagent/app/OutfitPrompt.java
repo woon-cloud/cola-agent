@@ -38,6 +38,7 @@ public final class OutfitPrompt {
         public boolean negativeSupported = true; // txt2img는 false
         public boolean detailPass = false;     // 2패스(디테일) 쓸지
         public boolean explicitLingerie = false;
+        public boolean referenceAsIs = false;  // 157: 참고옷 그대로 모드
     }
 
     public static final class Result {
@@ -62,7 +63,14 @@ public final class OutfitPrompt {
         String gender = resolveGender(req, text, example);
         out.gender = gender;
 
-        OutfitTaxonomy.Look look = selectLook(req, text, example, gender);
+        // 157: 참고 모드+상의(shirt/blouse/top)면 룩 선택 자체를 끈다.
+        // legacy sheer/skirt 토큰이 sexy_sheer·date 룩을 골라 lace material과
+        // 치마형 extra를 남기던 것이 156 실기기 '검은 레이스 긴소매+치마형'의 경로다.
+        String exLow = example.toLowerCase(Locale.ROOT);
+        boolean refTopMode = req.referenceAsIs
+                && (exLow.contains("shirt") || exLow.contains("blouse")
+                        || exLow.matches("(?s).*\\btop\\b.*"));
+        OutfitTaxonomy.Look look = refTopMode ? null : selectLook(req, text, example, gender);
         if (look != null) {
             out.lookId = look.id;
             out.lookLabel = look.label;
@@ -89,7 +97,7 @@ public final class OutfitPrompt {
         // 1) 참고 옷 특징을 슬롯에 반영. 149 피클: 룩이 잡히면 참고옷이 프롬프트에
         //    아예 안 닿던 것을 고친다. 지시 부분 어휘(2단계)가 뒤에서 덮으므로 지시가 우선이다.
         if (!example.isEmpty()) {
-            applyExampleToSlots(seg, example, text);
+            applyExampleToSlots(seg, example, text, refTopMode);
         }
         // 2) 지시의 부분 어휘를 슬롯에 반영
         List<OutfitTaxonomy.Part> parts = OutfitTaxonomy.partsIn(text);
@@ -103,11 +111,33 @@ public final class OutfitPrompt {
             String g = seg.get("garment") == null ? "" : seg.get("garment").toLowerCase(Locale.ROOT);
             if (g.contains("dress") || g.contains("different outfit") || g.contains("sweatshirt")) {
                 seg.put("garment", text.contains("블라우스") ? "blouse" : "shirt");
-                seg.remove("neck"); seg.remove("fit");
+                // 158 게이트: 셔츠 지시가 지시된 가슴골 neck까지 지우던 2/36.
+                String neckKeep = seg.get("neck") == null ? "" : seg.get("neck");
+                if (!neckKeep.contains("cleavage") && !neckKeep.contains("deep plunging")) {
+                    seg.remove("neck");
+                }
+                seg.remove("fit");
                 if (seg.get("material") != null && seg.get("material").contains("knit")) seg.remove("material");
                 out.lookId = ""; out.lookLabel = ""; out.sourceLabel = "지시";
                 look = null;
             }
+        }
+        // 157: 참고 상의 최종 가드. 지시 부분 어휘가 뒤에서 덮었어도
+        // lace/sheer/dress/long sleeves/skirt/cleavage는 남기지 않는다.
+        if (refTopMode) {
+            String noun = exLow.contains("blouse") ? "blouse"
+                    : (exLow.contains("knit top") ? "knit top"
+                    : (exLow.contains("shirt") ? "shirt" : "top"));
+            String sleeves = exLow.contains("short sleeves") ? ", short sleeves"
+                    : (exLow.contains("sleeveless") ? ", sleeveless" : "");
+            seg.put("garment", noun + sleeves);
+            seg.remove("material"); seg.remove("extra"); seg.remove("fit");
+            String neckNow = seg.get("neck") == null ? "" : seg.get("neck");
+            if (!neckNow.equals("V-neckline")
+                    && !neckNow.contains("deep plunging")
+                    && !neckNow.contains("cleavage")) seg.remove("neck");
+            out.lookId = ""; out.lookLabel = ""; out.sourceLabel = "참고 옷";
+            look = null;
         }
         // 3) 색: 지시 > 참고 옷
         String color = colorFrom(seg.get("garment"), parts, example);
@@ -131,7 +161,7 @@ public final class OutfitPrompt {
 
         // 7) 네거티브
         if (req.negativeSupported && req.hasPhoto) {
-            out.negative = negative(look, gender, parts, guardRemovals, seg, text, out.dropped);
+            out.negative = negative(look, gender, parts, guardRemovals, seg, text, out.dropped, refTopMode);
         } else {
             out.negative = "";
             out.note = req.hasPhoto ? "" : "새 그림 경로는 네거티브를 받지 못해 긍정 가드로 대신함";
@@ -210,12 +240,21 @@ public final class OutfitPrompt {
     }
 
     // ── 슬롯 반영 ────────────────────────────────────────────────────
-    private static void applyExampleToSlots(Map<String, String> seg, String example, String instruction) {
+    private static void applyExampleToSlots(Map<String, String> seg, String example, String instruction, boolean refTopMode) {
         // 151 최종점검: 섹시/깊은V 지시인데 참고옷 오분석(하이넥)이 넥라인을 덮던 버그.
         boolean sexyCue = instruction != null && (instruction.contains("섹시") || instruction.contains("깊은")
                 || instruction.contains("가슴골") || instruction.toLowerCase(Locale.ROOT).contains("deep v"));
         String ex = example.toLowerCase(Locale.ROOT);
-        if (ex.contains("deep plunging")) seg.put("neck", "deep plunging V-neckline, visible cleavage");
+        // 155: 참고 상의/셔츠/반소매에서는 deep plunging 오판이 cleavage 토큰으로
+        // 번지지 않게 V-neckline까지만 둔다(cleavage가 있으면 pass2가 무조건 돈다).
+        boolean refTop = ex.contains("shirt") || ex.contains("blouse")
+                || ex.contains("knit top") || ex.contains("short sleeves")
+                || ex.matches("(?s).*\\btop\\b.*");
+        // 157(승운님 캡처 방향): 참고옷 자체의 깊은 V·가슴골은 지우지 않는다.
+        // 빼야 할 건 레이스·원피스·긴소매 변환뿐, 단정한 셔츠로 닫으면 안 된다.
+        if (ex.contains("deep plunging") && refTopMode) seg.put("neck", "deep plunging V-neckline, visible cleavage");
+        else if (ex.contains("deep plunging") && refTop && !sexyCue) seg.put("neck", "V-neckline");
+        else if (ex.contains("deep plunging")) seg.put("neck", "deep plunging V-neckline, visible cleavage");
         else if (ex.contains("v-neck")) seg.put("neck", "V-neckline");
         else if (ex.contains("off-shoulder")) seg.put("neck", "bare shoulders");
         else if (ex.contains("halter")) seg.put("neck", "halter neck, bare shoulders");
@@ -225,23 +264,36 @@ public final class OutfitPrompt {
         // 154: 참고 garment 명사가 룩 garment보다 우선한다(셔츠→원피스 교체 금지).
         String garment = seg.get("garment") == null ? "" : seg.get("garment");
         String gLow = garment.toLowerCase(Locale.ROOT);
-        if ((ex.contains("shirt") || ex.contains("blouse") || ex.contains("knit top"))
+        if ((ex.contains("shirt") || ex.contains("blouse") || ex.contains("knit top")
+                || ex.matches("(?s).*\\btop\\b.*"))
                 && (gLow.contains("dress") || gLow.contains("sweatshirt")
                         || gLow.contains("different outfit"))) {
             String noun = ex.contains("blouse") ? "blouse"
-                    : (ex.contains("knit top") ? "knit top" : "shirt");
+                    : (ex.contains("knit top") ? "knit top"
+                    : (ex.contains("shirt") ? "shirt" : "top"));
             seg.put("garment", noun);
-            seg.remove("neck"); seg.remove("fit"); seg.remove("material");
+            // 155: V-neckline은 참고 넥라인이라 유지하고, cleavage/하이넥만 걷어낸다.
+            String neckNow = seg.get("neck") == null ? "" : seg.get("neck");
+            if (!neckNow.equals("V-neckline") && !neckNow.contains("deep plunging")
+                    && !neckNow.contains("cleavage")) seg.remove("neck");
+            seg.remove("fit"); seg.remove("material");
             if (ex.contains("knit")) seg.put("material", "knit");
         }
-        if (ex.contains("long sleeves")) seg.put("garment", append(stripSleeveWords(seg.get("garment")), "long sleeves"));
+        // 157: 참고 상의에서는 분석기 short sleeves가 legacy long sleeves를 이긴다.
+        if (refTopMode && ex.contains("short sleeves")) seg.put("garment", append(stripSleeveWords(seg.get("garment")), "short sleeves"));
+        else if (ex.contains("long sleeves")) seg.put("garment", append(stripSleeveWords(seg.get("garment")), "long sleeves"));
         else if (ex.contains("short sleeves")) seg.put("garment", append(stripSleeveWords(seg.get("garment")), "short sleeves"));
         else if (ex.contains("sleeveless")) seg.put("garment", stripSleeveWords(seg.get("garment")) + ", sleeveless");
-        if (ex.contains("pleated")) seg.put("extra", append(seg.get("extra"), "pleated skirt"));
+        if (!refTopMode && ex.contains("pleated")) seg.put("extra", append(seg.get("extra"), "pleated skirt"));
         else if (ex.contains("pants") || ex.contains("slacks") || ex.contains("jeans")) {
             seg.put("extra", append(seg.get("extra"), "pants"));
         }
-        if (ex.contains("lace")) seg.put("material", "lace");
+        // 155: 참고 상의/셔츠에서 레거시 레이스 오판이 속옷형으로 번지지 않게,
+        // 시스루가 아니면 상의 참고옷에 lace 재질을 붙이지 않는다.
+        // 157: 참고 상의에서는 sheer가 섞여도 lace 재질을 붙이지 않는다.
+        if (ex.contains("lace") && !refTopMode && !(refTop && !ex.contains("sheer") && !sexyCue)) {
+            seg.put("material", "lace");
+        }
         else if (ex.contains("knit")) seg.put("material", "knit");
         else if (ex.contains("satin")) seg.put("material", "satin, glossy fabric");
         else if (ex.contains("tweed")) seg.put("material", "tweed");
@@ -342,7 +394,22 @@ public final class OutfitPrompt {
     static String negative(OutfitTaxonomy.Look look, String gender, List<OutfitTaxonomy.Part> parts,
                            List<String> removals, Map<String, String> seg, String text,
                            List<String> dropped) {
+        return negative(look, gender, parts, removals, seg, text, dropped, false);
+    }
+
+    static String negative(OutfitTaxonomy.Look look, String gender, List<OutfitTaxonomy.Part> parts,
+                           List<String> removals, Map<String, String> seg, String text,
+                           List<String> dropped, boolean refTopMode) {
         List<String> chunks = new ArrayList<>();
+        // 157: 참고 상의가 레이스 원피스로 번지지 않게 앞쪽에 둔다.
+        if (refTopMode) {
+            chunks.add("lace"); chunks.add("dress"); chunks.add("long sleeves");
+            chunks.add("skirt"); chunks.add("sheer");
+            // 158 재검증: green/dark green/black fabric 전역 네거티브는
+            // Cue 지적대로 보류(배경 녹색 해침·예산 초과 위험). 색은
+            // positive gray 반복으로만 잡는다.
+            // cleavage는 네거티브에 넣지 않는다(참고옷 깊은 V 유지).
+        }
         // 154: 목걸이 임의 생성 금지(네거티브 예산 29/71로 자리 있음).
         // 지시에 목걸이가 명시된 경우만 빼지 않는다.
         if (text == null || !(text.contains("목걸이") || text.toLowerCase(Locale.ROOT).contains("necklace"))) {
@@ -388,7 +455,11 @@ public final class OutfitPrompt {
                 }
             }
             // 네거티브 문구가 이번 긍정 프롬프트의 핵심 단어를 직접 막으면 뺀다.
-            if (!blocked && positiveLower.contains(" " + low + " ")) blocked = true;
+            // 158 게이트: 옛 " cleavage " 공백 검사는 쉼표/끝에 붙은
+            // "visible cleavage,"를 못 잡아 positive·negative 동시 충돌이
+            // 4/36 남았다. 낱말 경계로 검사한다.
+            if (!blocked && positiveLower.matches(
+                    "(?s).*\\b" + java.util.regex.Pattern.quote(low) + "\\b.*")) blocked = true;
             if (!blocked) kept.add(t);
         }
         // 추정 토큰 상한(EST_LIMIT)까지 앞에서부터 채운다. 뒤가 덜 중요하다.
