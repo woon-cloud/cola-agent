@@ -41,8 +41,8 @@ final class NativeSd {
     static native byte[] nativeTxt2Img(long ctx, String prompt, int width, int height,
                                        int steps, float cfg, long seed);
 
-    static native long nativeCreateKlein(String diffusionPath, String llmPath, String vaePath, int threads);
-    static native byte[] nativeRefEdit(long ctx, String prompt, byte[] rgb, int width, int height, int steps, long seed);
+    // 164: 참조 편집 전용 네이티브 선언 제거(폰 완주 실측 없음).
+    // .so 심볼 제거는 다음 네이티브 빌드에서 한다.
     static native void nativeCancel(long ctx);
 
     /** 진행률 콜백이 기록한 현재 샘플링 스텝/전체 스텝. 아직 없으면 0. */
