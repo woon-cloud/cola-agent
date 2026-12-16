@@ -376,7 +376,7 @@ public final class MailboxWorker {
         }
         if (!serverOnly && LocalBrain.ready(app)) {
             try {
-                String cleaned = clean(LocalBrain.generateMailbox(app, prompt, sender));
+                String cleaned = clean(LocalBrain.generateMailbox(app, prompt));
                 if (!cleaned.isEmpty()) {
                     String label = LocalBrain.activeBrainLabel.isEmpty()
                             ? "폰 두뇌" : LocalBrain.activeBrainLabel;
