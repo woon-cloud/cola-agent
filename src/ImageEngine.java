@@ -235,12 +235,18 @@ public final class ImageEngine {
             if (am != null) am.getMemoryInfo(info);
             long totalGb10 = info.totalMem * 10L / (1024L * 1024L * 1024L);
             long availGb10 = info.availMem * 10L / (1024L * 1024L * 1024L);
-            if (safeLevel(context) >= 1) {
+            if (safeLevel(context) >= 2) {
+                size = 384;
+                reason = "384·안전단계2";
+            } else if (safeLevel(context) >= 1) {
                 size = INPAINT_BASE_SIZE;
-                reason = "448·안전단계";
+                reason = "448·안전단계1";
             } else if (info.totalMem > 0 && info.totalMem < 8L * 1024 * 1024 * 1024) {
                 size = INPAINT_BASE_SIZE;
                 reason = "448·RAM" + (totalGb10 / 10.0) + "GB";
+            } else if (info.availMem > 0 && info.availMem < 22L * 1024 * 1024 * 1024 / 10L) {
+                size = 384;
+                reason = "384·가용" + (availGb10 / 10.0) + "GB";
             } else if (info.availMem > 0 && info.availMem < 3L * 1024 * 1024 * 1024) {
                 size = INPAINT_BASE_SIZE;
                 reason = "448·가용" + (availGb10 / 10.0) + "GB";
@@ -337,6 +343,14 @@ public final class ImageEngine {
     private static volatile String lastPass2Diag = "";
     /** 115 진단용: 이번 작업의 참고 옷 사진 설명(색·디자인). 사진 자체 아님. */
     public static volatile String lastExampleDesc = "";
+    public static volatile String lastLookId = "";
+    /** 156: 의도 플래그(translator가 설정). pass2는 단어가 아니라 의도로 건다. */
+    public static volatile boolean lastSexyRequested = false;
+    public static volatile boolean lastReferenceAsIs = false;
+    /** 158 재검증 진단: 손목 띠 옷 비율과 적용된 트림 경계. -1이면 미측정. */
+    public static volatile float lastRefWristClothRatio = -1f;
+    public static volatile float lastRefTrimBoundary = -1f;
+    public static volatile boolean lastKeepFace = true;
     /** 전용 이미지 JNI 컨텍스트 핸들. 0이면 없음. */
     private static long nativeCtx = 0L;
     private static String nativeModelPath = null;
@@ -450,7 +464,7 @@ public final class ImageEngine {
                 .edit().putInt("image_safe_level", level).apply();
         return "지난번 이미지 작업 중 앱이 종료된 걸 감지했어요. 안전 모드("
                 + (level == 1 ? "낮은 해상도" : "가장 낮은 해상도")
-                + ")로 바꿨어요. 다시 시도해 주세요.";
+                + ")로 바꿨어요. 중단된 카드의 다시 시작을 눌러 이어 돌릴 수 있어요.";
     }
 
     private static int generationSize(Context context, boolean photoEdit) {
@@ -1162,10 +1176,17 @@ public final class ImageEngine {
     private static String tokenDiag(String prompt, String negativePrompt) {
         String example = (lastExampleDesc == null || lastExampleDesc.trim().isEmpty())
                 ? "없음" : lastExampleDesc.trim().replace(' ', '_');
+        // 154(피클): 토큰 수만으로는 경로 재구성이 안 돼 prompt 앞 120자·lookId·keepFace를 남긴다.
+        String p120 = prompt == null ? "" : prompt.trim();
+        if (p120.length() > 120) p120 = p120.substring(0, 120);
         return String.format(java.util.Locale.US,
-                " · promptTok≈%d · negTok≈%d · example=%s",
+                " · promptTok≈%d · negTok≈%d · example=%s · lookId=%s · keepFace=%s"
+                        + " · wristCloth=%.2f · trimB=%.2f · prompt120=%s",
                 ImagePromptTranslator.estimateTokens(prompt),
-                ImagePromptTranslator.estimateTokens(negativePrompt), example);
+                ImagePromptTranslator.estimateTokens(negativePrompt), example,
+                lastLookId == null || lastLookId.isEmpty() ? "없음" : lastLookId,
+                lastKeepFace ? "1" : "0", lastRefWristClothRatio, lastRefTrimBoundary,
+                p120.replace('\n', ' '));
     }
 
     /** 105 진단: 마스크 안 |생성-원본| 평균을 세로 중앙 기준 위/아래로. */
@@ -1324,6 +1345,7 @@ public final class ImageEngine {
                                               StepProgress stepProgress,
                                               boolean keepFace,
                                               String detailPass) throws Exception {
+        lastKeepFace = keepFace;
         if (!NativeSd.available() && !KleinEngine.ready(context)) throw new IllegalStateException(IMG2IMG_UNSUPPORTED_MESSAGE);
         if (!ready(context) && !KleinEngine.ready(context)) throw new IllegalStateException(
                 "사진 수정 전용 모델이 아직 없어요. 이미지 AI 화면에서 Klein 약 5.36GB(또는 SD 약 1.75GB) 모델을 한 번 받아주세요.");
@@ -1364,6 +1386,8 @@ public final class ImageEngine {
         // 잘라낸다. 최종 합성에서도 얼굴·머리카락은 원본 픽셀로 되돌린다.
         useMask = keepFace ? clipFaceFromMask(src, useMask, prompt)
                 : addFaceToMask(src, useMask);
+        // 158: 참고 반소매+깊은 V 마스크 보정(아래 refTopMaskAdjust 주석).
+        useMask = refTopMaskAdjust(src, useMask, prompt, keepFace);
         // 142: Klein이 준비됐으면 참조 편집으로 실제 사진 수정을 돌리고,
         // 마스크 밖은 원본 합성으로 얼굴·배경을 보존한다. 실패하면 기존 SD로 폴백.
         // 149: 폴백 이유를 SD 진단이 덮어써 사라지던 버그 수정. kleinNote로 보존한다.
@@ -1506,7 +1530,8 @@ public final class ImageEngine {
             lastDiagnostic = runDiagnostic();
             Bitmap composited2 = trimBlackBorders(
                     compositeMasked(src, restored, useMask, prompt, keepFace));
-            diagnosticContext = diagnosticContext + genDeltaHair(src, composited2);
+            diagnosticContext = diagnosticContext + tokenDiag(prompt, negativePrompt)
+                    + genDeltaHair(src, composited2);
             lastDiagnostic = runDiagnostic();
             return composited2;
         } finally {
@@ -1699,7 +1724,13 @@ public final class ImageEngine {
             //  ① 섹시룩(130 검증): 프롬프트에 cleavage가 있을 때 — 기하·강도·스텝 그대로
             //  ② 룩별 디테일: ImagePromptTranslator가 만든 detailPass가 있을 때
             //     (교복 칼라·리본, 수트 라펠·타이, 골지·트위드 짜임처럼 넥라인 띠에서 보이는 것만)
-            boolean cleavagePass = lower.contains("cleavage");
+            // 155: 참고 상의/셔츠/반소매 프롬프트에서는 cleavage pass2를 돌리지
+            // 않는다. pass2 프롬프트가 SEXY_CORE+lace dress이고 네거티브에
+            // button-up shirt 금지가 있어 셔츠를 원피스로 밀어낸다(154 실기기).
+            // 156(피클 14:09): 단어 게이트는 실패 판에서 안 걸리고 정당한 섹시에서
+            // 걸리는 양방향 오류라 의도 플래그로 교체. 참고 모드면 무조건 금지.
+            boolean cleavagePass = lastSexyRequested && !lastReferenceAsIs
+                    && lower.contains("cleavage");
             String detail = detailPass == null ? "" : detailPass.trim();
             if (!cleavagePass && detail.isEmpty()) return null;
             // 128: 2패스는 1패스 결과 위에 448 생성을 한 번 더 얹는다(모델은 그대로 들고 있음).
@@ -1784,9 +1815,13 @@ public final class ImageEngine {
             lastRunSteps = progressGrandTotal;
             // 2패스는 좁은 크롭이라 넥라인·가슴골 핵심 문구만 앞세운다.
             // 색은 1패스 프롬프트에서 가져온다(참고 검은 레이스면 black).
-            String color = lower.contains("black") ? "black"
-                    : lower.contains("red") ? "red"
-                    : lower.contains("pink") ? "pink" : "white";
+            // 157: 낱말 경계로 찾는다. 부분일치면 gathered가 red로 읽힌다(피클 지적).
+            String color = lower.matches("(?s).*\\bdark gray\\b.*") ? "dark gray"
+                    : lower.matches("(?s).*\\blight gray\\b.*") ? "light gray"
+                    : lower.matches("(?s).*\\bgray\\b.*") ? "gray"
+                    : lower.matches("(?s).*\\bblack\\b.*") ? "black"
+                    : lower.matches("(?s).*\\bred\\b.*") ? "red"
+                    : lower.matches("(?s).*\\bpink\\b.*") ? "pink" : "white";
             // 130: 2패스가 "black lace dress"처럼 뭉뚱그린 문구로 다시 그려서
             //      어깨(1패스 레이스)와 중앙 V넥(2패스 매끈한 천)의 재질이 끊겼다
             //      (127 실기기). 그래서 1패스 프롬프트에 실제로 들어간 재질 토큰
@@ -1823,6 +1858,7 @@ public final class ImageEngine {
                     "high neckline, collar, turtleneck",
                     "flat chest, small bust, modest bust",
                     "separated breasts, wide gap",
+                    "asymmetric breasts, uneven bust, lopsided",
                     blackAsked ? "" : "black lace",
                     blackAsked ? "" : "dark shadow on chest",
                     "muddy gray skin",
@@ -2252,6 +2288,116 @@ public final class ImageEngine {
      * 자동 마스크든 직접 칠한 마스크든 허리 아래(하단 32%)와 양쪽 팔
      * 바깥쪽은 원본 유지로 되돌려 손이 왜곡되지 않게 한다.
      */
+    /**
+     * 158: 157 실기기에서 프롬프트가 "gray shirt, short sleeves, deep plunging,
+     * visible cleavage"여도 결과가 짙은 녹색 긴소매+가슴골 없음이었다.
+     * 인페인팅은 마스크 실루엣을 채우므로, 원본 옷/팔 영역까지 든 마스크는
+     * 프롬프트와 무관하게 긴소매를 강제하고, 쐐기가 닫혀 있으면 가슴골이
+     * 생길 자리 자체가 없다. 참고 반소매면 몸통 밖 팔 영역을 마스크에서
+     * 빼 원본 팔 피부를 복원하고, 참고 깊은 V면 중앙 쐐기를 연다.
+     */
+    /**
+     * 158 재검증(기하 점검): 옛 경계 |dx|>0.36은 마스크 torsoHalf(0.34~0.40)와
+     * 겹쳐 잘리는 폭이 0~10%뿐이라 팔 띠(dx 0.20~0.36)가 100% 남아 긴소매
+     * 자리가 유지됐다. 경계를 몸통 안쪽으로 좁히되, 피클 손목 비율 분기를
+     * 따른다: 손목 띠 옷 비율 ≥0.60이면 원본 긴소매라 마스크에 팔을 포함해
+     * 맨팔로 덮어쓰고(경계 0.40=트림 없음), ≤0.30이면 원본 맨팔이라 경계
+     * 0.24로 트림해 원본 팔을 복원, 사이는 보류로 경계 0.30 부분 트림.
+     */
+    static float refTrimBoundary(float wristClothRatio) {
+        if (wristClothRatio >= 0.60f) return 0.40f;
+        if (wristClothRatio <= 0.30f) return 0.24f;
+        return 0.30f;
+    }
+
+    static boolean refShortSleeveTrim(float nx, float ny, float fcx, float jaw,
+                                      float boundary) {
+        // 어깨 캡(턱 아래 10% 이내)은 반소매 자리라 남긴다.
+        return ny > jaw + 0.10f && Math.abs(nx - fcx) > boundary;
+    }
+
+    /** 손목 띠(턱+0.24~턱+0.40, |dx| 0.24~0.40)에서 피부색이 아닌 픽셀 비율. */
+    private static float wristClothRatio(Bitmap src, float fcx, float jaw) {
+        if (src == null) return 0.45f;
+        int w = src.getWidth(), h = src.getHeight();
+        int[] px = new int[w * h];
+        src.getPixels(px, 0, w, 0, 0, w, h);
+        long total = 0, cloth = 0;
+        for (int y = 0; y < h; y++) {
+            float ny = (float) y / h;
+            if (ny < jaw + 0.24f || ny > jaw + 0.40f) continue;
+            for (int x = 0; x < w; x++) {
+                float adx = Math.abs((float) x / w - fcx);
+                if (adx < 0.24f || adx > 0.40f) continue;
+                int p = px[y * w + x];
+                int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
+                boolean skin = r > g && g > b && r - b >= 25 && r - b <= 130
+                        && r >= 90;
+                total++;
+                if (!skin) cloth++;
+            }
+        }
+        return total == 0 ? 0.45f : (float) cloth / total;
+    }
+
+    private static Bitmap refTopMaskAdjust(Bitmap src, Bitmap mask, String prompt,
+                                           boolean keepFace) {
+        if (mask == null || !lastReferenceAsIs || prompt == null) return mask;
+        String lower = prompt.toLowerCase(java.util.Locale.ROOT);
+        boolean shortSleeves = lower.contains("short sleeves");
+        boolean deepV = lower.contains("deep plunging") || lower.contains("visible cleavage");
+        if (!shortSleeves && !deepV) return mask;
+        Bitmap copy = mask.copy(Bitmap.Config.ARGB_8888, true);
+        if (copy == null) return mask;
+        int w = copy.getWidth(), h = copy.getHeight();
+        float[] face = src == null ? null : detectFace(src);
+        float fcx = face != null ? face[0] : 0.5f;
+        float fcy = face != null ? face[1] : 0.24f;
+        float fr = face != null ? face[2] : 0.20f;
+        float fy = faceFy(fr, w, h);
+        float jaw = jawY(fcy, fy);
+        float torsoBottom = Math.min(0.88f, jaw + Math.max(0.40f, fy * 2.60f));
+        android.graphics.Canvas canvas = new android.graphics.Canvas(copy);
+        android.graphics.Paint black = new android.graphics.Paint();
+        black.setColor(android.graphics.Color.BLACK);
+        if (deepV) {
+            // 가슴골 쐐기: 턱 아래에서 허리 쪽으로 좁아지는 중앙 삼각형만 연다.
+            android.graphics.Paint white = new android.graphics.Paint(
+                    android.graphics.Paint.ANTI_ALIAS_FLAG);
+            white.setColor(android.graphics.Color.WHITE);
+            // 158 재검증: 쐐기 상단 반폭 0.20(화면 40%)은 머리카락·어깨·
+            // 배경까지 열었다. 반폭 0.11(화면 22%), 깊이 턱+0.28로 좁힌다.
+            android.graphics.Path wedge = new android.graphics.Path();
+            wedge.moveTo(w * (fcx - 0.11f), h * jaw);
+            wedge.lineTo(w * (fcx + 0.11f), h * jaw);
+            wedge.lineTo(w * fcx, h * Math.min(torsoBottom, jaw + 0.28f));
+            wedge.close();
+            canvas.drawPath(wedge, white);
+            if (keepFace) {
+                // 쐐기가 얼굴·턱을 침범하지 않게 턱 위는 다시 닫는다.
+                canvas.drawRect(new android.graphics.RectF(0f, 0f, w, h * jaw), black);
+            }
+        }
+        if (shortSleeves) {
+            float ratio = wristClothRatio(src, fcx, jaw);
+            float boundary = refTrimBoundary(ratio);
+            lastRefWristClothRatio = ratio;
+            lastRefTrimBoundary = boundary;
+            int[] px = new int[w * h];
+            copy.getPixels(px, 0, w, 0, 0, w, h);
+            for (int y = 0; y < h; y++) {
+                float ny = (float) y / h;
+                for (int x = 0; x < w; x++) {
+                    if (refShortSleeveTrim((float) x / w, ny, fcx, jaw, boundary)) {
+                        px[y * w + x] = 0xFF000000;
+                    }
+                }
+            }
+            copy.setPixels(px, 0, w, 0, 0, w, h);
+        }
+        return copy;
+    }
+
     private static Bitmap protectClothingMask(Bitmap source, Bitmap mask, String prompt, boolean keepFace) {
         String lower = prompt == null ? "" : prompt.toLowerCase(java.util.Locale.ROOT);
         boolean clothing = lower.contains("outfit") || lower.contains("clothes")
