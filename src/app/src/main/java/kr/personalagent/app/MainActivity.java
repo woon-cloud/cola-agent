@@ -2789,7 +2789,7 @@ public final class MainActivity extends Activity {
             java.util.Arrays.asList("열기", "화면읽기", "클릭", "아이디클릭", "좌표클릭", "롱프레스",
                     "스와이프", "스크롤", "뒤로", "홈", "입력", "입력칸채우기", "웹검색", "웹읽기",
                     "웹열기", "기억", "기억찾기", "기억수정", "기억삭제", "건의", "알림읽기", "미니앱", "예약", "예약목록", "예약취소",
-                    "전화", "일정", "일정조회", "연락처", "파일", "파일만들기", "파일읽기",
+                    "전화", "일정", "일정조회", "연락처", "파일", "파일만들기", "파일읽기", "계산",
                     "다운로드", "메일"));
 
     /** 도구 줄이 첫 줄이 아니어도 찾아서 실행한다. 아는 도구 이름일 때만 인정한다. */
@@ -3057,7 +3057,7 @@ public final class MainActivity extends Activity {
             // 165 피클 처방: 성공한 예약 도구 없이 완료라고 말하면 실제 등록으로
             // 교체하거나, 등록되지 않았다고 정직하게 바꾼다(거짓 완료 차단).
             if (finalReply != null && !alarmToolSucceeded
-                    && java.util.regex.Pattern.compile("(예약|알람|리마인더).{0,24}(했어요|등록했|걸었|맞췄|완료)")
+                    && java.util.regex.Pattern.compile("(예약|알람|리마인더).{0,24}(했어요|했습니다|등록했|설정했|걸었|걸어뒀|맞췄|맞춰놨|완료)")
                             .matcher(finalReply).find()
                     && !finalReply.contains("못") && !finalReply.contains("안 됐")) {
                 finalReply = LocalTools.isAlarmRequest(userText, System.currentTimeMillis())
@@ -3147,9 +3147,10 @@ public final class MainActivity extends Activity {
             String brain = lastBrainLabel == null || lastBrainLabel.isEmpty()
                     ? "폰 두뇌" : lastBrainLabel;
             String detail = String.format(java.util.Locale.KOREA,
-                    "전체 %.1f초 · %s · 모델준비 %dms · 생성 %dms · %d자/%d토큰 · 서버 %d회 %dms · 도구 %d회 %dms · 서버 %s",
+                    "전체 %.1f초 · %s · 모델준비 %dms · 생성 %dms · %d자/%d토큰 · finish %s · 끊김 %s · 서버 %d회 %dms · 도구 %d회 %dms · 서버 %s",
                     totalMs / 1000.0, brain, LocalBrain.lastLoadMs, LocalBrain.lastGenerateMs,
                     LocalBrain.lastOutChars, LocalBrain.lastMaxTokens,
+                    LocalBrain.lastFinishReason, LocalBrain.lastTruncated ? "있음" : "없음",
                     lastServerCalls, lastServerWaitMs, lastToolCount, lastToolMs,
                     ServerBrain.timingSummary());
             db.audit("chat_timing", detail);
@@ -3383,8 +3384,11 @@ public final class MainActivity extends Activity {
                 }
                 case "예약취소": {
                     // 165: 번호가 없으면 방금/최근 예약 맥락으로 가장 최근 예약을 찾는다.
-                    long taskId = LocalTools.resolveCancelTaskId(arg, db.latestScheduledTaskId());
-                    if (taskId <= 0) return "취소할 예약이 없어요, 승운님. 예약 목록이 비어 있어요.";
+                    long taskId = LocalTools.resolveCancelTaskId(arg, db.latestScheduledTaskId(),
+                            db.listTasks(), System.currentTimeMillis());
+                    if (taskId <= 0) return db.listTasks().isEmpty()
+                            ? "취소할 예약이 없어요, 승운님. 예약 목록이 비어 있어요."
+                            : "그 시간 예약은 못 찾았어요, 승운님. \"예약 목록 보여줘\"로 확인해 주세요.";
                     String[] before = db.taskDetails(taskId);
                     boolean deleted = db.deleteTask(taskId);
                     Scheduler.cancelTask(this, taskId);
@@ -3538,7 +3542,8 @@ public final class MainActivity extends Activity {
         if (text == null) return false;
         String c = compactText(text);
         if (c.contains("취소하지마") || c.contains("멈추지마") || c.contains("그만하지마")) return false;
-        if ((c.contains("예약") || c.contains("알람")) && c.contains("취소")) return false;
+        if ((c.contains("예약") || c.contains("알람") || c.contains("알림")
+                || c.contains("일정") || c.contains("리마인더")) && c.contains("취소")) return false;
         return c.equals("취소") || c.contains("취소해") || c.contains("취소하라고")
                 || c.contains("사진취소") || c.contains("사진수정취소")
                 || c.contains("이미지취소") || c.contains("그림취소")
@@ -3946,7 +3951,8 @@ public final class MainActivity extends Activity {
                 && (text.contains("목록") || text.contains("뭐 있어") || text.contains("보여줘"))) {
             return executeTool("예약목록", "");
         }
-        if ((text.contains("예약") || text.contains("알람"))
+        if ((text.contains("예약") || text.contains("알람") || text.contains("알림")
+                || text.contains("일정") || text.contains("리마인더"))
                 && (text.contains("취소") || text.contains("지워") || text.contains("삭제"))) {
             return executeTool("예약취소", text);
         }
