@@ -2733,7 +2733,7 @@ public final class MainActivity extends Activity {
                 .replaceAll("(?i)\\b(I am|I'm|My name is)\\s+Gemma\\b", "$1 Cola")
                 .replaceAll("감마가 맞아요", "콜라가 맞아요")
                 .replaceAll("감마야~", "콜라야~");
-        // 144 실기기: Kanana가 반말로 답했다. 흔한 반말 표현·어미를 존댓말로 다듬는다.
+        // 작은두뇌가 반말로 답할 때가 있어 흔한 반말 표현·어미를 존댓말로 다듬는다.
         // 145 피클: 정규식 어미 수술은 단어 중간을 깬다. 반말 어미 표로 바꾼다.
         String[][] banmal = {
                 {"너도 알다시피", "승운님도 아시다시피"}, {"알다시피", "아시다시피"},
@@ -2884,9 +2884,9 @@ public final class MainActivity extends Activity {
                 || compactUser.contains("폰두뇌써")
                 || compactUser.startsWith("작은두뇌야") || compactUser.startsWith("작은두뇌로해")
                 || compactUser.contains("작은두뇌해봐") || compactUser.contains("폰으로만")
-                || compactUser.contains("카나나로답") || compactUser.contains("폰으로답")
+                || compactUser.contains("큐웬으로답") || compactUser.contains("폰으로답")
                 || compactUser.contains("서버는쓰지마") || compactUser.contains("큰두뇌써")
-                || compactUser.contains("카나나로해") || compactUser.contains("폰으로해줘");
+                || compactUser.contains("큐웬으로해") || compactUser.contains("폰으로해줘");
         // 질문·부정은 지시가 아니다. 모드를 영구 고정하지 않는다.
         if (compactUser.contains("뭐가좋") || compactUser.contains("가능한기능")
                 || compactUser.contains("방법없") || compactUser.contains("답하지마")
@@ -2958,6 +2958,7 @@ public final class MainActivity extends Activity {
             String basePrompt = prompt;
             String current = prompt;
             String finalReply = null;
+            boolean alarmToolSucceeded = false;
             String lastToolSignature = "";
             int repeatedToolCount = 0;
             try {
@@ -3017,6 +3018,9 @@ public final class MainActivity extends Activity {
                     lastToolSignature = signature;
                     long toolStarted = System.currentTimeMillis();
                     String result = executeTool(tool[0], tool[1]);
+                    if ("예약".equals(tool[0]) && result.contains("예약했어요")) {
+                        alarmToolSucceeded = true;
+                    }
                     lastToolCount++;
                     lastToolMs += System.currentTimeMillis() - toolStarted;
                     boolean toolFailed = result.contains("실패") || result.contains("못 찾")
@@ -3049,6 +3053,16 @@ public final class MainActivity extends Activity {
                 }
             } catch (Throwable e) {
                 finalReply = "두뇌가 잠시 막혔어요. 다시 시도할게요. 한 번만 다시 말해주세요.";
+            }
+            // 165 피클 처방: 성공한 예약 도구 없이 완료라고 말하면 실제 등록으로
+            // 교체하거나, 등록되지 않았다고 정직하게 바꾼다(거짓 완료 차단).
+            if (finalReply != null && !alarmToolSucceeded
+                    && java.util.regex.Pattern.compile("(예약|알람|리마인더).{0,24}(했어요|등록했|걸었|맞췄|완료)")
+                            .matcher(finalReply).find()
+                    && !finalReply.contains("못") && !finalReply.contains("안 됐")) {
+                finalReply = LocalTools.isAlarmRequest(userText, System.currentTimeMillis())
+                        ? executeTool("예약", userText + "|" + userText)
+                        : "예약이 등록되지 않았어요, 승운님. 시간을 다시 말씀해 주시면 바로 등록하고 목록으로 확인할게요.";
             }
             if (LocalBrain.consumeFallbackNotice() && finalReply != null
                     && !finalReply.contains("다른 폰 두뇌로 답했어요")) {
@@ -3198,6 +3212,10 @@ public final class MainActivity extends Activity {
                 case "뒤로": return AgentAccessibilityService.globalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK) ? "뒤로 갔어요." : "앱 제어가 꺼져 있어요.";
                 case "홈": return AgentAccessibilityService.globalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME) ? "홈으로 갔어요." : "앱 제어가 꺼져 있어요.";
                 case "입력": return AgentAccessibilityService.setFocusedText(arg) ? "입력했어요: " + arg : "입력칸을 못 찾았어요. 입력칸을 먼저 눌러주세요.";
+                case "계산": {
+                    String answer = LocalTools.arithmeticAnswer(arg + " 계산해줘");
+                    return answer == null ? "계산식을 못 알아들었어요. 예: [도구:계산:123×456]" : answer;
+                }
                 case "웹검색": return Tools.webSearch(arg);
                 case "웹읽기": return Tools.webRead(arg);
                 case "기억": db.addMemory(arg, "tool"); return "네, 기억해둘게요.";
@@ -3250,11 +3268,26 @@ public final class MainActivity extends Activity {
                     String recurrence = recurrenceRule(arg);
                     String body = recurrence.isEmpty() ? title : "[반복:" + recurrence + "] " + title;
                     long id = db.addTask(title, body, runAt);
-                    Scheduler.scheduleTask(this, id, runAt);
+                    boolean alarmOk = id > 0 && Scheduler.scheduleTask(this, id, runAt);
+                    // 165 질문지 거짓 완료 방지: DB 행·시각·목록·알람 등록을
+                    // 실제로 확인한 뒤에만 예약 완료라고 말한다.
+                    String[] saved = id > 0 ? db.taskDetails(id) : null;
+                    boolean inList = false;
+                    if (saved != null) {
+                        for (String[] t : db.listTasks()) {
+                            if (String.valueOf(id).equals(t[0])) { inList = true; break; }
+                        }
+                    }
+                    boolean verified = alarmOk && saved != null && inList
+                            && Long.parseLong(saved[3]) == runAt;
+                    if (!verified) {
+                        if (id > 0) { db.deleteTask(id); Scheduler.cancelTask(this, id); }
+                        return "예약을 등록하지 못했어요, 승운님. 알람 등록이 확인되지 않아 완료라고 말하지 않을게요. 다시 한 번 말씀해 주세요.";
+                    }
                     String when = new java.text.SimpleDateFormat("M월 d일 HH:mm", java.util.Locale.KOREA)
                             .format(new java.util.Date(runAt));
                     return "'" + title + "' " + (recurrence.isEmpty() ? "" : recurrence + " ")
-                            + when + "에 예약했어요.";
+                            + when + "에 예약했어요. (" + id + "번, \"예약 목록 보여줘\"에서 확인할 수 있어요)";
                 }
                 case "전화": {
                     String number = arg.replaceAll("[^0-9+*#]", "");
@@ -3349,12 +3382,18 @@ public final class MainActivity extends Activity {
                     return sb.toString().trim();
                 }
                 case "예약취소": {
-                    long taskId = parseTaskId(arg);
-                    if (taskId <= 0) return "취소할 예약 번호를 알려주세요. \"예약 목록 보여줘\"로 확인할 수 있어요.";
+                    // 165: 번호가 없으면 방금/최근 예약 맥락으로 가장 최근 예약을 찾는다.
+                    long taskId = LocalTools.resolveCancelTaskId(arg, db.latestScheduledTaskId());
+                    if (taskId <= 0) return "취소할 예약이 없어요, 승운님. 예약 목록이 비어 있어요.";
+                    String[] before = db.taskDetails(taskId);
                     boolean deleted = db.deleteTask(taskId);
                     Scheduler.cancelTask(this, taskId);
-                    return deleted ? taskId + "번 예약을 취소했어요. 걸린 알람도 같이 지웠어요."
-                            : taskId + "번 예약을 못 찾았어요. 혹시 남아 있던 알람은 지웠어요.";
+                    boolean gone = db.taskDetails(taskId) == null;
+                    if (deleted && gone) {
+                        String label = before == null ? "" : " '" + before[0] + "'";
+                        return taskId + "번 예약" + label + "을 취소했어요. 걸린 알람도 같이 지웠어요.";
+                    }
+                    return taskId + "번 예약을 못 찾았어요. 혹시 남아 있던 알람은 지웠어요.";
                 }
                 case "일정조회": {
                     if (checkSelfPermission(android.Manifest.permission.READ_CALENDAR)
@@ -3456,43 +3495,7 @@ public final class MainActivity extends Activity {
     }
 
     private long parseSchedule(String arg) {
-        try {
-            java.util.regex.Matcher clock = java.util.regex.Pattern
-                    .compile("(오전|오후|아침|저녁|밤)?\\s*(\\d{1,2})\\s*시\\s*(\\d{1,2})?\\s*분?")
-                    .matcher(arg);
-            if (clock.find()) {
-                int hour = Integer.parseInt(clock.group(2));
-                int min = clock.group(3) == null ? 0 : Integer.parseInt(clock.group(3));
-                String period = clock.group(1);
-                if (("오후".equals(period) || "저녁".equals(period) || "밤".equals(period)) && hour < 12) hour += 12;
-                if ("오전".equals(period) && hour == 12) hour = 0;
-                java.util.Calendar cal = java.util.Calendar.getInstance();
-                cal.set(java.util.Calendar.HOUR_OF_DAY, hour);
-                cal.set(java.util.Calendar.MINUTE, min);
-                cal.set(java.util.Calendar.SECOND, 0);
-                cal.set(java.util.Calendar.MILLISECOND, 0);
-                if (cal.getTimeInMillis() <= System.currentTimeMillis()) {
-                    cal.add(java.util.Calendar.DAY_OF_YEAR, 1);
-                }
-                if (arg.contains("평일")) {
-                    while (cal.get(java.util.Calendar.DAY_OF_WEEK) == java.util.Calendar.SATURDAY
-                            || cal.get(java.util.Calendar.DAY_OF_WEEK) == java.util.Calendar.SUNDAY) {
-                        cal.add(java.util.Calendar.DAY_OF_YEAR, 1);
-                    }
-                }
-                return cal.getTimeInMillis();
-            }
-            java.util.regex.Matcher every = java.util.regex.Pattern.compile("(\\d+)\\s*(시간|분)마다").matcher(arg);
-            if (every.find()) {
-                long unit = "시간".equals(every.group(2)) ? 3600000L : 60000L;
-                return System.currentTimeMillis() + Long.parseLong(every.group(1)) * unit;
-            }
-            java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+)\\s*시간").matcher(arg);
-            if (m.find()) return System.currentTimeMillis() + Long.parseLong(m.group(1)) * 3600000L;
-            m = java.util.regex.Pattern.compile("(\\d+)\\s*분").matcher(arg);
-            if (m.find()) return System.currentTimeMillis() + Long.parseLong(m.group(1)) * 60000L;
-        } catch (Exception ignored) {}
-        return -1;
+        return LocalTools.parseScheduleMillis(arg, System.currentTimeMillis());
     }
 
     private void startVoiceInput() {
@@ -3535,7 +3538,7 @@ public final class MainActivity extends Activity {
         if (text == null) return false;
         String c = compactText(text);
         if (c.contains("취소하지마") || c.contains("멈추지마") || c.contains("그만하지마")) return false;
-        if (c.contains("예약") && c.contains("취소")) return false;
+        if ((c.contains("예약") || c.contains("알람")) && c.contains("취소")) return false;
         return c.equals("취소") || c.contains("취소해") || c.contains("취소하라고")
                 || c.contains("사진취소") || c.contains("사진수정취소")
                 || c.contains("이미지취소") || c.contains("그림취소")
@@ -3639,6 +3642,16 @@ public final class MainActivity extends Activity {
             return true;
         }
 
+        // 165: 진행 중 작업이 없고 "그거/방금" 취소인데 최근 대화가 예약이면
+        // 방금 만든 예약을 취소한다(번호를 되묻지 않는다).
+        if (active.isEmpty() && (c.contains("그거") || c.contains("방금") || c.contains("아까"))
+                && db.latestScheduledTaskId() > 0) {
+            String recent = String.join(" ", db.recentMessages(6));
+            if (recent.contains("예약") || recent.contains("알람")) {
+                db.addMessage("agent", executeTool("예약취소", text));
+                return true;
+            }
+        }
         cancelAllWork();
         return true;
     }
@@ -3817,6 +3830,23 @@ public final class MainActivity extends Activity {
     }
 
     private String toolAction(String text) {
+        // 165 질문지: 계산·순서 회상·여자친구 이름·알람 등록은 모델에 맡기지 않고
+        // 앱이 직접 처리한다(오답·환각·거짓 완료 방지). 개인정보는 폰 안에서만 쓴다.
+        String calc = LocalTools.arithmeticAnswer(text);
+        if (calc != null) return calc;
+        if (LocalTools.isRecallQuestion(text)) {
+            return LocalTools.recallAnswer(db.recentMessages(8), text);
+        }
+        if (LocalTools.isGirlfriendNameQuestion(text)) {
+            java.util.List<String> memories = new java.util.ArrayList<>();
+            memories.addAll(db.searchOwnerMemories("여자친구", 20));
+            memories.addAll(db.searchOwnerMemories("여친", 20));
+            memories.addAll(db.searchOwnerMemories("", 200));
+            String name = LocalTools.girlfriendNameFromMemories(memories);
+            return name != null
+                    ? "네, 기억해요, 승운님. 여자친구 이름은 " + name + "이에요."
+                    : "여자친구 이름이 제 기억에 없어요, 승운님. 알려주시면 폰 안에만 기억해둘게요.";
+        }
         if (text.contains("기억") && (text.contains("찾아") || text.contains("뭐 있어")
                 || text.contains("보여줘") || text.contains("알려줘"))) {
             String query = text.replace("기억", "").replace("찾아줘", "").replace("찾아", "")
@@ -3912,10 +3942,12 @@ public final class MainActivity extends Activity {
             }
         }
 
-        if (text.contains("예약") && (text.contains("목록") || text.contains("뭐 있어") || text.contains("보여줘"))) {
+        if ((text.contains("예약") || text.contains("알람"))
+                && (text.contains("목록") || text.contains("뭐 있어") || text.contains("보여줘"))) {
             return executeTool("예약목록", "");
         }
-        if (text.contains("예약") && (text.contains("취소") || text.contains("지워") || text.contains("삭제"))) {
+        if ((text.contains("예약") || text.contains("알람"))
+                && (text.contains("취소") || text.contains("지워") || text.contains("삭제"))) {
             return executeTool("예약취소", text);
         }
         if (text.contains("예약") && (text.contains("수정") || text.contains("바꿔"))) {
@@ -3958,9 +3990,7 @@ public final class MainActivity extends Activity {
             String input = text.replace("입력해줘", "").replace("입력해", "").replaceFirst("^입력\\s*", "").trim();
             if (!input.isEmpty()) return executeTool("입력", input);
         }
-        if ((text.contains("알려줘") || text.contains("예약") || text.contains("깨워줘") || text.contains("알람")
-                || text.contains("매일") || text.contains("평일") || text.contains("브리핑") || text.contains("루틴"))
-                && parseSchedule(text) > 0) {
+        if (LocalTools.isAlarmRequest(text, System.currentTimeMillis())) {
             return executeTool("예약", text + "|" + text);
         }
         String[][] apps = {{"네이버","com.nhn.android.search"},{"카카오톡","com.kakao.talk"},{"유튜브","com.google.android.youtube"},{"크롬","com.android.chrome"},{"인스타","com.instagram.android"},{"피클",""},{"뮤즈",""},{"Muse",""}};
@@ -4164,10 +4194,10 @@ public final class MainActivity extends Activity {
         if (compactName.startsWith("감마") || compactName.contains("감마가맞")
                 || compactName.contains("감마야") || compactName.contains("너감마")
                 || compactName.contains("이름이감마") || compactName.contains("감마라고")) {
-            return "저는 " + agent + "예요, 승운님. Gemma·Kanana·Qwen은 두뇌 이름이에요.";
+            return "저는 " + agent + "예요, 승운님. Gemma·Qwen은 두뇌 이름이에요.";
         }
         if (text.length() <= 30 && (compactName.contains("두뇌이름") || compactName.contains("뇌이름")
-                || compactName.contains("카나나야") || compactName.contains("이름이카나나"))) {
+                || compactName.contains("큐웬이야") || compactName.contains("이름이큐웬"))) {
             return "제 이름은 " + agent + "예요, 승운님. 지금 작은 두뇌는 " + LocalBrain.fastBrainName(this)
                     + "이고, 큰 두뇌는 Qwen3.5-9B예요. 두뇌 이름과 제 이름은 달라요.";
         }
@@ -4266,6 +4296,24 @@ public final class MainActivity extends Activity {
         return null;
     }
 
+    /** 165: 여자친구 질문은 관련 기억을 먼저 주입한다(기억이 있어도 못 답하던 문제). */
+    private List<String> memoriesFor(String userText, int max) {
+        List<String> result = new java.util.ArrayList<>();
+        if (userText != null && (userText.contains("여자친구") || userText.contains("여친"))) {
+            for (String m : db.searchOwnerMemories("여자친구", 3)) {
+                if (!result.contains(m)) result.add(m);
+            }
+            for (String m : db.searchOwnerMemories("여친", 3)) {
+                if (!result.contains(m)) result.add(m);
+            }
+        }
+        for (String m : relevant(db.searchOwnerMemories("", 500), userText, max, true)) {
+            if (result.size() >= Math.max(max, 1)) break;
+            if (!result.contains(m)) result.add(m);
+        }
+        return result;
+    }
+
     private List<String> relevant(List<String> items, String query, int max, boolean fillRecent) {
         String normalizedQuery = query == null ? "" : query.toLowerCase(java.util.Locale.ROOT);
         java.util.Set<String> tokens = new java.util.HashSet<>();
@@ -4317,7 +4365,8 @@ public final class MainActivity extends Activity {
                 "패치", "건의", "우편함", "전해줘", "보내줘", "켜줘", "꺼줘", "틀어줘",
                 "걸어줘", "찾아줘", "읽어줘", "입력해", "스크롤", "미니앱", "파일",
                 "일정", "연락처", "알림", "전화", "날씨", "뉴스", "주가", "환율", "가격",
-                "할수있", "가능해", "기능", "티켓", "예매", "주문", "구매", "결제"};
+                "할수있", "가능해", "기능", "티켓", "예매", "주문", "구매", "결제",
+                "순서", "아까", "방금", "기억나", "뭐라고", "알람"};
         for (String k : hard) if (c.contains(k)) return false;
         return true;
     }
@@ -4348,10 +4397,10 @@ public final class MainActivity extends Activity {
         // 145 피클: 지시문은 system(LocalBrain/ServerBrain)이 담당한다.
         // 유저 턴에는 기억·최근 대화·현재 요청만 넣어 복창을 막는다.
         StringBuilder prompt = new StringBuilder();
-        List<String> memories = relevant(db.searchMemories("", 500), userText, 1, true);
+        List<String> memories = memoriesFor(userText, 2);
         if (!memories.isEmpty()) {
             prompt.append("[기억]\n");
-            for (String memory : memories) prompt.append("- ").append(clip(memory, 90)).append("\n");
+            for (String memory : memories) prompt.append("- ").append(clip(memory, 120)).append("\n");
         }
         List<String> messages = db.recentMessages(4); // 150: 6→4, 각 80자
         if (!messages.isEmpty()) {
@@ -4372,7 +4421,7 @@ public final class MainActivity extends Activity {
     private String buildFullPrompt(String userText) {
         String owner = prefs.getString("owner_name", "박승운").trim(); if(owner.isEmpty() || owner.equals("주인") || owner.equals("주인님")) owner="박승운";
         String preference = prefs.getString("owner_preference", "");
-        List<String> memories = relevant(db.searchMemories("", 500), userText, 3, true);
+        List<String> memories = memoriesFor(userText, 3);
         List<String> messages = db.recentMessages(6);
         boolean capabilityQ = userText.contains("할 수 있") || userText.contains("가능해") || userText.contains("뭐 할 수") || userText.contains("기능");
         boolean blogQ = userText.contains("블로그") || userText.contains("티스토리");
