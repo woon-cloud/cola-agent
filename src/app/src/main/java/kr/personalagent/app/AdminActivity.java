@@ -43,10 +43,6 @@ public final class AdminActivity extends Activity {
     private TextView chipNoti;
     private TextView chipBrain;
     private TextView chipCaption;
-    private LinearLayout statusGrid;
-    private static final String[] STATUS_LABELS = {"서버 두뇌", "서버 두뇌 순서", "폰 두뇌"};
-    private final TextView[] gridValues = new TextView[STATUS_LABELS.length];
-    private TextView toggleGridText;
 
     // ③ 내 규칙
     private TextView approvalSub;
@@ -57,10 +53,14 @@ public final class AdminActivity extends Activity {
     // ④ 고급
     private LinearLayout advancedBody;
     private TextView advancedToggle;
-    private TextView brainDownloadValue;
-    private TextView gemmaDownloadValue;
-    private TextView smallDownloadValue;
-    private TextView brainModeValue;
+    // 164: 두뇌 13줄을 폰 두뇌 1줄 + 서버 두뇌 접힌 1줄 + 이미지 엔진 1줄로 정리.
+    private TextView phoneBrainSub;
+    private TextView phoneBrainValue;
+    private TextView serverBrainSub;
+    private TextView serverBrainValue;
+    private LinearLayout serverBrainBody;
+    private boolean serverBrainOpen;
+    private TextView imageEngineValue;
     // 129: 서버 두뇌를 제공자 목록으로 그린다(예전 groqValue·geminiValue 두 줄 대신).
     private final java.util.Map<String, TextView> providerRows = new java.util.HashMap<>();
     private TextView chainValue;
@@ -69,7 +69,6 @@ public final class AdminActivity extends Activity {
     private TextView batteryValue;
     private TextView installValue;
     private TextView exactAlarmValue;
-    private android.widget.Button brainButton;
 
     // 132: 업데이트 버튼 상태(최신이면 비활성, 새 버전 있을 때만 활성)
     private LinearLayout updateRow;
@@ -81,11 +80,9 @@ public final class AdminActivity extends Activity {
 
     private boolean advancedOpen;
     private boolean approvalOpen;
-    private boolean statusOpen;
 
     private static final String PREF_ADVANCED_OPEN = "settings_advanced_open";
     private static final String PREF_APPROVAL_OPEN = "settings_approval_open";
-    private static final String PREF_STATUS_OPEN = "settings_status_open";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -102,7 +99,6 @@ public final class AdminActivity extends Activity {
         // 그대로 드러나 승운님이 민망하다고 하셨다(125 실기기 확인).
         advancedOpen = false;
         approvalOpen = prefs.getBoolean(PREF_APPROVAL_OPEN, false);
-        statusOpen = prefs.getBoolean(PREF_STATUS_OPEN, false);
         buildUi();
         refresh();
     }
@@ -176,27 +172,6 @@ public final class AdminActivity extends Activity {
         chipCaption.setTextColor(UiTheme.CHAT_MUTED);
         chipCaption.setPadding(dp(16), dp(2), dp(16), dp(10));
         card.addView(chipCaption);
-
-        TextView more = new TextView(this);
-        more.setText("나머지 상태 " + STATUS_LABELS.length + "개 보기");
-        more.setTextSize(12.5f);
-        more.setTextColor(UiTheme.CHAT_MUTED);
-        more.setPadding(dp(16), dp(10), dp(16), dp(12));
-        more.setBackground(null);
-        more.setOnClickListener(v -> {
-            statusOpen = !statusOpen;
-            prefs.edit().putBoolean(PREF_STATUS_OPEN, statusOpen).apply();
-            applyStatusOpen();
-        });
-        toggleGridText = more;
-        card.addView(divider());
-        card.addView(more);
-
-        statusGrid = new LinearLayout(this);
-        statusGrid.setOrientation(LinearLayout.VERTICAL);
-        statusGrid.setPadding(dp(16), dp(2), dp(16), dp(12));
-        statusGrid.setVisibility(statusOpen ? View.VISIBLE : View.GONE);
-        card.addView(statusGrid);
     }
 
     private TextView stateChip() {
@@ -218,58 +193,6 @@ public final class AdminActivity extends Activity {
         chip.setTextColor(needAction ? UiTheme.WARM_RED_INK : UiTheme.SAGE_INK);
         chip.setText(needAction ? label + " · 켜기" : label);
         chip.setContentDescription(label + ", " + (on ? "켜짐" : "꺼짐") + ", 버튼");
-    }
-
-    private void applyStatusOpen() {
-        if (statusGrid == null) return;
-        statusGrid.setVisibility(statusOpen ? View.VISIBLE : View.GONE);
-        if (toggleGridText != null) {
-            toggleGridText.setText(statusOpen ? "나머지 상태 접기" : "나머지 상태 " + STATUS_LABELS.length + "개 보기");
-        }
-        if (statusOpen) fillStatusGrid();
-    }
-
-    private void fillStatusGrid() {
-        // 138 피클 정리: 아래 조작 행과 겹치는 상태는 빼고 두뇌 상태만 남긴다.
-        String[] labels = STATUS_LABELS;
-        String[] values = statusValues();
-        if (gridValues[0] == null) {
-            statusGrid.removeAllViews();
-            for (int i = 0; i < labels.length; i += 2) {
-                LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setPadding(0, dp(4), 0, dp(4));
-                for (int j = i; j < i + 2 && j < labels.length; j++) {
-                    LinearLayout cell = new LinearLayout(this);
-                    cell.setOrientation(LinearLayout.VERTICAL);
-                    TextView label = new TextView(this);
-                    label.setText(labels[j]);
-                    label.setTextSize(11);
-                    label.setTextColor(UiTheme.CHAT_MUTED);
-                    cell.addView(label);
-                    TextView value = new TextView(this);
-                    value.setTextSize(12);
-                    value.setTextColor(UiTheme.CHAT_TEXT);
-                    value.setSingleLine(true);
-                    value.setEllipsize(TextUtils.TruncateAt.END);
-                    cell.addView(value);
-                    gridValues[j] = value;
-                    row.addView(cell, new LinearLayout.LayoutParams(
-                            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                }
-                statusGrid.addView(row);
-            }
-        }
-        for (int i = 0; i < gridValues.length; i++) {
-            if (gridValues[i] != null) gridValues[i].setText(values[i]);
-        }
-    }
-
-    private String[] statusValues() {
-        return new String[]{
-                ServerBrain.statusSummary(this),
-                ServerBrain.chainSummary(this),
-                LocalBrain.ready9(this) ? "큰 두뇌 준비됨" : LocalBrain.readyFast(this) ? "작은 두뇌 " + LocalBrain.fastBrainName(this) + " 준비됨" : "준비 안 됨"};
     }
 
     // ── ② 기능 바로가기 ─────────────────────────────────────────────────
@@ -450,102 +373,32 @@ public final class AdminActivity extends Activity {
         card.addView(advancedBody);
 
         groupCaption(advancedBody, "두뇌");
-        brainDownloadValue = navRowValue(advancedBody, "큰 두뇌 받기", () -> {
-            if (LocalBrain.ready9(this)) {
-                Toast.makeText(this, "이미 최신 두뇌예요.", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            if (LocalBrain.downloading) {
-                Toast.makeText(this, "이미 받는 중이에요.", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            Toast.makeText(this, "두뇌 다운로드 시작했어요. 다른 앱 써도 계속 받아요.",
-                    Toast.LENGTH_LONG).show();
-            android.content.Intent i = new android.content.Intent(this, AgentForegroundService.class);
-            i.setAction(AgentForegroundService.ACTION_DOWNLOAD_BRAIN);
-            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
+        // 164: 폰 두뇌 한 줄. 부제=모델 준비 요약, 값=두뇌 모드, 탭=받기·모드 다이얼로그.
+        LinearLayout phoneRow = navRow(advancedBody, "폰 두뇌", "", "", this::showPhoneBrainDialog);
+        phoneBrainSub = (TextView) ((ViewGroup) phoneRow.getChildAt(0)).getChildAt(1);
+        phoneBrainValue = (TextView) phoneRow.getChildAt(phoneRow.getChildCount() - 2);
+        // 164: 서버 두뇌는 접힌 한 줄. 펼치면 제공자·순서·용도·안내문이 나온다.
+        LinearLayout serverRow = navRow(advancedBody, "서버 두뇌", "", "", () -> {
+            serverBrainOpen = !serverBrainOpen;
+            applyServerBrainOpen();
         });
-        // 144: Gemma 줄 제거 — 작은두뇌는 Kanana 하나로 통일한다.
-        smallDownloadValue = navRowValue(advancedBody, "작은 두뇌 Kanana-2-3B 받기", () -> {
-            if (LocalBrain.readyKanana(this)) {
-                Toast.makeText(this, "작은 두뇌는 이미 Kanana-2-3B예요. Qwen 폴백과 큰 두뇌 9B는 그대로예요. Powered by Kanana", Toast.LENGTH_LONG).show();
-                return;
-            }
-            if (LocalBrain.downloading) {
-                new AlertDialog.Builder(this).setTitle("두뇌 받는 중")
-                        .setMessage("진행률은 상단바에서 볼 수 있어요. 취소해도 이어받을 수 있어요.")
-                        .setPositiveButton("취소하기", (d, w) -> LocalBrain.cancelDownload())
-                        .setNegativeButton("계속 받기", null).show();
-                return;
-            }
-            long free = getFilesDir().getUsableSpace();
-            long part = LocalBrain.kananaPartBytes(this);
-            boolean enough = free > (LocalBrain.KANANA_BYTES - part) + 500_000_000L;
-            new AlertDialog.Builder(this).setTitle("작은 두뇌 바꾸기")
-                    .setMessage(String.format(java.util.Locale.KOREA,
-                            "Kanana-2-3B 약 2.2GB를 받아 해시 검증 후 작은두뇌로 써요(Powered by Kanana, 개인 사용). Qwen3.5-2B는 폴백으로 유지돼요. 지금 남은 공간 약 %.1fGB예요. 실패하면 기존 두뇌 그대로예요.%s",
-                            free / 1e9, enough ? "" : "\n\n공간이 부족해요."))
-                    .setPositiveButton(enough ? "받기" : "확인", (d, w) -> {
-                        if (!enough) return;
-                        android.content.Intent i = new android.content.Intent(this, AgentForegroundService.class);
-                        i.setAction(AgentForegroundService.ACTION_DOWNLOAD_SMALL);
-                        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
-                    })
-                    .setNegativeButton("취소", null).show();
-        });
-        navRowValue(advancedBody, "새 이미지 엔진 받기 (Klein 시험)", () -> {
-            if (KleinEngine.downloading) {
-                new AlertDialog.Builder(this).setTitle("새 이미지 엔진 받는 중")
-                        .setMessage("진행률은 상단바 알림에서 볼 수 있어요. 취소해도 받은 만큼은 남아서 다시 누르면 이어받아요.")
-                        .setPositiveButton("취소하기", (d, w) -> { KleinEngine.cancelDownload();
-                            Toast.makeText(this, "취소했어요. 다시 누르면 이어받아요.", Toast.LENGTH_LONG).show(); })
-                        .setNegativeButton("계속 받기", null).show();
-                return;
-            }
-            if (KleinEngine.ready(this)) {
-                Toast.makeText(this, KleinEngine.loadLibrary(this)
-                        ? "새 이미지 엔진이 준비됐어요."
-                        : "파일은 있는데 엔진 로드에 실패했어요: " + KleinEngine.lastLoadError + " 기존 엔진은 그대로예요.", Toast.LENGTH_LONG).show();
-                return;
-            }
-            long free = getFilesDir().getUsableSpace();
-            long have = KleinEngine.downloadedBytes(this);
-            boolean enough = free > (KleinEngine.TOTAL_BYTES - have) + 500_000_000L;
-            new AlertDialog.Builder(this).setTitle("새 이미지 엔진 받기")
-                    .setMessage(String.format(java.util.Locale.KOREA,
-                            "모델 세트 약 %.1fGB예요(엔진은 앱에 들어 있어요). 지금 남은 공간 약 %.1fGB, 이미 받은 건 약 %.1fGB예요. 이어받기와 해시 검증을 하고, 실패해도 기존 이미지 엔진은 그대로예요.%s",
-                            KleinEngine.TOTAL_BYTES / 1e9, free / 1e9, have / 1e9,
-                            enough ? "" : "\n\n공간이 부족해 지금은 받을 수 없어요."))
-                    .setPositiveButton(enough ? "받기" : "확인", (d, w) -> {
-                        if (!enough) return;
-                        Toast.makeText(this, "새 이미지 엔진 받기 시작했어요. 다른 앱 써도 계속 받아요.", Toast.LENGTH_LONG).show();
-                        android.content.Intent i = new android.content.Intent(this, AgentForegroundService.class);
-                        i.setAction(AgentForegroundService.ACTION_DOWNLOAD_KLEIN);
-                        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
-                    })
-                    .setNegativeButton("취소", null).show();
-        });
-        brainButton = null;
-        brainModeValue = navRowValue(advancedBody, "두뇌 모드", () -> {
-            String[] modeValues = {"auto", "phone", "server", "fast", "big"};
-            int idx = java.util.Arrays.asList(modeValues)
-                    .indexOf(prefs.getString("brain_mode", "auto"));
-            String next = modeValues[(idx < 0 ? 0 : idx + 1) % modeValues.length];
-            prefs.edit().putString("brain_mode", next).apply();
-            Toast.makeText(this, "두뇌 모드: " + brainModeLabel(next), Toast.LENGTH_SHORT).show();
-            refresh();
-        });
+        serverBrainSub = (TextView) ((ViewGroup) serverRow.getChildAt(0)).getChildAt(1);
+        serverBrainValue = (TextView) serverRow.getChildAt(serverRow.getChildCount() - 2);
+        serverBrainBody = new LinearLayout(this);
+        serverBrainBody.setOrientation(LinearLayout.VERTICAL);
+        serverBrainBody.setVisibility(View.GONE);
+        advancedBody.addView(serverBrainBody);
         // 129: 무료 서버 두뇌를 여러 개 붙일 수 있게 제공자마다 한 줄.
         // 한도가 찬 두뇌는 스스로 쉬고 다음 두뇌로 넘어가므로, 승운님은 키만 넣으면 된다.
         providerRows.clear();
         for (ServerBrain.Provider p : ServerBrain.providers()) {
             final ServerBrain.Provider provider = p;
-            TextView value = navRowValue(advancedBody, ServerBrain.displayLabel(this, p),
+            TextView value = navRowValue(serverBrainBody, ServerBrain.displayLabel(this, p),
                     () -> showProviderDialog(provider));
             providerRows.put(p.id, value);
         }
-        chainValue = navRowValue(advancedBody, "두뇌 순서", this::showChainDialog);
-        roleValue = navRowValue(advancedBody, "두뇌 용도", this::showRoleDialog);
+        chainValue = navRowValue(serverBrainBody, "두뇌 순서", this::showChainDialog);
+        roleValue = navRowValue(serverBrainBody, "두뇌 용도", this::showRoleDialog);
 
         TextView privacy = new TextView(this);
         privacy.setText("한도가 찬 두뇌는 잠시 쉬고 다음 두뇌로 넘어가요. 키는 이 휴대폰 안에만 저장되고 백업에도 안 들어가요. "
@@ -554,7 +407,14 @@ public final class AdminActivity extends Activity {
         privacy.setTextColor(UiTheme.CHAT_FAINT);
         privacy.setLineSpacing(0, 1.3f);
         privacy.setPadding(dp(16), dp(2), dp(16), dp(10));
-        advancedBody.addView(privacy);
+        serverBrainBody.addView(privacy);
+
+        groupCaption(advancedBody, "사진");
+        // 164: 이미지 엔진 한 줄(SD1.5 인페인팅). 탭하면 이미지 AI 화면으로 간다.
+        LinearLayout imageRow = navRow(advancedBody, "이미지 엔진",
+                "SD1.5 인페인팅 · 약 1.75GB", "",
+                () -> startActivity(new Intent(this, ImageAiActivity.class)));
+        imageEngineValue = (TextView) imageRow.getChildAt(imageRow.getChildCount() - 2);
 
         groupCaption(advancedBody, "연결 · 권한");
         suggestionValue = navRowValue(advancedBody, "건의 연결", this::showTokenDialog);
@@ -647,7 +507,6 @@ public final class AdminActivity extends Activity {
                     : off + "개가 꺼져 있어요 — 눌러서 켜기");
             chipCaption.setTextColor(off == 0 ? UiTheme.CHAT_MUTED : UiTheme.CHAT_ACCENT);
         }
-        if (statusGrid != null && statusGrid.getVisibility() == View.VISIBLE) fillStatusGrid();
 
         if (approvalSub != null) {
             int ask = 0;
@@ -681,20 +540,13 @@ public final class AdminActivity extends Activity {
                     TextUtils.TruncateAt.END).toString());
         }
 
-        if (brainDownloadValue != null) {
-            brainDownloadValue.setText(LocalBrain.ready9(this) ? "준비됨 ✓ 최신"
-                    : LocalBrain.downloading ? "받는 중…" : "약 5.7GB");
+        if (phoneBrainSub != null) phoneBrainSub.setText(phoneBrainSummary());
+        if (phoneBrainValue != null) {
+            phoneBrainValue.setText(brainModeLabel(prefs.getString("brain_mode", "auto")));
         }
-        if (smallDownloadValue != null) {
-            smallDownloadValue.setText(LocalBrain.readyKanana(this) ? "사용 중 ✓ Kanana-2-3B"
-                    : LocalBrain.downloading ? "받는 중… 눌러서 취소"
-                    : LocalBrain.kananaPartBytes(this) > 0
-                            ? "이어받기 · " + (LocalBrain.kananaPartBytes(this) * 100 / LocalBrain.KANANA_BYTES) + "% 받음"
-                            : "약 2.2GB · 한국어·도구호출");
-        }
-        if (brainModeValue != null) {
-            brainModeValue.setText(brainModeLabel(prefs.getString("brain_mode", "auto")));
-        }
+        if (serverBrainSub != null) serverBrainSub.setText(ServerBrain.statusSummary(this));
+        if (serverBrainValue != null) serverBrainValue.setText(ServerBrain.chainSummary(this));
+        if (imageEngineValue != null) imageEngineValue.setText(imageEngineStatus());
         for (ServerBrain.Provider p : ServerBrain.providers()) {
             TextView row = providerRows.get(p.id);
             if (row != null) row.setText(ServerBrain.rowStatus(this, p));
@@ -718,6 +570,153 @@ public final class AdminActivity extends Activity {
             exactAlarmValue.setText(onOff(Build.VERSION.SDK_INT < Build.VERSION_CODES.S
                     || (alarm != null && alarm.canScheduleExactAlarms())));
         }
+    }
+
+    // ── 164: 폰 두뇌·서버 두뇌·이미지 엔진 한 줄씩 ─────────────────────
+    private void applyServerBrainOpen() {
+        if (serverBrainBody != null) {
+            serverBrainBody.setVisibility(serverBrainOpen ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    /** 폰 두뇌 부제: 큰두뇌·작은두뇌 준비 상태를 한 줄로. */
+    private String phoneBrainSummary() {
+        if (LocalBrain.downloading) return "두뇌 받는 중… 상단바에서 진행률 확인";
+        String big = LocalBrain.ready9(this) ? "큰두뇌 준비됨" : "큰두뇌 받기 필요(약 5.7GB)";
+        String small;
+        if (LocalBrain.readyKanana(this)) small = "작은두뇌 Kanana-2-3B 사용 중";
+        else if (LocalBrain.kananaPartBytes(this) > 0) {
+            small = "작은두뇌 이어받기 "
+                    + (LocalBrain.kananaPartBytes(this) * 100 / LocalBrain.KANANA_BYTES) + "% 받음";
+        } else if (LocalBrain.readyFast(this)) {
+            small = "작은두뇌 " + LocalBrain.fastBrainName(this) + " 준비됨";
+        } else small = "작은두뇌 Kanana 받기 필요(약 2.2GB)";
+        return big + " · " + small;
+    }
+
+    private String imageEngineStatus() {
+        if (ImageEngine.ready(this)) return "준비됨 ✓";
+        long have = ImageEngine.downloadedBytes(this);
+        long total = ImageEngine.selectedModelBytes(this);
+        if (have > 0 && total > 0) return "이어받기 · " + (have * 100 / total) + "% 받음";
+        return "받기 필요";
+    }
+
+    /** 폰 두뇌 탭: 받기 두 가지와 두뇌 모드를 한 다이얼로그에서 고른다. */
+    private void showPhoneBrainDialog() {
+        String[] items = {
+                "큰두뇌 받기" + (LocalBrain.ready9(this) ? " · 준비됨 ✓ 최신" : " · 약 5.7GB"),
+                "작은두뇌 Kanana-2-3B 받기" + (LocalBrain.readyKanana(this)
+                        ? " · 사용 중 ✓" : " · 약 2.2GB"),
+                // 164: Qwen3.5-4B는 통합 확정이 아니라 한국어 속도·품질 측정용 시험이다.
+                LocalBrain.readyQwen4(this)
+                        ? "Qwen3.5-4B 시험 " + (LocalBrain.qwen4Trial(this) ? "끄기 · 켜짐" : "켜기 · 꺼짐")
+                        : "Qwen3.5-4B 시험 받기 · 약 2.6GB",
+                "두뇌 모드 · " + brainModeLabel(prefs.getString("brain_mode", "auto"))};
+        new AlertDialog.Builder(this)
+                .setTitle("폰 두뇌")
+                .setItems(items, (dialog, which) -> {
+                    if (which == 0) downloadBigBrain();
+                    else if (which == 1) downloadSmallBrain();
+                    else if (which == 2) qwen4TrialAction();
+                    else showBrainModeDialog();
+                })
+                .setNegativeButton("닫기", null)
+                .show();
+    }
+
+    /** 두뇌 모드 5선택지. brain_mode 키·값(auto/phone/server/fast/big)은 그대로다. */
+    private void showBrainModeDialog() {
+        String[] modeValues = {"auto", "phone", "server", "fast", "big"};
+        String[] labels = new String[modeValues.length];
+        for (int i = 0; i < modeValues.length; i++) labels[i] = brainModeLabel(modeValues[i]);
+        int checked = java.util.Arrays.asList(modeValues)
+                .indexOf(prefs.getString("brain_mode", "auto"));
+        new AlertDialog.Builder(this)
+                .setTitle("두뇌 모드")
+                .setSingleChoiceItems(labels, checked < 0 ? 0 : checked, (dialog, which) -> {
+                    prefs.edit().putString("brain_mode", modeValues[which]).apply();
+                    Toast.makeText(this, "두뇌 모드: " + labels[which], Toast.LENGTH_SHORT).show();
+                    dialog.dismiss();
+                    refresh();
+                })
+                .setNegativeButton("취소", null)
+                .show();
+    }
+
+    private void downloadBigBrain() {
+        if (LocalBrain.ready9(this)) {
+            Toast.makeText(this, "이미 최신 두뇌예요.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (LocalBrain.downloading) {
+            Toast.makeText(this, "이미 받는 중이에요.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Toast.makeText(this, "두뇌 다운로드 시작했어요. 다른 앱 써도 계속 받아요.",
+                Toast.LENGTH_LONG).show();
+        android.content.Intent i = new android.content.Intent(this, AgentForegroundService.class);
+        i.setAction(AgentForegroundService.ACTION_DOWNLOAD_BRAIN);
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
+    }
+
+    private void downloadSmallBrain() {
+        if (LocalBrain.readyKanana(this)) {
+            Toast.makeText(this, "작은 두뇌는 이미 Kanana-2-3B예요. Qwen 폴백과 큰 두뇌 9B는 그대로예요. Powered by Kanana", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (LocalBrain.downloading) {
+            new AlertDialog.Builder(this).setTitle("두뇌 받는 중")
+                    .setMessage("진행률은 상단바에서 볼 수 있어요. 취소해도 이어받을 수 있어요.")
+                    .setPositiveButton("취소하기", (d, w) -> LocalBrain.cancelDownload())
+                    .setNegativeButton("계속 받기", null).show();
+            return;
+        }
+        long free = getFilesDir().getUsableSpace();
+        long part = LocalBrain.kananaPartBytes(this);
+        boolean enough = free > (LocalBrain.KANANA_BYTES - part) + 500_000_000L;
+        new AlertDialog.Builder(this).setTitle("작은 두뇌 바꾸기")
+                .setMessage(String.format(java.util.Locale.KOREA,
+                        "Kanana-2-3B 약 2.2GB를 받아 해시 검증 후 작은두뇌로 써요(Powered by Kanana, 개인 사용). Qwen3.5-2B는 폴백으로 유지돼요. 지금 남은 공간 약 %.1fGB예요. 실패하면 기존 두뇌 그대로예요.%s",
+                        free / 1e9, enough ? "" : "\n\n공간이 부족해요."))
+                .setPositiveButton(enough ? "받기" : "확인", (d, w) -> {
+                    if (!enough) return;
+                    android.content.Intent i = new android.content.Intent(this, AgentForegroundService.class);
+                    i.setAction(AgentForegroundService.ACTION_DOWNLOAD_SMALL);
+                    if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
+                })
+                .setNegativeButton("취소", null).show();
+    }
+
+    /** 164: Qwen3.5-4B 시험 받기/켜기/끄기. 측정 전에는 통합하지 않는다. */
+    private void qwen4TrialAction() {
+        if (LocalBrain.readyQwen4(this)) {
+            boolean on = !LocalBrain.qwen4Trial(this);
+            LocalBrain.setQwen4Trial(this, on);
+            Toast.makeText(this, on
+                    ? "Qwen3.5-4B 시험을 켰어요. 빠른 답에서 먼저 써보고, 끄면 Kanana로 돌아가요."
+                    : "Qwen3.5-4B 시험을 껐어요. 작은두뇌는 Kanana예요.", Toast.LENGTH_LONG).show();
+            refresh();
+            return;
+        }
+        if (LocalBrain.downloading) {
+            Toast.makeText(this, "이미 두뇌를 받는 중이에요.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        long free = getFilesDir().getUsableSpace();
+        long part = LocalBrain.qwen4PartBytes(this);
+        boolean enough = free > (LocalBrain.QWEN4_BYTES - part) + 500_000_000L;
+        new AlertDialog.Builder(this).setTitle("Qwen3.5-4B 시험 받기")
+                .setMessage(String.format(java.util.Locale.KOREA,
+                        "측정용 시험 두뇌 약 2.6GB를 받아 해시 검증해요. 받아도 바로 바뀌지 않고, 시험을 켰을 때만 빠른 답에서 먼저 써요. 지금 남은 공간 약 %.1fGB예요.%s",
+                        free / 1e9, enough ? "" : "\n\n공간이 부족해요."))
+                .setPositiveButton(enough ? "받기" : "확인", (d, w) -> {
+                    if (!enough) return;
+                    android.content.Intent i = new android.content.Intent(this, AgentForegroundService.class);
+                    i.setAction(AgentForegroundService.ACTION_DOWNLOAD_QWEN4);
+                    if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
+                })
+                .setNegativeButton("취소", null).show();
     }
 
     // ── 서버 두뇌 연결(129: 제공자 공통) ─────────────────────────────
