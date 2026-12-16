@@ -31,7 +31,7 @@ public final class OutfitTaxonomy {
     public static final String POSITIVE_GUARD = "opaque fabric, fully clothed";
     public static final String MALE_GUARD_NEG = "cleavage, breasts, feminine dress, high heels";
     public static final String FEMALE_CUES = "여자|여성|누나|언니|그녀|원피스|치마|스커트|하이힐|레이스|홀터넥|튜브톱|오프숄더|가슴골|브라|란제리|슬립|잠옷룩|교복룩";
-    public static final String MALE_CUES = "남자|남성|남친|오빠|수트|정장|슈트|넥타이|슬랙스|셔츠|후드|레더 자켓|가죽 자켓|남자 잠옷|남자 파자마|맨투맨|군복";
+    public static final String MALE_CUES = "남자|남성|남친|오빠|수트|정장|슈트|넥타이|슬랙스|후드|레더 자켓|가죽 자켓|남자 잠옷|남자 파자마|맨투맨|군복";
 
     public static final class Look {
         public final String id, gender, category, label, aliases;
