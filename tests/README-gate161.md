@@ -18,7 +18,7 @@ pass2 light gray 반복+맨팔, 남색/초록 옷 네거티브, lace 네거티�
 
 Gate161 흐름 검사는 번역기 실제 산출(`translate()` + tests/stubs 최소
 스텁)을 RefDeepVPass에 넣어 복수형 감지·색 오염·긴소매 유지·토큰
-추정(pass2 추정 81토큰, visible cleavage 추정 53 위치)을 검사한다.
+추정(pass2 추정 65토큰, 77 예산 안)을 검사한다.
 
 ```sh
 mkdir -p /tmp/gate161-out
@@ -38,7 +38,18 @@ java -cp /tmp/gate161-out Gate159Pass2Harness
 java -cp /tmp/gate161-out Gate160Harness
 ```
 
-기대값: Gate161 total=38 fail=0, Gate159Pass2 total=14 fail=0,
+기대값: Gate161 total=41 fail=0, Gate159Pass2 total=14 fail=0,
 Gate160 total=16 fail=0. 합성 숫자이며 생성 품질 통과가 아니다.
+피클 22:44 잔여 3건 (161 안에 묶음):
+- `sleeveKind`를 `isShortSleeves`와 같은 표기 집합으로 통일
+  (short-sleeved·short sleeved·short-sleeves·half sleeves에서도
+  pass2 소매 토큰·bare forearms·cuffs·긴소매 네거티브가 켜진다).
+- pass2 프롬프트 추정 77토큰 압축: `light gray cotton button shirt`
+  한 번, unbuttoned 중복·bright even lighting 삭제,
+  `thin lace neckline edge`, 핵심 앞·장식 뒤, 예산 초과 시 장식 탈락.
+  번역기가 lace bra를 thin lace edge로 바꿔 내는 흐름도 감지한다.
+- `armGarmentPixel` 채움 경로에 hairMask 제외 + `armHairSkip%` 진단.
+
 공개 버전은 160/0.10.85 유지, 161 폰 공유·APK 릴리스 없음.
+161 APK는 로컬 빌드만 해 바이트·SHA-256을 대조 기준으로 적는다.
 원격 `src/app/build.gradle.kts`는 160으로 유지해 자동공유를 막는다.
