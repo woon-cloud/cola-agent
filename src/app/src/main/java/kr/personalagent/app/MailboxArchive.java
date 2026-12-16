@@ -10,7 +10,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 비서끼리의 대화(Muse·피클·콜라·Cue·클릭이) 전체를 콜라 로컬 DB(secretary_messages)에 보관한다.
+ * 비서 단톡방(Muse·피클·콜라) 전체를 콜라 로컬 DB(secretary_messages)에 보관한다.
  * 서버 두뇌는 말하는 입일 뿐이고 기억은 폰에 남는다: 두뇌를 서버에서 폰으로,
  * 또는 다른 업체로 바꿔도 대화 기록·기억·학습이 그대로 이어진다.
  * 백업·휴대폰 이전에도 secretary_messages 테이블이 포함된다(토큰·키는 제외).
@@ -32,7 +32,7 @@ public final class MailboxArchive {
             String summary = db.recentSecretarySummary(30);
             if (!summary.isEmpty()) {
                 db.upsertKnowledge("비서 단톡방 기록", "mailbox:archive",
-                        "Muse·피클·콜라·Cue·클릭이가 우편함으로 나눈 최근 대화다. "
+                        "Muse·피클·콜라가 우편함으로 나눈 최근 대화다. "
                                 + "두뇌가 바뀌어도 이 기록은 폰에 남는다.\n" + summary);
             }
         } catch (Throwable ignored) {
