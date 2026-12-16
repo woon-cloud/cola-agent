@@ -23,6 +23,53 @@ public final class RefDeepVPass {
         return prompt == null ? "" : prompt.toLowerCase(Locale.ROOT);
     }
 
+    /** t-shirt의 shirt 부분일치를 셔츠로 세지 않는다(클릭이 경계). */
+    static boolean hasShirt(String lower) {
+        return java.util.regex.Pattern.compile("(?<![a-z-])shirt\\b")
+                .matcher(lower).find();
+    }
+
+    static boolean hasBlouse(String lower) {
+        return java.util.regex.Pattern.compile("\\bblouse\\b")
+                .matcher(lower).find();
+    }
+
+    private static int garmentIndex(String lower) {
+        int best = -1;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(?<![a-z-])(shirt|blouse)\\b").matcher(lower);
+        if (m.find()) best = m.start();
+        return best;
+    }
+
+    /**
+     * 소매 판정: 옷 명사에 가장 가깝게 붙은 소매 표현이 이긴다.
+     * "long sleeves, gray short sleeves shirt"는 반소매,
+     * "short sleeves, gray long sleeves shirt"는 긴소매다.
+     * 명사에 붙은 표현이 없으면 뒤에 나온 표현(정정)을 따른다.
+     */
+    static String sleeveKind(String lower) {
+        String[] kinds = {"short", "long"};
+        int garment = garmentIndex(lower);
+        String best = "";
+        int bestEnd = -1;
+        String last = "";
+        int lastAt = -1;
+        for (String kind : kinds) {
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("\\b" + kind + "[- ]sleeves?\\b").matcher(lower);
+            while (m.find()) {
+                if (m.start() > lastAt) { lastAt = m.start(); last = kind; }
+                if (garment >= 0 && m.end() <= garment
+                        && garment - m.end() <= 30 && m.end() > bestEnd) {
+                    bestEnd = m.end();
+                    best = kind;
+                }
+            }
+        }
+        return best.isEmpty() ? last : best;
+    }
+
     /** 참고 모드 + 셔츠 + 깊은V + 가슴골이 모두 있을 때만 2패스를 연다. */
     public static boolean gate(boolean referenceAsIs, String prompt) {
         String lower = low(prompt);
@@ -30,7 +77,7 @@ public final class RefDeepVPass {
                 || lower.contains("deep v-neckline")
                 || lower.contains("plunging neckline");
         return referenceAsIs && deepV && lower.contains("cleavage")
-                && (lower.contains("shirt") || lower.contains("blouse"));
+                && (hasShirt(lower) || hasBlouse(lower));
     }
 
     private static final String[] COLORS = {
@@ -39,22 +86,41 @@ public final class RefDeepVPass {
             "pink", "yellow", "purple", "orange"};
 
     /**
-     * 옷 색은 프롬프트에서 가장 먼저 나오는 색 단어로 잡는다.
-     * "green shirt, black stripe trim"이면 green, 색이 없으면 ""(고정 금지).
+     * 옷 색은 옷 명사(shirt/blouse)에 가장 가깝게 붙은 색으로 잡는다.
+     * "green background, gray shirt"는 gray, "gray shirt, black stripe
+     * trim"도 gray다(클릭이 경계: 배경 색 단어가 먼저 나와도 옷 색이
+     * 아니다). 명사에 붙은 색이 없으면 배경/줄무늬 수식이 아닌 첫 색,
+     * 그것도 없으면 ""(고정 금지).
      */
     public static String garmentColor(String prompt) {
         String lower = low(prompt);
+        int garment = garmentIndex(lower);
         String best = "";
-        int bestIdx = Integer.MAX_VALUE;
+        int bestEnd = -1;
+        String fallback = "";
+        int fallbackIdx = Integer.MAX_VALUE;
         for (String color : COLORS) {
             java.util.regex.Matcher m = java.util.regex.Pattern
                     .compile("\\b" + color + "\\b").matcher(lower);
-            if (m.find() && m.start() < bestIdx) {
-                bestIdx = m.start();
-                best = "grey".equals(color) ? "gray" : color;
+            while (m.find()) {
+                String name = "grey".equals(color) ? "gray" : color;
+                if (garment >= 0 && m.end() <= garment
+                        && garment - m.end() <= 36 && m.end() > bestEnd) {
+                    bestEnd = m.end();
+                    best = name;
+                }
+                String after = lower.substring(m.end(),
+                        Math.min(lower.length(), m.end() + 18));
+                boolean modifier = after.contains("background")
+                        || after.contains("stripe") || after.contains("trim")
+                        || after.contains("hair") || after.contains("bra");
+                if (!modifier && m.start() < fallbackIdx) {
+                    fallbackIdx = m.start();
+                    fallback = name;
+                }
             }
         }
-        return best;
+        return best.isEmpty() ? fallback : best;
     }
 
     /** 1패스 프롬프트에 실제로 있는 색·소매·디테일만 상속한 pass2 프롬프트. */
@@ -63,12 +129,9 @@ public final class RefDeepVPass {
         StringBuilder out = new StringBuilder();
         String color = garmentColor(lower);
         if (!color.isEmpty()) out.append(color).append(' ');
-        if (lower.contains("short sleeves") || lower.contains("short-sleeve")) {
-            out.append("short-sleeve ");
-        } else if (lower.contains("long sleeves") || lower.contains("long-sleeve")) {
-            out.append("long-sleeve ");
-        }
-        out.append(lower.contains("blouse") && !lower.contains("shirt")
+        String sleeve = sleeveKind(lower);
+        if (!sleeve.isEmpty()) out.append(sleeve).append("-sleeve ");
+        out.append(hasBlouse(lower) && !hasShirt(lower)
                 ? "blouse" : "button shirt");
         if (lower.contains("stripe")) {
             out.append(lower.contains("black stripe")
@@ -92,8 +155,7 @@ public final class RefDeepVPass {
     /** black lace를 넣지 않는 참고 깊은V pass2 네거티브(74토큰 예산). */
     public static String negative(String firstPrompt) {
         String lower = low(firstPrompt);
-        boolean shortSleeves = lower.contains("short sleeves")
-                || lower.contains("short-sleeve");
+        boolean shortSleeves = "short".equals(sleeveKind(lower));
         String[] phrases = {
                 "high neckline, turtleneck, closed collar",
                 "flat chest, small bust, modest bust",
