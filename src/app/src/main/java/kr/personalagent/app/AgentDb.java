@@ -303,6 +303,30 @@ public final class AgentDb extends SQLiteOpenHelper {
         return result;
     }
 
+    /**
+     * 165 피클 처방: 대화 프롬프트용 기억. 우편함·인수인계·미니앱 출처의
+     * 학습문이 최신 기억 자리를 차지해 회상 환각·이름 미답변을 만들던 것을 막는다.
+     */
+    public List<String> searchOwnerMemories(String query, int limit) {
+        List<String> result = new ArrayList<>();
+        String q = query == null ? "" : query.trim();
+        String selection = "(source IS NULL OR (source NOT LIKE 'mailbox:%'"
+                + " AND source NOT LIKE 'handover:%' AND source NOT LIKE 'miniapp:%'))"
+                + (q.isEmpty() ? "" : " AND body LIKE ?");
+        String[] args = q.isEmpty() ? null : new String[]{"%" + q + "%"};
+        try (Cursor cursor = getReadableDatabase().query(
+                "memories", new String[]{"body", "source"}, selection, args, null, null,
+                "id DESC", String.valueOf(Math.max(1, limit)))) {
+            while (cursor.moveToNext() && result.size() < limit) {
+                String body = cursor.getString(0);
+                String source = cursor.getString(1);
+                if (body != null) result.add("owner_correction".equals(source)
+                        ? "[최신·이전 기억 대체] " + body : body);
+            }
+        } catch (Exception ignored) {}
+        return result;
+    }
+
     /** 기억 수정: oldText를 포함하는 가장 최근 기억을 newText로 바꾼다. */
     public boolean updateMemoryBySearch(String oldText, String newText) {
         if (oldText == null || oldText.trim().isEmpty()
@@ -481,6 +505,16 @@ public final class AgentDb extends SQLiteOpenHelper {
             }
         } catch (Exception ignored) {}
         return result;
+    }
+
+    /** 165: 가장 최근에 만든 예약 id. "방금 예약한 거 취소" 맥락 연결용. 없으면 -1. */
+    public long latestScheduledTaskId() {
+        try (Cursor cursor = getReadableDatabase().query(
+                "tasks", new String[]{"id"}, "status IN ('scheduled','running')",
+                null, null, null, "id DESC", "1")) {
+            if (cursor.moveToFirst()) return cursor.getLong(0);
+        } catch (Exception ignored) {}
+        return -1L;
     }
 
     public boolean deleteTask(long id) {
