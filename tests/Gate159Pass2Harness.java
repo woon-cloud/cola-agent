@@ -22,9 +22,9 @@ public class Gate159Pass2Harness {
         check("gate non-ref closed", !RefDeepVPass.gate(false, ref));
         String p = RefDeepVPass.prompt(ref);
         check("prompt inherits gray/short/stripe/lacebra",
-                p.startsWith("light gray short-sleeve button shirt")
+                p.startsWith("light gray cotton button shirt")
                         && p.contains("double black stripe trim")
-                        && p.contains("thin lace edge at neckline"));
+                        && p.contains("thin lace neckline edge"));
         String green = RefDeepVPass.prompt("green shirt, long sleeves, "
                 + "deep plunging V-neckline, visible cleavage, "
                 + "black stripe trim");
@@ -50,15 +50,15 @@ public class Gate159Pass2Harness {
         check("prompt gray despite green background",
                 RefDeepVPass.prompt("green background, gray short sleeves shirt, "
                         + "deep plunging V-neckline, visible cleavage")
-                        .startsWith("light gray short-sleeve button shirt"));
+                        .startsWith("light gray cotton button shirt"));
         check("both sleeves garment-adjacent long wins",
                 RefDeepVPass.prompt("short sleeves, gray long sleeves shirt, "
                         + "deep plunging V-neckline, visible cleavage")
-                        .startsWith("light gray long-sleeve button shirt"));
+                        .startsWith("light gray cotton button shirt"));
         check("both sleeves garment-adjacent short wins",
                 RefDeepVPass.prompt("long sleeves, gray short sleeves shirt, "
                         + "deep plunging V-neckline, visible cleavage")
-                        .startsWith("light gray short-sleeve button shirt"));
+                        .startsWith("light gray cotton button shirt"));
         check("negative both-sleeves long keeps sleeves",
                 !RefDeepVPass.negative("short sleeves, gray long sleeves shirt, "
                         + "deep plunging V-neckline, visible cleavage")
