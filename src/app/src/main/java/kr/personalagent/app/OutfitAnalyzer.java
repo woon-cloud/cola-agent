@@ -55,22 +55,39 @@ public final class OutfitAnalyzer {
         public String[] patterns = new String[0];
         public String color = "";
         public float confNeck = 0f, confSleeve = 0f, confBottom = 0f, confGender = 0f;
+        public float sleeveUpper = 0f, sleeveLower = 0f; // 진단용 비율
         public String diag = "";
 
         /** 프롬프트에 붙일 영어 특징. null/빈 문자열이면 아무것도 못 뽑은 것. */
         public String toEnglish() {
             StringBuilder sb = new StringBuilder();
+            // 154(피클 02:36): 분석기 색(clothColor)이 프롬프트에 아예 안 들어가
+            // 회색 참고옷이 룩 기본색(cream)으로 바뀌던 경로를 닫는다. 색이 맨 앞이다.
+            if (color != null && !color.trim().isEmpty()) add(sb, color.trim());
+            // 크롭 강등(conf 전부 0.3)이면 재질·패턴·종류도 단정하지 않는다.
+            boolean demoted = confNeck <= 0.3f && confSleeve <= 0.3f && confBottom <= 0.3f;
+            if (demoted) return sb.toString();
             for (String m : materials) add(sb, m);
             for (String p : patterns) add(sb, p);
-            if (!"unknown".equals(neck)) add(sb, neckPhrase(neck, neckDepth));
-            if ("long".equals(sleeve)) add(sb, "long sleeves");
-            else if ("sleeveless".equals(sleeve)) add(sb, "sleeveless");
-            else if ("short".equals(sleeve)) add(sb, "short sleeves");
-            if ("skirt".equals(bottom)) add(sb, "skirt");
-            else if ("pants".equals(bottom)) add(sb, "pants");
-            if ("mini".equals(length)) add(sb, "mini length");
-            else if ("maxi".equals(length)) add(sb, "maxi length");
-            if (!"unknown".equals(top)) add(sb, top);
+            // 154: 저신뢰 속성은 화면 진단에만 남기고 프롬프트에는 넣지 않는다.
+            // 얼굴 없는 상반신 크롭에서 high/long/skirt/maxi를 단정해 참고옷이
+            // 통째로 다른 옷으로 바뀌던 사고를 막는다.
+            if (!"unknown".equals(neck) && confNeck >= 0.55f) add(sb, neckPhrase(neck, neckDepth));
+            if (confSleeve >= 0.50f) {
+                if ("long".equals(sleeve)) add(sb, "long sleeves");
+                else if ("sleeveless".equals(sleeve)) add(sb, "sleeveless");
+                else if ("short".equals(sleeve)) add(sb, "short sleeves");
+            }
+            if (confBottom >= 0.50f) {
+                if ("skirt".equals(bottom)) add(sb, "skirt");
+                else if ("pants".equals(bottom)) add(sb, "pants");
+                if ("mini".equals(length)) add(sb, "mini length");
+                else if ("maxi".equals(length)) add(sb, "maxi length");
+            }
+            // 154: dress는 하의가 실제로 관측됐을 때만. shirt/knit top 등 상의
+            // 명사는 참고옷 garment로 프롬프트에 닿아야 하므로 그대로 낸다.
+            if (!"unknown".equals(top)
+                    && (!top.contains("dress") || confBottom >= 0.50f)) add(sb, top);
             return sb.toString();
         }
 
@@ -151,6 +168,7 @@ public final class OutfitAnalyzer {
         boolean[] skin = skinMask(in.px, w, h);
         boolean[] bg = backgroundMask(in.px, w, h);
 
+        boolean faceGuessed = in.faceBox == null;
         float[] face = in.faceBox != null ? in.faceBox : guessFace(in.px, w, h, skin);
         if (face == null) return a;
         float faceBottom = face[1] + face[3];
@@ -165,12 +183,23 @@ public final class OutfitAnalyzer {
         classifyNeck(a, curve, cloth, skin, w, h, cx, shoulderW, shoulderY);
 
         // 소매·하의·기장
-        a.sleeve = classifySleeve(cloth, w, h, cx, shoulderW, shoulderY);
-        a.confSleeve = 0.6f;
+        String[] sleeve = classifySleeve(a, cloth, w, h, cx, shoulderW, shoulderY);
+        a.sleeve = sleeve[0];
+        a.confSleeve = Float.parseFloat(sleeve[1]);
+        // 154: 얼굴을 못 찾고 피부 덩어리로 추정한 경우(상반신 크롭) 어깨선이
+        // 가슴 아래로 내려가면 넥·소매 좌표계 자체가 틀어진다. 단정하지 않는다.
+        if (faceGuessed && (shoulderY > h * 0.42f || shoulderW < face[2] * w * 1.7f)) {
+            a.neck = "unknown"; a.confNeck = 0.3f; a.neckDepth = 0f;
+            a.sleeve = "unknown"; a.confSleeve = 0.3f;
+        }
         String[] bottom = classifyBottom(cloth, skin, w, h, cx, shoulderW);
         a.bottom = bottom[0];
         a.confBottom = Float.parseFloat(bottom[1]);
         a.length = classifyLength(cloth, w, h, cx, shoulderW, shoulderY);
+        // 154: 좌표계가 틀어진 크롭에서는 하의·기장도 단정하지 않는다(팔이 다리로 오판).
+        if (faceGuessed && a.confNeck <= 0.3f) {
+            a.bottom = "unknown"; a.confBottom = 0.3f; a.length = "unknown";
+        }
 
         // 색·재질·패턴은 옷 픽셀에서만
         int[] rgb = clothColor(in.px, w, h, cloth, bg);
@@ -181,10 +210,15 @@ public final class OutfitAnalyzer {
         a.top = guessTop(a);
         a.genderHint = guessGender(a, in.px, w, h, cloth, skin, face, cx, shoulderW, shoulderY);
         a.confGender = a.genderHint.isEmpty() ? 0.2f : 0.55f;
+        long clothN = 0, bgN = 0;
+        for (int i = 0; i < cloth.length; i++) { if (cloth[i]) clothN++; if (bg[i]) bgN++; }
         a.diag = String.format(java.util.Locale.US,
-                "shoulderY=%.2f cx=%.2f shoulderW=%.2f faceW=%.2f neckDepth=%.2f",
+                "shoulderY=%.2f cx=%.2f shoulderW=%.2f faceW=%.2f neckDepth=%.2f"
+                        + " faceGuess=%d cloth%%=%.1f bg%%=%.1f confN=%.2f confS=%.2f confB=%.2f sleeveR=%.2f/%.2f",
                 shoulderY / (float) h, cx, shoulderW / (float) w, face[2],
-                a.neckDepth);
+                a.neckDepth, faceGuessed ? 1 : 0,
+                clothN * 100.0 / cloth.length, bgN * 100.0 / bg.length,
+                a.confNeck, a.confSleeve, a.confBottom, a.sleeveUpper, a.sleeveLower);
         return a;
     }
 
@@ -324,17 +358,35 @@ public final class OutfitAnalyzer {
      * 색만 비교하면 흰 셔츠·아이보리 옷이 밝은 벽과 같은 색으로 판정돼 옷이 통째로 사라진다.
      * 테두리와 '이어져 있는지'를 보면 옷 안쪽의 밝은 색은 배경이 아니게 된다.
      */
-    private static boolean[] backgroundMask(int[] px, int w, int h) {
+    /**
+     * 배경 = 테두리에서 이어진, 테두리 평균색과 비슷한 픽셀.
+     * 154: 레터박스 검은 띠는 평균색에 섞여 배경에서 탈락하고 옷으로 잡혔다.
+     * 그렇다고 테두리 색 클러스터를 전부 배경으로 보면 화면 아래까지 이어진
+     * 옷이 배경에 먹힌다(합성 검증에서 cloth% 34→3). 그래서 균일하게 어두운
+     * 상하좌우 띠만 따로 배경으로 표시하고 나머지는 종전 방식을 유지한다.
+     */
+    static boolean[] backgroundMask(int[] px, int w, int h) {
+        // 154: 레터박스 검은 띠가 테두리 평균색을 끌어내려 실제 배경이
+        // similar에서 탈락하고 옆띠 배경이 전부 '옷'으로 세어졌다(합성 검증).
+        // 균일한 어두운 띠 행/열은 평균에서 뺀다.
+        boolean[] darkRow = new boolean[h];
+        boolean[] darkCol = new boolean[w];
+        for (int y = 0; y < h; y++) darkRow[y] = darkUniformRow(px, w, y);
+        for (int x = 0; x < w; x++) darkCol[x] = darkUniformCol(px, w, h, x);
         long br = 0, bgc = 0, bb = 0;
         int n = 0;
         for (int x = 0; x < w; x++) {
+            if (darkCol[x]) continue;
             for (int y : new int[]{0, h - 1}) {
+                if (darkRow[y]) continue;
                 int p = px[y * w + x];
                 br += (p >> 16) & 0xFF; bgc += (p >> 8) & 0xFF; bb += p & 0xFF; n++;
             }
         }
         for (int y = 0; y < h; y++) {
+            if (darkRow[y]) continue;
             for (int x : new int[]{0, w - 1}) {
+                if (darkCol[x]) continue;
                 int p = px[y * w + x];
                 br += (p >> 16) & 0xFF; bgc += (p >> 8) & 0xFF; bb += p & 0xFF; n++;
             }
@@ -375,7 +427,36 @@ public final class OutfitAnalyzer {
                 stack[sp++] = j;
             }
         }
+        // 레터박스/필러: 가장자리부터 이어지는 균일한 어두운 띠만 배경으로 추가.
+        for (int y = 0; y < h && darkUniformRow(px, w, y); y++)
+            for (int x = 0; x < w; x++) out[y * w + x] = true;
+        for (int y = h - 1; y >= 0 && darkUniformRow(px, w, y); y--)
+            for (int x = 0; x < w; x++) out[y * w + x] = true;
+        for (int x = 0; x < w && darkUniformCol(px, w, h, x); x++)
+            for (int y = 0; y < h; y++) out[y * w + x] = true;
+        for (int x = w - 1; x >= 0 && darkUniformCol(px, w, h, x); x--)
+            for (int y = 0; y < h; y++) out[y * w + x] = true;
         return out;
+    }
+
+    private static boolean darkUniformRow(int[] px, int w, int y) {
+        int dark = 0;
+        for (int x = 0; x < w; x++) {
+            int p = px[y * w + x];
+            int lum = ((((p >> 16) & 0xFF) * 77 + ((p >> 8) & 0xFF) * 151 + (p & 0xFF) * 28) >> 8);
+            if (lum < 60) dark++;
+        }
+        return dark >= w * 0.90;
+    }
+
+    private static boolean darkUniformCol(int[] px, int w, int h, int x) {
+        int dark = 0;
+        for (int y = 0; y < h; y++) {
+            int p = px[y * w + x];
+            int lum = ((((p >> 16) & 0xFF) * 77 + ((p >> 8) & 0xFF) * 151 + (p & 0xFF) * 28) >> 8);
+            if (lum < 60) dark++;
+        }
+        return dark >= h * 0.90;
     }
 
     // ── 얼굴·어깨 ───────────────────────────────────────────────────
@@ -585,7 +666,7 @@ public final class OutfitAnalyzer {
     }
 
     // ── 소매 ────────────────────────────────────────────────────────
-    private static String classifySleeve(boolean[] cloth, int w, int h, float cx,
+    private static String[] classifySleeve(Attrs a, boolean[] cloth, int w, int h, float cx,
                                          float shoulderW, int shoulderY) {
         int cxPx = Math.round(cx * w);
         int half = Math.round(shoulderW / 2f);
@@ -602,7 +683,7 @@ public final class OutfitAnalyzer {
                 }
             }
         }
-        if (n == 0) return "unknown";
+        if (n == 0) return new String[]{"unknown", "0.3"};
         double r = (double) hit / n;
         // 149: 반소매도 어깨 띠는 옷이라 긴소매로 오판됐다. 아래쪽 팔 띠까지 옷일 때만 긴소매.
         long hit2 = 0, n2 = 0;
@@ -618,9 +699,13 @@ public final class OutfitAnalyzer {
             }
         }
         double r2 = n2 == 0 ? 0 : (double) hit2 / n2;
-        if (r > 0.55 && r2 > 0.45) return "long";
-        if (r > 0.22) return "short";
-        return "sleeveless";
+        a.sleeveUpper = (float) r; a.sleeveLower = (float) r2;
+        if (r > 0.55 && r2 > 0.45) return new String[]{"long", "0.65"};
+        // 위팔은 옷인데 아래팔이 비면 반소매가 확실하다. 위팔마저 애매하면 저신뢰.
+        if (r > 0.30 && r2 < 0.25) return new String[]{"short", "0.65"};
+        if (r > 0.18 && r2 < 0.10) return new String[]{"short", "0.60"};
+        if (r > 0.22) return new String[]{"short", "0.45"};
+        return new String[]{"sleeveless", r < 0.10 ? "0.6" : "0.45"};
     }
 
     // ── 하의·기장 ───────────────────────────────────────────────────
@@ -659,6 +744,16 @@ public final class OutfitAnalyzer {
                 }
             }
         }
+        // 154: 옷이 화면 맨 아래까지 이어지면 상반신 크롭이라 치마/맥시를 알 수 없다.
+        long botCloth = 0, botN = 0;
+        for (int y = Math.max(0, h - 3); y < h; y++) {
+            for (int dx = -Math.max(2, half / 5); dx <= Math.max(2, half / 5); dx++) {
+                int x = cxPx + dx;
+                if (x < 0 || x >= w) continue;
+                botN++; if (cloth[y * w + x]) botCloth++;
+            }
+        }
+        if (botN > 0 && (double) botCloth / botN > 0.5) return new String[]{"unknown", "0.3"};
         double aRatio = aN == 0 ? 0 : (double) aCloth / aN;
         double centerNotCloth = bCenterN == 0 ? 0 : 1.0 - ((double) bCenterCloth / bCenterN);
         double sideCloth = bSideN == 0 ? 0 : (double) bSideCloth / bSideN;
@@ -757,8 +852,8 @@ public final class OutfitAnalyzer {
         double skinInsideRatio = (double) skinInside / n;
         double rib = ribScore(px, w, h, cloth, bg);
 
-        if (rib > 0.55) out.add("knit");
-        if (hiRatio > 0.06 && sd < 55 && rib < 0.55) out.add("satin");
+        if (rib > 0.72) out.add("knit"); // 154: 세로 트림/줄무늬를 골지로 오판하던 임계값 상향
+        if (hiRatio > 0.06 && sd < 55 && rib < 0.72) out.add("satin");
         if (speckRatio > 0.05) add(out, "sequin");
         if (mean < 120 && sd > 24 && speckRatio > 0.02 && rib < 0.5) add(out, "lace");
         if (chroma > 42 && sd > 30) add(out, "tweed");
@@ -821,15 +916,35 @@ public final class OutfitAnalyzer {
         }
         for (int y = y0; y < y1; y++) if (rowN[y] > 0) rowMean[y] /= rowN[y];
         for (int x = 0; x < w; x++) if (colN[x] > 0) colMean[x] /= colN[x];
+        // 154: 평균제곱이 아니라 분산을 쓴다(밝은 옷 전체가 줄무늬로 잡히던 문제).
+        double rowAvg = 0, colAvg = 0; int rowCnt = 0, colCnt = 0;
+        for (int y = y0; y < y1; y++) if (rowN[y] > 0) { rowAvg += rowMean[y]; rowCnt++; }
+        for (int x = 0; x < w; x++) if (colN[x] > 0) { colAvg += colMean[x]; colCnt++; }
+        rowAvg /= Math.max(1, rowCnt); colAvg /= Math.max(1, colCnt);
         double rowVar = 0, colVar = 0;
-        for (int y = y0; y < y1; y++) rowVar += rowMean[y] * rowMean[y];
-        for (int x = 0; x < w; x++) colVar += colMean[x] * colMean[x];
-        rowVar /= Math.max(1, (y1 - y0));
-        colVar /= Math.max(1, w);
+        for (int y = y0; y < y1; y++) if (rowN[y] > 0) rowVar += (rowMean[y] - rowAvg) * (rowMean[y] - rowAvg);
+        for (int x = 0; x < w; x++) if (colN[x] > 0) colVar += (colMean[x] - colAvg) * (colMean[x] - colAvg);
+        rowVar /= Math.max(1, rowCnt);
+        colVar /= Math.max(1, colCnt);
         java.util.List<String> out = new java.util.ArrayList<>();
         if (n < 300) return new String[0];
-        boolean stripeRow = rowVar > colVar * 2.2;
-        boolean stripeCol = colVar > rowVar * 2.2;
+        // 154: V넥·트림 한 줄도 열 분산은 크다. 평균을 오가는 교차가 반복될 때만 줄무늬다.
+        int rowCross = 0, colCross = 0; int prev = 0;
+        for (int y = y0; y < y1; y++) {
+            if (rowN[y] == 0) continue;
+            int sign = rowMean[y] > rowAvg ? 1 : -1;
+            if (prev != 0 && sign != prev) rowCross++;
+            prev = sign;
+        }
+        prev = 0;
+        for (int x = 0; x < w; x++) {
+            if (colN[x] == 0) continue;
+            int sign = colMean[x] > colAvg ? 1 : -1;
+            if (prev != 0 && sign != prev) colCross++;
+            prev = sign;
+        }
+        boolean stripeRow = rowVar > 350 && rowVar > colVar * 2.2 && rowCross >= 6;
+        boolean stripeCol = colVar > 350 && colVar > rowVar * 2.2 && colCross >= 6;
         if (stripeRow || stripeCol) add(out, "striped pattern");
         if (rowVar > colVar * 1.2 && colVar > rowVar * 0.8 && rowVar > 100) add(out, "plaid pattern");
         // polka(도트)는 점 덩어리 세기가 아직 없다 → README '남은 일'에 적어 두었다.
@@ -840,8 +955,11 @@ public final class OutfitAnalyzer {
     private static String guessTop(Attrs a) {
         boolean suit = "high".equals(a.neck) && "pants".equals(a.bottom) && "long".equals(a.sleeve);
         if (suit) return "shirt";
-        if ("skirt".equals(a.bottom) || "mini".equals(a.length) || "midi".equals(a.length)
-                || "maxi".equals(a.length)) {
+        // 154: 하의·기장이 저신뢰/불명이면 원피스로 단정하지 않는다.
+        // 기장만으로 dress를 내던 경로도 confBottom 게이트를 같이 건다.
+        if (a.confBottom >= 0.5f && ("skirt".equals(a.bottom)
+                || "mini".equals(a.length) || "midi".equals(a.length)
+                || "maxi".equals(a.length))) {
             if ("off_shoulder".equals(a.neck) && has(a.materials, "knit")) return "knit dress";
             if ("deep_v".equals(a.neck) || "v".equals(a.neck)) return "dress";
             if ("high".equals(a.neck) && "long".equals(a.sleeve)) return "dress";
@@ -939,7 +1057,7 @@ public final class OutfitAnalyzer {
         if (r >= g && g >= b && r > 195 && g > 175 && b > 140 && (r - b) < 65) return "ivory";
         if (r >= g && r >= b) {
             if (g > b + 45 && r - g < 70) return "orange";
-            if (b > g + 25) return "pink";
+            if (b > g + 18 && r > 170) return "pink"; // 154: 연분홍이 red로 가던 경계
             return "red";
         }
         if (g >= r && g >= b) return "green";
