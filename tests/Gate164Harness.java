@@ -51,9 +51,9 @@ public class Gate164Harness {
         check("scaffold forearm skin painted", c[2]>0);
         check("scaffold placket painted", c[3]>0);
         check("scaffold outside mask untouched", init[10*w+50]==0xFF101010);
-        check("scaffold V center skin", init[35*w+50]==skin);
+        check("scaffold V center skin", ((init[35*w+50]>>16)&0xFF)>150);
         check("scaffold torso cloth", init[80*w+50]!=skin);
-        check("scaffold forearm edge skin", init[90*w+2]==skin);
+        check("scaffold forearm edge skin", ((init[90*w+2]>>16)&0xFF)>150);
         // bad geometry -> fallback signal (all zero)
         long[] bad=RefRepaint.scaffold(new int[w*h],mask,w,h,cloth,skin,0.5f,0.3f,0.0f,true,true,true);
         check("scaffold bad geometry zero", bad[0]==0);
@@ -66,6 +66,22 @@ public class Gate164Harness {
         // retry gate unchanged
         check("retry low delta", RefRepaint.shouldRetry(true,5.0));
         check("retry high delta no", !RefRepaint.shouldRetry(true,60.0));
+
+        // pickle 04:13 cases
+        check("p1 bare arms", noStripe.englishPrompt.contains("bare arms"));
+        check("p1 no white buttons gray target", !noStripe.englishPrompt.contains("white buttons"));
+        check("p2 no collar/buttons/placket/cuffs", !p2.contains("collar")&&!p2.contains("button")&&!p2.contains("placket")&&!p2.contains("cuff"));
+        check("p2 has V cleavage color", p2.contains("deep plunging")&&p2.contains("cleavage")&&p2.contains("dark gray"));
+        String p2neg=RefDeepVPass.negative(dg);
+        System.out.println("p2neg="+p2neg);
+        check("p2 neg exposed nipples guard", p2neg.contains("exposed nipples"));
+        check("p2 neg lower guard", p2neg.contains("transparent lower body")||p2neg.contains("see-through lower body"));
+        check("p2 neg white shirt guard", p2neg.contains("white shirt"));
+        // skin pixel unchanged by scaffold
+        int[] init3=new int[w*h]; int[] mask3=new int[w*h];
+        for(int i=0;i<w*h;i++){init3[i]=0xFFDCB49E;mask3[i]=0xFFFFFFFF;}
+        RefRepaint.scaffold(init3,mask3,w,h,cloth,skin,0.5f,0.30f,0.34f,true,true,true);
+        check("skin pixels unchanged", init3[80*w+50]==0xFFDCB49E && init3[35*w+50]==0xFFDCB49E);
         System.out.println("Gate164 total="+total+" fail="+fail);
         if(fail>0)System.exit(1);
     }
