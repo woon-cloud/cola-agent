@@ -115,3 +115,22 @@ fail=0. Generation quality remains unproven until a device run.
 - Checks: Gate159AdultHarness total=20 fail=0 (8 new Cue regression
   cases), Gate159Pass2Harness total=14 fail=0,
   Gate159WristHarness total=10 fail=0. Still NOT released (158 public).
+
+## 159 clicki 19:09 fixes (2026-12-16)
+- False positives: weak terms 성인/가슴 removed from sexual terms
+  (가슴골 kept); English minor/sexual terms use word boundaries
+  (canteen/pantyhose/denude no longer match). Normal allow 5/5,
+  blocked 3/3 in harness.
+- Final engine gate: `AdultOutfitIntent.finalEnginePrompt` checked in
+  `ImageEngine.generate` (txt2img) and `inpaint` before any native
+  call; blocked prompt throws with engine calls = 0 (pure-gate harness).
+  Native txt2img still takes no negative, so the lower-body guard is
+  prepended to the positive prompt to survive CLIP tail truncation.
+- Long negative: `budgetNegative` (now pure in AdultOutfitIntent)
+  reserves the lower-body guard first and fills the rest item by item
+  within the 74-token estimate; guard can no longer be dropped as a
+  late chunk. Output inspection before exposure is NOT implemented.
+- Checks: Gate159AdultHarness total=32 fail=0. Local rebuild
+  APK_READY 159/0.10.84, 40,102,597 bytes, SHA-256
+  b69e44bb2ea867e7cdd908ef77bffaadad3141c03a32156bb33a92ca934bdf9f.
+  Still NOT released (158 public, no phone share).
