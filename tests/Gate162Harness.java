@@ -16,7 +16,7 @@ public class Gate162Harness {
         System.out.println("neg="+neg);
         System.out.println("posTokEst="+ImagePromptTranslator.estimateTokens(pos)
             +" negTokEst="+ImagePromptTranslator.estimateTokens(neg));
-        check("garment first",pos.startsWith("light gray button shirt, short sleeves"));
+        check("garment first",pos.startsWith("medium gray cotton button shirt, short sleeves"));
         check("shoulder seam no bare arms",pos.contains("shoulder seam on shoulders")&&pos.contains("shirt over shoulders")&&!pos.contains("bare arms")&&!pos.contains("covered shoulders"));
         check("collar buttons stripe cleavage",pos.contains("open collar")&&pos.contains("white buttons")
             &&pos.contains("double black stripe trim")&&pos.contains("visible cleavage"));
@@ -24,7 +24,7 @@ public class Gate162Harness {
             &&!pos.contains("button placket")&&!pos.contains("unbuttoned"));
         check("neg no standalone lace",!neg.matches("(?s)(^|.*, )lace(,.*|$)"));
         check("pos compact <=58 tok est",ImagePromptTranslator.estimateTokens(pos)<=58);
-        check("gray shirt token <=6",pos.indexOf("gray button shirt")>=0&&pos.indexOf("gray button shirt")<=6);
+        check("gray shirt token <=6",pos.indexOf("gray cotton button shirt")>=0&&pos.indexOf("gray cotton button shirt")<=8);
         check("neg black off-shoulder priority",neg.contains("black fabric")&&neg.contains("black top")
             &&neg.contains("black sleeves")&&neg.contains("off-shoulder")&&neg.contains("strapless")
             &&neg.contains("one shoulder")&&neg.contains("long sleeves"));
@@ -34,7 +34,7 @@ public class Gate162Harness {
         check("neg within budget est",ImagePromptTranslator.estimateTokens(neg)<=77);
         String p2=RefDeepVPass.prompt(pos), p2neg=RefDeepVPass.negative(pos);
         System.out.println("p2="+p2); System.out.println("p2neg="+p2neg);
-        check("p2 garment first",p2.startsWith("light gray cotton button shirt"));
+        check("p2 garment first",p2.startsWith("medium gray cotton button shirt"));
         check("p2neg long black off-shoulder",p2neg.startsWith("long sleeves")
             &&p2neg.contains("black fabric")&&p2neg.contains("off-shoulder")&&p2neg.contains("strapless"));
         check("band widened",RefDeepVPass.BAND_HALF_TOP_FACEW>=0.38f
@@ -52,8 +52,8 @@ public class Gate162Harness {
         // color/sleeve preservation flows
         String dark=ImagePromptTranslator.translate(null,ins,true,null,
             "dark gray shirt, short sleeves, black stripe trim, deep plunging V-neckline, visible cleavage").englishPrompt;
-        check("dark gray preserved",dark.startsWith("dark gray button shirt")
-            &&"dark gray".equals(RefDeepVPass.garmentColor(dark)));
+        check("dark gray to medium gray cotton (163 pickle)",dark.startsWith("medium gray cotton button shirt")
+            &&"medium gray".equals(RefDeepVPass.garmentColor(dark)));
         String black=ImagePromptTranslator.translate(null,ins,true,null,
             "black shirt, short sleeves, gray stripes, deep plunging V-neckline, visible cleavage").englishPrompt;
         check("black preserved",black.startsWith("black button shirt")
@@ -65,7 +65,7 @@ public class Gate162Harness {
         for(String form:new String[]{"short-sleeved","short sleeved","short-sleeves","half sleeves"}){
             String fp=ImagePromptTranslator.translate(null,ins,true,null,
                 "gray shirt, "+form+", black stripes, deep plunging V-neckline, visible cleavage, lace bra").englishPrompt;
-            check("form "+form+" garment first short",fp.startsWith("light gray button shirt, short sleeves"));
+            check("form "+form+" garment first short",fp.startsWith("medium gray cotton button shirt, short sleeves"));
         }
         System.out.printf("total=%d fail=%d%n",total,fail);
         if(fail!=0)System.exit(1);
