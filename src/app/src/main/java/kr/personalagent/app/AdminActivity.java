@@ -387,7 +387,7 @@ public final class AdminActivity extends Activity {
         // (c) 자동 스위치 — 138: 실제로 동작하지 않던 껍데기 토글 2개는 뺐다.
         groupCaption(card, "자동");
         switchRow(card, "아침 브리핑 먼저 챙기기", null, "rule_morning_briefing", true, null);
-        switchRow(card, "비서끼리 대화 주기 확인 (5분마다)", null, "mailbox_periodic_check", true,
+        switchRow(card, "비서 단톡방 주기 확인 (5분마다)", null, "mailbox_periodic_check", true,
                 (button, on) -> {
                     if (on) Scheduler.scheduleMailboxCheck(this);
                     else Scheduler.cancelMailboxCheck(this);
