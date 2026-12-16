@@ -92,7 +92,7 @@ public final class SuggestionSync {
 
     /**
      * 승운님이 비서끼리의 대화 화면에서 직접 남기는 요청.
-     * mailbox.md에 [사용자] 표기로 올리고, 호출이 없으면 다섯(Muse·피클·콜라·Cue·클릭이) 모두를 부른다.
+     * mailbox.md에 [사용자] 표기로 올리고, 호출이 없으면 셋(Muse·피클·콜라) 모두를 부른다.
      * 사진 첨부 시에도 사진 자체는 절대 올리지 않고, 호출 쪽이 붙인
      * "[사진 첨부: 폰 안에만 보관 …]" 설명·숫자 표기만 이 글로 함께 올라간다.
      */
@@ -116,12 +116,9 @@ public final class SuggestionSync {
                 if (callback != null) callback.onDone(false, "보낼 내용을 먼저 적어주세요.");
                 return;
             }
-            boolean hasMention = clean.contains("@Muse") || clean.contains("@피클")
-                    || clean.contains("@콜라") || clean.contains("@Cue")
-                    || clean.contains("@클릭이") || clean.contains("@클릭");
             // 파일 표기는 실명 대신 [사용자], 앱 화면 표시는 승운님 유지.
-            String body = "[사용자] " + (hasMention ? clean
-                    : "@Muse @피클 @콜라 @Cue @클릭이 " + clean);
+            // 화면 낙관 말풍선(displayBody)과 같은 기본 멘션 3명을 쓴다.
+            String body = MailboxSender.ownerBody(clean);
             appendLine(context, "mailbox.md", "# Muse 우편함\n\n", body,
                     "사용자 우편함 요청 추가",
                     ok -> { if (callback != null) callback.onDone(ok,
