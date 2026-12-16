@@ -91,6 +91,43 @@ public final class AdultOutfitIntent {
             "transparent lower body, sheer skirt, sheer pants, "
                     + "see-through lower body, exposed genitals";
 
+    /** txt2img 네이티브는 네거티브를 받지 못하므로 긍정문 가드도 함께 쓴다. */
+    public static final String LOWER_GUARD_POS = "opaque lower body clothing";
+
+    /**
+     * 성적 표현 판정(상위 미성년 차단 게이트가 쓴다).
+     * Cue 지적: bra/브라/underwear가 빠져 "미성년 브라" 같은 우회가 가능했다.
+     * 브라운(갈색)과 library 같은 부분일치는 성적 표현으로 세지 않는다.
+     */
+    public static boolean isSexualTerm(String text) {
+        String lower = low(text);
+        String[] terms = {"성인", "섹시", "야한", "노출", "비키니", "속옷",
+                "브래지어", "팬티", "란제리", "가슴", "가슴골", "몸매", "엉덩이",
+                "sexy", "bikini", "lingerie", "underwear", "panties", "panty",
+                "cleavage", "nude", "naked", "erotic"};
+        for (String term : terms) if (lower.contains(term)) return true;
+        // 브라: 브라운 제외
+        int from = 0;
+        while (true) {
+            int at = lower.indexOf("브라", from);
+            if (at < 0) break;
+            if (!lower.startsWith("브라운", at)) return true;
+            from = at + 2;
+        }
+        return java.util.regex.Pattern.compile("\\bbra\\b").matcher(lower).find();
+    }
+
+    /** 미성년 + 성적 표현이면 절대 차단. */
+    public static boolean isMinorSexual(String text) {
+        String lower = low(text);
+        String[] minors = {"미성년", "아동", "어린이", "초등학생", "중학생",
+                "고등학생", "청소년", "로리", "child", "minor", "teen",
+                "underage", "loli", "schoolgirl", "schoolboy"};
+        boolean minor = false;
+        for (String m : minors) if (lower.contains(m)) { minor = true; break; }
+        return minor && isSexualTerm(text);
+    }
+
     private static String colorOf(String lower) {
         if (lower.contains("빨간") || lower.contains("빨강") || lower.contains("레드")
                 || lower.contains("red")) return "red";
