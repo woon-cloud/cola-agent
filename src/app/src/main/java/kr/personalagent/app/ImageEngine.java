@@ -2256,10 +2256,12 @@ public final class ImageEngine {
                     w * Math.max(0f, right - edge), h * top, w * right, h * bottom), black);
             // 깊은 V넥라인이 들어갈 중앙 쐐기: 가슴 중앙까지 마스크를 열어
             // 모델이 피부·가슴골 라인을 새로 그릴 공간을 만든다.
+            // 158 피클: autoMask 옷 분기 옛 쐐기 0.30 잔류를 참고 경로와
+            // 같은 반폭 0.11·깊이 턱+0.28로 맞춘다.
             android.graphics.Path wedge = new android.graphics.Path();
-            wedge.moveTo(w * (fcx - 0.30f), h * top);
-            wedge.lineTo(w * (fcx + 0.30f), h * top);
-            wedge.lineTo(w * fcx, h * bottom);
+            wedge.moveTo(w * (fcx - 0.11f), h * top);
+            wedge.lineTo(w * (fcx + 0.11f), h * top);
+            wedge.lineTo(w * fcx, h * Math.min(bottom, top + 0.28f));
             wedge.close();
             canvas.drawPath(wedge, white);
             // 허리 아래(손·팔 아래쪽)는 무조건 원본 유지.
@@ -2475,10 +2477,12 @@ public final class ImageEngine {
             android.graphics.Paint white = new android.graphics.Paint(
                     android.graphics.Paint.ANTI_ALIAS_FLAG);
             white.setColor(android.graphics.Color.WHITE);
+            // 158 피클: protectClothingMask 옛 쐐기 0.30 잔류도 반폭
+            // 0.11·깊이 턱+0.28로 맞춘다.
             android.graphics.Path wedge = new android.graphics.Path();
-            wedge.moveTo(w * (fcx - 0.30f), h * torsoTop);
-            wedge.lineTo(w * (fcx + 0.30f), h * torsoTop);
-            wedge.lineTo(w * fcx, h * torsoBottom);
+            wedge.moveTo(w * (fcx - 0.11f), h * torsoTop);
+            wedge.lineTo(w * (fcx + 0.11f), h * torsoTop);
+            wedge.lineTo(w * fcx, h * Math.min(torsoBottom, torsoTop + 0.28f));
             wedge.close();
             wedgeCanvas.drawPath(wedge, white);
             // 쐐기가 손·컵 보호 영역(아래쪽 양옆)까지 번지지 않게 다시 지운다.
