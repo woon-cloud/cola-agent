@@ -1182,7 +1182,7 @@ public final class MainActivity extends Activity {
         if (text.contains("우편함") && (text.contains("의견") || text.contains("봐줘")
                 || text.contains("보여줘") || text.contains("알려줘"))) {
             SuggestionSync.sendMailbox(this,
-                    "@Muse @피클 @Cue @클릭이 승운님이 사진에 대해 의견 내달라고 하셨어. "
+                    MailboxSender.DEFAULT_MENTION_PREFIX + "승운님이 사진에 대해 의견 내달라고 하셨어. "
                             + "사진 자체는 폰 안에만 있어 공개 우편함에 못 올려. "
                             + "승운님 말씀: " + text, ok -> {});
             db.addMessage("agent", "우편함에 의견 요청 남겼어요, 승운님. 사진 자체는 폰 안에만 있어서 "
