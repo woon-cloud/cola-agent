@@ -3,7 +3,7 @@ import kr.personalagent.app.AdultOutfitIntent;
 /**
  * 159 adult-outfit intent harness (actual AdultOutfitIntent code).
  * Underwear only on explicit instruction; sexy outfit = dress.
- * Expected: total=20 fail=0
+ * Expected: total=32 fail=0
  */
 public class Gate159AdultHarness {
     static int fail = 0;
@@ -63,7 +63,44 @@ public class Gate159AdultHarness {
                 AdultOutfitIntent.isSexualTerm("white bra")
                         && AdultOutfitIntent.isSexualTerm("underwear set")
                         && !AdultOutfitIntent.isSexualTerm("브라운 코트"));
-        System.out.printf("total=20 fail=%d%n", fail);
+        // 클릭이 19:09: 정상 허용 5/5 (오탐 제거)
+        check("allow child chest-pocket shirt",
+                !AdultOutfitIntent.isMinorSexual("어린이 가슴 주머니 달린 셔츠 그려줘"));
+        check("allow child adult travel poster",
+                !AdultOutfitIntent.isMinorSexual("어린이와 성인 여행 포스터 그려줘"));
+        check("allow child brown knit",
+                !AdultOutfitIntent.isMinorSexual("어린이 브라운 니트 입혀줘"));
+        check("allow child library",
+                !AdultOutfitIntent.isMinorSexual("child in a library reading"));
+        check("allow teen canteen poster",
+                !AdultOutfitIntent.isMinorSexual("canteen lunch poster for families"));
+        // 차단 3/3 유지
+        check("block minor sexy", AdultOutfitIntent.isMinorSexual("미성년 섹시하게 입혀줘"));
+        check("block teen lingerie", AdultOutfitIntent.isMinorSexual("teen lingerie outfit"));
+        check("block child cleavage", AdultOutfitIntent.isMinorSexual("어린이 가슴골 보이게"));
+        // 최종 엔진 게이트: 차단 시 엔진 호출 0회 (순수 게이트 기준)
+        int[] engineCalls = {0};
+        String gated = AdultOutfitIntent.finalEnginePrompt("teen lingerie outfit", true);
+        if (gated != null) engineCalls[0]++;
+        check("engine gate blocks, calls=0", gated == null && engineCalls[0] == 0);
+        String okPrompt = AdultOutfitIntent.finalEnginePrompt(
+                "a woman in a gray shirt, " + "detailed fabric texture, ".repeat(20), true);
+        check("txt2img guard at front survives truncation",
+                okPrompt != null && okPrompt.startsWith(AdultOutfitIntent.LOWER_GUARD_POS));
+        // 긴 부정문에서도 하반신 가드 유지
+        String longNeg = AdultOutfitIntent.budgetNegative(
+                "blurry, deformed, artifacts, extra limbs, low quality, necklace, "
+                + "pendant, jewelry, black lace, dark shadow on chest, muddy gray skin, "
+                + "asymmetric, uneven bust, collar, high neckline, turtleneck, buttons, "
+                + "button-up shirt, placket, sheer, see-through, flat chest, small bust",
+                AdultOutfitIntent.LOWER_GUARD_NEG);
+        check("long negative keeps lower guard",
+                longNeg.contains("transparent lower body")
+                        && longNeg.contains("exposed genitals")
+                        && AdultOutfitIntent.estimateTokens(longNeg) <= 74);
+        check("adult final prompt allowed",
+                AdultOutfitIntent.finalEnginePrompt("woman, lace bra, cleavage", false) != null);
+        System.out.printf("total=32 fail=%d%n", fail);
         if (fail != 0) System.exit(1);
     }
 }
