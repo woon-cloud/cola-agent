@@ -1731,8 +1731,8 @@ public final class ImageEngine {
             // 걸리는 양방향 오류라 의도 플래그로 교체. 참고 모드면 무조건 금지.
             // 159: 참고옷 깊은V도 가슴골 패스가 필요하다(158 건전 티셔츠 실패).
             // 단 pass2 프롬프트는 참고 garment를 상속하고 셔츠 금지를 뺀다.
-            boolean refDeepVPass = lastReferenceAsIs && lower.contains("cleavage")
-                    && lower.contains("shirt");
+            // 159 재검증(Cue): cleavage+shirt만으로 열지 않고 deep-V 자체를 요구한다.
+            boolean refDeepVPass = RefDeepVPass.gate(lastReferenceAsIs, lower);
             boolean cleavagePass = (lastSexyRequested && !lastReferenceAsIs
                     && lower.contains("cleavage")) || refDeepVPass;
             String detail = detailPass == null ? "" : detailPass.trim();
@@ -1820,12 +1820,10 @@ public final class ImageEngine {
             // 2패스는 좁은 크롭이라 넥라인·가슴골 핵심 문구만 앞세운다.
             // 색은 1패스 프롬프트에서 가져온다(참고 검은 레이스면 black).
             // 157: 낱말 경계로 찾는다. 부분일치면 gathered가 red로 읽힌다(피클 지적).
-            String color = lower.matches("(?s).*\\bdark gray\\b.*") ? "dark gray"
-                    : lower.matches("(?s).*\\blight gray\\b.*") ? "light gray"
-                    : lower.matches("(?s).*\\bgray\\b.*") ? "gray"
-                    : lower.matches("(?s).*\\bblack\\b.*") ? "black"
-                    : lower.matches("(?s).*\\bred\\b.*") ? "red"
-                    : lower.matches("(?s).*\\bpink\\b.*") ? "pink" : "white";
+            // 159 재검증(클릭이): 색은 가장 먼저 나오는 색 단어 기준.
+            // "green shirt, black stripe"가 black으로 끌리던 문제 수정.
+            String garmentColor = RefDeepVPass.garmentColor(lower);
+            String color = garmentColor.isEmpty() ? "white" : garmentColor;
             // 130: 2패스가 "black lace dress"처럼 뭉뚱그린 문구로 다시 그려서
             //      어깨(1패스 레이스)와 중앙 V넥(2패스 매끈한 천)의 재질이 끊겼다
             //      (127 실기기). 그래서 1패스 프롬프트에 실제로 들어간 재질 토큰
@@ -1842,10 +1840,8 @@ public final class ImageEngine {
                 // 이미짧게 만든 프롬프트를 그대로 쓴다(여기서 색·재질을 지어내지 않는다).
                 pass2Prompt = detail;
             } else if (refDeepVPass) {
-                pass2Prompt = color + " short-sleeve button shirt, black stripe trim, "
-                        + "unbuttoned deep plunging V-neckline, lace bra trim slightly visible, "
-                        + "visible cleavage gathered at center, large full breasts, "
-                        + "round soft natural curves, bright even lighting, softly lit skin";
+                // 159 재검증: 색·소매·디테일은 1패스에 실제로 있는 것만 상속.
+                pass2Prompt = RefDeepVPass.prompt(lower);
             } else if (refFabric) {
                 pass2Prompt = ImagePromptTranslator.SEXY_CORE + ", "
                         + ImagePromptTranslator.fabricOutfit(p1Fabric, color, false)
@@ -1863,6 +1859,7 @@ public final class ImageEngine {
             //      대신 매끈한 천·이음선을 네거티브로 밀어 1패스 질감에 붙인다.
             String pass2Negative = (!cleavagePass && !detail.isEmpty())
                     ? (negativePrompt == null ? "" : negativePrompt)
+                    : refDeepVPass ? RefDeepVPass.negative(lower)
                     : ImagePromptTranslator.budgetNegative(
                     refDeepVPass ? "high neckline, turtleneck, closed collar"
                             : "high neckline, collar, turtleneck",
@@ -2348,7 +2345,10 @@ public final class ImageEngine {
                         && r >= 90;
                 // 159: 공원 배경(초록 우세)은 옷이 아니다. 배경이 섞이면
                 // wristCloth가 부풀어 무트림(0.40)으로 잘못 간다.
-                if (g > r + 12 && g > b + 8) continue;
+                // 159 재검증(클릭이): 초록 옷까지 제외되던 한계 — 몸통 쪽
+                // 안쪽 띠(|dx|<=0.32)의 초록은 소매일 수 있어 옷으로 세고,
+                // 바깥 띠의 초록만 배경으로 제외한다.
+                if (g > r + 12 && g > b + 8 && adx > 0.32f) continue;
                 total++;
                 if (!skin) cloth++;
             }
