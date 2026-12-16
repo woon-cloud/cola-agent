@@ -59,6 +59,9 @@ public final class OutfitAnalyzer {
         public String diag = "";
         /** 163: 크롭 강등(conf 전부 0.3 이하) 여부. 진단용. */
         public boolean demoted = false;
+        /** 164: 플래킷 양옆 세로 두 줄 점수(0~1)와 중심 오프셋(폭 비율). 진단용. */
+        public double stripeScore = 0;
+        public double stripeOffset = 0;
 
         /** 프롬프트에 붙일 영어 특징. null/빈 문자열이면 아무것도 못 뽑은 것. */
         public String toEnglish() {
@@ -209,6 +212,21 @@ public final class OutfitAnalyzer {
         a.color = colorName(rgb[0], rgb[1], rgb[2]);
         a.materials = materials(in.px, w, h, cloth, bg);
         a.patterns = patterns(in.px, w, h, cloth, bg);
+        // 164 피클: 플래킷 양옆 세로 두 줄(검정 줄무늬 트림) 검출.
+        // 일반 줄무늬(patterns의 교차 검출)는 두 줄뿐인 트림을 못 잡아
+        // 163에서 stripe 토큰이 소실됐다. 검은 옷에서는 줄이 안 보이므로
+        // 색이 black이면 방출하지 않고 점수만 진단에 남긴다.
+        float stripeY0 = Math.min(0.80f, shoulderY / (float) h + 0.06f);
+        float stripeY1 = Math.min(0.90f, stripeY0 + 0.42f);
+        double[] stripe = placketStripe(in.px, w, h, cloth, bg, cx, stripeY0, stripeY1);
+        a.stripeScore = stripe[0];
+        a.stripeOffset = stripe[1];
+        if (stripe[0] >= 0.55 && !"black".equals(a.color)) {
+            java.util.List<String> pats = new java.util.ArrayList<>(
+                    java.util.Arrays.asList(a.patterns));
+            add(pats, "black stripe trim");
+            a.patterns = pats.toArray(new String[0]);
+        }
 
         a.top = guessTop(a);
         a.genderHint = guessGender(a, in.px, w, h, cloth, skin, face, cx, shoulderW, shoulderY);
@@ -217,11 +235,13 @@ public final class OutfitAnalyzer {
         for (int i = 0; i < cloth.length; i++) { if (cloth[i]) clothN++; if (bg[i]) bgN++; }
         a.diag = String.format(java.util.Locale.US,
                 "shoulderY=%.2f cx=%.2f shoulderW=%.2f faceW=%.2f neckDepth=%.2f"
-                        + " faceGuess=%d cloth%%=%.1f bg%%=%.1f confN=%.2f confS=%.2f confB=%.2f sleeveR=%.2f/%.2f",
+                        + " faceGuess=%d cloth%%=%.1f bg%%=%.1f confN=%.2f confS=%.2f confB=%.2f sleeveR=%.2f/%.2f"
+                        + " stripeScore=%.2f stripeOff=%.3f",
                 shoulderY / (float) h, cx, shoulderW / (float) w, face[2],
                 a.neckDepth, faceGuessed ? 1 : 0,
                 clothN * 100.0 / cloth.length, bgN * 100.0 / bg.length,
-                a.confNeck, a.confSleeve, a.confBottom, a.sleeveUpper, a.sleeveLower);
+                a.confNeck, a.confSleeve, a.confBottom, a.sleeveUpper, a.sleeveLower,
+                a.stripeScore, a.stripeOffset);
         return a;
     }
 
@@ -898,6 +918,81 @@ public final class OutfitAnalyzer {
             best = Math.max(best, Math.min(1.0, (s / n) / Math.max(6.0, mean * 0.12)));
         }
         return best;
+    }
+
+    /**
+     * 164 피클: 플래킷 양옆 세로 두 줄(어두운 띠) 검출(순수 함수).
+     * 중심 cx에서 같은 오프셋 d(폭의 0.02~0.10) 양쪽에, 옷 픽셀인 행의
+     * 과반에서 주변보다 어두운 세로 띠가 대칭으로 있으면 두 줄로 본다.
+     * 한쪽만 어두우면 머리카락·그림자로 보고 점수를 낮춘다(양쪽 최소값).
+     * 반환 {점수 0~1, 오프셋(폭 비율), 왼쪽 점수, 오른쪽 점수}.
+     * y0/y1은 세로 정규화 구간(어깨 아래 몸통)이다.
+     */
+    static double[] placketStripe(int[] px, int w, int h, boolean[] cloth,
+                                  boolean[] bg, float cx, float y0, float y1) {
+        double[] none = new double[]{0, 0, 0, 0};
+        if (px == null || cloth == null || bg == null || w < 40 || h < 40
+                || px.length != w * h || cloth.length != w * h || bg.length != w * h
+                || y1 <= y0) return none;
+        int row0 = Math.max(0, Math.round(y0 * h));
+        int row1 = Math.min(h - 1, Math.round(y1 * h));
+        if (row1 - row0 < 12) return none;
+        int cxPx = Math.round(cx * w);
+        int bandHalf = Math.max(1, Math.round(w * 0.006f));
+        int flankOff = Math.max(3, Math.round(w * 0.028f));
+        double best = 0, bestOff = 0, bestL = 0, bestR = 0;
+        for (float off = 0.020f; off <= 0.101f; off += 0.008f) {
+            int d = Math.round(off * w);
+            double left = stripeSideScore(px, w, cloth, bg, cxPx - d,
+                    bandHalf, flankOff, row0, row1);
+            double right = stripeSideScore(px, w, cloth, bg, cxPx + d,
+                    bandHalf, flankOff, row0, row1);
+            double score = Math.min(left, right);
+            if (score > best) {
+                best = score; bestOff = off; bestL = left; bestR = right;
+            }
+        }
+        return new double[]{best, bestOff, bestL, bestR};
+    }
+
+    /** 한쪽 띠 점수: 옷 행 중 띠가 어둡고 양옆보다 확실히 어두운 행 비율. */
+    private static double stripeSideScore(int[] px, int w, boolean[] cloth,
+                                          boolean[] bg, int bandCx, int bandHalf,
+                                          int flankOff, int row0, int row1) {
+        int hit = 0, tot = 0;
+        for (int y = row0; y <= row1; y++) {
+            double band = columnLum(px, w, cloth, bg, bandCx, bandHalf, y);
+            if (band < 0) continue; // 옷 픽셀이 아닌 행은 세지 않는다
+            double flankL = columnLum(px, w, cloth, bg, bandCx - flankOff, bandHalf, y);
+            double flankR = columnLum(px, w, cloth, bg, bandCx + flankOff, bandHalf, y);
+            double flank = Math.max(flankL, flankR);
+            if (flank < 0) continue;
+            tot++;
+            // 검정 띠: 절대적으로 어둡고(휘도<110) 주변 옷보다 25 이상 어둡다.
+            if (band < 110 && flank - band >= 25) hit++;
+        }
+        if (tot < 10) return 0;
+        // 구간 대부분이 옷이어야 한다(머리카락·배경 띠 오인 방지).
+        double coverage = tot / (double) (row1 - row0 + 1);
+        if (coverage < 0.55) return 0;
+        return hit / (double) tot;
+    }
+
+    /** 열 구간 평균 휘도. 옷·비배경 픽셀이 없으면 -1. */
+    private static double columnLum(int[] px, int w, boolean[] cloth,
+                                    boolean[] bg, int cxPx, int half, int y) {
+        double sum = 0;
+        int n = 0;
+        for (int x = cxPx - half; x <= cxPx + half; x++) {
+            if (x < 0 || x >= w) continue;
+            int i = y * w + x;
+            if (!cloth[i] || bg[i]) continue;
+            int p = px[i];
+            sum += ((((p >> 16) & 0xFF) * 77 + ((p >> 8) & 0xFF) * 151
+                    + (p & 0xFF) * 28) >> 8);
+            n++;
+        }
+        return n == 0 ? -1 : sum / n;
     }
 
     static String[] patterns(int[] px, int w, int h, boolean[] cloth, boolean[] bg) {
