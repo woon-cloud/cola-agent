@@ -1,7 +1,11 @@
+import kr.personalagent.app.ImagePromptTranslator;
 import kr.personalagent.app.OutfitPrompt;
 import kr.personalagent.app.RefDeepVPass;
 /** 161: 160 device (cleavage open, long sleeve + wrong color remained).
- *  Expected: total=28 fail=0 */
+ *  Pickle 21:50 flow regressions: plural trigger, shirt-collar color
+ *  contamination, long-sleeve reference converted to short.
+ *  Translator flow checks run the real translate() with minimal stubs
+ *  (tests/stubs). Expected: total=38 fail=0 */
 public class Gate161Harness {
     static int fail=0,total=0;
     static void check(String n,boolean ok){total++;System.out.println(n+" "+(ok?"OK":"FAIL"));if(!ok)fail++;}
@@ -49,6 +53,58 @@ public class Gate161Harness {
         check("1pass long sleeves neg kept",stripped.contains("long sleeves"));
         check("dark gray not lightened",RefDeepVPass.prompt("dark gray shirt, short sleeves, deep plunging V-neckline, visible cleavage").startsWith("dark gray"));
         check("gray stripes not black",RefDeepVPass.prompt("gray shirt, short sleeves, gray stripes, deep plunging V-neckline, visible cleavage").contains("double stripe trim"));
+        // --- Pickle 21:50 flow regressions (real translator output) ---
+        check("trigger plural short sleeves",
+            RefDeepVPass.isShortSleeves("person, gray shirt, short sleeves, deep plunging V-neckline, visible cleavage")
+            && RefDeepVPass.isShortSleeves("gray top, short sleeves")
+            && RefDeepVPass.isShortSleeves("white blouse, short sleeves"));
+        check("trigger variants, long excluded",
+            RefDeepVPass.isShortSleeves("gray short-sleeved shirt")
+            && RefDeepVPass.isShortSleeves("gray half sleeves shirt")
+            && !RefDeepVPass.isShortSleeves("gray shirt, long sleeves"));
+        String ins="참고옷 그대로 입혀줘";
+        String darkPos=ImagePromptTranslator.translate(null,ins,true,null,
+            "dark gray shirt, short sleeves, black stripe trim, deep plunging V-neckline, visible cleavage").englishPrompt;
+        System.out.println("flowDarkPos="+darkPos);
+        System.out.println("flowDarkP2="+RefDeepVPass.prompt(darkPos));
+        check("flow dark gray not white",
+            "dark gray".equals(RefDeepVPass.garmentColor(darkPos))
+            && RefDeepVPass.prompt(darkPos).startsWith("dark gray short-sleeve button shirt"));
+        String blackPos=ImagePromptTranslator.translate(null,ins,true,null,
+            "black shirt, short sleeves, gray stripes, deep plunging V-neckline, visible cleavage").englishPrompt;
+        System.out.println("flowBlackPos="+blackPos);
+        System.out.println("flowBlackP2="+RefDeepVPass.prompt(blackPos));
+        check("flow black not white",
+            "black".equals(RefDeepVPass.garmentColor(blackPos))
+            && RefDeepVPass.prompt(blackPos).startsWith("black short-sleeve button shirt"));
+        String grayPos=ImagePromptTranslator.translate(null,ins,true,null,
+            "gray shirt, short sleeves, black stripes, deep plunging V-neckline, visible cleavage, lace bra").englishPrompt;
+        String grayP2=RefDeepVPass.prompt(grayPos);
+        System.out.println("flowGrayPos="+grayPos);
+        System.out.println("flowGrayP2="+grayP2);
+        check("flow gray short cuffs kept",
+            grayPos.contains("short sleeve cuffs")
+            && grayP2.startsWith("light gray short-sleeve button shirt"));
+        String longPos=ImagePromptTranslator.translate(null,ins,true,null,
+            "gray shirt, long sleeves, deep plunging V-neckline, visible cleavage").englishPrompt;
+        String longP2=RefDeepVPass.prompt(longPos);
+        System.out.println("flowLongPos="+longPos);
+        System.out.println("flowLongP2="+longP2);
+        check("flow long pos keeps long, no cuffs",
+            longPos.contains("long sleeves") && !longPos.contains("short sleeve cuffs"));
+        check("flow long p2 stays long",
+            longP2.startsWith("light gray long-sleeve button shirt")
+            && !longP2.contains("bare forearms") && !longP2.contains("short sleeve cuffs"));
+        check("flow long neg keeps sleeves",
+            !RefDeepVPass.negative(longPos).contains("long sleeves, t-shirt"));
+        int p2Tok=ImagePromptTranslator.estimateTokens(grayP2);
+        int cleavTok=ImagePromptTranslator.estimateTokens(
+            grayP2.substring(0,grayP2.indexOf("visible cleavage")));
+        System.out.println("pass2TokEst="+p2Tok+" cleavageAtEst="+cleavTok);
+        check("pass2 cleavage within 77 est",cleavTok<=77);
+        check("white buttons not garment color",
+            "navy".equals(RefDeepVPass.garmentColor(
+                "open folded shirt collar, white buttons, button placket, person, navy shirt, short sleeves")));
         System.out.printf("total=%d fail=%d%n",total,fail);
         if(fail!=0)System.exit(1);
     }
