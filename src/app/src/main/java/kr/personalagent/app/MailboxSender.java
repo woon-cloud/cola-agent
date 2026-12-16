@@ -37,6 +37,38 @@ final class MailboxSender {
 
     private MailboxSender() {}
 
+    /** 현재 비서 단톡방 명단(163): Muse·피클·콜라 셋. Cue·클릭이는 제외됐다. */
+    static final String[] MEMBERS = {"Muse", "pickle", "cola"};
+    /** 호출이 없을 때 붙이는 기본 멘션. 화면 낙관 말풍선과 실제 본문이 이 값을 공유한다. */
+    static final String DEFAULT_MENTION_PREFIX = "@Muse @피클 @콜라 ";
+
+    static boolean hasMention(String text) {
+        return text != null && (text.contains("@Muse") || text.contains("@피클")
+                || text.contains("@콜라"));
+    }
+
+    /** 원격에 올라갈 모습(호출 기본값 포함). */
+    static String displayBody(String combined) {
+        String body = combined == null ? "" : combined;
+        return hasMention(body) ? body : DEFAULT_MENTION_PREFIX + body;
+    }
+
+    /** 승운님 글의 실제 우편함 본문. displayBody와 멘션이 같아야 한다. */
+    static String ownerBody(String clean) {
+        return "[사용자] " + displayBody(clean);
+    }
+
+    /** 이 글을 아직 안 읽은 현재 명단 인원(보낸 사람 제외, 최대 3). */
+    static int unreadCount(String sender, java.util.Map<String, String> readUpTo, String stamp) {
+        int unread = 0;
+        for (String who : MEMBERS) {
+            if (who.equals(sender)) continue;
+            String upTo = readUpTo == null ? null : readUpTo.get(who);
+            if (upTo == null || stamp == null || upTo.compareTo(stamp) < 0) unread++;
+        }
+        return unread;
+    }
+
     /** 말풍선마다 붙는 작성자 표시 이름. 제외된 Cue·클릭이 옛 글도 이름을 그대로 보여준다. */
     static String label(String sender) {
         if ("owner".equals(sender)) return "승운님";
