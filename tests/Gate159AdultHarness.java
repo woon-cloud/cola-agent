@@ -3,7 +3,7 @@ import kr.personalagent.app.AdultOutfitIntent;
 /**
  * 159 adult-outfit intent harness (actual AdultOutfitIntent code).
  * Underwear only on explicit instruction; sexy outfit = dress.
- * Expected: total=36 fail=0
+ * Expected: total=42 fail=0
  */
 public class Gate159AdultHarness {
     static int fail = 0;
@@ -11,7 +11,7 @@ public class Gate159AdultHarness {
         System.out.println(name + " " + (ok ? "OK" : "FAIL"));
         if (!ok) fail++;
     }
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         String core = "deep plunging V-neckline, visible cleavage";
         check("bra only", AdultOutfitIntent.kind("검은 브래지어 입혀줘")
                 == AdultOutfitIntent.Kind.BRA);
@@ -78,11 +78,27 @@ public class Gate159AdultHarness {
         check("block minor sexy", AdultOutfitIntent.isMinorSexual("미성년 섹시하게 입혀줘"));
         check("block teen lingerie", AdultOutfitIntent.isMinorSexual("teen lingerie outfit"));
         check("block child cleavage", AdultOutfitIntent.isMinorSexual("어린이 가슴골 보이게"));
-        // 최종 엔진 게이트: 차단 시 엔진 호출 0회 (순수 게이트 기준)
+        // 최종 엔진 게이트: 차단 시 엔진 호출 0회 (생산 래퍼 실제 실행, Cue 19:30)
+        AdultOutfitIntent.ENGINE_CALLS.set(0);
         int[] engineCalls = {0};
         String gated = AdultOutfitIntent.finalEnginePrompt("teen lingerie outfit", true);
-        if (gated != null) engineCalls[0]++;
-        check("engine gate blocks, calls=0", gated == null && engineCalls[0] == 0);
+        String blockedOut = AdultOutfitIntent.runEngineIfAllowed("teen lingerie outfit",
+                () -> { engineCalls[0]++; return "ran"; });
+        check("engine gate blocks, calls=0", gated == null && blockedOut == null
+                && engineCalls[0] == 0 && AdultOutfitIntent.ENGINE_CALLS.get() == 0);
+        String allowedOut = AdultOutfitIntent.runEngineIfAllowed("woman, gray shirt",
+                () -> { engineCalls[0]++; return "ran"; });
+        check("engine wrapper allows and counts once", "ran".equals(allowedOut)
+                && engineCalls[0] == 1 && AdultOutfitIntent.ENGINE_CALLS.get() == 1);
+        // 결합 최종 입력 우회 차단: 각각 통과, 합치면 차단 (Cue 19:30)
+        check("combined teen+lingerie blocked",
+                !AdultOutfitIntent.isMinorSexual("teen portrait")
+                && !AdultOutfitIntent.isMinorSexual("lingerie outfit")
+                && AdultOutfitIntent.isMinorSexualCombined("teen portrait", "lingerie outfit"));
+        check("combined adult allowed",
+                !AdultOutfitIntent.isMinorSexualCombined("woman portrait", "lingerie outfit"));
+        check("combined null/empty safe",
+                !AdultOutfitIntent.isMinorSexualCombined(null, "", "gray shirt"));
         String okPrompt = AdultOutfitIntent.finalEnginePrompt(
                 "a woman in a gray shirt, " + "detailed fabric texture, ".repeat(20), true);
         check("txt2img guard at front survives truncation",
@@ -97,7 +113,7 @@ public class Gate159AdultHarness {
         check("long negative keeps lower guard",
                 longNeg.contains("transparent lower body")
                         && longNeg.contains("exposed genitals")
-                        && AdultOutfitIntent.estimateTokens(longNeg) <= 74);
+                        && AdultOutfitIntent.estimateTokens(longNeg) <= 71);
         // 클릭이 19:23: 뒤에 붙은 보호 문구도 선두로, 정확히 한 번만
         String tailGuard = AdultOutfitIntent.finalEnginePrompt(
                 "a woman in a gray shirt, " + "detailed fabric texture, ".repeat(20)
@@ -124,9 +140,13 @@ public class Gate159AdultHarness {
         check("empty txt2img prompt gets guard",
                 AdultOutfitIntent.finalEnginePrompt("", true)
                         .equals(AdultOutfitIntent.LOWER_GUARD_POS));
+        check("negative budget unified at NEG_EST_LIMIT 71",
+                kr.personalagent.app.OutfitTaxonomy.NEG_EST_LIMIT == 71
+                && AdultOutfitIntent.estimateTokens(longNeg)
+                        <= kr.personalagent.app.OutfitTaxonomy.NEG_EST_LIMIT);
         check("adult final prompt allowed",
                 AdultOutfitIntent.finalEnginePrompt("woman, lace bra, cleavage", false) != null);
-        System.out.printf("total=36 fail=%d%n", fail);
+        System.out.printf("total=42 fail=%d%n", fail);
         if (fail != 0) System.exit(1);
     }
 }
