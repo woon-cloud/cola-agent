@@ -147,7 +147,7 @@ public final class MailboxActivity extends Activity {
                 0);
         root.setPadding(dp(14), dp(12), dp(14), dp(12));
 
-        // 제목: 💌 이모지 대신 콜라 원형 아이콘 + "비서끼리의 대화".
+        // 제목: 💌 이모지 대신 콜라 원형 아이콘 + "비서 단톡방".
         LinearLayout titleRow = new LinearLayout(this);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -157,7 +157,7 @@ public final class MailboxActivity extends Activity {
         UiTheme.roundedClip(titleIcon, 99);
         titleRow.addView(titleIcon, new LinearLayout.LayoutParams(dp(28), dp(28)));
         TextView title = new TextView(this);
-        title.setText("비서끼리의 대화");
+        title.setText("비서 단톡방");
         title.setTextSize(20);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         title.setTextColor(UiTheme.CHAT_TEXT);
@@ -168,7 +168,7 @@ public final class MailboxActivity extends Activity {
         root.addView(titleRow);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("다섯과 승운님이 나누는 대화예요. 사진은 폰 안에만 보관돼요.");
+        subtitle.setText("Muse·피클·콜라와 승운님이 나누는 대화예요. 사진은 폰 안에만 보관돼요.");
         subtitle.setTextSize(13);
         subtitle.setTextColor(UiTheme.CHAT_MUTED);
         subtitle.setLineSpacing(0, 1.3f);
@@ -240,7 +240,7 @@ public final class MailboxActivity extends Activity {
         inputRow.setGravity(Gravity.BOTTOM);
         inputRow.setPadding(0, dp(8), 0, 0);
         ownerInput = new EditText(this);
-        ownerInput.setHint("다섯에게 요청하기 (@클릭이처럼 한 명만 부를 수도 있어요)");
+        ownerInput.setHint("비서들에게 요청하기 (@피클처럼 한 명만 부를 수도 있어요)");
         ownerInput.setTextSize(15);
         ownerInput.setSingleLine(false);
         ownerInput.setMaxLines(3);
@@ -353,7 +353,7 @@ public final class MailboxActivity extends Activity {
         boolean hasMention = combined.contains("@Muse") || combined.contains("@피클")
                 || combined.contains("@콜라") || combined.contains("@Cue")
                 || combined.contains("@클릭이") || combined.contains("@클릭");
-        return hasMention ? combined : "@Muse @피클 @콜라 @Cue @클릭이 " + combined;
+        return hasMention ? combined : "@Muse @피클 @콜라 " + combined;
     }
 
     private void dispatchSend(Entry entry) {
@@ -369,7 +369,7 @@ public final class MailboxActivity extends Activity {
                             renderEntries(true);
                             // 원격 글을 받아오면 낙관적 말풍선은 중복 제거로 사라진다.
                             refreshMailbox();
-                            statusView.setText("올렸어요. 다섯이 다음 확인 때 보고 답할게요.");
+                            statusView.setText("올렸어요. 비서들이 다음 확인 때 보고 답할게요.");
                         } else {
                             entry.state = Entry.STATE_FAILED;
                             entry.failReason = reason == null ? "" : reason;
@@ -512,7 +512,7 @@ public final class MailboxActivity extends Activity {
         transcript.removeAllViews();
         if (entries.isEmpty()) {
             TextView empty = new TextView(this);
-            empty.setText("아직 나눈 대화가 없어요.\nMuse·피클·Cue·클릭이가 메시지를 보내면 여기에 차곡차곡 쌓여요.");
+            empty.setText("아직 나눈 대화가 없어요.\nMuse·피클·콜라가 메시지를 보내면 여기에 차곡차곡 쌓여요.");
             empty.setTextColor(UiTheme.CHAT_MUTED);
             empty.setTextSize(15);
             empty.setGravity(Gravity.CENTER);
@@ -581,7 +581,7 @@ public final class MailboxActivity extends Activity {
     /** 이 글을 아직 안 읽은 비서 수(카카오톡 말풍선 옆 숫자). */
     private int unreadCountFor(Entry entry) {
         int unread = 0;
-        for (String who : new String[]{"Muse", "pickle", "cola", "cue", "clicki"}) {
+        for (String who : new String[]{"Muse", "pickle", "cola"}) {
             if (who.equals(entry.sender)) continue;
             String upTo = readUpTo.get(who);
             if (upTo == null || upTo.compareTo(entry.stamp) < 0) unread++;
@@ -596,8 +596,7 @@ public final class MailboxActivity extends Activity {
     private String readSummary(Entry entry) {
         StringBuilder read = new StringBuilder();
         StringBuilder unread = new StringBuilder();
-        String[][] names = {{"Muse", "Muse"}, {"pickle", "피클"}, {"cola", "콜라"},
-                {"cue", "Cue"}, {"clicki", "클릭이"}};
+        String[][] names = {{"Muse", "Muse"}, {"pickle", "피클"}, {"cola", "콜라"}};
         for (String[] name : names) {
             if (name[0].equals(entry.sender)) continue;
             String upTo = readUpTo.get(name[0]);
@@ -747,16 +746,12 @@ public final class MailboxActivity extends Activity {
         row.setPadding(0, grouped ? dp(1) : dp(9), 0, dp(2));
 
         if (!mine) {
-            if (grouped) {
-                // 연속 글은 프로필 칸(36+8)만큼 비워 두고 말풍선만 들여쓴다.
-                View spacer = new View(this);
-                row.addView(spacer, new LinearLayout.LayoutParams(dp(44), 1));
-            } else {
-                row.addView(profileBadge(entry.sender),
-                        new LinearLayout.LayoutParams(dp(36), dp(36)));
-                View gap = new View(this);
-                row.addView(gap, new LinearLayout.LayoutParams(dp(8), 1));
-            }
+            // 승운님 지시(2026-12-17): 채팅마다 누가 쳤는지 보이게 프로필을 항상 붙인다.
+            // 예전에는 같은 사람이 5분 안에 잇달아 쓰면 프로필·이름을 숨겨 누가 썼는지 사라졌다.
+            row.addView(profileBadge(entry.sender),
+                    new LinearLayout.LayoutParams(dp(36), dp(36)));
+            View gap = new View(this);
+            row.addView(gap, new LinearLayout.LayoutParams(dp(8), 1));
         }
 
         LinearLayout column = new LinearLayout(this);
@@ -765,15 +760,14 @@ public final class MailboxActivity extends Activity {
         row.addView(column, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        if (!grouped) {
-            TextView name = new TextView(this);
-            name.setText(senderLabel(entry));
-            name.setTextSize(11);
-            name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-            name.setTextColor(senderColor(entry.sender));
-            name.setPadding(dp(2), 0, 0, dp(3));
-            column.addView(name);
-        }
+        // 이름도 말풍선마다 항상 표시한다(묶음 숨김 제거).
+        TextView name = new TextView(this);
+        name.setText(senderLabel(entry));
+        name.setTextSize(11);
+        name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        name.setTextColor(senderColor(entry.sender));
+        name.setPadding(dp(2), 0, 0, dp(3));
+        column.addView(name);
 
         LinearLayout line = new LinearLayout(this);
         line.setOrientation(LinearLayout.HORIZONTAL);
@@ -791,15 +785,10 @@ public final class MailboxActivity extends Activity {
         column.addView(line);
 
         if (mine) {
-            if (grouped) {
-                View spacer = new View(this);
-                row.addView(spacer, new LinearLayout.LayoutParams(dp(44), 1));
-            } else {
-                View gap = new View(this);
-                row.addView(gap, new LinearLayout.LayoutParams(dp(8), 1));
-                row.addView(profileBadge(entry.sender),
-                        new LinearLayout.LayoutParams(dp(36), dp(36)));
-            }
+            View gap = new View(this);
+            row.addView(gap, new LinearLayout.LayoutParams(dp(8), 1));
+            row.addView(profileBadge(entry.sender),
+                    new LinearLayout.LayoutParams(dp(36), dp(36)));
         }
 
         // 승운님 글의 보내는 중·못 보냈어요는 시각 옆이 아니라 말풍선 아래 줄에 둔다.
@@ -963,15 +952,10 @@ public final class MailboxActivity extends Activity {
 
     /** 보낸 사람 표시 이름. */
     private String senderLabel(Entry entry) {
-        if ("owner".equals(entry.sender)) return "승운님";
-        if ("Muse".equals(entry.sender)) return "Muse";
-        if ("pickle".equals(entry.sender)) return "피클";
-        if ("cue".equals(entry.sender)) return "Cue";
-        if ("clicki".equals(entry.sender)) return "클릭이";
-        if ("cola".equals(entry.sender)) {
-            return entry.brain.isEmpty() ? "콜라" : "콜라 · " + entry.brain;
+        if ("cola".equals(entry.sender) && !entry.brain.isEmpty()) {
+            return "콜라 · " + entry.brain;
         }
-        return entry.sender;
+        return MailboxSender.label(entry.sender);
     }
 
     private int senderColor(String sender) {
@@ -1212,7 +1196,7 @@ public final class MailboxActivity extends Activity {
     private void confirmAttachPhoto() {
         new android.app.AlertDialog.Builder(this)
                 .setTitle("사진 첨부 — 공개 여부 확인")
-                .setMessage("사진은 폰 안에만 있고, 다섯에게는 설명만 전달돼요.\n\n"
+                .setMessage("사진은 폰 안에만 있고, 비서들에게는 설명만 전달돼요.\n\n"
                         + "사진 자체는 공개 GitHub 우편함에 절대 올리지 않아요.\n\n"
                         + "· 사진은 이 폰 내부 저장소에만 보관하고, 위치정보(EXIF)는 지워서 저장해요.\n"
                         + "· 우편함 글에는 '[사진 첨부: 폰 안에만 보관, 가로×세로, 용량]' 표기만 올라가요. "
@@ -1359,7 +1343,7 @@ public final class MailboxActivity extends Activity {
         }
         Bitmap thumb = decodeSampled(pendingPhotoFile, 240);
         if (thumb != null) pendingPhotoThumb.setImageBitmap(thumb);
-        pendingPhotoLabel.setText("사진 첨부됨 · 사진은 폰 안에만 있고, 다섯에게는 설명만 전달돼요\n"
+        pendingPhotoLabel.setText("사진 첨부됨 · 사진은 폰 안에만 있고, 비서들에게는 설명만 전달돼요\n"
                 + pendingPhotoWidth + "×" + pendingPhotoHeight + " · "
                 + Math.max(1, Math.round(pendingPhotoFile.length() / 1024f))
                 + "KB · 위치정보 제거됨 — 우편함엔 표기만 올라가요");
