@@ -28,17 +28,6 @@ public final class ImageEngine {
     public static final String MODEL_FAST = "fast";
     /** 고품질 모델: DreamShaper 7 LCM(SD1.5 실사 파인튠) Q4_0 GGUF, 약 1.75GB. */
     public static final String MODEL_QUALITY = "quality";
-    public static final String MODEL_NAME = "SDXS-512 (Q8_0)";
-    public static final long MODEL_BYTES = 682847200L;
-    private static final String MODEL_URL =
-            "https://huggingface.co/concedo/sdxs-512-tinySDdistilled-GGUF/resolve/"
-                    + "3144d898d61492f8382ffcabec055733fc5b2a0e/"
-                    + "sdxs-512-tinySDdistilled_Q8_0.gguf";
-    public static final String QUALITY_MODEL_NAME = "DreamShaper 7 LCM (Q4_0)";
-    public static final long QUALITY_MODEL_BYTES = 1747190784L;
-    private static final String QUALITY_MODEL_URL =
-            "https://huggingface.co/darkmaniac7/TokForge-SD-GGUF-6GB/resolve/main/"
-                    + "dreamshaper-7-lcm-q4_0-clipf16.gguf";
     /** 대형 모델: SDXL-Turbo Q4_0 GGUF 약 2.7GB. 폰에서 512px 약 45초 수준(타 기기 실측).
      *  라이선스는 Stability AI Community License(비상업 조건)라 개인용으로만 쓴다. */
     public static final String MODEL_XL = "xl";
@@ -47,16 +36,94 @@ public final class ImageEngine {
      *  현재 엔진 호환은 실기기 확인이 필요하다. 일반 모델보다 마스크 경계가 낫도록
      *  9채널 인페인팅으로 학습된 모델이다. */
     public static final String MODEL_INPAINT = "inpaint";
-    public static final String INPAINT_MODEL_NAME = "SD1.5 인페인팅 전용 (Q4_0, 약 1.75GB)";
-    public static final long INPAINT_MODEL_BYTES = 1747219584L;
-    private static final String INPAINT_MODEL_URL =
-            "https://huggingface.co/gpustack/stable-diffusion-v1-5-inpainting-GGUF/resolve/main/"
-                    + "stable-diffusion-v1-5-inpainting-Q4_0.gguf";
-    public static final String XL_MODEL_NAME = "SDXL-Turbo (Q4_0, 약 2.7GB)";
-    public static final long XL_MODEL_BYTES = 2700000000L;
-    private static final String XL_MODEL_URL =
-            "https://huggingface.co/FraserB-dev/sdxl-turbo-gguf/resolve/main/"
-                    + "sdxl_turbo-q4_0.gguf";
+
+    /**
+     * 164 피클: 이미지 모델 메타를 한 곳 상수 표로 모은다.
+     * 이름/파일명/바이트/SHA/출처/9채널 여부를 여기서만 바꾼다.
+     * sha256은 현재 모델 파일의 실제 해시를 확인한 적이 없어 비워 둔다
+     * (지어내지 않는다). SDXS URL의 커밋 해시는 리비전이지 파일
+     * SHA256이 아니다. 해시를 실측해 채우면 download()가 검증하고,
+     * 비어 있으면 크기 검사만 한다(ready()는 호출이 잦아 해시를
+     * 매번 다시 계산하지 않는다).
+     *
+     * 상태 리셋 지점 표시:
+     * - image_safe_level: selectedModel() v1018 마이그레이션에서 0으로
+     *   1회 초기화, checkPreviousCrash()에서 크래시 시 +1,
+     *   endGeneration()에서 완주 시 -1.
+     * - image_step_sec(+_size/_last_*): recordInpaintStepSeconds()가
+     *   완주 판에서만 갱신한다. 별도 리셋은 없고, 60초 초과 기록은
+     *   inpaintStepSeconds448()가 버리고 기본값 29.6초를 쓴다.
+     */
+    public static final class ModelMeta {
+        public final String id;
+        public final String name;
+        public final String fileName;
+        public final long bytes;
+        public final String url;
+        /** 출처 저장소. url과 같은 곳을 가리킨다. */
+        public final String source;
+        /** 파일 SHA256(소문자 hex). 미확인이라 ""(핀 없음). */
+        public final String sha256;
+        /** 9채널 인페인팅 헤더 모델인지. */
+        public final boolean nineChannel;
+
+        ModelMeta(String id, String name, String fileName, long bytes,
+                  String url, String source, String sha256, boolean nineChannel) {
+            this.id = id;
+            this.name = name;
+            this.fileName = fileName;
+            this.bytes = bytes;
+            this.url = url;
+            this.source = source;
+            this.sha256 = sha256;
+            this.nineChannel = nineChannel;
+        }
+    }
+
+    public static final ModelMeta[] MODEL_META = {
+            new ModelMeta(MODEL_INPAINT, "SD1.5 인페인팅 전용 (Q4_0, 약 1.75GB)",
+                    "sd15-inpainting-q4_0.gguf", 1747219584L,
+                    "https://huggingface.co/gpustack/stable-diffusion-v1-5-inpainting-GGUF/resolve/main/"
+                            + "stable-diffusion-v1-5-inpainting-Q4_0.gguf",
+                    "huggingface.co/gpustack/stable-diffusion-v1-5-inpainting-GGUF",
+                    "", true),
+            new ModelMeta(MODEL_FAST, "SDXS-512 (Q8_0)",
+                    "sdxs-512.gguf", 682847200L,
+                    "https://huggingface.co/concedo/sdxs-512-tinySDdistilled-GGUF/resolve/"
+                            + "3144d898d61492f8382ffcabec055733fc5b2a0e/"
+                            + "sdxs-512-tinySDdistilled_Q8_0.gguf",
+                    "huggingface.co/concedo/sdxs-512-tinySDdistilled-GGUF",
+                    "", false),
+            new ModelMeta(MODEL_QUALITY, "DreamShaper 7 LCM (Q4_0)",
+                    "dreamshaper-7-lcm-q4_0.gguf", 1747190784L,
+                    "https://huggingface.co/darkmaniac7/TokForge-SD-GGUF-6GB/resolve/main/"
+                            + "dreamshaper-7-lcm-q4_0-clipf16.gguf",
+                    "huggingface.co/darkmaniac7/TokForge-SD-GGUF-6GB",
+                    "", false),
+            new ModelMeta(MODEL_XL, "SDXL-Turbo (Q4_0, 약 2.7GB)",
+                    "sdxl-turbo-q4_0.gguf", 2700000000L,
+                    "https://huggingface.co/FraserB-dev/sdxl-turbo-gguf/resolve/main/"
+                            + "sdxl_turbo-q4_0.gguf",
+                    "huggingface.co/FraserB-dev/sdxl-turbo-gguf",
+                    "", false),
+    };
+
+    public static ModelMeta metaFor(String model) {
+        for (ModelMeta meta : MODEL_META) {
+            if (meta.id.equals(model)) return meta;
+        }
+        return MODEL_META[1]; // 알 수 없는 id는 빠른 모델로 폴백(종전 동작)
+    }
+
+    // 종전 상수 이름 유지(다른 화면이 참조). 값은 메타 표에서 온다.
+    public static final String MODEL_NAME = metaFor(MODEL_FAST).name;
+    public static final long MODEL_BYTES = metaFor(MODEL_FAST).bytes;
+    public static final String QUALITY_MODEL_NAME = metaFor(MODEL_QUALITY).name;
+    public static final long QUALITY_MODEL_BYTES = metaFor(MODEL_QUALITY).bytes;
+    public static final String INPAINT_MODEL_NAME = metaFor(MODEL_INPAINT).name;
+    public static final long INPAINT_MODEL_BYTES = metaFor(MODEL_INPAINT).bytes;
+    public static final String XL_MODEL_NAME = metaFor(MODEL_XL).name;
+    public static final long XL_MODEL_BYTES = metaFor(MODEL_XL).bytes;
 
     public static String selectedModel(Context context) {
         android.content.SharedPreferences prefs =
@@ -81,11 +148,7 @@ public final class ImageEngine {
 
     private static File modelFileFor(Context context, String model) {
         File dir = new File(context.getFilesDir(), "image");
-        String name = MODEL_INPAINT.equals(model) ? "sd15-inpainting-q4_0.gguf"
-                : MODEL_XL.equals(model) ? "sdxl-turbo-q4_0.gguf"
-                : MODEL_QUALITY.equals(model) ? "dreamshaper-7-lcm-q4_0.gguf"
-                : "sdxs-512.gguf";
-        return new File(dir, name);
+        return new File(dir, metaFor(model).fileName);
     }
 
     /** 모델·속도 기준 예상 소요 시간(초). 진행 표시에 쓴다. */
@@ -162,21 +225,15 @@ public final class ImageEngine {
     }
 
     public static String selectedModelName(Context context) {
-        if (inpaintSelected(context)) return INPAINT_MODEL_NAME;
-        if (xlSelected(context)) return XL_MODEL_NAME;
-        return qualitySelected(context) ? QUALITY_MODEL_NAME : MODEL_NAME;
+        return metaFor(selectedModel(context)).name;
     }
 
     public static long selectedModelBytes(Context context) {
-        if (inpaintSelected(context)) return INPAINT_MODEL_BYTES;
-        if (xlSelected(context)) return XL_MODEL_BYTES;
-        return qualitySelected(context) ? QUALITY_MODEL_BYTES : MODEL_BYTES;
+        return metaFor(selectedModel(context)).bytes;
     }
 
     private static String selectedModelUrl(Context context) {
-        if (inpaintSelected(context)) return INPAINT_MODEL_URL;
-        if (xlSelected(context)) return XL_MODEL_URL;
-        return qualitySelected(context) ? QUALITY_MODEL_URL : MODEL_URL;
+        return metaFor(selectedModel(context)).url;
     }
 
     // PROFILE_DECISION: 사용자 확정은 "오래 기다려도 완성도 먼저"다.
@@ -196,8 +253,10 @@ public final class ImageEngine {
      * 시스템이 lowMemory를 띄운 상태) 1패스 결과를 쓴다.
      */
     private static final long PASS2_EXTREME_MIN_MEMORY_BYTES = 180L * 1024 * 1024;
-    /** 130: 2패스(넥라인 띠) 합성 페더 반경. 1패스는 111 결정대로 5px을 유지한다. */
-    private static final int PASS2_FEATHER_PX = 14;
+    /** 164 피클: 2패스 합성 페더 반경 14→32px(28~36 범위).
+     *  boxBlurAlpha가 가로·세로 분리형이라 전 방향 램프가 된다.
+     *  1패스는 111 결정대로 5px을 유지한다. */
+    private static final int PASS2_FEATHER_PX = 32;
     // 다음 빌드 기준: T가 저장된 뒤에는 max(2.5×T, 90초)로 조정한다.
 
     /** 저장된 스텝 평균 T초를 448px 기준으로 환산한다. 기록 없으면 0. */
@@ -364,6 +423,9 @@ public final class ImageEngine {
     private static volatile String lastSeedDiag = "";
     /** 164 진단: 1패스 합성본과 pass2 후 지표 분리(p1/p2). */
     private static volatile String lastStageDiag = "";
+    /** 164 피클: p1 지표 숫자. pass2 생략/A-B 채택 판단용. NaN=미측정. */
+    private static volatile double lastP1VOpen = Double.NaN;
+    private static volatile double lastP1CleavDip = Double.NaN;
     /** 163: 재시도 때만 CFG를 덮는다. 0이면 기본 규칙. */
     private static volatile float cfgOverride = 0f;
     /** 전용 이미지 JNI 컨텍스트 핸들. 0이면 없음. */
@@ -386,6 +448,19 @@ public final class ImageEngine {
         return context.getSharedPreferences("owner", Context.MODE_PRIVATE)
                 .getInt("image_safe_level", 0);
     }
+
+    /**
+     * 164 피클 처방: 완주(스텝 완료·취소 없음)하면 안전 단계를 1 내린다.
+     * 크래시 시 +1(checkPreviousCrash)은 그대로다. 한 번 크래시로
+     * 낮아진 해상도가 영원히 고정되지 않게, 성공할 때마다 한 단계씩
+     * 회복한다. 순수 함수라 하네스로 검증할 수 있다.
+     */
+    public static int safeLevelAfterSuccess(int level) {
+        return Math.max(0, Math.min(2, level) - 1);
+    }
+
+    /** 164 진단: 이번 판 safeLevel 변화 표기. 없으면 빈 문자열. */
+    private static volatile String lastSafeLevelDiag = "";
 
     private static File markerFile(Context context) {
         return new File(context.getFilesDir(), "image_generation_in_progress");
@@ -568,6 +643,7 @@ public final class ImageEngine {
                         : "?");
         if (startAvailMemBytes > 0L) sb.append(" · 시작가용 ").append(gbText(startAvailMemBytes));
         if (!diagnosticContext.isEmpty()) sb.append(" · ").append(diagnosticContext);
+        if (!lastSafeLevelDiag.isEmpty()) sb.append(" · ").append(lastSafeLevelDiag);
         return sb.toString();
     }
 
@@ -716,6 +792,9 @@ public final class ImageEngine {
         lastRepaintDiag = "";
         lastSeedDiag = "";
         lastStageDiag = "";
+        lastSafeLevelDiag = "";
+        lastP1VOpen = Double.NaN;
+        lastP1CleavDip = Double.NaN;
         cfgOverride = 0f;
         long token = generationToken.incrementAndGet();
         generating = true;
@@ -756,22 +835,35 @@ public final class ImageEngine {
     private static void endGeneration(Context context, long token) {
         if ("sampling".equals(generationPhase)) {
             lastSamplingSeconds = phaseElapsedSeconds();
-            if ("inpaint".equals(lastRunMode)) {
-                // 126: 취소·정지·타임아웃처럼 중간에 끝난 판의 시간을 스텝 평균으로 저장하면
-                //      다음 판 첫 예상이 몇 배로 뻥튀기된다(0/16스텝 "약 87분"의 원인).
-                //      모든 스텝을 끝낸 정상 완주만 스텝 평균에 반영한다.
-                boolean completedRun = cancelReason.isEmpty() && lastProgressTotal > 0
-                        && lastProgressStep >= lastProgressTotal;
-                if (completedRun) {
-                    recordInpaintStepSeconds(context, lastRunSize, lastProgressStep,
-                            lastSamplingSeconds);
+            // 126: 취소·정지·타임아웃처럼 중간에 끝난 판의 시간을 스텝 평균으로 저장하면
+            //      다음 판 첫 예상이 몇 배로 뻥튀기된다(0/16스텝 "약 87분"의 원인).
+            //      모든 스텝을 끝낸 정상 완주만 스텝 평균에 반영한다.
+            boolean completedRun = cancelReason.isEmpty() && lastProgressTotal > 0
+                    && lastProgressStep >= lastProgressTotal;
+            if (completedRun && "inpaint".equals(lastRunMode)) {
+                recordInpaintStepSeconds(context, lastRunSize, lastProgressStep,
+                        lastSamplingSeconds);
+            }
+            if (completedRun) {
+                // 164 피클: 완주하면 안전 단계 -1(크래시 +1은 유지).
+                int before = safeLevel(context);
+                int after = safeLevelAfterSuccess(before);
+                if (after != before) {
+                    context.getSharedPreferences("owner", Context.MODE_PRIVATE)
+                            .edit().putInt("image_safe_level", after).apply();
                 }
+                lastSafeLevelDiag = "safeLevel=" + before + "→" + after
+                        + (after != before ? "(완주하향)" : "(완주,유지)");
             }
         } else if (lastPrepareSeconds < 0L) {
             lastPrepareSeconds = generationElapsedSeconds();
         }
         if (lastDiagnostic.isEmpty() || !cancelReason.isEmpty()) {
             lastDiagnostic = runDiagnostic();
+        } else if (!lastSafeLevelDiag.isEmpty()
+                && !lastDiagnostic.contains("safeLevel=")) {
+            // 성공 판 진단은 이미 만들어져 있어 safeLevel 표기만 뒤에 붙인다.
+            lastDiagnostic = lastDiagnostic + " · " + lastSafeLevelDiag;
         }
         generating = false;
         generationPhase = "";
@@ -811,8 +903,32 @@ public final class ImageEngine {
     }
 
     public static boolean ready(Context context) {
+        // SHA 핀은 여기서 검사하지 않는다: 호출이 잦고 1.75GB 해시는
+        // 비싸다. 핀이 채워지면 download() 완료 시점에 한 번 검증한다.
         File file = modelFile(context);
         return file.exists() && file.length() > selectedModelBytes(context) * 9 / 10;
+    }
+
+    /**
+     * 164: SHA 핀이 있으면 파일 해시를 검증한다. 핀이 비어 있으면
+     * (현재 전부 미확인) 검사를 건너뛰고 true를 돌려준다.
+     * 해시를 지어내지 않기 위한 구조만 먼저 둔다.
+     */
+    private static boolean verifySha256IfPinned(File file, ModelMeta meta)
+            throws Exception {
+        if (meta == null || meta.sha256 == null || meta.sha256.isEmpty()) return true;
+        java.security.MessageDigest digest =
+                java.security.MessageDigest.getInstance("SHA-256");
+        try (InputStream in = new java.io.FileInputStream(file)) {
+            byte[] buf = new byte[131072];
+            int n;
+            while ((n = in.read(buf)) > 0) digest.update(buf, 0, n);
+        }
+        StringBuilder hex = new StringBuilder();
+        for (byte b : digest.digest()) {
+            hex.append(String.format(java.util.Locale.US, "%02x", b & 0xFF));
+        }
+        return meta.sha256.equalsIgnoreCase(hex.toString());
     }
 
     public static long downloadedBytes(Context context) {
@@ -868,6 +984,13 @@ public final class ImageEngine {
             }
             if (out.exists()) out.delete();
             if (!part.renameTo(out)) throw new IllegalStateException("모델 파일을 옮기지 못했어요.");
+            // 164: SHA 핀이 채워진 모델은 여기서 한 번 검증한다.
+            // 현재는 핀이 비어 있어 크기 검사만으로 통과한다.
+            if (!verifySha256IfPinned(out, metaFor(selectedModel(context)))) {
+                out.delete();
+                throw new IllegalStateException(
+                        "모델 파일 해시가 맞지 않아 지웠어요. 다시 받아주세요.");
+            }
             if (progress != null) progress.on(out.length(), total, 0L);
         } finally {
             downloading = false;
@@ -1020,6 +1143,8 @@ public final class ImageEngine {
                         + NativeSd.nativeLastError() + "\n" + runDiagnostic());
             }
             if (stepProgress != null) stepProgress.on(steps, steps);
+            lastProgressStep = steps;
+            lastProgressTotal = steps;
             return rgbToBitmap(out, size, size);
         } finally {
             if (token != 0L) endGeneration(context, token);
@@ -1057,8 +1182,12 @@ public final class ImageEngine {
 
     private static String modelDiag(Context context) {
         File f = modelFile(context);
+        ModelMeta meta = metaFor(selectedModel(context));
         return selectedModelName(context) + " · 캔버스 " + lastCanvasDecision + " · " + f.getName()
                 + " (" + (f.exists() ? (f.length() / 1048576L) + "MB" : "파일 없음") + ")"
+                + " · " + (meta.nineChannel ? "9채널" : "4채널")
+                + " · sha=" + (meta.sha256.isEmpty() ? "미핀" : "핀")
+                + " · 출처 " + meta.source
                 + " · 스레드 " + NATIVE_THREADS
                 + " · " + nativeOptionStatus()
                 + (lastModelReused ? " · 모델 재사용"
@@ -1324,18 +1453,26 @@ public final class ImageEngine {
                                 || lower.contains("visible cleavage"),
                         lower.contains("shirt") || lower.contains("buttons")
                                 || lower.contains("placket"));
-                if (counts[0] == 0) counts = null;
+                // 전부 피부라 바꾼 픽셀이 0이어도 스캐폴드는 성공이다.
+                if (counts[0] == 0 && (counts.length < 5 || counts[4] == 0)) {
+                    counts = null;
+                }
             }
             long changed;
             if (counts != null) {
                 changed = counts[0];
+                long skinKept = counts.length > 4 ? counts[4] : 0;
+                long tinted = counts.length > 5 ? counts[5] : 0;
                 lastRepaintDiag = String.format(java.util.Locale.US,
                         " · scaffoldFill=#%06X(%.1f%%)·V피부%.1f%%·전완피부%.1f%%"
-                                + "·플래킷%.2f%%·피부#%06X(%s)·geom=%.2f/%.2f/%.2f",
+                                + "·플래킷%.2f%%·옷tint%.1f%%·피부유지%.1f%%"
+                                + "·피부#%06X(%s)·geom=%.2f/%.2f/%.2f",
                         fill & 0xFFFFFF, changed * 100.0 / Math.max(1, w * h),
                         counts[1] * 100.0 / Math.max(1, changed),
                         counts[2] * 100.0 / Math.max(1, changed),
                         counts[3] * 100.0 / Math.max(1, changed),
+                        tinted * 100.0 / Math.max(1, changed),
+                        skinKept * 100.0 / Math.max(1, changed + skinKept),
                         skin[0] & 0xFFFFFF,
                         skin[1] >= 20 ? "샘플" + skin[1] : "기본값",
                         geom[0], geom[1], geom[2]) + lastRepaintDiag;
@@ -1380,8 +1517,14 @@ public final class ImageEngine {
             String vOpen = metricValue(metrics, "vOpen=");
             boolean under = false;
             try {
-                under = Double.parseDouble(cleavDip) < 1.15
-                        || Double.parseDouble(vOpen) < 1.2;
+                double dip = Double.parseDouble(cleavDip);
+                double open = Double.parseDouble(vOpen);
+                under = dip < 1.15 || open < 1.2;
+                // 164 피클: p1 숫자를 pass2 생략/A-B 판단에 쓴다.
+                if ("p1".equals(label)) {
+                    lastP1CleavDip = dip;
+                    lastP1VOpen = open;
+                }
             } catch (Throwable ignored) {}
             return String.format(java.util.Locale.US,
                     " · %s[chestLight%%=%s·chestDark%%=%s·cleavDip=%s·vOpen=%s%s]",
@@ -1400,6 +1543,57 @@ public final class ImageEngine {
         while (to < metrics.length()
                 && "0123456789.".indexOf(metrics.charAt(to)) >= 0) to++;
         return to > from ? metrics.substring(from, to) : "?";
+    }
+
+    private static double metricDouble(String diag, String key) {
+        try {
+            return Double.parseDouble(metricValue(diag, key));
+        } catch (Throwable e) {
+            return Double.NaN;
+        }
+    }
+
+    /**
+     * 164 피클 처방: p1 지표가 이미 합격선(vOpen≥1.2·cleavDip≥1.15)이면
+     * pass2를 생략한다. 측정 불가(NaN)면 생략하지 않는다.
+     */
+    public static boolean pass2SkipByMetrics(double vOpen, double cleavDip) {
+        return !Double.isNaN(vOpen) && !Double.isNaN(cleavDip)
+                && vOpen >= 1.2 && cleavDip >= 1.15;
+    }
+
+    /**
+     * 164 피클 처방 A/B: pass2 뒤 지표 합(vOpen+cleavDip)이 p1보다
+     * 0.05 넘게 나빠지면 p1을 채택한다. 측정 불가면 p2를 유지한다.
+     */
+    public static boolean pass2WorseThanP1(double p1VOpen, double p1CleavDip,
+                                           double p2VOpen, double p2CleavDip) {
+        if (Double.isNaN(p1VOpen) || Double.isNaN(p1CleavDip)
+                || Double.isNaN(p2VOpen) || Double.isNaN(p2CleavDip)) return false;
+        return (p2VOpen + p2CleavDip) < (p1VOpen + p1CleavDip) - 0.05;
+    }
+
+    /**
+     * pass2 결과와 p1 중 채택할 쪽을 고르고 lastStageDiag를 완성한다.
+     * 호출측이 채택되지 않은 비트맵을 해제한다.
+     */
+    private static Bitmap choosePass2Result(Bitmap p1, Bitmap p2,
+                                            String p1Diag, String p2Diag) {
+        double p2VOpen = metricDouble(p2Diag, "vOpen=");
+        double p2CleavDip = metricDouble(p2Diag, "cleavDip=");
+        boolean worse = pass2WorseThanP1(lastP1VOpen, lastP1CleavDip,
+                p2VOpen, p2CleavDip);
+        String adopt;
+        if (Double.isNaN(lastP1VOpen) || Double.isNaN(p2VOpen)) {
+            adopt = "·p2채택(지표비교불가)";
+        } else {
+            adopt = String.format(java.util.Locale.US,
+                    "·%s(score%.2f→%.2f)",
+                    worse ? "p2악화→p1채택" : "p2채택",
+                    lastP1VOpen + lastP1CleavDip, p2VOpen + p2CleavDip);
+        }
+        lastStageDiag = p1Diag + p2Diag + adopt;
+        return worse ? p1 : p2;
     }
 
     /** 163: 마스크 안 변화량 숫자판(256px 축소). 측정 실패 -1. */
@@ -1671,13 +1865,19 @@ public final class ImageEngine {
                             prompt, negativePrompt, token, cropSize, steps, keepFace,
                             detailPass);
                     if (pass2 != null) {
-                        Bitmap previous = composited;
-                        composited = pass2;
-                        lastStageDiag = lastStageDiag + stageDiag("p2", src, composited);
-                        recycleIfOther(previous, pass2);
+                        // 164 피클 A/B: p2 지표가 악화하면 p1을 채택한다.
+                        String p1Diag = lastStageDiag;
+                        String p2Diag = stageDiag("p2", src, pass2);
+                        Bitmap chosen = choosePass2Result(composited, pass2,
+                                p1Diag, p2Diag);
+                        recycleIfOther(chosen == pass2 ? composited : pass2, chosen);
+                        composited = chosen;
                     } else {
                         lastStageDiag = lastStageDiag + " · p2[없음]";
                     }
+                    // 완주 표기: 폴러 지연과 무관하게 스텝 완료를 확정한다
+                    // (safeLevel 하향·스텝평균 기록의 완주 판정용).
+                    if (lastProgressTotal > 0) lastProgressStep = lastProgressTotal;
                     composited = trimBlackBorders(composited);
                     if (stepProgress != null) {
                         stepProgress.on(lastProgressTotal > 0 ? lastProgressTotal : steps,
@@ -1745,6 +1945,7 @@ public final class ImageEngine {
                 Bitmap fallback = fallbackImg2Img(context, src, prompt,
                         negativePrompt, useStrength, stepProgress, token, keepFace);
                 if (fallback != null) {
+                    if (lastProgressTotal > 0) lastProgressStep = lastProgressTotal;
                     lastDiagnostic = "진단: 인페인팅 실패로 폴백(img2img) 사용 · 강도 "
                             + Math.round(useStrength * 100) + "% · " + modelDiag(context)
                             + maskDiag(src, useMask, null)
@@ -1771,11 +1972,17 @@ public final class ImageEngine {
                     prompt, negativePrompt, token, cropSize, steps, keepFace,
                     detailPass);
             if (pass2Full != null) {
-                composited2 = pass2Full;
-                lastStageDiag = lastStageDiag + stageDiag("p2", src, composited2);
+                // 164 피클 A/B: p2 지표가 악화하면 p1을 채택한다.
+                String p1Diag = lastStageDiag;
+                String p2Diag = stageDiag("p2", src, pass2Full);
+                Bitmap chosen = choosePass2Result(composited2, pass2Full,
+                        p1Diag, p2Diag);
+                recycleIfOther(chosen == pass2Full ? composited2 : pass2Full, chosen);
+                composited2 = chosen;
             } else {
                 lastStageDiag = lastStageDiag + " · p2[없음]";
             }
+            if (lastProgressTotal > 0) lastProgressStep = lastProgressTotal;
             composited2 = trimBlackBorders(composited2);
             diagnosticContext = diagnosticContext + tokenDiag(prompt, negativePrompt)
                     + lastPass2Diag + genDeltaHair(src, composited2);
@@ -2012,6 +2219,14 @@ public final class ImageEngine {
                         + ",sexy=" + (lastSexyRequested ? 1 : 0) + ")";
                 return null;
             }
+            // 164 피클: p1 지표가 이미 합격선이면 pass2를 생략한다.
+            // 룩 디테일 전용 pass2(cleavagePass 아님)는 지표와 무관하게 돈다.
+            if (cleavagePass && pass2SkipByMetrics(lastP1VOpen, lastP1CleavDip)) {
+                lastPass2Diag = String.format(java.util.Locale.US,
+                        " · pass2=건너뜀(p1지표충족 vOpen=%.2f·cleavDip=%.2f)",
+                        lastP1VOpen, lastP1CleavDip);
+                return null;
+            }
             // 128: 2패스는 1패스 결과 위에 448 생성을 한 번 더 얹는다(모델은 그대로 들고 있음).
             //      승운님 12-15: "2패스 안 하면 가슴골 작업이 안 된다" — 그래서 안전 단계
             //      (비정상 종료 뒤)·600MB 기준으로는 더 이상 건너뛰지 않는다.
@@ -2152,6 +2367,9 @@ public final class ImageEngine {
                     ? (negativePrompt == null ? "" : negativePrompt)
                     : refDeepVPass ? RefDeepVPass.negative(lower)
                     : ImagePromptTranslator.budgetNegative(
+                    // 164 피클: exposed nipples를 앞쪽에(budgetNegative가
+                    // 하반신 가드를 그보다 앞에 예약한다).
+                    "exposed nipples",
                     refDeepVPass ? "high neckline, turtleneck, closed collar"
                             : "high neckline, collar, turtleneck",
                     "flat chest, small bust, modest bust",
@@ -2165,7 +2383,7 @@ public final class ImageEngine {
                     refFabric ? "" : "sheer, see-through",
                     refFabric
                             ? "smooth plain fabric, flat matte cotton, hard seam line" : "",
-                    "blurry, deformed, plastic, exposed nipples");
+                    "blurry, deformed, plastic");
             String pass2FabricDiag = (!cleavagePass && !detail.isEmpty())
                     ? "p2디테일=" + (detail.length() > 24 ? detail.substring(0, 24) + "…" : detail)
                     : refFabric
@@ -2186,32 +2404,34 @@ public final class ImageEngine {
             }
             lastPass2Diag = String.format(java.util.Locale.US,
                     " · pass2=넥라인띠크롭%dpx·캔버스%d·강도%d%%·%d스텝"
-                            + "·반폭%.2ffaceW·jaw+%.2f~%.2f·%s·p2negTok≈%d·p2전가용%s·gate=%s·p2색=%s·경로=%s"
+                            + "·반폭상%.2f/하%.2ffaceW·jaw+%.2f~%.2f·페더%dpx·%s"
+                            + "·p2promptTok≈%d·p2negTok≈%d·p2전가용%s·gate=%s·p2색=%s·경로=%s"
                             + "·p2promptFull=[%s]·p2negFull=[%s]",
                     side, pass2Canvas, Math.round(pass2Strength * 100), pass2Steps,
-                    halfTop / Math.max(0.01f, fb[2]), bandTop - jaw, bandBottom - jaw,
-                    pass2FabricDiag, ImagePromptTranslator.estimateTokens(pass2Negative),
+                    halfTop / Math.max(0.01f, fb[2]),
+                    halfBottom / Math.max(0.01f, fb[2]),
+                    bandTop - jaw, bandBottom - jaw, PASS2_FEATHER_PX,
+                    pass2FabricDiag,
+                    ImagePromptTranslator.estimateTokens(pass2Prompt),
+                    ImagePromptTranslator.estimateTokens(pass2Negative),
                     gbText(pass2AvailAfterGc),
                     RefDeepVPass.gateDiag(lastReferenceAsIs, lower), color, p2path,
                     pass2Prompt.replace('\n', ' '), pass2Negative.replace('\n', ' '));
             // 띠 밖은 1패스 합성본 픽셀 그대로, 턱 위는 원본 복원 유지.
-            // 피클 14:15: compositeMasked 페더는 5px뿐이라 강도 0.78에서
-            // 띠 아래 수평 가장자리에 이음새가 생길 수 있다. 합성용 사본만
-            // 아래 가장자리 24px 구간을 알파 램프로 눅인다(인페인팅 마스크는
-            // 원본 띠 그대로 써서 생성 강도는 유지한다).
+            // 합성용 사본만 아래 가장자리 구간을 알파 램프로 눅인다
+            // (인페인팅 마스크는 원본 띠 그대로 써서 생성 강도는 유지).
+            // 164 피클: 램프도 페더와 같은 32px로 맞춘다.
             Bitmap fullBand = drawBandMask(w, h, 0f, 0f, bandPts);
             Bitmap blendMask = fullBand == null ? null
-                    : rampBandBottom(fullBand, bandBottom, 24);
+                    : rampBandBottom(fullBand, bandBottom, PASS2_FEATHER_PX);
             recycleIfOther(fullBand, blendMask);
             if (blendMask == null) {
                 recycleQuietly(generated);
                 lastPass2Diag = " · pass2=실패(1패스 유지)";
                 return null;
             }
-            // 130: 2패스 합성 페더를 5px→14px로 넓힌다. 111에서 8px가 얇은
-            //      소매 띠를 반씩 섞어 5px로 줄인 것은 1패스(마스크 전체) 이야기이고,
-            //      2패스 마스크는 넥라인 띠(반폭 0.42×얼굴폭≈106px)라 14px이어도
-            //      띠를 삼키지 않으면서 좌우·아래 경계의 이음선을 눅인다.
+            // 164 피클: 2패스 합성 페더 32px(전 방향). 띠 하단이 좁아져
+            // (반폭 0.18 faceW) 경계 이음선이 더 눈에 띄므로 넓게 눅인다.
             Bitmap result = compositeMasked(composited, generated, blendMask, prompt,
                     keepFace, PASS2_FEATHER_PX);
             // 합성까지 마쳤으니 2패스 임시본은 바로 돌려준다.
@@ -2702,7 +2922,9 @@ public final class ImageEngine {
             }
             long armFill = 0;
             long armHairSkip = 0;
-            float armBottom = Math.min(torsoBottom, jaw + 0.38f);
+            // 164 피클: 팔 확장 하한 jaw+0.38→jaw+0.28. 아래쪽까지
+            // 열면 손·컵 구간과 겹쳐 원본 복원이 흔들린다.
+            float armBottom = Math.min(torsoBottom, jaw + 0.28f);
             for (int y = 0; y < h; y++) {
                 float ny = (float) y / h;
                 for (int x = 0; x < w; x++) {
