@@ -8,6 +8,9 @@ import java.io.File;
 /**
  * 153: 최선안 확정 뒤 기존 엔진 충돌 잔재를 한 번에 밀어버린다.
  * 남기는 것: 작은두뇌 Qwen3.5-4B(폴백 Qwen3.5-2B), 이미지 SD1.5 인페인팅 기본.
+ * 167: 그림 생성 일반 모델 파일은 정리 대상이 아니다(목적별 공존).
+ * image_model=MODEL_INPAINT 기록은 옛 단일 선택의 흔적일 뿐, 목적별
+ * 선택(modelForPurpose)과 충돌하지 않는다.
  * 166: 큰두뇌 삭제·4B 통합으로 옛 큰두뇌 파일도 정리 대상이다.
  * 지우는 것: 옛 Gemma 두뇌 파일, SDXS·DreamShaper·SDXL-Turbo 이미지 모델,
  * 다운로드 방식 Klein .so 잔재(filesDir/codeCache), 그 선택을 가리키던 설정.
@@ -214,6 +217,8 @@ final class EngineSweep {
         }
         e.putBoolean("gemma_disabled", true);
         e.putBoolean("gpu_enabled", false); // OpenCL은 시험 토글 분리, 기본은 CPU
+        // 167: 옛 단일 선택 기록. 목적별 선택은 이 값을 읽지 않으므로
+        // 일반 모델을 지우거나 그림 생성을 인페인팅으로 되돌리지 않는다.
         e.putString("image_model", ImageEngine.MODEL_INPAINT);
         lastDiag = "153 엔진 정리: 옛 파일 " + files + "개·" + bytes + "바이트 삭제";
         e.putBoolean("engine_sweep_153_done", true)
