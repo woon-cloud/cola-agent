@@ -2084,14 +2084,17 @@ public final class ImageEngine {
                     " · finish173[트림%d·단추%d·소매줄%d·레이스%d"
                             + "·중심이동%dpx·건너뜀%d·옷휘도%d"
                             + "·중심출처%d·소매출처%d·레이스행%d"
-                            + "·중심제한%d]",
+                            + "·중심제한%d·강도180 a%d/%d·레이스%dpx]",
                     counts[0], counts[1], counts[2], counts[3], counts[4],
                     counts.length > 5 ? counts[5] : -1,
                     counts.length > 6 ? counts[6] : -1,
                     counts.length > 7 ? counts[7] : -1,
                     counts.length > 8 ? counts[8] : -1,
                     counts.length > 9 ? counts[9] : -1,
-                    counts.length > 10 ? counts[10] : -1);
+                    counts.length > 10 ? counts[10] : -1,
+                    counts.length > 11 ? counts[11] : -1,
+                    counts.length > 12 ? counts[12] : -1,
+                    counts.length > 13 ? counts[13] : -1);
             if (counts[0] + counts[1] + counts[2] + counts[3] == 0) {
                 return composited;
             }
