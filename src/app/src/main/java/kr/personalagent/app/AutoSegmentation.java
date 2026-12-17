@@ -469,7 +469,10 @@ public final class AutoSegmentation {
                     // 111(피클): 옷 픽셀은 머리 보호 5px, 그 외는 기존 팽창.
                     candidate[i] = belowJaw && genDilated[i]
                             && !faceProtected[i] && !armProtected[i]
-                            && !(clothes[i] ? hairProtected5[i] : hairProtected[i]);
+                            // 176: 추정 몸통도 옷으로 취급해 머리 보호
+                            // 5px 기준을 쓴다(9px면 어깨 추정이 다시 잘린다).
+                            && !(effectiveClothes[i] ? hairProtected5[i]
+                                    : hairProtected[i]);
                     // 커버리지 기준: 머리카락 보호와 겹치는 옷 픽셀은 분모에서 제외.
                     if (clothes[i] && !hairProtected[i]) {
                         denominator++;
@@ -565,9 +568,13 @@ public final class AutoSegmentation {
                 if (armProtected[i] && !inWedge) {
                     chosenMask[i] = false; armKept++;
                 } else if (ny >= trimmedJawY && ny <= trimmedJawY + 0.08f
-                        && Math.abs(nx - wedgeCx) > shoulderHalf && !clothes[i]) {
+                        && Math.abs(nx - wedgeCx) > shoulderHalf
+                        && !effectiveClothes[i]) {
                     // 111(피클): 어깨 밴드에서 옷 픽셀만 예외. 마스크가 옷
                     // 클래스를 따라가고 몸피부는 계속 보호돼 팔 회귀가 없다.
+                    // 176: 추정 몸통(effectiveClothes)도 예외다. 종전엔
+                    // 추정 어깨가 세그 옷이 아니라는 이유로 여기서 다시
+                    // 지워져 175 상단 검은 소매가 남았다.
                     chosenMask[i] = false; shoulderKept++;
                 }
             }
