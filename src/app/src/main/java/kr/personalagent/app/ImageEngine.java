@@ -561,6 +561,8 @@ public final class ImageEngine {
     private static volatile boolean lastPass2Wide = false;
     /** 172: 디테일 마감(트림·단추·소매줄·레이스) 픽셀 수 진단. */
     private static volatile String lastFinishDiag = "";
+    /** 175: 하단피부 임계 초과 시 원본 복원 진단. */
+    private static volatile String lastLowerGuardDiag = "";
     /** 163: 재시도 때만 CFG를 덮는다. 0이면 기본 규칙. */
     private static volatile float cfgOverride = 0f;
     /** 전용 이미지 JNI 컨텍스트 핸들. 0이면 없음. */
@@ -1826,6 +1828,63 @@ public final class ImageEngine {
     }
 
     /**
+     * 175: 하단피부 안전장치. 채택 규칙은 V피부·chestDark·cleavDip만
+     * 봐서 하단피부 53.1 지표미달 판이 그대로 나갔다(174). 최종 합성
+     * 뒤 하단피부%를 재고 임계(12%) 이상이면 허리 아래 중앙을 원본으로
+     * 되돌려 하반신 생성을 내보내지 않는다. 참고 모드에서만 건다
+     * (명시 하의 지시 경로를 막지 않기 위해).
+     */
+    private static Bitmap applyLowerSkinGuard(Bitmap composited, Bitmap src) {
+        lastLowerGuardDiag = "";
+        try {
+            if (!lastReferenceAsIs || composited == null || src == null
+                    || composited.getWidth() != src.getWidth()
+                    || composited.getHeight() != src.getHeight()) {
+                return composited;
+            }
+            double lower = metricDouble(genDeltaHair(src, composited),
+                    "하단피부%=");
+            if (Double.isNaN(lower)) {
+                lastLowerGuardDiag = " · lowerGuard175=측정불가";
+                return composited;
+            }
+            if (lower < RefRepaint.LOWER_SKIN_LIMIT) {
+                lastLowerGuardDiag = String.format(java.util.Locale.US,
+                        " · lowerGuard175=off(하단피부%.1f)", lower);
+                return composited;
+            }
+            float[] geom = scaffoldGeometry(src);
+            if (geom == null) {
+                lastLowerGuardDiag = String.format(java.util.Locale.US,
+                        " · lowerGuard175=기하없음(하단피부%.1f)", lower);
+                return composited;
+            }
+            int w = composited.getWidth(), h = composited.getHeight();
+            int[] srcPx = new int[w * h];
+            int[] outPx = new int[w * h];
+            src.getPixels(srcPx, 0, w, 0, 0, w, h);
+            composited.getPixels(outPx, 0, w, 0, 0, w, h);
+            long restored = RefRepaint.restoreLowerZone(srcPx, outPx, w, h,
+                    geom[1], geom[0], geom[2]);
+            if (restored == 0) {
+                lastLowerGuardDiag = String.format(java.util.Locale.US,
+                        " · lowerGuard175=복원0(하단피부%.1f)", lower);
+                return composited;
+            }
+            Bitmap out = Bitmap.createBitmap(outPx, w, h,
+                    Bitmap.Config.ARGB_8888);
+            double after = metricDouble(genDeltaHair(src, out), "하단피부%=");
+            lastLowerGuardDiag = String.format(java.util.Locale.US,
+                    " · lowerGuard175=복원%dpx(하단피부%.1f→%.1f)",
+                    restored, lower, after);
+            recycleIfOther(composited, out);
+            return out;
+        } catch (Throwable e) {
+            return composited;
+        }
+    }
+
+    /**
      * 172: 참고 모드 디테일 마감 적용. 프롬프트에 실제로 있는 디테일만
      * 입히고, 기하를 못 구하면 원본 그대로 돌려준다.
      */
@@ -2382,6 +2441,7 @@ public final class ImageEngine {
                     // 172: 참고 모드 디테일 마감. 토큰·씨앗으로 안 살아난
                     // 이중트림·흰 단추·소매 3줄·레이스를 마스크 안 옷
                     // 픽셀에만 입힌다(RefRepaint.finishDetails).
+                    composited = applyLowerSkinGuard(composited, src);
                     if (lastReferenceAsIs) {
                         composited = finishReferenceDetails(composited, src,
                                 useMask, prompt);
@@ -2395,7 +2455,7 @@ public final class ImageEngine {
                                 lastProgressTotal > 0 ? lastProgressTotal : steps);
                     }
                     diagnosticContext = diagnosticContext + tokenDiag(prompt, negativePrompt)
-                            + lastPass2Diag + lastFinishDiag
+                            + lastPass2Diag + lastLowerGuardDiag + lastFinishDiag
                             + genDeltaHair(src, composited);
                     lastDiagnostic = runDiagnostic();
                     return composited;
@@ -2511,6 +2571,7 @@ public final class ImageEngine {
             composited2 = runPass2WithEscalation(context, composited2,
                     src, useMask, prompt, negativePrompt, token,
                     cropSize, steps, keepFace, detailPass);
+            composited2 = applyLowerSkinGuard(composited2, src);
             if (lastReferenceAsIs) {
                 composited2 = finishReferenceDetails(composited2, src,
                         useMask, prompt);
@@ -2518,7 +2579,7 @@ public final class ImageEngine {
             if (lastProgressTotal > 0) lastProgressStep = lastProgressTotal;
             composited2 = trimBlackBorders(composited2);
             diagnosticContext = diagnosticContext + tokenDiag(prompt, negativePrompt)
-                    + lastPass2Diag + lastFinishDiag
+                    + lastPass2Diag + lastLowerGuardDiag + lastFinishDiag
                     + genDeltaHair(src, composited2);
             lastDiagnostic = runDiagnostic();
             return composited2;
