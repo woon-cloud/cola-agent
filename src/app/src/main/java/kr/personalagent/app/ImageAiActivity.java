@@ -482,7 +482,11 @@ public final class ImageAiActivity extends Activity {
         resultCopyRow.setGravity(Gravity.END);
         resultCopyRow.setPadding(dp(13), 0, dp(13), 0);
         copyDiagButton = rowChip("기록 복사", v -> copyRecord());
-        resultCopyRow.addView(copyDiagButton);
+        // 179 피클 권장: rowChip의 균등 폭(weight 1)을 그대로 쓰면
+        // 전폭 버튼이 되므로 상단 오른쪽 알약 크기로 고정한다.
+        resultCopyRow.addView(copyDiagButton, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
         resultCard.addView(resultCopyRow);
         resultView = new ImageView(this);
         resultView.setScaleType(ImageView.ScaleType.FIT_CENTER);
