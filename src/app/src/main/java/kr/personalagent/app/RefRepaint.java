@@ -665,6 +665,45 @@ public final class RefRepaint {
         return Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b));
     }
 
+    /** 175 하단피부 임계(%). 170 지표미달 기준과 같다. */
+    public static final double LOWER_SKIN_LIMIT = 12.0;
+
+    /**
+     * 175 하단 원본 복원: 하단피부%가 임계를 넘으면 허리 아래
+     * (턱+0.38~, 하단피부 측정 구간 시작) 중앙 몸통을 원본 픽셀로
+     * 되돌린다. 174는 지표미달 표시만 되고 핫팬츠·다리 생성이
+     * 그대로 나갔다. 상단·옆 경계는 feather해 이음매를 줄인다.
+     * 반환: alpha 0.5 이상으로 복원된 픽셀 수.
+     */
+    public static long restoreLowerZone(int[] srcPx, int[] outPx, int w, int h,
+                                        float jawY, float faceCx, float faceW) {
+        if (srcPx == null || outPx == null || w <= 0 || h <= 0
+                || srcPx.length != w * h || outPx.length != w * h
+                || faceW <= 0.02f) return 0;
+        float top = jawY + 0.38f;
+        if (top >= 1f) return 0;
+        float halfW = 1.10f * faceW;
+        long restored = 0;
+        for (int y = 0; y < h; y++) {
+            float ny = (y + 0.5f) / h;
+            if (ny < top) continue;
+            float aY = Math.min(1f, (ny - top) / 0.03f);
+            for (int x = 0; x < w; x++) {
+                float nx = (x + 0.5f) / w;
+                float adx = Math.abs(nx - faceCx);
+                if (adx > halfW) continue;
+                float aX = Math.min(1f,
+                        (halfW - adx) / Math.max(0.01f, 0.15f * faceW));
+                float alpha = Math.min(aY, aX);
+                if (alpha <= 0f) continue;
+                int i = y * w + x;
+                outPx[i] = blend(outPx[i], srcPx[i], alpha);
+                if (alpha >= 0.5f) restored++;
+            }
+        }
+        return restored;
+    }
+
     private static int blend(int base, int target, float alpha) {
         float a = Math.max(0f, Math.min(1f, alpha));
         int r = Math.round(((base >> 16) & 0xFF) * (1f - a)
@@ -761,6 +800,28 @@ public final class RefRepaint {
             return lum >= lumLo && lum <= lumHi && chromaOf(px[i]) < 38;
         };
 
+        // 175: 셔츠 하단 = 중심 띠에서 옷/생성 마스크가 있는 마지막 행.
+        // 174는 트림 연속성 분모가 이미지 바닥까지라 하반신 생성 구간
+        // 때문에 연속성 55%를 못 넘겨 트림이 통째로 건너뛰어졌다
+        // (건너뜀 4). 단추 탐지도 셔츠 구간 안에서만 한다.
+        int shirtBottom = h;
+        {
+            int bx0 = Math.max(0, Math.round((cx - 0.20f * faceW) * w));
+            int bx1 = Math.min(w - 1, Math.round((cx + 0.20f * faceW) * w));
+            int lastRow = -1;
+            for (int y = 0; y < h; y++) {
+                int open = 0;
+                for (int x = bx0; x <= bx1; x++) {
+                    int i = y * w + x;
+                    boolean o = fClothes != null ? maskOpen(fClothes[i])
+                            : maskOpen(maskPx[i]);
+                    if (o) open++;
+                }
+                if (open >= Math.max(3, (bx1 - bx0 + 1) / 4)) lastRow = y;
+            }
+            if (lastRow > 0) shirtBottom = Math.min(h, lastRow + 1);
+        }
+
         // 단추 덩어리 탐지: 꼭짓점 아래, 중심 ±0.10w 안 어두운 덩어리.
         // 머리카락 열은 세로로 길게 이어져 덩어리 높이 조건에서 탈락한다.
         int yBtn0 = Math.max(0, Math.round(apexY * h));
@@ -770,7 +831,7 @@ public final class RefRepaint {
         boolean[] seen = new boolean[w * h];
         int maxBlobW = Math.max(10, Math.round(w * 0.035f));
         int maxBlobH = Math.max(10, Math.round(h * 0.035f));
-        for (int y = yBtn0; y < h; y++) {
+        for (int y = yBtn0; y < shirtBottom; y++) {
             for (int x = xLo; x <= xHi; x++) {
                 int i = y * w + x;
                 if (seen[i] || !maskOpen(maskPx[i])) continue;
@@ -847,16 +908,17 @@ public final class RefRepaint {
                 int xc = Math.round(centerPx + off);
                 // 연속성: 칠할 수 있는 행 비율이 낮으면 줄을 건너뛴다.
                 int okRows = 0;
-                for (int y = y0; y < h; y++) {
+                for (int y = y0; y < shirtBottom; y++) {
                     if (xc >= 0 && xc < w && paintable.test(y * w + xc)) {
                         okRows++;
                     }
                 }
-                if (h - y0 <= 0 || okRows < (h - y0) * 0.55f) {
+                if (shirtBottom - y0 <= 0
+                        || okRows < (shirtBottom - y0) * 0.55f) {
                     counts[5] |= 4;
                     continue;
                 }
-                for (int y = y0; y < h; y++) {
+                for (int y = y0; y < shirtBottom; y++) {
                     for (int x = xc - Math.round(half) - 1;
                          x <= xc + Math.round(half) + 1; x++) {
                         if (x < 0 || x >= w) continue;
