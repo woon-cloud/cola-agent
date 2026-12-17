@@ -13,14 +13,18 @@ import java.util.concurrent.TimeUnit;
 /**
  * 콜라 내장 이미지 엔진(사진 수정 = 마스크 인페인팅 중심).
  * 엔진: stable-diffusion.cpp(MIT)를 직접 빌드한 전용 JNI(libcola_sd.so).
- * 기본 모델: SD1.5 인페인팅 전용 Q4_0 GGUF(약 1.75GB, 9채널 마스크 조건).
- * 모델은 APK에 넣지 않고 이미지 AI 화면에서 한 번 내려받는다.
+ * 167: 목적별 모델 둘을 따로 둔다.
+ * - 사진 수정(inpaint=true): SD1.5 인페인팅 전용 Q4_0 GGUF(약 1.75GB, 9채널 마스크 조건).
+ * - 그림 생성(inpaint=false): 일반 txt2img 모델(4채널). 9채널 인페인팅 모델로
+ *   그림을 그리던 문제를 끊기 위한 분리다.
+ * 모델은 APK에 넣지 않고 이미지 AI 화면·설정에서 목적별로 한 번씩 내려받는다.
+ * 저장공간은 두 모델 합산만큼 더 쓴다(승운님 허용).
  *
  * 사진 수정은 마스크 영역을 중심으로 512x512 정사각으로 잘라 생성하고,
  * 결과를 원본 위에 되붙인 뒤 마스크 밖 픽셀(얼굴·손·배경)은 원본을 그대로 쓴다.
  * cfg는 7.0 고정(LCM 1.5와 섞지 않는다), 요청 스텝은 14~16이고
  * 강도로 잘려 실제 샘플링은 12~14스텝이 된다.
- * 사진 없이 지시만으로 그리는 그림은 SDXS-512(1스텝)·SDXL-Turbo(txt2img) 경로를 쓴다.
+ * 사진 없이 지시만으로 그리는 그림은 일반 모델 txt2img 경로를 쓴다.
  * 사진과 지시는 폰 밖으로 나가지 않는다.
  */
 public final class ImageEngine {
@@ -36,6 +40,9 @@ public final class ImageEngine {
      *  현재 엔진 호환은 실기기 확인이 필요하다. 일반 모델보다 마스크 경계가 낫도록
      *  9채널 인페인팅으로 학습된 모델이다. */
     public static final String MODEL_INPAINT = "inpaint";
+    /** 167 일반 생성 모델: 사진 없이 그림을 그리는 txt2img 전용(4채널).
+     *  인페인팅 모델과 파일·다운로드·네이티브 로드를 완전히 갈라 쓴다. */
+    public static final String MODEL_GENERAL = "general";
 
     /**
      * 164 피클: 이미지 모델 메타를 한 곳 상수 표로 모은다.
@@ -81,12 +88,18 @@ public final class ImageEngine {
     }
 
     public static final ModelMeta[] MODEL_META = {
-            new ModelMeta(MODEL_INPAINT, "SD1.5 인페인팅 전용 (Q4_0, 약 1.75GB)",
-                    "sd15-inpainting-q4_0.gguf", 1747219584L,
-                    "https://huggingface.co/gpustack/stable-diffusion-v1-5-inpainting-GGUF/resolve/main/"
-                            + "stable-diffusion-v1-5-inpainting-Q4_0.gguf",
-                    "huggingface.co/gpustack/stable-diffusion-v1-5-inpainting-GGUF",
-                    "", true),
+            // 167 실사 인페인팅 교체: Realistic Vision V6.0 B1 inpainting fp16
+            // 단일 safetensors(VAE·CLIP 내장, 9채널 헤더 [320,9,3,3] 실측,
+            // sd-cli 직접 로드 인페인팅 완주 확인). CreativeML OpenRAIL-M,
+            // 제작 SG161222 크레딧 유지. 옛 SD1.5 파일은 새 모델 받기 전
+            // 폴백으로만 쓴다(legacyInpaintFile).
+            new ModelMeta(MODEL_INPAINT,
+                    "Realistic Vision V6.0 B1 실사 인페인팅 (fp16, 약 2.14GB, SG161222)",
+                    "realistic-vision-v6.0-b1-inpainting-fp16.safetensors", 2136906350L,
+                    "https://huggingface.co/SG161222/Realistic_Vision_V6.0_B1_noVAE/resolve/main/"
+                            + "Realistic_Vision_V6.0_NV_B1_inpainting_fp16.safetensors",
+                    "huggingface.co/SG161222/Realistic_Vision_V6.0_B1_noVAE (OpenRAIL-M)",
+                    "d939cbdbce19a9d8837794acd06ef8db1ad4a2f2bcf1418432d897eac98f1afd", true),
             new ModelMeta(MODEL_FAST, "SDXS-512 (Q8_0)",
                     "sdxs-512.gguf", 682847200L,
                     "https://huggingface.co/concedo/sdxs-512-tinySDdistilled-GGUF/resolve/"
@@ -106,6 +119,17 @@ public final class ImageEngine {
                             + "sdxl_turbo-q4_0.gguf",
                     "huggingface.co/FraserB-dev/sdxl-turbo-gguf",
                     "", false),
+            // 167 일반 생성: second-state Realistic_Vision_V6.0_B1 Q4_0 GGUF
+            // (4채널 헤더·txt2img 완주·HF LFS 해시 일치 실측). 원본
+            // SG161222 OpenRAIL-M 크레딧 유지, 양자화 Second State.
+            new ModelMeta(MODEL_GENERAL,
+                    "Realistic Vision V6.0 B1 일반 생성 (Q4_0, 약 1.57GB, SG161222)",
+                    "realistic-vision-v6.0-b1-q4_0.gguf", 1570410496L,
+                    "https://huggingface.co/second-state/Realistic_Vision_V6.0_B1-GGUF/resolve/"
+                            + "81bf97de0845f1373bf99b7d9b541642deac3dab/"
+                            + "realisticVisionV60B1_v51HyperVAE-Q4_0.gguf",
+                    "huggingface.co/second-state/Realistic_Vision_V6.0_B1-GGUF (OpenRAIL-M)",
+                    "04b3a83ff7511dca57e4733d7093f3f5eefd6dc88b1b44ed97279119ccecfa26", false),
     };
 
     public static ModelMeta metaFor(String model) {
@@ -124,7 +148,39 @@ public final class ImageEngine {
     public static final long INPAINT_MODEL_BYTES = metaFor(MODEL_INPAINT).bytes;
     public static final String XL_MODEL_NAME = metaFor(MODEL_XL).name;
     public static final long XL_MODEL_BYTES = metaFor(MODEL_XL).bytes;
+    public static final String GENERAL_MODEL_NAME = metaFor(MODEL_GENERAL).name;
+    public static final long GENERAL_MODEL_BYTES = metaFor(MODEL_GENERAL).bytes;
 
+    /**
+     * 167 목적별 모델 선택의 단일 지점(순수 함수).
+     * inpaint=true(사진 수정)면 9채널 인페인팅 모델, false(그림 생성)면
+     * 일반 txt2img 모델이다. image_model 설정값은 이 선택에 관여하지 않는다.
+     */
+    public static String modelForPurpose(boolean inpaint) {
+        return inpaint ? MODEL_INPAINT : MODEL_GENERAL;
+    }
+
+    /** 목적 표시 이름(화면 문구 공용). */
+    public static String purposeLabel(boolean inpaint) {
+        return inpaint ? "사진 수정" : "그림 생성";
+    }
+
+    /** 목적별 모델 표시 이름(순수 함수). */
+    public static String modelNameFor(boolean inpaint) {
+        return metaFor(modelForPurpose(inpaint)).name;
+    }
+
+    /** 목적별 모델 파일 바이트(순수 함수). */
+    public static long modelBytesFor(boolean inpaint) {
+        return metaFor(modelForPurpose(inpaint)).bytes;
+    }
+
+    /**
+     * 종전 호출 호환용: 사진 수정(inpaint) 목적 모델을 돌려준다.
+     * 167부터 실제 모델 선택은 modelForPurpose(boolean)가 목적별로 하고,
+     * image_model 설정값은 옛 마이그레이션 기록일 뿐 선택을 바꾸지 않는다.
+     * 그림 생성 경로는 이 메서드를 쓰지 않는다.
+     */
     public static String selectedModel(Context context) {
         android.content.SharedPreferences prefs =
                 context.getSharedPreferences("owner", Context.MODE_PRIVATE);
@@ -143,7 +199,7 @@ public final class ImageEngine {
                     .putString("image_speed", SPEED_FAST)
                     .putBoolean("image_defaults_v1014_migrated", true).apply();
         }
-        return MODEL_INPAINT;
+        return modelForPurpose(true);
     }
 
     private static File modelFileFor(Context context, String model) {
@@ -151,9 +207,29 @@ public final class ImageEngine {
         return new File(dir, metaFor(model).fileName);
     }
 
-    /** 모델·속도 기준 예상 소요 시간(초). 진행 표시에 쓴다. */
+    /** 종전 호환: 사진 수정 기준 예상 소요 시간(초). */
     public static long estimatedSeconds(Context context) {
+        return estimatedSecondsFor(context, true);
+    }
+
+    /** 지금 돌고 있는 작업(없으면 사진 수정) 기준 예상 소요 시간(초). */
+    public static long estimatedSecondsCurrent(Context context) {
+        return estimatedSecondsFor(context, !"txt2img".equals(lastRunMode));
+    }
+
+    /** 목적별 모델·속도 기준 예상 소요 시간(초). 진행 표시에 쓴다. */
+    public static long estimatedSecondsFor(Context context, boolean inpaint) {
         String speed = selectedSpeed(context);
+        if (!inpaint) {
+            // 167 일반 생성: 실측 스텝 시간이 아직 없어 인페인팅 448px 실측 T를
+            // 캔버스 면적비로 환산한 근사를 쓴다(검증 후 실측으로 교체).
+            int size = generationSize(context, false);
+            double scale = (double) size / INPAINT_BASE_SIZE;
+            double sampling = inpaintStepSeconds448(context) * scale * scale
+                    * modelStepsFor(context, false);
+            long load = isModelResident(context, MODEL_GENERAL) ? 0L : 110L;
+            return Math.max(60L, Math.round(sampling + load));
+        }
         if (inpaintSelected(context)) {
             // 448·12는 샘플링만 480초를 넘긴 실측이 있어 첫 예상은 600초로
             // 솔직히 잡고, 실측 스텝 평균이 쌓이면 그 값으로 바꾼다.
@@ -180,8 +256,18 @@ public final class ImageEngine {
         return 20;
     }
 
-    public static int plannedSteps(Context context) { return modelSteps(context); }
+    public static int plannedSteps(Context context) {
+        return plannedStepsFor(context, true);
+    }
 
+    public static int plannedStepsFor(Context context, boolean inpaint) {
+        return modelStepsFor(context, inpaint);
+    }
+
+    /**
+     * 옛 단일 모델 선택 기록용. 167 목적별 구조에서는 이 값이 모델 선택을
+     * 바꾸지 않는다(호출부 없음). 네이티브 핸들을 비우는 동작만 유지한다.
+     */
     public static void selectModel(Context context, String model) {
         context.getSharedPreferences("owner", Context.MODE_PRIVATE)
                 .edit().putString("image_model", model).apply();
@@ -232,8 +318,8 @@ public final class ImageEngine {
         return metaFor(selectedModel(context)).bytes;
     }
 
-    private static String selectedModelUrl(Context context) {
-        return metaFor(selectedModel(context)).url;
+    private static String modelUrlFor(boolean inpaint) {
+        return metaFor(modelForPurpose(inpaint)).url;
     }
 
     // PROFILE_DECISION: 사용자 확정은 "오래 기다려도 완성도 먼저"다.
@@ -342,7 +428,12 @@ public final class ImageEngine {
                 .apply();
     }
 
-    private static int modelSteps(Context context) {
+    /** 167 일반 생성 기본값(검증 중 모델 기준, 실측 후 조정): 비LCM SD1.5 계열. */
+    private static final int GENERAL_STEPS = 20;
+    private static final float GENERAL_CFG = 7.0f;
+
+    private static int modelStepsFor(Context context, boolean inpaint) {
+        if (!inpaint) return GENERAL_STEPS;
         String speed = selectedSpeed(context);
         if (inpaintSelected(context)) {
             // 강도 95%에서는 floor(8*0.95)+1=8이라 요청 스텝이 곧 실제 스텝이다.
@@ -360,7 +451,8 @@ public final class ImageEngine {
         return 6;
     }
 
-    private static float modelCfg(Context context) {
+    private static float modelCfgFor(Context context, boolean inpaint) {
+        if (!inpaint) return GENERAL_CFG;
         if (inpaintSelected(context)) return 8.5f; // 105 P4
         return qualitySelected(context) ? 1.5f : 1.0f;
     }
@@ -369,6 +461,8 @@ public final class ImageEngine {
     public interface StepProgress { void on(int step, int total); }
 
     private static volatile boolean downloading = false;
+    /** 지금 받는 중인 모델 id. 안 받는 중이면 "". 동시 다운로드는 1개만 허용한다. */
+    private static volatile String downloadingModelId = "";
     private static volatile boolean generating = false;
     /** 마지막 취소 사유: ""=없음, "user"=사용자 취소, "timeout"=시간 초과. */
     private static volatile String cancelReason = "";
@@ -896,17 +990,52 @@ public final class ImageEngine {
 
     private ImageEngine() {}
 
+    /** 종전 호환: 사진 수정 모델 파일. */
     public static File modelFile(Context context) {
-        File dir = new File(context.getFilesDir(), "image");
-        if (!dir.exists()) dir.mkdirs();
-        return modelFileFor(context, selectedModel(context));
+        return modelFileForPurpose(context, true);
     }
 
+    /** 167 이전 SD1.5 인페인팅 파일. 새 실사 모델을 받기 전 폴백으로만 쓴다. */
+    private static final String LEGACY_INPAINT_FILE = "sd15-inpainting-q4_0.gguf";
+    private static final long LEGACY_INPAINT_BYTES = 1747219584L;
+
+    private static File legacyInpaintFile(Context context) {
+        return new File(new File(context.getFilesDir(), "image"), LEGACY_INPAINT_FILE);
+    }
+
+    /** 새 실사 인페인팅 모델 파일 자체가 준비됐는지(옛 모델 폴백 제외). */
+    public static boolean newInpaintReady(Context context) {
+        File file = modelFileFor(context, MODEL_INPAINT);
+        return file.exists() && file.length() > modelBytesFor(true) * 9 / 10;
+    }
+
+    /** 옛 모델만 있어 새 모델 받기가 필요한 상태인지. */
+    public static boolean legacyInpaintOnly(Context context) {
+        if (newInpaintReady(context)) return false;
+        File legacy = legacyInpaintFile(context);
+        return legacy.exists() && legacy.length() > LEGACY_INPAINT_BYTES * 9 / 10;
+    }
+
+    /** 167 목적별 모델 파일. 두 모델은 같은 image 폴더에 다른 이름으로 공존한다. */
+    public static File modelFileForPurpose(Context context, boolean inpaint) {
+        File dir = new File(context.getFilesDir(), "image");
+        if (!dir.exists()) dir.mkdirs();
+        if (inpaint && legacyInpaintOnly(context)) return legacyInpaintFile(context);
+        return modelFileFor(context, modelForPurpose(inpaint));
+    }
+
+    /** 종전 호환: 사진 수정 모델 준비 여부. */
     public static boolean ready(Context context) {
+        return readyFor(context, true);
+    }
+
+    /** 167 목적별 모델 준비 여부. 한쪽이 있어도 다른 쪽 준비로 치지 않는다. */
+    public static boolean readyFor(Context context, boolean inpaint) {
         // SHA 핀은 여기서 검사하지 않는다: 호출이 잦고 1.75GB 해시는
-        // 비싸다. 핀이 채워지면 download() 완료 시점에 한 번 검증한다.
-        File file = modelFile(context);
-        return file.exists() && file.length() > selectedModelBytes(context) * 9 / 10;
+        // 비싸다. 핀이 채워지면 downloadFor() 완료 시점에 한 번 검증한다.
+        if (inpaint && legacyInpaintOnly(context)) return true;
+        File file = modelFileFor(context, modelForPurpose(inpaint));
+        return file.exists() && file.length() > modelBytesFor(inpaint) * 9 / 10;
     }
 
     /**
@@ -931,8 +1060,14 @@ public final class ImageEngine {
         return meta.sha256.equalsIgnoreCase(hex.toString());
     }
 
+    /** 종전 호환: 사진 수정 모델 받은 바이트. */
     public static long downloadedBytes(Context context) {
-        File file = modelFile(context);
+        return downloadedBytesFor(context, true);
+    }
+
+    /** 167 목적별 받은 바이트(완성 파일 또는 이어받기 .part). */
+    public static long downloadedBytesFor(Context context, boolean inpaint) {
+        File file = modelFileFor(context, modelForPurpose(inpaint));
         if (file.exists()) return file.length();
         File part = new File(file.getParentFile(), file.getName() + ".part");
         return part.exists() ? part.length() : 0L;
@@ -940,16 +1075,31 @@ public final class ImageEngine {
 
     public static boolean isDownloading() { return downloading; }
 
+    /** 지금 받는 중인 모델 id(""=없음). 화면이 어느 모델인지 표시할 때 쓴다. */
+    public static String downloadingModel() { return downloadingModelId; }
+
+    /** 종전 호환: 사진 수정 모델 받기. */
     public static void download(Context context, Progress progress) throws Exception {
-        if (ready(context)) return;
+        downloadFor(context, true, progress);
+    }
+
+    /**
+     * 167 목적별 모델 받기. 파일·URL·총량·SHA 검증이 전부 그 목적 메타를 따른다.
+     * 동시 다운로드는 한 번에 하나만(다른 모델을 받는 중이면 거절) 허용한다.
+     */
+    public static void downloadFor(Context context, boolean inpaint,
+                                   Progress progress) throws Exception {
+        File target = modelFileFor(context, modelForPurpose(inpaint));
+        if (target.exists() && target.length() > modelBytesFor(inpaint) * 9 / 10) return;
         if (downloading) throw new IllegalStateException("이미 내려받고 있어요.");
         downloading = true;
+        downloadingModelId = modelForPurpose(inpaint);
         try {
-            File out = modelFile(context);
+            File out = target;
             File part = new File(out.getParentFile(), out.getName() + ".part");
             long existing = part.exists() ? part.length() : 0L;
             HttpURLConnection conn = (HttpURLConnection) new URL(
-                    selectedModelUrl(context)).openConnection();
+                    modelUrlFor(inpaint)).openConnection();
             conn.setInstanceFollowRedirects(true);
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(60000);
@@ -959,7 +1109,7 @@ public final class ImageEngine {
             if (code != 200 && code != 206) throw new IllegalStateException("다운로드 실패 (" + code + ")");
             boolean append = code == 206 && existing > 0;
             long done = append ? existing : 0L;
-            long total = selectedModelBytes(context);
+            long total = modelBytesFor(inpaint);
             long startMs = System.currentTimeMillis();
             long startDone = done;
             try (InputStream in = conn.getInputStream();
@@ -979,14 +1129,14 @@ public final class ImageEngine {
                     }
                 }
             }
-            if (part.length() < selectedModelBytes(context) * 9 / 10) {
+            if (part.length() < modelBytesFor(inpaint) * 9 / 10) {
                 throw new IllegalStateException("다운로드가 중간에 끊겼어요. 다시 누르면 이어받아요.");
             }
             if (out.exists()) out.delete();
             if (!part.renameTo(out)) throw new IllegalStateException("모델 파일을 옮기지 못했어요.");
             // 164: SHA 핀이 채워진 모델은 여기서 한 번 검증한다.
             // 현재는 핀이 비어 있어 크기 검사만으로 통과한다.
-            if (!verifySha256IfPinned(out, metaFor(selectedModel(context)))) {
+            if (!verifySha256IfPinned(out, metaFor(modelForPurpose(inpaint)))) {
                 out.delete();
                 throw new IllegalStateException(
                         "모델 파일 해시가 맞지 않아 지웠어요. 다시 받아주세요.");
@@ -994,6 +1144,7 @@ public final class ImageEngine {
             if (progress != null) progress.on(out.length(), total, 0L);
         } finally {
             downloading = false;
+            downloadingModelId = "";
         }
     }
 
@@ -1005,11 +1156,18 @@ public final class ImageEngine {
      * 사진 화면 진입 시 모델을 미리 연다. 생성 시작 때 로드 시간을 줄인다.
      * 이미 열려 있거나 생성 중이면 아무것도 하지 않는다.
      */
+    /** 종전 호환: 사진 수정 모델 미리 열기. */
     public static void preloadAsync(Context context) {
-        if (generating || !NativeSd.available() || !ready(context)) return;
-        synchronized (STATE_LOCK) {
-            if (nativeCtx != 0L) return;
-        }
+        preloadAsyncFor(context, true);
+    }
+
+    /**
+     * 167 목적별 모델 미리 열기. 다른 목적 모델이 메모리에 있으면
+     * ensureNativeModel이 닫고 이 목적 모델로 다시 연다(핸들은 항상 1개).
+     */
+    public static void preloadAsyncFor(Context context, boolean inpaint) {
+        if (generating || !NativeSd.available() || !readyFor(context, inpaint)) return;
+        if (isModelResident(context, modelForPurpose(inpaint))) return;
         if (!PRELOADING.compareAndSet(false, true)) return;
         Context app = context.getApplicationContext();
         new Thread(() -> {
@@ -1017,7 +1175,7 @@ public final class ImageEngine {
             try {
                 // 최종점검: preload가 게이트 밖이라 생성 판과 겹쳐 이중 컨텍스트가 생기던 경합 차단.
                 gate = ENGINE_GATE.tryAcquire();
-                if (gate && !generating) ensureNative(app);
+                if (gate && !generating) ensureNativeFor(app, inpaint);
             } catch (Throwable ignored) {
             } finally {
                 if (gate) releaseEngine();
@@ -1065,23 +1223,45 @@ public final class ImageEngine {
         return poller;
     }
 
-    private static long ensureNative(Context context) throws Exception {
-        if (!NativeSd.available()) throw new IllegalStateException(IMG2IMG_UNSUPPORTED_MESSAGE);
-        if (!ready(context)) throw new IllegalStateException("이미지 모델이 아직 없어요.");
-        return ensureNativeModel(context, selectedModel(context));
-    }
-
-    private static long ensureNativeModel(Context context, String model) throws Exception {
-        synchronized (ENSURE_LOCK) {
-            return ensureNativeModelLocked(context, model);
+    /** 그 모델 파일이 지금 네이티브 핸들에 올라가 있는지. */
+    private static boolean isModelResident(Context context, String model) {
+        File file = modelFileFor(context, model);
+        synchronized (STATE_LOCK) {
+            return nativeCtx != 0L && file.getAbsolutePath().equals(nativeModelPath);
         }
     }
 
-    private static long ensureNativeModelLocked(Context context, String model) throws Exception {
-        File file = modelFileFor(context, model);
+    /** 167 목적별 모델 핸들. 그림 생성은 일반 모델, 사진 수정은 인페인팅 모델만 연다. */
+    private static long ensureNativeFor(Context context, boolean inpaint) throws Exception {
+        if (!NativeSd.available()) throw new IllegalStateException(IMG2IMG_UNSUPPORTED_MESSAGE);
+        if (!readyFor(context, inpaint)) {
+            throw new IllegalStateException(inpaint
+                    ? "이미지 모델이 아직 없어요."
+                    : "그림 생성 모델이 아직 없어요. 이미지 AI 화면에서 한 번 받아주세요.");
+        }
+        return ensureNativeModelFile(context, modelFileForPurpose(context, inpaint));
+    }
+
+    private static long ensureNativeModel(Context context, String model) throws Exception {
+        return ensureNativeModelFile(context, modelFileFor(context, model));
+    }
+
+    private static long ensureNativeModelFile(Context context, File file) throws Exception {
+        synchronized (ENSURE_LOCK) {
+            return ensureNativeModelLocked(context, file);
+        }
+    }
+
+    private static long ensureNativeModelLocked(Context context, File file) throws Exception {
         long handle;
-        synchronized (STATE_LOCK) { handle = nativeCtx; }
-        if (handle != 0L && !file.getAbsolutePath().equals(nativeModelPath)) {
+        String residentPath;
+        synchronized (STATE_LOCK) {
+            handle = nativeCtx;
+            residentPath = nativeModelPath;
+        }
+        // 167 모델 전환: 다른 목적 모델이 올라가 있으면 핸들을 닫고
+        // 이 모델 파일로 다시 연다. 두 모델을 동시에 메모리에 두지 않는다.
+        if (handle != 0L && !file.getAbsolutePath().equals(residentPath)) {
             closeNativeInternal();
             handle = 0L;
         }
@@ -1123,19 +1303,20 @@ public final class ImageEngine {
         try {
             token = beginGeneration(context, "txt2img");
             startProgressPoller(stepProgress, token);
-            long handle = ensureNative(context);
+            // 167: 그림 생성은 일반 모델만 연다(9채널 인페인팅 모델 금지).
+            long handle = ensureNativeFor(context, false);
             checkToken(token);
             int size = generationSize(context, false);
-            int steps = modelSteps(context);
+            int steps = modelStepsFor(context, false);
             lastRunSize = size;
             lastRunSteps = steps;
-            diagnosticContext = modelDiag(context);
+            diagnosticContext = modelDiagFor(context, false);
             if (stepProgress != null) stepProgress.on(0, steps);
             markSamplingStart(token);
             final String enginePrompt = prompt;
             byte[] out = AdultOutfitIntent.runEngineIfAllowed(enginePrompt,
                     () -> NativeSd.nativeTxt2Img(handle, enginePrompt, size, size,
-                            steps, modelCfg(context),
+                            steps, modelCfgFor(context, false),
                             System.currentTimeMillis() % 100000000L));
             checkToken(token);
             if (out == null || out.length != size * size * 3) {
@@ -1180,10 +1361,16 @@ public final class ImageEngine {
         }
     }
 
-    private static String modelDiag(Context context) {
-        File f = modelFile(context);
-        ModelMeta meta = metaFor(selectedModel(context));
-        return selectedModelName(context) + " · 캔버스 " + lastCanvasDecision + " · " + f.getName()
+    /** 목적별 모델 진단 1줄. 실제로 연 모델 기준으로 찍는다. */
+    private static String modelDiagFor(Context context, boolean inpaint) {
+        return modelDiagModel(context, modelForPurpose(inpaint));
+    }
+
+    private static String modelDiagModel(Context context, String model) {
+        File dir = new File(context.getFilesDir(), "image");
+        File f = new File(dir, metaFor(model).fileName);
+        ModelMeta meta = metaFor(model);
+        return meta.name + " · 캔버스 " + lastCanvasDecision + " · " + f.getName()
                 + " (" + (f.exists() ? (f.length() / 1048576L) + "MB" : "파일 없음") + ")"
                 + " · " + (meta.nineChannel ? "9채널" : "4채널")
                 + " · sha=" + (meta.sha256.isEmpty() ? "미핀" : "핀")
@@ -1744,7 +1931,7 @@ public final class ImageEngine {
         if (lastReferenceAsIs) strength = Math.max(strength, RefDeepVPass.REF_STRENGTH_FLOOR);
         // 164: 진입 게이트는 SD 기준 하나로 통일한다.
         if (!NativeSd.available()) throw new IllegalStateException(IMG2IMG_UNSUPPORTED_MESSAGE);
-        if (!ready(context)) throw new IllegalStateException(
+        if (!readyFor(context, true)) throw new IllegalStateException(
                 "사진 수정 전용 모델이 아직 없어요. 이미지 AI 화면에서 SD 약 1.75GB 모델을 한 번 받아주세요.");
         // 원본 사진에 검은 띠가 박혀 있으면 잘라낸다. 합성이 원본 픽셀을
         // 보존하므로 띠를 안 자르면 결과에도 검은 띠가 그대로 남는다.
@@ -1845,7 +2032,7 @@ public final class ImageEngine {
                     lastGenDelta = genDelta(src, cropped, useMask);
                     diagnosticContext = "강도 "
                             + Math.round(Math.max(0.50f, Math.min(1.0f, strength)) * 100)
-                            + "% · " + modelDiag(context)
+                            + "% · " + modelDiagFor(context, true)
                             + maskDiag(src, useMask, cropBox) + lastGenDelta;
                     lastProgressStep = steps;
                     lastProgressTotal = steps;
@@ -1892,7 +2079,7 @@ public final class ImageEngine {
                 // 10분 타임아웃에 걸렸다. 재시도 없이 이유를 바로 보여준다.
                 diagnosticContext = "강도 "
                         + Math.round(Math.max(0.50f, Math.min(1.0f, strength)) * 100)
-                        + "% · " + modelDiag(context)
+                        + "% · " + modelDiagFor(context, true)
                         + maskDiag(src, useMask, cropBox);
                 throw new IllegalStateException("크롭 인페인팅에 실패했어요. "
                         + NativeSd.nativeLastError() + "\n" + runDiagnostic());
@@ -1919,9 +2106,9 @@ public final class ImageEngine {
             byte[] out = null;
             String inpaintError = "";
             try {
-                long handle = ensureNative(context);
+                long handle = ensureNativeFor(context, true);
                 diagnosticContext = "강도 " + Math.round(useStrength * 100)
-                        + "% · " + modelDiag(context)
+                        + "% · " + modelDiagFor(context, true)
                         + maskDiag(src, useMask, null);
                 checkToken(token);
                 markSamplingStart(token);
@@ -1930,7 +2117,8 @@ public final class ImageEngine {
                         () -> NativeSd.nativeInpaint(handle, enginePrompt,
                                 negativePrompt == null ? "" : negativePrompt, rgb, maskGray,
                                 size, size, useStrength, steps,
-                                lastReferenceAsIs ? RefDeepVPass.REF_CFG : modelCfg(context),
+                                lastReferenceAsIs ? RefDeepVPass.REF_CFG
+                                        : modelCfgFor(context, true),
                                 nextSeed(false)));
             } catch (IllegalStateException e) {
                 if (generationToken.get() != token) throw e;
@@ -1947,7 +2135,7 @@ public final class ImageEngine {
                 if (fallback != null) {
                     if (lastProgressTotal > 0) lastProgressStep = lastProgressTotal;
                     lastDiagnostic = "진단: 인페인팅 실패로 폴백(img2img) 사용 · 강도 "
-                            + Math.round(useStrength * 100) + "% · " + modelDiag(context)
+                            + Math.round(useStrength * 100) + "% · " + modelDiagFor(context, true)
                             + maskDiag(src, useMask, null)
                             + (inpaintError.isEmpty() ? "" : " · 오류: " + inpaintError);
                     return trimBlackBorders(fallback);
@@ -2113,8 +2301,8 @@ public final class ImageEngine {
             maskRaw = null;
             // 크롭 경로는 마스크 영역을 채우는 일만 하므로 강도 상한을 1.0까지 연다.
             float useStrength = Math.max(0.50f, Math.min(1.0f, strength));
-            long handle = ensureNative(context);
-            if (!secondPass) diagnosticContext = diagnosticContext + " · " + modelDiag(context);
+            long handle = ensureNativeFor(context, true);
+            if (!secondPass) diagnosticContext = diagnosticContext + " · " + modelDiagFor(context, true);
             checkToken(token);
             // 114: 2패스에서는 샘플링 시계·진행 스텝을 리셋하지 않는다.
             // 리셋하면 진단의 총 샘플링 시간과 스텝평균이 2패스만으로 찍힌다.
@@ -2589,7 +2777,8 @@ public final class ImageEngine {
             lastRunMode = "fallback";
             lastRunSize = size;
             lastRunSteps = 4;
-            diagnosticContext = diagnosticContext + " · 폴백 img2img · " + modelDiag(context);
+            diagnosticContext = diagnosticContext + " · 폴백 img2img · "
+                    + modelDiagModel(context, MODEL_QUALITY);
             Letterbox box = letterbox(src, size);
             byte[] rgb = bitmapToRgb(box.canvas);
             if (stepProgress != null) stepProgress.on(0, 4);
