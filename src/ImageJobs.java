@@ -136,8 +136,18 @@ public final class ImageJobs {
                                          String instruction, int styleIndex,
                                          boolean keepFace, float strength,
                                          String exampleDesc) {
+        return start(context, kind, source, mask, userEditedMask, instruction,
+                styleIndex, keepFace, strength, exampleDesc, false);
+    }
+
+    /** 178: "참고 옷처럼 입기" 버튼 실행. 참고옷 모드를 결정적으로 켠다. */
+    public static synchronized Job start(Context context, String kind, Bitmap source,
+                                         Bitmap mask, boolean userEditedMask,
+                                         String instruction, int styleIndex,
+                                         boolean keepFace, float strength,
+                                         String exampleDesc, boolean refButton) {
         return startJob(context, 0L, kind, source, mask, userEditedMask, instruction,
-                styleIndex, keepFace, strength, exampleDesc);
+                styleIndex, keepFace, strength, exampleDesc, refButton);
     }
 
     /**
@@ -151,14 +161,14 @@ public final class ImageJobs {
                                            boolean keepFace, float strength,
                                            String exampleDesc) {
         return startJob(context, cardId, kind, source, mask, userEditedMask, instruction,
-                styleIndex, keepFace, strength, exampleDesc);
+                styleIndex, keepFace, strength, exampleDesc, false);
     }
 
     private static synchronized Job startJob(Context context, long reuseCardId, String kind,
                                              Bitmap source, Bitmap mask, boolean userEditedMask,
                                              String instruction, int styleIndex,
                                              boolean keepFace, float strength,
-                                             String exampleDesc) {
+                                             String exampleDesc, boolean refButton) {
         if (isRunning() || ImageEngine.isGenerating()) return null;
         final Context app = context.getApplicationContext();
         String title = KIND_PHOTO.equals(kind) ? "사진 수정"
@@ -191,7 +201,7 @@ public final class ImageJobs {
         current = job;
         final long card = cardId;
         Thread runner = new Thread(() -> run(app, job, card, source, mask, userEditedMask,
-                styleIndex, keepFace, strength, exampleDesc), JOB_THREAD);
+                styleIndex, keepFace, strength, exampleDesc, refButton), JOB_THREAD);
         job.runner = runner;
         startKeepAlive(app, job);
         saveLast(app, job);
@@ -217,7 +227,7 @@ public final class ImageJobs {
 
     private static void run(Context app, Job job, long cardId, Bitmap source, Bitmap mask,
                             boolean userEditedMask, int styleIndex, boolean keepFace,
-                            float strength, String exampleDesc) {
+                            float strength, String exampleDesc, boolean refButton) {
         AgentDb db = null;
         String message = "";
         boolean success = false;
@@ -257,10 +267,11 @@ public final class ImageJobs {
 
             job.phaseText = "지시 이해 중";
             setCard(cardDb, cardId, STATUS_RUNNING, "말한 지시를 그림 설명으로 바꾸고 있어요.", null);
+            ImageEngine.lastRefButton178 = refButton;
             ImagePromptTranslator.Result translated = ImagePromptTranslator.translate(
                     app, job.instruction, source != null,
                     ImagePromptTranslator.STYLE_PROMPTS[clampStyle(styleIndex)],
-                    exampleDesc == null ? "" : exampleDesc);
+                    exampleDesc == null ? "" : exampleDesc, refButton);
             String effectivePrompt = translated.englishPrompt == null ? "" : translated.englishPrompt;
             // 115: 참고 사진은 디자인 우선으로 병합한다. 색 프리픽스를 앞에
             // 붙이면(114) white 프롬프트·black lace 네거티브와 충돌해
