@@ -10,7 +10,6 @@ import android.os.PowerManager;
 
 public final class AgentForegroundService extends Service {
     public static final String ACTION_RUN_TASK = "kr.personalagent.app.RUN_TASK";
-    public static final String ACTION_DOWNLOAD_BRAIN = "kr.personalagent.app.DOWNLOAD_BRAIN";
     public static final String ACTION_DOWNLOAD_GEMMA = "kr.personalagent.app.DOWNLOAD_GEMMA";
     public static final String ACTION_DOWNLOAD_SMALL = "kr.personalagent.app.DOWNLOAD_SMALL";
     public static final String ACTION_DOWNLOAD_QWEN4 = "kr.personalagent.app.DOWNLOAD_QWEN4";
@@ -225,9 +224,6 @@ public final class AgentForegroundService extends Service {
         // 프로세스가 새로 뜬 경우에만 옛 진행 중 카드를 중단됨으로 마감한다.
         try { WorkCards.recoverInterrupted(new AgentDb(this)); } catch (Throwable ignored) {}
         boolean handled = false;
-        if (intent != null && ACTION_DOWNLOAD_BRAIN.equals(intent.getAction())) {
-            handled = true; downloadBrain(startId, 0);
-        }
         if (intent != null && ACTION_DOWNLOAD_GEMMA.equals(intent.getAction())) {
             handled = true; downloadBrain(startId, 1);
         }
@@ -511,14 +507,12 @@ public final class AgentForegroundService extends Service {
                 if (kind == 3) LocalBrain.downloadQwen4(this, progress);
                 else if (kind == 2) LocalBrain.downloadSmall(this, progress);
                 else if (gemma) LocalBrain.downloadGemma(this, progress);
-                else LocalBrain.download(this, progress);
                 NotificationHelper.clearProgressSilent(this);
                 NotificationHelper.showResult(this,
                         kind == 3 || kind == 2 ? "작은 두뇌 Qwen3.5-4B 준비 완료"
-                        : gemma ? "Gemma 작은 두뇌 준비 완료" : "새 두뇌 준비 완료",
-                        kind == 3 || kind == 2 ? "작은 두뇌가 Qwen3.5-4B예요. Qwen3.5-2B 폴백과 큰 두뇌 9B는 그대로예요."
-                        : gemma ? "설정에서 직접 선택할 때만 Gemma로 바뀌어요. 지금은 Qwen 그대로예요."
-                        : "콜라가 새 두뇌로 답해요.");
+                        : "Gemma 작은 두뇌 준비 완료",
+                        kind == 3 || kind == 2 ? "폰 두뇌가 Qwen3.5-4B로 통합됐어요. Qwen3.5-2B는 폴백으로 유지돼요."
+                        : "설정에서 직접 선택할 때만 Gemma로 바뀌어요. 지금은 Qwen 그대로예요.");
             } catch (Exception e) {
                 NotificationHelper.clearProgressSilent(this);
                 boolean cancelled = e.getMessage() != null && e.getMessage().contains("cancelled");
