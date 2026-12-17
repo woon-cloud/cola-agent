@@ -351,6 +351,20 @@ public final class RefRepaint {
                                   boolean buttonShirt, boolean stripeTrim,
                                   boolean whiteButtons, boolean laceBra,
                                   int[] clothesPx, boolean vWide) {
+        return scaffold(initPx, maskPx, w, h, clothColor, skinColor,
+                cx, jawY, faceW, shortSleeves, deepV, buttonShirt,
+                stripeTrim, whiteButtons, laceBra, clothesPx, vWide, false);
+    }
+
+    /** 169: cuffStripes면 소매 끝 가로 검정 3줄을 init에 씨앗으로 칠한다. */
+    public static long[] scaffold(int[] initPx, int[] maskPx, int w, int h,
+                                  int clothColor, int skinColor,
+                                  float cx, float jawY, float faceW,
+                                  boolean shortSleeves, boolean deepV,
+                                  boolean buttonShirt, boolean stripeTrim,
+                                  boolean whiteButtons, boolean laceBra,
+                                  int[] clothesPx, boolean vWide,
+                                  boolean cuffStripes) {
         long[] counts = new long[7];
         if (initPx == null || maskPx == null || w <= 0 || h <= 0
                 || initPx.length != w * h || maskPx.length != w * h
@@ -383,7 +397,7 @@ public final class RefRepaint {
         float buttonStep = 0.20f * faceH;
         float buttonRPx = Math.max(2.0f, w * 0.008f);
         int buttonColor = rgb(238, 238, 235);
-        int laceColor = rgb(32, 30, 34);
+        int laceColor = rgb(205, 200, 205); // 169: 참고 레이스는 밝은색
         for (int y = 0; y < h; y++) {
             float ny = (y + 0.5f) / h;
             for (int x = 0; x < w; x++) {
@@ -442,6 +456,23 @@ public final class RefRepaint {
                         if (dyPx <= buttonRPx) { paint = buttonColor; zone = 3; }
                     }
                 }
+                // 169 소매 끝 3줄 씨앗: 어깨 캡 아래 바깥 소매 구역에
+                // 가로 검정 줄 3개를 칠한다. 토큰만으로는 168에서
+                // 소매줄이 나오지 않았다.
+                if (cuffStripes && shortSleeves && zone == 0) {
+                    float cuffTop = jawY + 0.42f * faceH;
+                    float cuffBot = jawY + 0.62f * faceH;
+                    float sleeveInner = faceW * 0.72f;
+                    float sleeveOuter = faceW * 1.18f;
+                    if (ny >= cuffTop && ny <= cuffBot
+                            && adx >= sleeveInner && adx <= sleeveOuter) {
+                        float rel = (ny - cuffTop)
+                                / Math.max(0.0001f, cuffBot - cuffTop);
+                        float band = rel * 3f;
+                        float frac = band - (float) Math.floor(band);
+                        if (frac < 0.42f) { paint = trimColor; zone = 3; }
+                    }
+                }
                 initPx[i] = paint;
                 counts[0]++;
                 if (zone > 0) counts[zone]++;
@@ -471,7 +502,7 @@ public final class RefRepaint {
         float vTop = jawY + 0.02f * faceH;
         float vApex = jawY + (wide ? 1.30f : 1.15f) * faceH;
         float vHalfTop = (wide ? 0.38f : 0.34f) * faceW;
-        int laceColor = rgb(32, 30, 34);
+        int laceColor = rgb(205, 200, 205); // 169: 참고 레이스는 밝은색
         long painted = 0;
         for (int y = 0; y < h; y++) {
             float ny = (y + 0.5f) / h;
