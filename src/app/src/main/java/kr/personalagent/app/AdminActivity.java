@@ -61,6 +61,7 @@ public final class AdminActivity extends Activity {
     private LinearLayout serverBrainBody;
     private boolean serverBrainOpen;
     private TextView imageEngineValue;
+    private TextView imageEngineSub;
     // 129: 서버 두뇌를 제공자 목록으로 그린다(예전 groqValue·geminiValue 두 줄 대신).
     private final java.util.Map<String, TextView> providerRows = new java.util.HashMap<>();
     private TextView chainValue;
@@ -410,10 +411,11 @@ public final class AdminActivity extends Activity {
         serverBrainBody.addView(privacy);
 
         groupCaption(advancedBody, "사진");
-        // 164: 이미지 엔진 한 줄(SD1.5 인페인팅). 탭하면 이미지 AI 화면으로 간다.
-        LinearLayout imageRow = navRow(advancedBody, "이미지 엔진",
-                "SD1.5 인페인팅 · 약 1.75GB", "",
-                () -> startActivity(new Intent(this, ImageAiActivity.class)));
+        // 167: 이미지 엔진 한 줄. 부제에 인페인팅/일반 두 모델 상태를 함께 적고,
+        // 탭하면 없는 모델을 받을 수 있다(둘 다 준비면 이미지 AI 화면으로).
+        LinearLayout imageRow = navRow(advancedBody, "이미지 엔진", "", "",
+                this::onImageEngineClicked);
+        imageEngineSub = (TextView) ((ViewGroup) imageRow.getChildAt(0)).getChildAt(1);
         imageEngineValue = (TextView) imageRow.getChildAt(imageRow.getChildCount() - 2);
 
         groupCaption(advancedBody, "연결 · 권한");
@@ -545,6 +547,7 @@ public final class AdminActivity extends Activity {
         }
         if (serverBrainSub != null) serverBrainSub.setText(ServerBrain.statusSummary(this));
         if (serverBrainValue != null) serverBrainValue.setText(ServerBrain.chainSummary(this));
+        if (imageEngineSub != null) imageEngineSub.setText(imageEngineSummary());
         if (imageEngineValue != null) imageEngineValue.setText(imageEngineStatus());
         for (ServerBrain.Provider p : ServerBrain.providers()) {
             TextView row = providerRows.get(p.id);
@@ -592,12 +595,109 @@ public final class AdminActivity extends Activity {
         return small;
     }
 
+    /** 167 한 줄 요약: 인페인팅(사진 수정)·일반(그림 생성) 각각 준비 여부·용량. */
+    private String imageEngineSummary() {
+        return "인페인팅 " + imageModelState(true)
+                + " · 일반 " + imageModelState(false);
+    }
+
+    private String imageModelState(boolean inpaint) {
+        long total = ImageEngine.modelBytesFor(inpaint);
+        String gb = String.format(java.util.Locale.KOREA, "%.2fGB", total / 1e9);
+        if (ImageEngine.readyFor(this, inpaint)) return "준비됨·" + gb;
+        long have = ImageEngine.downloadedBytesFor(this, inpaint);
+        if (ImageEngine.modelForPurpose(inpaint).equals(ImageEngine.downloadingModel())) {
+            return "받는 중 " + (total > 0 ? have * 100 / total : 0) + "%·" + gb;
+        }
+        if (have > 0 && total > 0) return "이어받기 " + (have * 100 / total) + "%·" + gb;
+        return "받기 필요·" + gb;
+    }
+
     private String imageEngineStatus() {
-        if (ImageEngine.ready(this)) return "준비됨 ✓";
-        long have = ImageEngine.downloadedBytes(this);
-        long total = ImageEngine.selectedModelBytes(this);
-        if (have > 0 && total > 0) return "이어받기 · " + (have * 100 / total) + "% 받음";
-        return "받기 필요";
+        if (ImageEngine.isDownloading()) return "받는 중";
+        boolean inpaintReady = ImageEngine.readyFor(this, true);
+        boolean generalReady = ImageEngine.readyFor(this, false);
+        if (inpaintReady && generalReady) return "준비됨 ✓";
+        return "받기";
+    }
+
+    /** 167: 없는 모델이 있으면 받기 다이얼로그, 둘 다 준비면 이미지 AI 화면. */
+    private void onImageEngineClicked() {
+        boolean inpaintReady = ImageEngine.readyFor(this, true);
+        boolean generalReady = ImageEngine.readyFor(this, false);
+        if (inpaintReady && generalReady) {
+            startActivity(new Intent(this, ImageAiActivity.class));
+            return;
+        }
+        java.util.List<String> labels = new java.util.ArrayList<>();
+        java.util.List<Boolean> purposes = new java.util.ArrayList<>();
+        if (!inpaintReady) {
+            labels.add("사진 수정 모델 받기 · " + imageModelState(true));
+            purposes.add(Boolean.TRUE);
+        }
+        if (!generalReady) {
+            labels.add("그림 생성 모델 받기 · " + imageModelState(false));
+            purposes.add(Boolean.FALSE);
+        }
+        labels.add("이미지 AI 화면 열기");
+        new AlertDialog.Builder(this)
+                .setTitle("이미지 엔진")
+                .setMessage(imageEngineSummary()
+                        + "\n사진 수정과 그림 생성은 모델이 따로예요. 필요한 것만 받으면 돼요.")
+                .setItems(labels.toArray(new String[0]), (dialog, which) -> {
+                    if (which < purposes.size()) {
+                        downloadImageModel(purposes.get(which));
+                    } else {
+                        startActivity(new Intent(this, ImageAiActivity.class));
+                    }
+                })
+                .setNegativeButton("닫기", null)
+                .show();
+    }
+
+    /** 167 설정에서 목적별 모델 받기. 진행률은 이 줄에 %, 끝나면 토스트로 알린다. */
+    private void downloadImageModel(boolean inpaint) {
+        if (ImageEngine.readyFor(this, inpaint)) { refresh(); return; }
+        if (ImageEngine.isDownloading()) {
+            Toast.makeText(this, "이미 다른 모델을 받는 중이에요. 끝나면 다시 눌러주세요.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        long remaining = Math.max(0L, ImageEngine.modelBytesFor(inpaint)
+                - ImageEngine.downloadedBytesFor(this, inpaint));
+        if (getFilesDir().getUsableSpace() < remaining) {
+            Toast.makeText(this, "저장공간이 부족해요. 공간을 비우고 다시 눌러주세요.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        Toast.makeText(this, ImageEngine.purposeLabel(inpaint)
+                + " 모델을 받는 중이에요. 진행률은 이미지 엔진 줄에 보여요.",
+                Toast.LENGTH_LONG).show();
+        new Thread(() -> {
+            try {
+                ImageEngine.downloadFor(this, inpaint, (done, total, eta) ->
+                        runOnUiThread(() -> {
+                            if (imageEngineSub != null) {
+                                imageEngineSub.setText(imageEngineSummary());
+                            }
+                            if (imageEngineValue != null && total > 0) {
+                                imageEngineValue.setText("받는 중 " + (done * 100 / total) + "%");
+                            }
+                        }));
+                runOnUiThread(() -> {
+                    Toast.makeText(this, ImageEngine.purposeLabel(inpaint)
+                            + " 모델 준비됐어요.", Toast.LENGTH_LONG).show();
+                    refresh();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    Toast.makeText(this, ImageEngine.purposeLabel(inpaint)
+                            + " 모델 받기가 끊겼어요. 다시 누르면 이어받아요.",
+                            Toast.LENGTH_LONG).show();
+                    refresh();
+                });
+            }
+        }, "cola-image-model-download").start();
     }
 
     /** 폰 두뇌 탭: 4B 받기와 두뇌 모드를 한 다이얼로그에서 고른다. */
