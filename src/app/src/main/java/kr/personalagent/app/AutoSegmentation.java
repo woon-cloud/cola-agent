@@ -72,6 +72,10 @@ public final class AutoSegmentation {
         public final float neckSkinPct;
         public final Bitmap hairMask;
         public final Bitmap clothesMask;
+        public final boolean clothesFallback;
+        public final float estimatedMaskPct;
+        /** 175: 추정 몸통 하단(트림 좌표 비율). 폴백 아니면 1. */
+        public final float estimatedBottomY;
         public final String diagnostic;
 
         Result(Bitmap mask, float[] faceBox, float jawY, float maskTop,
@@ -83,7 +87,9 @@ public final class AutoSegmentation {
                float skinWedgePct, float wedgeSkinPct, float chestMaskPct,
                float hairEatenPct, float hairInMaskPct, float[] wedge,
                float clothInMaskPct, float shlCutPct, float armCutPct,
-               String armCls, float neckSkinPct, Bitmap hairMask, Bitmap clothesMask) {
+               String armCls, float neckSkinPct, Bitmap hairMask, Bitmap clothesMask,
+               boolean clothesFallback, float estimatedMaskPct,
+               float estimatedBottomY) {
             this.mask = mask;
             this.faceBox = faceBox;
             this.jawY = jawY;
@@ -119,6 +125,9 @@ public final class AutoSegmentation {
             this.neckSkinPct = neckSkinPct;
             this.hairMask = hairMask;
             this.clothesMask = clothesMask;
+            this.clothesFallback = clothesFallback;
+            this.estimatedMaskPct = estimatedMaskPct;
+            this.estimatedBottomY = estimatedBottomY;
             // 105: 핵심 숫자(chestW 등)를 앞줄에 둬 잘리지 않게 하고 2줄로 나눈다.
             // 111(피클): 못 받던 숫자를 1줄로. 잘림은 shortLine 400자였다.
             this.diagnostic = String.format(java.util.Locale.US,
@@ -127,13 +136,16 @@ public final class AutoSegmentation {
                             + " · hairEaten%%=%.1f · hairInMask%%=%.1f · clothesCover%%=%.1f · chestMask%%=%.1f"
                             + "\narmProtect=on · shoulderProtect=on · faceSrc=분할 · trim[%d,%d,%d,%d]"
                             + " · segFace %.1f%% · segHair %.1f%% · segClothes %.1f%% · segMask %.1f%%"
-                            + " · protectFace %dpx · protectHair %dpx · segMs %d",
+                            + " · protectFace %dpx · protectHair %dpx · segMs %d"
+                            + " · clothesFallback174=%s · estMask%%=%.1f · estBottom175=%.2f",
                     clothInMaskPct, armCls, shlCutPct, armCutPct, neckSkinPct,
                     chestWpx, chestWPct, faceWpx, chestRunWpx, skinWedgePct, wedgeSkinPct,
                     hairEatenPct, hairInMaskPct, clothesCoveragePct, chestMaskPct,
                     trimCrop[0], trimCrop[1], trimCrop[2], trimCrop[3],
                     facePct, hairPct, clothesPct, maskPct,
-                    faceProtectPx, hairProtectPx, inferenceMs);
+                    faceProtectPx, hairProtectPx, inferenceMs,
+                    clothesFallback ? "on" : "off", estimatedMaskPct,
+                    estimatedBottomY);
         }
 
         public boolean trimmedDimsPublic(int width, int height) {
@@ -322,13 +334,17 @@ public final class AutoSegmentation {
                     trimCrop[0], trimCrop[1], trimCrop[2], trimCrop[3],
                     facePct, clothesPct));
         }
-        if (clothesPct < 3.0f) {
+        // 174: 기존 3% 게이트는 얼굴 클로즈업 구도(173 실기기 2.7%)에서
+        // 시작 전에 중단시켰다. 옷을 전혀 못 찾은 극단에서만 중단하고,
+        // 작게라도 찾으면 얼굴 아래 몸통 추정 폴백으로 진행한다.
+        if (ClothesFallback.shouldAbort(clothesPct)) {
             throw new IllegalStateException(String.format(java.util.Locale.US,
-                    "옷 영역을 충분히 찾지 못해 안전하게 멈췄어요. faceSrc=분할 · trim[%d,%d,%d,%d]"
-                            + " · segFace %.1f%% · segClothes %.1f%%",
+                    "옷 영역을 찾지 못해 안전하게 멈췄어요. faceSrc=분할 · trim[%d,%d,%d,%d]"
+                            + " · segFace %.1f%% · segClothes %.1f%% · clothesFallback174=abort",
                     trimCrop[0], trimCrop[1], trimCrop[2], trimCrop[3],
                     facePct, clothesPct));
         }
+        boolean clothesFallback = ClothesFallback.isFallback(clothesPct);
         float[] trimmedFaceBox = new float[]{
                 faceMinX / (float) SIZE,
                 faceMinY / (float) SIZE,
@@ -366,7 +382,6 @@ public final class AutoSegmentation {
                 clothes[i] = c == 4 && (y + 0.5f) / workH >= trimmedJawY;
             }
         }
-        boolean[] genDilated = dilate(clothes, workW, workH, genDilatePx);
         boolean[] faceProtected = dilate(face, workW, workH, faceProtectPx);
         // 111(피클 10:10 검산): 소매를 검게 남긴 건 armProtect가 아니라
         // 어깨 밴드(소매 띠 26% 제외)와 머리 보호 9px, 합성 페더다.
@@ -376,6 +391,65 @@ public final class AutoSegmentation {
 
         int armProtectPx = Math.max(2, Math.round(6f * pxScale));
         boolean[] armProtected = dilate(bodySkin, workW, workH, armProtectPx);
+        // 174 폴백: 턱 아래 옷 픽셀이 실제로 있을 때만 몸통을 추정한다.
+        // 추정 영역은 얼굴·머리카락 보호와 옆쪽 팔 피부를 침범하지 않는다.
+        boolean[] effectiveClothes = clothes;
+        float estimatedMaskPct = 0f;
+        float estimatedBottomY = 1f;
+        if (clothesFallback) {
+            long belowJawClothes = 0;
+            for (boolean c : clothes) if (c) belowJawClothes++;
+            if (belowJawClothes == 0) {
+                throw new IllegalStateException(String.format(java.util.Locale.US,
+                        "턱 아래 옷 영역을 찾지 못해 안전하게 멈췄어요. faceSrc=분할"
+                                + " · trim[%d,%d,%d,%d] · segFace %.1f%% · segClothes %.1f%%"
+                                + " · clothesFallback174=abort-belowJaw0",
+                        trimCrop[0], trimCrop[1], trimCrop[2], trimCrop[3],
+                        facePct, clothesPct));
+            }
+            // 175: 원래 옷 세그가 실제로 있던 하단(행에 옷 픽셀이
+            // 충분히 있는 마지막 행) 근처로 추정 하단을 제한한다.
+            // 합집합도 그 아래는 잘라 하반신·다리가 생성 마스크와
+            // 옷 마스크(코리도·마감 입력)에 들어가지 않게 한다.
+            float clothesBottomY = trimmedJawY;
+            int rowMin = Math.max(3, Math.round(workW * 0.01f));
+            for (int y = 0; y < workH; y++) {
+                int rowClothes = 0;
+                for (int x = 0; x < workW; x++) {
+                    if (clothes[y * workW + x]) rowClothes++;
+                }
+                if (rowClothes >= rowMin) {
+                    clothesBottomY = (y + 0.5f) / workH;
+                }
+            }
+            estimatedBottomY = ClothesFallback.estimateBottom(
+                    trimmedJawY, clothesBottomY);
+            boolean[] estimated = ClothesFallback.estimate(workW, workH,
+                    trimmedFaceBox[0] + trimmedFaceBox[2] / 2f,
+                    trimmedFaceBox[2], trimmedJawY, estimatedBottomY,
+                    faceProtected, hairProtected5, armProtected, bodySkin);
+            effectiveClothes = new boolean[workW * workH];
+            long estHit = 0;
+            for (int y = 0; y < workH; y++) {
+                boolean aboveBottom = (y + 0.5f) / workH <= estimatedBottomY;
+                for (int x = 0; x < workW; x++) {
+                    int i = y * workW + x;
+                    effectiveClothes[i] = aboveBottom
+                            && (clothes[i] || estimated[i]);
+                    if (estimated[i]) estHit++;
+                }
+            }
+            estimatedMaskPct = estHit * 100f / Math.max(1, workW * workH);
+            if (estHit == 0) {
+                throw new IllegalStateException(String.format(java.util.Locale.US,
+                        "몸통 영역을 추정하지 못해 안전하게 멈췄어요. faceSrc=분할"
+                                + " · trim[%d,%d,%d,%d] · segFace %.1f%% · segClothes %.1f%%"
+                                + " · clothesFallback174=abort-est0",
+                        trimCrop[0], trimCrop[1], trimCrop[2], trimCrop[3],
+                        facePct, clothesPct));
+            }
+        }
+        boolean[] genDilated = dilate(effectiveClothes, workW, workH, genDilatePx);
         int[] hairCandidates = {
                 Math.max(1, Math.round(9f * pxScale)),
                 Math.max(1, Math.round(7f * pxScale)),
@@ -417,7 +491,7 @@ public final class AutoSegmentation {
                 break;
             }
         }
-        if (chosenCoverage < 90f) {
+        if (!clothesFallback && chosenCoverage < 90f) {
             throw new IllegalStateException(String.format(java.util.Locale.US,
                     "옷 영역을 충분히 덮지 못해 안전하게 멈췄어요. faceSrc=분할"
                             + " · trim[%d,%d,%d,%d] · segClothes %.1f%%"
@@ -643,7 +717,7 @@ public final class AutoSegmentation {
         }
 
         int[] clothesPx = new int[workW * workH];
-        for (int i = 0; i < clothesPx.length; i++) clothesPx[i] = clothes[i] ? 0xFFFFFFFF : 0xFF000000;
+        for (int i = 0; i < clothesPx.length; i++) clothesPx[i] = effectiveClothes[i] ? 0xFFFFFFFF : 0xFF000000;
         Bitmap clothesWork = Bitmap.createBitmap(clothesPx, workW, workH, Bitmap.Config.ARGB_8888);
         Bitmap clothesTrimmed = (workW == trimmed.getWidth() && workH == trimmed.getHeight())
                 ? clothesWork : Bitmap.createScaledBitmap(clothesWork, trimmed.getWidth(), trimmed.getHeight(), false);
@@ -700,7 +774,8 @@ public final class AutoSegmentation {
                 chosenCoverage, faceProtectPx, chosenHairPx, inferenceMs,
                 chestWpx, chestWPct, Math.round(trimmedFaceBox[2] * trimmed.getWidth()),
                 chestRunWpx, skinWedgePct, skinBodyPct, chestMaskPct, hairEatenPct, hairInMaskPct,
-                wedge, clothInMaskPct, shlCutPct, armCutPct, armCls, neckSkinPct, hairMask, clothesMask);
+                wedge, clothInMaskPct, shlCutPct, armCutPct, armCls, neckSkinPct, hairMask, clothesMask,
+                clothesFallback, estimatedMaskPct, estimatedBottomY);
     }
 
     /** 정사각 팽창을 가로·세로 분리 슬라이딩 윈도우로 계산한다. */
