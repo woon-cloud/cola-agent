@@ -65,6 +65,8 @@ public final class OutfitAnalyzer {
         /** 168: 소매 끝 검정 줄무늬 점수(0~1)와 흰 단추 검출 개수. 진단용. */
         public double cuffStripeScore = 0;
         public int whiteButtonCount = 0;
+        /** 169: V 아래 레이스 브라 가장자리 점수(0~1). 진단용. */
+        public double laceBraScore = 0;
 
         /** 프롬프트에 붙일 영어 특징. null/빈 문자열이면 아무것도 못 뽑은 것. */
         public String toEnglish() {
@@ -80,7 +82,8 @@ public final class OutfitAnalyzer {
             this.demoted = demoted;
             if (demoted) {
                 for (String pat : patterns) {
-                    if (pat.contains("stripe") || pat.contains("white buttons")) {
+                    if (pat.contains("stripe") || pat.contains("white buttons")
+                            || pat.contains("lace bra")) {
                         add(sb, pat);
                     }
                 }
@@ -240,14 +243,31 @@ public final class OutfitAnalyzer {
                 shoulderW, shoulderY);
         a.whiteButtonCount = whiteButtons(in.px, w, h, cloth, bg, cx,
                 shoulderY);
+        // 169: 트림 신호가 있으면 일반 striped/plaid pattern을 버린다.
+        // 168 example의 striped_pattern이 옷 전체 핀스트라이프를 만들었다.
+        // 트림은 앞단추 양쪽 이중선일 뿐 옷 전체 무늬가 아니다.
+        boolean trimSignal = stripe[0] >= 0.55 || a.cuffStripeScore >= 0.50;
+        if (trimSignal) {
+            java.util.List<String> kept = new java.util.ArrayList<>();
+            for (String pat : a.patterns) {
+                if (!pat.contains("striped pattern")
+                        && !pat.contains("plaid pattern")) kept.add(pat);
+            }
+            a.patterns = kept.toArray(new String[0]);
+        }
+        // 169: 레이스 브라 가장자리 검출(V 아래 밝은 레이스 띠).
+        a.laceBraScore = laceBraEdge(in.px, w, h, cloth, bg, skin, cx,
+                shoulderY);
         if (!"black".equals(a.color)
-                && (stripe[0] >= 0.55 || a.cuffStripeScore >= 0.55
-                        || a.whiteButtonCount >= 3)) {
+                && (stripe[0] >= 0.55 || a.cuffStripeScore >= 0.50
+                        || a.whiteButtonCount >= 2
+                        || a.laceBraScore >= 0.50)) {
             java.util.List<String> pats = new java.util.ArrayList<>(
                     java.util.Arrays.asList(a.patterns));
             if (stripe[0] >= 0.55) add(pats, "black stripe trim");
-            if (a.cuffStripeScore >= 0.55) add(pats, "black stripe cuff trim");
-            if (a.whiteButtonCount >= 3) add(pats, "white buttons");
+            if (a.cuffStripeScore >= 0.50) add(pats, "black stripe cuff trim");
+            if (a.whiteButtonCount >= 2) add(pats, "white buttons");
+            if (a.laceBraScore >= 0.50) add(pats, "lace bra");
             a.patterns = pats.toArray(new String[0]);
         }
 
@@ -259,13 +279,13 @@ public final class OutfitAnalyzer {
         a.diag = String.format(java.util.Locale.US,
                 "shoulderY=%.2f cx=%.2f shoulderW=%.2f faceW=%.2f neckDepth=%.2f"
                         + " faceGuess=%d cloth%%=%.1f bg%%=%.1f confN=%.2f confS=%.2f confB=%.2f sleeveR=%.2f/%.2f"
-                        + " stripeScore=%.2f stripeOff=%.3f cuffStripe=%.2f whiteBtn=%d",
+                        + " stripeScore=%.2f stripeOff=%.3f cuffStripe=%.2f whiteBtn=%d laceBra=%.2f",
                 shoulderY / (float) h, cx, shoulderW / (float) w, face[2],
                 a.neckDepth, faceGuessed ? 1 : 0,
                 clothN * 100.0 / cloth.length, bgN * 100.0 / bg.length,
                 a.confNeck, a.confSleeve, a.confBottom, a.sleeveUpper, a.sleeveLower,
                 a.stripeScore, a.stripeOffset, a.cuffStripeScore,
-                a.whiteButtonCount);
+                a.whiteButtonCount, a.laceBraScore);
         return a;
     }
 
@@ -1068,7 +1088,10 @@ public final class OutfitAnalyzer {
                 shoulderW, y0, y1);
         double right = cuffSideScore(px, w, cloth, bg, cxPx, 1,
                 shoulderW, y0, y1);
-        return Math.min(left, right);
+        // 169: 참고 크롭은 한쪽 소매만 보이는 경우가 많다. 양쪽
+        // 최소값이면 보이는 쪽 줄무늬가 통째로 사라진다(168 cuff=0).
+        // 한쪽이라도 2줄 이상 반복되면 신호로 본다.
+        return Math.max(left, right);
     }
 
     private static double cuffSideScore(int[] px, int w, boolean[] cloth,
@@ -1131,7 +1154,7 @@ public final class OutfitAnalyzer {
         if (y1 - y0 < 24) return 0;
         int half = Math.max(1, Math.round(w * 0.012f));
         int best = 0;
-        for (float shift = -0.02f; shift <= 0.021f; shift += 0.01f) {
+        for (float shift = -0.045f; shift <= 0.046f; shift += 0.01f) {
             int cxPx = Math.round((cx + shift) * w);
             int clusters = 0, run = 0, gap = 0;
             for (int y = y0; y <= y1; y++) {
@@ -1146,7 +1169,7 @@ public final class OutfitAnalyzer {
                     int chroma = Math.max(r, Math.max(g, b))
                             - Math.min(r, Math.min(g, b));
                     // 흰 단추: 밝고 무채색. 피부(채도 있음)와 구분한다.
-                    if (lum > 185 && chroma < 28) bright = true;
+                    if (lum > 148 && chroma < 34) bright = true; // 169: 어두운 사진 흰 단추
                 }
                 if (bright) {
                     run++;
@@ -1161,6 +1184,47 @@ public final class OutfitAnalyzer {
             best = Math.max(best, clusters);
         }
         return best;
+    }
+
+    /**
+     * 169 레이스 브라 가장자리 검출(순수 함수). 중심 열 부근에서
+     * 피부 구간 아래 경계에 밝고 무채색인 요철 띠(레이스)가 있으면
+     * 점수를 준다. 피부만 이어지거나 옷색이면 0에 가깝다.
+     */
+    static double laceBraEdge(int[] px, int w, int h, boolean[] cloth,
+                              boolean[] bg, boolean[] skin, float cx,
+                              int shoulderY) {
+        if (px == null || w < 40 || h < 40 || px.length != w * h) return 0;
+        int cxPx = Math.round(cx * w);
+        int half = Math.max(2, Math.round(w * 0.045f));
+        int y0 = Math.max(0, shoulderY + Math.round(h * 0.04f));
+        int y1 = Math.min(h - 1, shoulderY + Math.round(h * 0.55f));
+        if (y1 - y0 < 20) return 0;
+        int skinRows = 0, laceRows = 0, tot = 0;
+        boolean seenSkin = false;
+        for (int y = y0; y <= y1; y++) {
+            int skinN = 0, laceN = 0, n = 0;
+            for (int x = cxPx - half; x <= cxPx + half; x++) {
+                if (x < 0 || x >= w) continue;
+                int i = y * w + x;
+                if (bg[i]) continue;
+                n++;
+                if (skin[i]) skinN++;
+                int p = px[i];
+                int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
+                int lum = (r * 77 + g * 151 + b * 28) >> 8;
+                int chroma = Math.max(r, Math.max(g, b))
+                        - Math.min(r, Math.min(g, b));
+                // 밝은 레이스: 밝고 무채색이며 피부 판정이 아니다.
+                if (lum > 150 && chroma < 36 && !skin[i]) laceN++;
+            }
+            if (n < 4) continue;
+            tot++;
+            if (skinN * 2 >= n) { skinRows++; seenSkin = true; }
+            else if (seenSkin && laceN * 3 >= n) laceRows++;
+        }
+        if (skinRows < 4 || laceRows < 2) return 0;
+        return Math.min(1.0, 0.45 + 0.12 * laceRows);
     }
 
     static String[] patterns(int[] px, int w, int h, boolean[] cloth, boolean[] bg) {
