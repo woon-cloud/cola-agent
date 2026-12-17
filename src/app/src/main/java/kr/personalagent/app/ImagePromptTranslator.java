@@ -297,13 +297,13 @@ public final class ImagePromptTranslator {
                 // 168: dark clothing은 dark gray 긍정과 충돌해 뺐다.
                 // 검정 트림 신호가 있으면 black fabric/sleeves가 트림까지
                 // 눌러서 옷 전체 검정 방향만 막고, 얼룩은 patchy로 막는다.
-                boolean stripeSignal = positive.toLowerCase(Locale.ROOT)
-                        .contains("stripe");
+                // 168델타 P0③: 검정 네거티브는 '옷 전체 검정'만 막는다.
+                // black shirt/fabric/sleeves가 검정 이중 줄무늬 트림까지
+                // 눌렀다. 트림은 positive가 유지한다.
                 neg161 = (RefDeepVPass.isShortSleeves(positive) ? "long sleeves, " : "")
                         + "white shirt, light blue shirt, pale blue blouse, "
-                        + (stripeSignal
-                                ? "black shirt, black top, patchy two-tone fabric, "
-                                : "black fabric, black top, black sleeves, patchy two-tone fabric, ")
+                        + "all-black shirt, entirely black garment, "
+                        + "patchy two-tone fabric, "
                         + "off-shoulder, strapless, one shoulder"
                         + (neg161.isEmpty() ? "" : ", " + neg161);
             } else if (refMode && RefDeepVPass.isShortSleeves(positive)
