@@ -17,6 +17,14 @@ import java.util.Locale;
  * 순수 로직만 둬서 합성 하네스가 실제 코드를 실행할 수 있다.
  */
 public final class RefRepaint {
+    // 180: 179 finish 과칠(트림6524·단추2510·소매줄5330) 바코드화.
+    // 보이되 옷에 인쇄된 것처럼 자연스럽게 강도·두께를 낮춘다.
+    public static final float FINISH180_TRIM_ALPHA = 0.55f;
+    public static final float FINISH180_CUFF_ALPHA = 0.52f;
+    public static final float FINISH180_CUFF_GEOM_ALPHA = 0.28f;
+    public static final float FINISH180_BUTTON_ALPHA = 0.78f;
+    public static final int FINISH180_LACE_WIDTH = 3;
+
     private RefRepaint() {
     }
 
@@ -906,6 +914,12 @@ public final class RefRepaint {
         if (!whiteShirt && !blueShirt) return counts;
         int target = whiteShirt ? LIGHT_GRAY_TARGET_LUM
                 : Math.max(140, Math.min(148, median));
+        // 180: 후보 마스크 경계 알파 램프. 후보/비후보 경계에서
+        // 회색이 네모 패치로 딱 잘려 보이던 것을 페더링한다.
+        int[] candMask = new int[w * h];
+        for (int i : candIdx) candMask[i] = 0xFFFFFFFF;
+        int featherR = Math.max(3, Math.round(w / 160f));
+        int[] candAlpha = boxBlurAlphaValues(candMask, w, h, featherR);
         int[] afterHist = new int[256];
         long afterWhite = 0;
         long afterBlue = 0;
@@ -916,7 +930,7 @@ public final class RefRepaint {
             // 20% 안팎까지 내리고, 어두운 음영은 완만하게 둔다.
             float dev = lum - median;
             int next = Math.round(target
-                    + dev * (dev > 0 ? 0.30f : 0.78f));
+                    + dev * (dev > 0 ? 0.42f : 0.82f));
             // 흰 얼룩 상한: 목표+9를 넘는 밝은 구간은 얼룩으로 보고
             // 눌러 흰색비율을 낮춘다(음영 하단은 그대로 둔다).
             next = Math.max(62, Math.min(target + 9, next));
@@ -925,11 +939,14 @@ public final class RefRepaint {
             int g = Math.min(255, Math.round(((px[i] >> 8) & 0xFF) * scale));
             int b = Math.min(255, Math.round((px[i] & 0xFF) * scale));
             // 파랑 우세면 회색으로 강하게, 아니면 중간 정도로 중화.
-            float desat = b > r + 8 ? 0.88f : 0.50f;
+            float desat = b > r + 8 ? 0.80f : 0.42f;
             r = Math.round(r * (1f - desat) + next * desat);
             g = Math.round(g * (1f - desat) + next * desat);
             b = Math.round(b * (1f - desat) + next * desat);
             int after = rgb(r, g, b);
+            // 경계 근처는 원본과 섞어 램프를 만든다(내부는 1.0).
+            float edgeA = Math.min(1f, candAlpha[i] / 255f * 1.6f);
+            if (edgeA < 0.999f) after = blend(px[i], after, edgeA);
             int afterLum = lumOf(after);
             afterHist[afterLum]++;
             if (afterLum >= 158) afterWhite++;
@@ -937,6 +954,32 @@ public final class RefRepaint {
             if (after == px[i]) continue;
             px[i] = after;
             painted++;
+        }
+        // 180: 트림·단추·레이스 보호 띠는 후보에서 빠져 파란 띠로
+        // 남을 수 있다. 옷 마스크 안 파랑 우세 픽셀만 휘도 보존하며
+        // 중화한다(검은 트림 lum<70·흰 단추는 휘도 그대로 유지).
+        {
+            java.util.Set<Integer> candSet =
+                    new java.util.HashSet<>(candIdx);
+            for (int i = 0; i < px.length; i++) {
+                if (candSet.contains(i)) continue;
+                int y = i / w;
+                float ny = (y + 0.5f) / h;
+                if (ny < jawY + 0.05f * faceH || ny >= jawY + 0.38f) {
+                    continue;
+                }
+                if (!maskOpen(maskPx[i])) continue;
+                if (fClothes != null && !maskOpen(fClothes[i])) continue;
+                if (hairAlpha != null && hairAlpha[i] > 0) continue;
+                if (isSkinLikePixel(px[i])) continue;
+                int lum = lumOf(px[i]);
+                if (lum < 70 || lum > 242) continue;
+                boolean blueDom = (px[i] & 0xFF)
+                        > ((px[i] >> 16) & 0xFF) + 8;
+                if (!blueDom || chromaOf(px[i]) >= 64) continue;
+                int after = blend(px[i], rgb(lum, lum, lum), 0.80f);
+                if (after != px[i]) { px[i] = after; painted++; }
+            }
         }
         counts[8] = target;
         int afterMedian = LIGHT_GRAY_TARGET_LUM;
@@ -1046,7 +1089,10 @@ public final class RefRepaint {
                                        float cx, float jawY, float faceW,
                                        boolean trim, boolean whiteButtons,
                                        boolean cuffStripes, boolean lace) {
-        long[] counts = new long[12];
+        long[] counts = new long[14];
+        counts[11] = Math.round(FINISH180_TRIM_ALPHA * 100);
+        counts[12] = Math.round(FINISH180_CUFF_ALPHA * 100);
+        counts[13] = FINISH180_LACE_WIDTH;
         if (px == null || maskPx == null || w <= 0 || h <= 0
                 || px.length != w * h || maskPx.length != w * h
                 || faceW <= 0.02f || faceW > 0.80f
@@ -1090,10 +1136,14 @@ public final class RefRepaint {
         final int lumHi = Math.min(216, clothLum + 55);
         final int[] fClothes = clothesPx;
         final int[] fHair = hairPx;
+        // 180: 머리카락 마스크 경계 잔털까지 보호(소매줄이 머리카락에
+        // 닿아 보이던 문제). 2px 팽창 구간은 칠하지 않는다.
+        final int[] hairDil = (hairPx != null)
+                ? boxBlurAlphaValues(hairPx, w, h, 2) : null;
         // 칠할 수 있는 옷 픽셀인가. 확실하지 않으면 칠하지 않는다.
         java.util.function.IntPredicate paintable = i -> {
             if (!maskOpen(maskPx[i])) return false;
-            if (fHair != null && maskOpen(fHair[i])) return false;
+            if (hairDil != null && hairDil[i] > 0) return false;
             if (fClothes != null && !maskOpen(fClothes[i])) return false;
             if (isSkinLikePixel(px[i])) return false;
             int lum = lumOf(px[i]);
@@ -1238,7 +1288,7 @@ public final class RefRepaint {
         if (trim && centerKnown) {
             float off1 = 0.070f * faceW * w;
             float off2 = 0.112f * faceW * w;
-            float half = Math.max(1.2f, w * 0.0035f);
+            float half = Math.max(0.8f, w * 0.0018f); // 180 얇은 이중선
             int y0 = Math.max(0, Math.round((apexY - 0.10f * faceH) * h));
             for (float off : new float[]{-off2, -off1, off1, off2}) {
                 int xc = Math.round(centerPx + off);
@@ -1275,8 +1325,9 @@ public final class RefRepaint {
                                     if (!paintable.test(i)) continue;
                                     float d = Math.abs(
                                             x - (centerPx + off));
-                                    float alpha = d <= half ? 0.88f
-                                            : d <= half + 1f ? 0.50f : 0.20f;
+                                    float alpha = d <= half
+                                            ? FINISH180_TRIM_ALPHA
+                                            : d <= half + 1f ? 0.30f : 0.12f;
                                     px[i] = blend(px[i], trimColor, alpha);
                                     counts[0]++;
                                 }
@@ -1308,7 +1359,7 @@ public final class RefRepaint {
 
                 float stepPx = 0.20f * faceH * h;
                 float firstY = (apexY + 0.14f * faceH) * h;
-                int synthR = Math.max(5, Math.round(w * 0.013f));
+                int synthR = Math.max(3, Math.round(w * 0.008f)); // 180 작게
                 for (float yy = firstY; yy < shirtBottom - synthR;
                      yy += Math.max(18f, stepPx)) {
                     int by = Math.round(yy);
@@ -1338,7 +1389,7 @@ public final class RefRepaint {
                 }
             }
             for (int[] b : paintButtons) {
-                int rPx = Math.max(3, Math.round(b[2] * 0.62f));
+                int rPx = Math.max(3, Math.min(Math.round(w * 0.011f), Math.round(b[2] * 0.50f)));
                 for (int y = b[1] - rPx - 2; y <= b[1] + rPx + 2; y++) {
                     if (y < 0 || y >= h) continue;
                     for (int x = b[0] - rPx - 2; x <= b[0] + rPx + 2; x++) {
@@ -1357,9 +1408,15 @@ public final class RefRepaint {
                                 && chromaOf(px[i]) < 32;
                         if (!dark && !brightBtn && !paintable.test(i)) continue;
                         if (d <= rPx) {
-                            px[i] = blend(px[i], btnColor, dark ? 0.96f : 0.88f);
+                            // 180: 중심 밝고 가장자리 어두운 음영으로
+                            // 흰 원 도장이 아니라 실제 단추처럼.
+                            float t = rPx <= 0 ? 0f : (float) (d / rPx);
+                            int shade = Math.round(242 - 52 * t * t);
+                            int bc = rgb(shade, shade, shade - 3);
+                            px[i] = blend(px[i], bc,
+                                    FINISH180_BUTTON_ALPHA);
                         } else {
-                            px[i] = blend(px[i], ringColor, 0.45f);
+                            px[i] = blend(px[i], ringColor, 0.32f);
                         }
                         counts[1]++;
                     }
@@ -1431,24 +1488,27 @@ public final class RefRepaint {
                     cuffDetected = true;
                 }
                 float bandH = geometryBand
-                        ? 0.32f * faceH * h : 0.22f * faceH * h;
+                        ? 0.16f * faceH * h : 0.15f * faceH * h; // 180 얇은 밴드
                 int bandTop = Math.max(yTop, Math.round(cuffEdge - bandH));
                 long beforeSide = counts[2];
                 for (int y = bandTop; y <= cuffEdge; y++) {
                     float rel = (y - bandTop) / Math.max(1f, bandH);
                     float frac = rel * 3f - (float) Math.floor(rel * 3f);
-                    if (frac >= 0.55f) continue;
+                    if (frac >= 0.34f) continue; // 180 줄 점유율 하향
                     // 연속 옷 구간(run) 안에서만 칠한다.
                     int runStart = -1;
                     for (int x = xa; x <= xb + 1; x++) {
                         boolean ok = x <= xb && paintable.test(y * w + x);
                         if (ok && runStart < 0) runStart = x;
                         if (!ok && runStart >= 0) {
-                            if (x - runStart >= Math.max(8, w * 0.020f)) {
-                                for (int px2 = runStart + 2; px2 < x - 2;
+                            if (x - runStart >= Math.max(14, w * 0.030f)) {
+                                for (int px2 = runStart + 4; px2 < x - 4;
                                      px2++) {
                                     int i = y * w + px2;
-                                    px[i] = blend(px[i], trimColor, 0.84f);
+                                    px[i] = blend(px[i], trimColor,
+                                            geometryBand
+                                                    ? FINISH180_CUFF_GEOM_ALPHA
+                                                    : FINISH180_CUFF_ALPHA);
                                     counts[2]++;
                                 }
                             }
@@ -1463,12 +1523,12 @@ public final class RefRepaint {
                         && !geometryBand) {
                     int gEdge = Math.min(yBot, Math.round(
                             (jawY + 0.95f * faceH) * h));
-                    float gBandH = 0.32f * faceH * h;
+                    float gBandH = 0.16f * faceH * h;
                     int gTop = Math.max(yTop, Math.round(gEdge - gBandH));
                     for (int y = gTop; y <= gEdge; y++) {
                         float rel = (y - gTop) / Math.max(1f, gBandH);
                         float frac = rel * 3f - (float) Math.floor(rel * 3f);
-                        if (frac >= 0.55f) continue;
+                        if (frac >= 0.34f) continue; // 180 줄 점유율 하향
                         int runStart = -1;
                         for (int x = xa; x <= xb + 1; x++) {
                             boolean ok = x <= xb
@@ -1481,7 +1541,7 @@ public final class RefRepaint {
                                          px2 < x - 2; px2++) {
                                         int i = y * w + px2;
                                         px[i] = blend(px[i], trimColor,
-                                                0.84f);
+                                                FINISH180_CUFF_GEOM_ALPHA);
                                         counts[2]++;
                                     }
                                 }
@@ -1565,6 +1625,29 @@ public final class RefRepaint {
                     }
                 }
             }
+            // 180: 경계점 x를 같은 쪽 이웃 행 중앙값으로 다듬어
+            // 지그재그 깨짐을 줄인다.
+            {
+                java.util.Map<Long, Integer> byKey =
+                        new java.util.HashMap<>();
+                for (int[] p : edgePts) {
+                    byKey.put(((long) p[1] << 2) + (p[2] > 0 ? 1 : 0), p[0]);
+                }
+                for (int[] p : edgePts) {
+                    java.util.List<Integer> xs =
+                            new java.util.ArrayList<>();
+                    for (int dy = -2; dy <= 2; dy++) {
+                        Integer v = byKey.get(
+                                ((long) (p[1] + dy) << 2)
+                                        + (p[2] > 0 ? 1 : 0));
+                        if (v != null) xs.add(v);
+                    }
+                    if (xs.size() >= 3) {
+                        java.util.Collections.sort(xs);
+                        p[0] = xs.get(xs.size() / 2);
+                    }
+                }
+            }
             counts[9] = edgeRows;
             if (edgeRows < rows * 0.22f) {
                 counts[5] |= 16;
@@ -1572,7 +1655,7 @@ public final class RefRepaint {
                 for (int[] p : edgePts) {
                     // 179: 641px을 칠하고도 안 보였다(177). 폭을
                     // 6px로 넓히고 대비를 키워 목선만 읽히게 한다.
-                    for (int k = 0; k < 6; k++) {
+                    for (int k = 0; k < FINISH180_LACE_WIDTH; k++) {
                         int x = p[0] + p[2] * k;
                         if (x < 0 || x >= w) continue;
                         int i = p[1] * w + x;
@@ -1587,20 +1670,12 @@ public final class RefRepaint {
                                         && lumOf(px[i]) >= lumLo - 30
                                         && lumOf(px[i]) <= lumHi + 30);
                         if (!laceOk) continue;
-                        boolean scallopGap = (p[1] % 7) >= 5 && k >= 4;
-                        if (scallopGap) continue;
                         if (k == 0) {
-                            px[i] = blend(px[i], laceDark, 0.92f);
+                            px[i] = blend(px[i], laceDark, 0.62f);
                         } else if (k == 1) {
-                            px[i] = blend(px[i], laceLight, 0.86f);
-                        } else if (k == 2) {
-                            px[i] = blend(px[i], laceDark, 0.78f);
-                        } else if (k == 3) {
-                            px[i] = blend(px[i], laceLight, 0.66f);
+                            px[i] = blend(px[i], laceLight, 0.55f);
                         } else {
-                            px[i] = blend(px[i],
-                                    (p[1] % 2 == 0) ? laceDark : laceLight,
-                                    0.52f);
+                            px[i] = blend(px[i], laceDark, 0.36f);
                         }
                         counts[3]++;
                     }
