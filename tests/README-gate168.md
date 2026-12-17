@@ -73,3 +73,33 @@ javac -encoding UTF-8 -cp "$ANDROID" -d /tmp/gate168-out \
 java -cp "/tmp/gate168-out:$ANDROID" \
   kr.personalagent.app.Gate168Harness ~/workspace/personal-agent-app
 ```
+
+## 168 델타 (피클 13:33 P0-P2, 같은 168/v0.10.93 로컬)
+P0① 스캐폴드 전완존에 옷 마스크 적용: scaffold clothesPx 인자 추가,
+전완 피부는 옷 실루엣 안쪽만 칠하고 배경은 원본 유지+전완차단% 진단.
+마스크도 옷 실루엣+넥라인 쐐기로 축소(refTopMaskAdjust 사각 확장 게이트+
+옆 영역 비옷 픽셀 닫기, maskShrink% 진단). 크롭/전체프레임 모두 옷
+마스크를 같은 좌표로 전달한다.
+P0② 마스크 상단 목 곡선: RefRepaint.neckMaskTopY(중심 jaw+0.015 →
+어깨 jaw+0.060), 분할 쐐기·참고 마스크·스캐폴드 V·V 씨앗 상단이 곡선
+아래만 열린다(옷 실루엣 픽셀은 분할 경계 자체가 피부 경계라 예외).
+maskTop>=jawY·faceInMask=0 목표 유지, neckSkin%는 목 띠에서 마스크
+밖에 지켜진 피부 비율로 재정의(목표30 표기).
+P0③ 검정 네거티브를 all-black shirt, entirely black garment로 좁힘
+(1패스 번역기+pass2). double black stripe trim positive 유지.
+P1④ chestLight%(휘도>=200 도달 불가) 폐기, 쐐기 V피부% 신설.
+pass2 생략/채택/에스컬레이션 게이트를 V피부>=25·chestDark<50으로 교체
+(채택 개선폭 점수 V피부-chestDark +5%p). vOpen/cleavDip는 진단만.
+P1⑤ pass2 init에 1패스와 같은 스캐폴드 적용(옷 tint 통일·V 피부 쐐기
+음영·플래킷/트림/단추, 피부 픽셀 유지, 에스컬레이션은 V 넓게).
+P2⑥ 스레드 A/B: image_native_threads=4/6/8, 기본 6 유지(167 실측
+기록, 실측 없이 기본 변경 안 함), 값 바꾸면 컨텍스트 재오픈, 진단에
+스레드·코어 표기. 스텝초는 네이티브 호출마다 크기별 키
+(image_step_sec_512/_448)에 분리 기록(종전 합산 기록이 512에 448
+스텝을 섞던 버그 수정), stepSec 진단 표기.
+검증: Gate168 total=95 fail=0(델타 31검사 추가). 전체 소스 javac
+타입 검사 통과(APK 빌드·공유 안 함). 회귀: Gate165 56/0, Gate166
+26/0, Gate167 24/0, Gate163Mailbox 32/0, Gate158 fail=0,
+Gate159Adult 42/0, Gate159Wrist 10/0. Gate164 fail=3→4는 P0③
+의도 변경(p2 neg black guard가 옛 black fabric을 기대)뿐이다.
+합성 숫자이며 생성 품질·실기기 통과가 아니다.
