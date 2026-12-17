@@ -40,6 +40,7 @@ public final class PhotoEditActivity extends Activity {
     private EditText promptView;
     private SeekBar strengthBar;
     private Button convertButton;
+    private Button refWearButton;
     private boolean keepFace = true;
     private final java.util.List<Button> faceButtons = new java.util.ArrayList<>();
     private Bitmap current;
@@ -229,6 +230,19 @@ public final class PhotoEditActivity extends Activity {
         promptParams.setMargins(0, dp(8), 0, 0);
         promptView.setLayoutParams(promptParams);
         root.addView(promptView);
+
+        // 178: 참고 옷 사진처럼 입히는 실행 버튼(이미지 AI 화면과 동일 동작).
+        refWearButton = new Button(this);
+        refWearButton.setText(RefWear.BUTTON_LABEL);
+        refWearButton.setAllCaps(false);
+        refWearButton.setTextSize(16);
+        refWearButton.setOnClickListener(v -> wearReference());
+        LinearLayout.LayoutParams refParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        refParams.setMargins(0, dp(10), 0, 0);
+        refWearButton.setLayoutParams(refParams);
+        UiTheme.secondary(refWearButton);
+        root.addView(refWearButton);
 
         englishPromptView = new TextView(this);
         englishPromptView.setTextColor(UiTheme.FAINT);
@@ -553,7 +567,26 @@ public final class PhotoEditActivity extends Activity {
                 Math.round(bitmap.getWidth() * ratio), Math.round(bitmap.getHeight() * ratio), true);
     }
 
+    /** 178: "참고 옷처럼 입기" 버튼. 누락이면 안내하고 해당 선택으로 잇는다. */
+    private void wearReference() {
+        int decision = RefWear.decide(current != null, exampleBitmap != null,
+                busy || ImageJobs.isRunning() || ImageEngine.isGenerating());
+        if (decision != RefWear.START) {
+            String message = RefWear.messageFor(decision);
+            statusView.setText(message);
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+            if (decision == RefWear.NEED_SOURCE) pickPhoto();
+            else if (decision == RefWear.NEED_EXAMPLE) pickExample();
+            return;
+        }
+        convert(true);
+    }
+
     private void convert() {
+        convert(false);
+    }
+
+    private void convert(boolean refButton) {
         if (busy) return;
         if (!ImageEngine.img2imgSupported()) {
             statusView.setText(ImageEngine.IMG2IMG_UNSUPPORTED_MESSAGE);
@@ -564,13 +597,15 @@ public final class PhotoEditActivity extends Activity {
             return;
         }
         if (!requirePhoto()) return;
-        String instruction = promptView.getText().toString().trim();
+        String instruction = refButton
+                ? RefWear.mergeInstruction(promptView.getText().toString())
+                : promptView.getText().toString().trim();
         if (instruction.isEmpty()) {
             statusView.setText("이 사진을 어떻게 바꿀까요? 예: 배경을 바닷가로 바꿔줘, 웃는 표정으로 바꿔줘");
             promptView.requestFocus();
             return;
         }
-        if (serverMode) {
+        if (serverMode && !refButton) {
             confirmServerEdit(instruction);
             return;
         }
@@ -588,12 +623,12 @@ public final class PhotoEditActivity extends Activity {
         // 화면을 나갔다 들어와도 n/12·취소·결과가 그대로 남고, 채팅은 이 상태로 즉답한다.
         String exampleDesc = exampleBitmap == null ? "" : ExampleClothing.describe(this, exampleBitmap);
         job = ImageJobs.start(this, ImageJobs.KIND_PHOTO, source, mask, userEdited,
-                instruction, 0, keepFace, strength, exampleDesc);
+                instruction, 0, keepFace, strength, exampleDesc, refButton);
         if (job == null) {
             statusView.setText("이미 다른 이미지 작업이 돌고 있어요. 그 작업이 끝난 뒤에 다시 눌러주세요.");
             return;
         }
-        statusView.setText("지시대로 사진 수정을 시작했어요…");
+        statusView.setText(refButton ? "참고 옷처럼 입히기를 시작했어요…" : "지시대로 사진 수정을 시작했어요…");
         bindRunning();
     }
 
