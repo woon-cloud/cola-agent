@@ -1758,7 +1758,9 @@ public final class ImageEngine {
                         lower.contains("shirt") || lower.contains("buttons")
                                 || lower.contains("placket"),
                         // 168: 프롬프트에 실제로 있는 디테일만 init에 씨앗으로 칠한다.
-                        lower.contains("stripe"),
+                        // 171: 문구가 "trim lines"라 stripe 검사에 안 걸려
+                        // 170 트림 씨앗이 아예 안 칠해졌다. 두 표기 모두.
+                        lower.contains("stripe") || lower.contains("trim lines"),
                         lower.contains("white buttons"),
                         lower.contains("lace bra") || lower.contains("lace trim"),
                         clothesPx, pass2 && lastPass2Wide,
@@ -1850,7 +1852,9 @@ public final class ImageEngine {
                 double skin = Double.parseDouble(vSkin);
                 double dark = Double.parseDouble(chestDark);
                 double lower = Double.parseDouble(lowerSkin);
-                under = !RefDeepVPass.metricsMeetVSkin(skin, dark)
+                // 171: cleavDip도 미달 판정에 포함(골 없는 판 통과 금지).
+                under = !RefDeepVPass.metricsMeetFull(skin, dark,
+                                Double.parseDouble(cleavDip))
                         || lower >= 12.0; // 170 크롭 오판 방지
                 if ("p1".equals(label)) {
                     lastP1VSkin = skin;
@@ -1919,8 +1923,9 @@ public final class ImageEngine {
         // 168델타 P1④: 채택 판정은 V피부%·chestDark% 기준이다.
         double p2VSkin = metricDouble(p2Diag, "V피부%=");
         double p2ChestDark = metricDouble(p2Diag, "chestDark%=");
-        boolean adopt = RefDeepVPass.pass2AdoptVSkin(lastP1VSkin,
-                lastP1ChestDark, p2VSkin, p2ChestDark);
+        boolean adopt = RefDeepVPass.pass2AdoptFull(lastP1VSkin,
+                lastP1ChestDark, lastP1CleavDip, p2VSkin, p2ChestDark,
+                metricDouble(p2Diag, "cleavDip="));
         String label;
         if (Double.isNaN(lastP1VSkin) || Double.isNaN(p2VSkin)) {
             label = "·p2채택(지표비교불가)";
@@ -1977,7 +1982,8 @@ public final class ImageEngine {
         double p2VSkin = metricDouble(p2Diag, "V피부%=");
         double p2ChestDark = metricDouble(p2Diag, "chestDark%=");
         if (!refDeepV || Double.isNaN(p2VSkin) || Double.isNaN(p2ChestDark)
-                || RefDeepVPass.metricsMeetVSkin(p2VSkin, p2ChestDark)) {
+                || RefDeepVPass.metricsMeetFull(p2VSkin, p2ChestDark,
+                        metricDouble(p2Diag, "cleavDip="))) {
             Bitmap chosen = choosePass2Result(p1, pass2, p1Diag, p2Diag);
             recycleIfOther(chosen == pass2 ? p1 : pass2, chosen);
             return chosen;
@@ -1999,13 +2005,19 @@ public final class ImageEngine {
         double p2bChestDark = metricDouble(p2bDiag, "chestDark%=");
         double score2 = RefDeepVPass.vSkinScore(p2VSkin, p2ChestDark);
         double score2b = RefDeepVPass.vSkinScore(p2bVSkin, p2bChestDark);
+        // 171: 후보 비교에 cleavDip를 크게 반영(골 없는 판이 V피부만으로 이기지 않게).
+        double cleav2 = metricDouble(p2Diag, "cleavDip=");
+        double cleav2b = metricDouble(p2bDiag, "cleavDip=");
+        if (!Double.isNaN(cleav2)) score2 += cleav2 * 30.0;
+        if (!Double.isNaN(cleav2b)) score2b += cleav2b * 30.0;
         boolean bBetter = !Double.isNaN(score2b)
                 && (Double.isNaN(score2) || score2b > score2);
         Bitmap best = bBetter ? pass2b : pass2;
         double bestVSkin = bBetter ? p2bVSkin : p2VSkin;
         double bestChestDark = bBetter ? p2bChestDark : p2ChestDark;
-        boolean adopt = RefDeepVPass.pass2AdoptVSkin(lastP1VSkin,
-                lastP1ChestDark, bestVSkin, bestChestDark);
+        boolean adopt = RefDeepVPass.pass2AdoptFull(lastP1VSkin,
+                lastP1ChestDark, lastP1CleavDip, bestVSkin, bestChestDark,
+                bBetter ? cleav2b : cleav2);
         String label = (Double.isNaN(lastP1VSkin) || Double.isNaN(bestVSkin))
                 ? "·p2채택(지표비교불가)"
                 : String.format(java.util.Locale.US,
@@ -2731,6 +2743,8 @@ public final class ImageEngine {
             // 164 피클: p1 지표가 이미 합격선이면 pass2를 생략한다.
             // 룩 디테일 전용 pass2(cleavagePass 아님)는 지표와 무관하게 돈다.
             if (cleavagePass && pass2SkipByMetrics(lastP1VSkin, lastP1ChestDark)
+                    && (Double.isNaN(lastP1CleavDip)
+                            || lastP1CleavDip >= RefDeepVPass.CLEAV_DIP_MEET)
                     && (Double.isNaN(lastP1LowerSkin) || lastP1LowerSkin < 12.0)) {
                 lastPass2Diag = String.format(java.util.Locale.US,
                         " · pass2=건너뜀(p1지표충족 V피부%%=%.1f·chestDark%%=%.1f·하단피부%%=%.1f)",
