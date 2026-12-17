@@ -559,6 +559,8 @@ public final class ImageEngine {
     private static volatile String lastPass2ScaffoldDiag = "";
     /** 168델타 P1⑤: pass2 에스컬레이션 때 V 쐐기를 넓힌다. */
     private static volatile boolean lastPass2Wide = false;
+    /** 172: 디테일 마감(트림·단추·소매줄·레이스) 픽셀 수 진단. */
+    private static volatile String lastFinishDiag = "";
     /** 163: 재시도 때만 CFG를 덮는다. 0이면 기본 규칙. */
     private static volatile float cfgOverride = 0f;
     /** 전용 이미지 JNI 컨텍스트 핸들. 0이면 없음. */
@@ -1820,6 +1822,53 @@ public final class ImageEngine {
         }
     }
 
+    /**
+     * 172: 참고 모드 디테일 마감 적용. 프롬프트에 실제로 있는 디테일만
+     * 입히고, 기하를 못 구하면 원본 그대로 돌려준다.
+     */
+    private static Bitmap finishReferenceDetails(Bitmap composited, Bitmap src,
+                                                 Bitmap mask, String prompt) {
+        lastFinishDiag = "";
+        try {
+            if (composited == null || mask == null
+                    || composited.getWidth() != mask.getWidth()
+                    || composited.getHeight() != mask.getHeight()) {
+                return composited;
+            }
+            float[] geom = scaffoldGeometry(src);
+            if (geom == null) return composited;
+            String lower = prompt == null ? ""
+                    : prompt.toLowerCase(java.util.Locale.ROOT);
+            boolean trim = lower.contains("trim lines")
+                    || lower.contains("stripe trim");
+            boolean buttons = lower.contains("white buttons");
+            boolean cuff = lower.contains("three black stripes");
+            boolean lace = lower.contains("lace bra")
+                    || lower.contains("lace neckline")
+                    || lower.contains("lace edge");
+            if (!trim && !buttons && !cuff && !lace) return composited;
+            int w = composited.getWidth(), h = composited.getHeight();
+            int[] px = new int[w * h];
+            int[] maskPx = new int[w * h];
+            composited.getPixels(px, 0, w, 0, 0, w, h);
+            mask.getPixels(maskPx, 0, w, 0, 0, w, h);
+            long[] counts = RefRepaint.finishDetails(px, maskPx, w, h,
+                    geom[0], geom[1], geom[2], trim, buttons, cuff, lace);
+            lastFinishDiag = String.format(java.util.Locale.US,
+                    " · finish172[트림%d·단추%d·소매줄%d·레이스%d·중심이동%dpx]",
+                    counts[0], counts[1], counts[2], counts[3], counts[4]);
+            if (counts[0] + counts[1] + counts[2] + counts[3] == 0) {
+                return composited;
+            }
+            Bitmap out = Bitmap.createBitmap(px, w, h,
+                    Bitmap.Config.ARGB_8888);
+            recycleIfOther(composited, out);
+            return out;
+        } catch (Throwable e) {
+            return composited;
+        }
+    }
+
     /** 164: 단계 시드를 만들고 진단에 남긴다. 고정 시드 구조는 아직 없어
      *  매 판 새 시드지만, 기록이 있어야 판끼리 조건 비교가 된다. */
     private static long nextSeed(boolean secondPass) {
@@ -2304,6 +2353,13 @@ public final class ImageEngine {
                     composited = runPass2WithEscalation(context, composited,
                             src, useMask, prompt, negativePrompt, token,
                             cropSize, steps, keepFace, detailPass);
+                    // 172: 참고 모드 디테일 마감. 토큰·씨앗으로 안 살아난
+                    // 이중트림·흰 단추·소매 3줄·레이스를 마스크 안 옷
+                    // 픽셀에만 입힌다(RefRepaint.finishDetails).
+                    if (lastReferenceAsIs) {
+                        composited = finishReferenceDetails(composited, src,
+                                useMask, prompt);
+                    }
                     // 완주 표기: 폴러 지연과 무관하게 스텝 완료를 확정한다
                     // (safeLevel 하향·스텝평균 기록의 완주 판정용).
                     if (lastProgressTotal > 0) lastProgressStep = lastProgressTotal;
@@ -2313,7 +2369,8 @@ public final class ImageEngine {
                                 lastProgressTotal > 0 ? lastProgressTotal : steps);
                     }
                     diagnosticContext = diagnosticContext + tokenDiag(prompt, negativePrompt)
-                            + lastPass2Diag + genDeltaHair(src, composited);
+                            + lastPass2Diag + lastFinishDiag
+                            + genDeltaHair(src, composited);
                     lastDiagnostic = runDiagnostic();
                     return composited;
                 }
@@ -2428,10 +2485,15 @@ public final class ImageEngine {
             composited2 = runPass2WithEscalation(context, composited2,
                     src, useMask, prompt, negativePrompt, token,
                     cropSize, steps, keepFace, detailPass);
+            if (lastReferenceAsIs) {
+                composited2 = finishReferenceDetails(composited2, src,
+                        useMask, prompt);
+            }
             if (lastProgressTotal > 0) lastProgressStep = lastProgressTotal;
             composited2 = trimBlackBorders(composited2);
             diagnosticContext = diagnosticContext + tokenDiag(prompt, negativePrompt)
-                    + lastPass2Diag + genDeltaHair(src, composited2);
+                    + lastPass2Diag + lastFinishDiag
+                    + genDeltaHair(src, composited2);
             lastDiagnostic = runDiagnostic();
             return composited2;
         } finally {
