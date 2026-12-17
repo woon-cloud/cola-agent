@@ -180,6 +180,18 @@ public final class ImageResume {
      * 128: 다시 돌릴 요청이 남아 있는지만 본다(엔진·실행 상태와 무관).
      * 방금 실패한 작업의 알림에 '다시 시작'을 달지 판단할 때 쓴다.
      */
+    /**
+     * 167: 이 카드 기록이 사진 수정(원본 있음)인지 그림 그리기인지.
+     * 기록이 없거나 채팅 사진 수정이면 true(사진 수정 모델 기준).
+     */
+    public static boolean recordHasSource(Context context, long cardId) {
+        JSONObject photo = validPhoto(context);
+        if (photo != null && photo.optLong("cardId", 0L) == cardId) {
+            return photo.optBoolean("hasSource", true);
+        }
+        return true;
+    }
+
     public static boolean hasRecord(Context context, long cardId) {
         if (cardId <= 0) return false;
         JSONObject photo = validPhoto(context);
@@ -212,7 +224,10 @@ public final class ImageResume {
         // 사용자가 취소한 카드를 되살리지 않는다. 카드 상태가 '중단됨'일 때만 자동 재개한다.
         if (!isInterruptedCard(context, cardId)) return false;
         if (photo != null) {
-            if (!ImageEngine.img2imgSupported() || !ImageEngine.ready(context)) return false;
+            // 167: 원본 있으면 사진 수정 모델, 없으면(그림 그리기) 일반 모델 기준.
+            boolean inpaint = photo.optBoolean("hasSource", true);
+            if (!ImageEngine.img2imgSupported()
+                    || !ImageEngine.readyFor(context, inpaint)) return false;
             if (ImageJobs.isRunning() || ImageEngine.isGenerating()) return false;
         }
         resumeAsync(context, cardId);
