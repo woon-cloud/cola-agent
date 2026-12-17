@@ -259,15 +259,15 @@ public final class OutfitAnalyzer {
         a.laceBraScore = laceBraEdge(in.px, w, h, cloth, bg, skin, cx,
                 shoulderY);
         if (!"black".equals(a.color)
-                && (stripe[0] >= 0.55 || a.cuffStripeScore >= 0.50
+                && (stripe[0] >= 0.55 || a.cuffStripeScore >= 0.42
                         || a.whiteButtonCount >= 2
-                        || a.laceBraScore >= 0.50)) {
+                        || a.laceBraScore >= 0.42)) {
             java.util.List<String> pats = new java.util.ArrayList<>(
                     java.util.Arrays.asList(a.patterns));
             if (stripe[0] >= 0.55) add(pats, "black stripe trim");
-            if (a.cuffStripeScore >= 0.50) add(pats, "black stripe cuff trim");
+            if (a.cuffStripeScore >= 0.42) add(pats, "black stripe cuff trim");
             if (a.whiteButtonCount >= 2) add(pats, "white buttons");
-            if (a.laceBraScore >= 0.50) add(pats, "lace bra");
+            if (a.laceBraScore >= 0.42) add(pats, "lace bra");
             a.patterns = pats.toArray(new String[0]);
         }
 
@@ -1084,10 +1084,15 @@ public final class OutfitAnalyzer {
         int y0 = Math.max(0, shoulderY + Math.round(h * 0.04f));
         int y1 = Math.min(h - 1, shoulderY + Math.round(h * 0.34f));
         if (y1 - y0 < 16) return 0;
-        double left = cuffSideScore(px, w, cloth, bg, cxPx, -1,
-                shoulderW, y0, y1);
-        double right = cuffSideScore(px, w, cloth, bg, cxPx, 1,
-                shoulderW, y0, y1);
+        // 170: 어깨폭 추정이 틀어진 크롭(얼굴 없는 상반신)에서는
+        // 고정 구역이 소매를 빗나갔다. 구역 폭을 넓혀가며 본다.
+        double left = 0, right = 0;
+        for (float scale : new float[]{1.0f, 1.45f, 1.9f}) {
+            left = Math.max(left, cuffSideScore(px, w, cloth, bg, cxPx, -1,
+                    shoulderW * scale, y0, y1));
+            right = Math.max(right, cuffSideScore(px, w, cloth, bg, cxPx, 1,
+                    shoulderW * scale, y0, y1));
+        }
         // 169: 참고 크롭은 한쪽 소매만 보이는 경우가 많다. 양쪽
         // 최소값이면 보이는 쪽 줄무늬가 통째로 사라진다(168 cuff=0).
         // 한쪽이라도 2줄 이상 반복되면 신호로 본다.
@@ -1125,7 +1130,7 @@ public final class OutfitAnalyzer {
         int bands = 0, darkRows = 0;
         boolean inBand = false;
         for (double lum : rows) {
-            boolean dark = lum < median - 28 && lum < 105;
+            boolean dark = lum < median - 20 && lum < 118; // 170: 어두운 사진 완화
             if (dark) {
                 darkRows++;
                 if (!inBand) { bands++; inBand = true; }
@@ -1216,14 +1221,14 @@ public final class OutfitAnalyzer {
                 int chroma = Math.max(r, Math.max(g, b))
                         - Math.min(r, Math.min(g, b));
                 // 밝은 레이스: 밝고 무채색이며 피부 판정이 아니다.
-                if (lum > 150 && chroma < 36 && !skin[i]) laceN++;
+                if (lum > 132 && chroma < 52 && !skin[i]) laceN++; // 170: 연회색 레이스
             }
             if (n < 4) continue;
             tot++;
             if (skinN * 2 >= n) { skinRows++; seenSkin = true; }
-            else if (seenSkin && laceN * 3 >= n) laceRows++;
+            else if (seenSkin && laceN * 4 >= n) laceRows++;
         }
-        if (skinRows < 4 || laceRows < 2) return 0;
+        if (skinRows < 3 || laceRows < 2) return 0;
         return Math.min(1.0, 0.45 + 0.12 * laceRows);
     }
 
