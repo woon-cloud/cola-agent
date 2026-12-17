@@ -5353,6 +5353,53 @@ public final class MainActivity extends Activity {
         body.setOnLongClickListener(deleteCard);
         workCardViews.put(id, body);
         String cardStatus = card.optString("status", "");
+        // 177: 이미지 결과 카드 기록 전체를 한 번에 복사한다.
+        // 사진 파일은 복사하지 않고 버전·소요·요약·진단 원문만 넣는다.
+        String recordSummary = card.optString("summary", "");
+        if (recordSummary.isEmpty()) {
+            recordSummary = card.optString("detail", "");
+        }
+        if (!card.optString("generationId", "").isEmpty()
+                && !recordSummary.trim().isEmpty()) {
+            final org.json.JSONObject recordCard = card;
+            final String recordText = recordSummary;
+            Button copyRecord = button("기록 복사");
+            copyRecord.setTextColor(UiTheme.CHAT_ACCENT);
+            copyRecord.setOnClickListener(v -> {
+                long startedAt = recordCard.optLong("startedAt", 0L);
+                long endedAt = recordCard.optLong("endedAt", 0L);
+                long elapsed = startedAt > 0L && endedAt > startedAt
+                        ? (endedAt - startedAt) / 1000L : 0L;
+                String endedText = endedAt > 0L
+                        ? new java.text.SimpleDateFormat(
+                                "yyyy-MM-dd HH:mm:ss",
+                                java.util.Locale.KOREA)
+                                .format(new java.util.Date(endedAt))
+                        : "";
+                String text = ImageRecordText.format(
+                        recordCard.optLong("appVersionCode", 0L),
+                        recordCard.optString("appVersionName", ""),
+                        recordCard.optString("title", "이미지 작업"),
+                        recordCard.optString("status", ""),
+                        elapsed, endedText, recordText);
+                android.content.ClipboardManager clipboard =
+                        getSystemService(
+                                android.content.ClipboardManager.class);
+                if (clipboard != null) {
+                    clipboard.setPrimaryClip(
+                            android.content.ClipData.newPlainText(
+                                    "콜라 이미지 작업 기록", text));
+                    Toast.makeText(this, "기록을 복사했어요.",
+                            Toast.LENGTH_SHORT).show();
+                }
+            });
+            LinearLayout.LayoutParams copyParams =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            copyParams.setMargins(0, dp(6), 0, 0);
+            box.addView(copyRecord, copyParams);
+        }
         if ("진행 중".equals(cardStatus) || "대기 중".equals(cardStatus)) {
             Button cancel = button("취소");
             cancel.setTextColor(UiTheme.CHAT_ACCENT);
