@@ -1685,7 +1685,10 @@ public final class ImageEngine {
                     && lastSegmentation.wedge != null) {
                 float[] fb = lastSegmentation.faceBoxFor(w, h);
                 if (fb == null || fb.length < 3) return null;
-                cx = lastSegmentation.wedge[0];
+                // 173: wedge는 트림 좌표계라 전체 프레임에서는 중심이
+                // 어긋난다(172 마감 줄이 가슴 중앙·머리카락에 그어진
+                // 원인 중 하나). 같은 좌표계의 얼굴 박스 중심을 쓴다.
+                cx = fb[0] + fb[2] / 2f;
                 jaw = lastSegmentation.jawYFor(w, h);
                 faceW = fb[2];
             } else {
@@ -1852,11 +1855,34 @@ public final class ImageEngine {
             int[] maskPx = new int[w * h];
             composited.getPixels(px, 0, w, 0, 0, w, h);
             mask.getPixels(maskPx, 0, w, 0, 0, w, h);
-            long[] counts = RefRepaint.finishDetails(px, maskPx, w, h,
+            // 173: 세그 옷/머리카락 마스크를 마감 허용 구역으로 강제한다.
+            int[] clothesPx = null;
+            int[] hairPx = null;
+            if (lastSegmentation != null) {
+                if (lastSegmentation.clothesMask != null
+                        && lastSegmentation.clothesMask.getWidth() == w
+                        && lastSegmentation.clothesMask.getHeight() == h) {
+                    clothesPx = new int[w * h];
+                    lastSegmentation.clothesMask.getPixels(
+                            clothesPx, 0, w, 0, 0, w, h);
+                }
+                if (lastSegmentation.hairMask != null
+                        && lastSegmentation.hairMask.getWidth() == w
+                        && lastSegmentation.hairMask.getHeight() == h) {
+                    hairPx = new int[w * h];
+                    lastSegmentation.hairMask.getPixels(
+                            hairPx, 0, w, 0, 0, w, h);
+                }
+            }
+            long[] counts = RefRepaint.finishDetails(px, maskPx,
+                    clothesPx, hairPx, w, h,
                     geom[0], geom[1], geom[2], trim, buttons, cuff, lace);
             lastFinishDiag = String.format(java.util.Locale.US,
-                    " · finish172[트림%d·단추%d·소매줄%d·레이스%d·중심이동%dpx]",
-                    counts[0], counts[1], counts[2], counts[3], counts[4]);
+                    " · finish173[트림%d·단추%d·소매줄%d·레이스%d"
+                            + "·중심이동%dpx·건너뜀%d·옷휘도%d]",
+                    counts[0], counts[1], counts[2], counts[3], counts[4],
+                    counts.length > 5 ? counts[5] : -1,
+                    counts.length > 6 ? counts[6] : -1);
             if (counts[0] + counts[1] + counts[2] + counts[3] == 0) {
                 return composited;
             }
