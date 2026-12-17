@@ -201,7 +201,7 @@ public final class ImagePromptTranslator {
                         if (!colorWord.isEmpty()) compact.append(colorWord).append(' ');
                         compact.append(noun);
                         if (refShort) {
-                            compact.append(", short sleeves, shoulder seam on shoulders, shirt over shoulders");
+                            compact.append(", gray short sleeves, gray shoulders");
                         } else if (refLong) {
                             compact.append(", long sleeves, shoulder seam on shoulders, shirt over shoulders");
                         } else {
@@ -218,7 +218,7 @@ public final class ImagePromptTranslator {
                                 || exLow.contains("white buttons"))
                                 ? ", white buttons" : ", buttons");
                         // 168 색 통일: 한 가지 색 천임을 반복해 얼룩을 막는다.
-                        if (!refColor.isEmpty()) {
+                        if (!refColor.isEmpty() && !exLow.contains("stripe")) {
                             compact.append(", uniform ").append(refColor)
                                     .append(" fabric");
                         }
@@ -238,9 +238,11 @@ public final class ImagePromptTranslator {
                         // 낸 판과 번역기가 지어낸 판을 구분할 수 없었다.
                         // 분석기(ExampleClothing)가 stripe를 내면 그대로 실린다.
                         if (exLow.contains("stripe")) {
+                            // 169: 트림 위치를 앞단추 양쪽으로 못 박고
+                            // 나머지 천은 무늬 없는 단색임을 명시한다.
                             compact.append(exLow.contains("gray stripe")
-                                    ? ", double gray stripe trim"
-                                    : ", double black stripe trim");
+                                    ? ", two gray trim lines on front placket only, solid plain fabric"
+                                    : ", two black trim lines on front placket only, solid plain fabric");
                             // 168: 소매 끝 줄무늬 신호가 따로 있을 때만 낸다.
                             if (exLow.contains("cuff")) {
                                 compact.append(
@@ -256,7 +258,7 @@ public final class ImagePromptTranslator {
                         if (exLow.contains("lace bra")
                                 || exLow.contains("lace trim")) {
                             compact.append(
-                                    ", black lace bra edge at the neckline");
+                                    ", lace bra edge at the neckline");
                         } else if (genericFallback || exLow.contains("lace")) {
                             compact.append(", thin lace neckline edge");
                         }
@@ -303,6 +305,8 @@ public final class ImagePromptTranslator {
                 neg161 = (RefDeepVPass.isShortSleeves(positive) ? "long sleeves, " : "")
                         + "white shirt, light blue shirt, pale blue blouse, "
                         + "all-black shirt, entirely black garment, "
+                        + "black sleeves, black shoulders, "
+                        + "pinstripes, vertical stripes, striped fabric, dress, "
                         + "patchy two-tone fabric, "
                         + "off-shoulder, strapless, one shoulder"
                         + (neg161.isEmpty() ? "" : ", " + neg161);
