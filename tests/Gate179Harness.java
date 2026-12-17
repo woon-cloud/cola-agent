@@ -63,6 +63,12 @@ public class Gate179Harness {
         check("background protected",bgCh==0);
         check("skin protected",skinCh==0);
         check("cup protected",cupCh==0);
+        // pickle: rows at/below jaw+0.38 (lower zone) stay untouched
+        int lowerCh=0;
+        for(int y=(int)((jaw+0.38f)*H);y<H;y++)for(int x=0;x<W;x++)
+            if(px[y*W+x]!=before[y*W+x])lowerCh++;
+        System.out.println("lower zone changed="+lowerCh);
+        check("lower zone protected",lowerCh==0);
 
         // normal gray stays
         int[][] n=blueScene();
@@ -125,7 +131,9 @@ public class Gate179Harness {
         int recRow=ai.indexOf("root.addView(recordRow, recordParams);");
         int statusAdd=ai.indexOf("root.addView(statusView, statusParams);");
         check("imageAI copy above diagnostic",recRow>0&&statusAdd>recRow);
-        check("result copy top row",ai.contains("resultCopyRow.addView(copyDiagButton)"));
+        check("result copy top row",ai.contains("resultCopyRow.addView(copyDiagButton,"));
+        check("result copy pill wrap",ai.contains("resultCopyRow.addView(copyDiagButton, new LinearLayout.LayoutParams(")
+            &&ai.contains("ViewGroup.LayoutParams.WRAP_CONTENT,\n                ViewGroup.LayoutParams.WRAP_CONTENT));"));
         check("no bottom copy duplicate",!ai.contains("resultRow.addView(copyDiagButton)"));
         String main=Files.readString(src.resolve("MainActivity.java"));
         check("chat card copy at top",main.contains("box.addView(copyRecord, 0, copyParams)"));
