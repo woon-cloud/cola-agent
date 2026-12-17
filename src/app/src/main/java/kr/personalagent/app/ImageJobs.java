@@ -372,7 +372,10 @@ public final class ImageJobs {
      */
     private static boolean canRetryLater(Context app, long cardId) {
         try {
-            if (!ImageEngine.img2imgSupported() || !ImageEngine.ready(app)) return false;
+            // 167: 재시도 가능 여부는 그 작업 목적 모델 기준으로 본다.
+            boolean inpaint = ImageResume.recordHasSource(app, cardId);
+            if (!ImageEngine.img2imgSupported()
+                    || !ImageEngine.readyFor(app, inpaint)) return false;
         } catch (Throwable e) {
             return false;
         }
