@@ -110,7 +110,8 @@ public final class ImageAiActivity extends Activity {
         // v0.10.28(103): 돌고 있는 작업이나 방금 끝난 결과를 화면에 복원한다.
         resumeJob();
         // 사진 화면 진입 시 이미지 모델을 미리 열어 생성 시작 로드를 줄인다.
-        ImageEngine.preloadAsync(this);
+        // 167: 지금 목적(사진 있으면 수정, 없으면 그림 생성) 모델을 미리 연다.
+        ImageEngine.preloadAsyncFor(this, inputBitmap != null);
     }
 
     /** 화면을 나갔다 다시 들어와도 진행 n/12·취소·결과가 그대로 보이게 복원한다. */
@@ -579,23 +580,35 @@ public final class ImageAiActivity extends Activity {
     }
 
     private void refreshStatus() {
-        boolean ready = ImageEngine.ready(this);
-        long have = ImageEngine.downloadedBytes(this);
-        if (ready) {
+        if (downloadButton == null || generateButton == null) return;
+        // 167: 사진이 있으면 사진 수정 모델, 없으면 그림 생성 모델 기준이다.
+        boolean inpaint = inputBitmap != null;
+        boolean ready = ImageEngine.readyFor(this, inpaint);
+        long have = ImageEngine.downloadedBytesFor(this, inpaint);
+        long total = ImageEngine.modelBytesFor(inpaint);
+        if (ready && inpaint && ImageEngine.legacyInpaintOnly(this)) {
+            // 167: 옛 모델로 사진 수정은 되지만 새 실사 모델 받기를 안내한다.
+            setStatus("새 실사 인페인팅 모델이 나왔어요. 약 " + mb(total)
+                    + "를 받으면 사진 수정 품질이 좋아져요. 받기 전에는 옛 모델로 돌아가요.");
+            downloadButton.setVisibility(View.VISIBLE);
+            downloadButton.setText(have > 0 ? "새 실사 모델 이어받기"
+                    : "새 실사 모델 받기 (약 " + mb(total) + ")");
+        } else if (ready) {
             // 준비되면 배너는 띄우지 않는다(화면을 조용하게).
             setStatus("");
             downloadButton.setVisibility(View.GONE);
         } else {
             StatFs stat = new StatFs(getFilesDir().getAbsolutePath());
             long freeGb = stat.getAvailableBytes() / (1024L * 1024L * 1024L);
-            setStatus("사진 수정 모델이 아직 없어요. 약 "
-                    + mb(ImageEngine.selectedModelBytes(this)) + "를 한 번만 받으면 돼요.\n"
+            setStatus(ImageEngine.purposeLabel(inpaint) + " 모델이 아직 없어요. 약 "
+                    + mb(total) + "를 한 번만 받으면 돼요.\n"
                     + (have > 0 ? "받는 중이거나 끊겼어요. " + mb(have) + " / "
-                            + mb(ImageEngine.selectedModelBytes(this)) + "\n" : "")
+                            + mb(total) + "\n" : "")
                     + "연결: " + NetworkStatus.label(this) + " · 남은 저장공간 약 " + freeGb + "GB");
             downloadButton.setVisibility(View.VISIBLE);
-            downloadButton.setText(have > 0 ? "모델 이어받기"
-                    : "이미지 모델 받기 (약 " + mb(ImageEngine.selectedModelBytes(this)) + ")");
+            downloadButton.setText(have > 0
+                    ? ImageEngine.purposeLabel(inpaint) + " 모델 이어받기"
+                    : ImageEngine.purposeLabel(inpaint) + " 모델 받기 (약 " + mb(total) + ")");
         }
         generateButton.setEnabled(ready && !busy);
     }
@@ -620,23 +633,27 @@ public final class ImageAiActivity extends Activity {
 
     private void downloadModel() {
         if (busy) return;
+        // 167: 누른 시점의 목적 모델을 받는다(받는 중 사진 첨부로 바뀌지 않게 고정).
+        final boolean inpaint = inputBitmap != null;
         busy = true;
         downloadButton.setEnabled(false);
         progressBar.setVisibility(View.VISIBLE);
         progressBar.setProgress(0);
         String via = NetworkStatus.viaLabel(this);
-        setStatus("모델을 " + via + " 받는 중이에요…");
+        setStatus(ImageEngine.purposeLabel(inpaint) + " 모델을 " + via + " 받는 중이에요…");
         new Thread(() -> {
             try {
-                ImageEngine.download(this, (done, total, eta) -> runOnUiThread(() -> {
+                ImageEngine.downloadFor(this, inpaint, (done, total, eta) -> runOnUiThread(() -> {
                     progressBar.setProgress(total > 0 ? (int) (done * 1000 / total) : 0);
                     String etaText = eta > 0 ? " · 약 " + eta + "초 남음" : "";
-                    setStatus("모델 받는 중 (" + NetworkStatus.shortLabel(this) + ")\n"
+                    setStatus(ImageEngine.purposeLabel(inpaint) + " 모델 받는 중 ("
+                            + NetworkStatus.shortLabel(this) + ")\n"
                             + mb(done) + " / " + mb(total) + etaText);
                 }));
                 runOnUiThread(() -> {
                     progressBar.setVisibility(View.GONE);
-                    Toast.makeText(this, "이미지 모델 준비됐어요.", Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, ImageEngine.purposeLabel(inpaint)
+                            + " 모델 준비됐어요.", Toast.LENGTH_LONG).show();
                     refreshStatus();
                 });
             } catch (Exception e) {
@@ -678,9 +695,11 @@ public final class ImageAiActivity extends Activity {
             confirmServerEdit(instruction);
             return;
         }
-        if (!ImageEngine.ready(this)) {
-            setStatus("먼저 이미지 모델을 받아주세요. 위쪽 받기 버튼을 눌러주세요.");
-            Toast.makeText(this, "먼저 이미지 모델을 받아주세요.", Toast.LENGTH_LONG).show();
+        if (!ImageEngine.readyFor(this, hasPhoto)) {
+            setStatus("먼저 " + ImageEngine.purposeLabel(hasPhoto)
+                    + " 모델을 받아주세요. 위쪽 받기 버튼을 눌러주세요.");
+            Toast.makeText(this, "먼저 " + ImageEngine.purposeLabel(hasPhoto)
+                    + " 모델을 받아주세요.", Toast.LENGTH_LONG).show();
             return;
         }
         final Bitmap source = inputBitmap;
@@ -925,7 +944,8 @@ public final class ImageAiActivity extends Activity {
                 String phase = ImageEngine.generationPhaseLabel();
                 String step = (phase.isEmpty() ? "" : " · " + phase + " 단계")
                         + (stepText.isEmpty() ? "" : " · " + stepText);
-                long eta = ImageEngine.estimatedSeconds(ImageAiActivity.this);
+                long eta = ImageEngine.estimatedSecondsFor(ImageAiActivity.this,
+                        inputBitmap != null);
                 long remaining = ImageEngine.estimatedRemainingSeconds();
                 String etaText = remaining >= 0L ? "약 " + remaining + "초 남음"
                         : "약 " + eta + "초 예상";
@@ -958,7 +978,7 @@ public final class ImageAiActivity extends Activity {
     private void applyFinished(ImageJobs.Job finished) {
         ticker.removeCallbacksAndMessages(null);
         busy = false;
-        generateButton.setEnabled(ImageEngine.ready(this));
+        generateButton.setEnabled(ImageEngine.readyFor(this, inputBitmap != null));
         cancelButton.setVisibility(View.GONE);
         busyBar.setVisibility(View.GONE);
         if (ImageJobs.STATUS_DONE.equals(finished.status)) {
@@ -978,7 +998,7 @@ public final class ImageAiActivity extends Activity {
         if (generationId == id) {
             busy = false;
             ticker.removeCallbacksAndMessages(null);
-            generateButton.setEnabled(ImageEngine.ready(this));
+            generateButton.setEnabled(ImageEngine.readyFor(this, inputBitmap != null));
             cancelButton.setVisibility(View.GONE);
             busyBar.setVisibility(View.GONE);
         }
@@ -1078,6 +1098,9 @@ public final class ImageAiActivity extends Activity {
         }
         removePhotoButton.setVisibility(hasPhoto ? View.VISIBLE : View.GONE);
         refreshPhotoUi();
+        // 167: 목적이 바뀌면 필요한 모델·받기 버튼·실행 가능 여부도 함께 바뀐다.
+        refreshStatus();
+        ImageEngine.preloadAsyncFor(this, hasPhoto);
     }
 
     private void refreshStrengthLabel() {
@@ -1092,7 +1115,9 @@ public final class ImageAiActivity extends Activity {
         inputBitmap = null;
         inputView.setPhoto(null);
         refreshModeUi();
-        setStatus("사진을 뺐어요. 말한 내용을 그림으로 그려줄게요.");
+        if (ImageEngine.readyFor(this, false)) {
+            setStatus("사진을 뺐어요. 말한 내용을 그림으로 그려줄게요.");
+        }
     }
 
     private void pickExample() {
@@ -1188,7 +1213,9 @@ public final class ImageAiActivity extends Activity {
             inputView.setPhoto(bitmap);
             applyAutoMask();
             refreshModeUi();
-            setStatus("사진을 넣었어요. 어떻게 바꿀지 말로 적어주세요.");
+            if (ImageEngine.readyFor(this, true)) {
+                setStatus("사진을 넣었어요. 어떻게 바꿀지 말로 적어주세요.");
+            }
         } catch (Exception e) {
             Toast.makeText(this, "사진을 열지 못했어요. 다른 사진으로 다시 시도해 주세요.", Toast.LENGTH_LONG).show();
         }
