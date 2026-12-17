@@ -207,9 +207,9 @@ public final class ImageAiActivity extends Activity {
         });
         LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        statusParams.bottomMargin = dp(6);
-        root.addView(statusView, statusParams);
-
+        statusParams.bottomMargin = dp(10);
+        // 179(승운님): 기록 복사는 진단 카드 상단에 둔다. 진단이
+        // 길어도 스크롤하지 않고 바로 누를 수 있어야 한다.
         LinearLayout recordRow = new LinearLayout(this);
         recordRow.setOrientation(LinearLayout.HORIZONTAL);
         recordRow.setGravity(Gravity.END);
@@ -224,8 +224,9 @@ public final class ImageAiActivity extends Activity {
         LinearLayout.LayoutParams recordParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        recordParams.bottomMargin = dp(10);
+        recordParams.bottomMargin = dp(6);
         root.addView(recordRow, recordParams);
+        root.addView(statusView, statusParams);
 
         progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progressBar.setMax(1000);
@@ -475,6 +476,14 @@ public final class ImageAiActivity extends Activity {
         // ── 카드 3: 결과 (나왔을 때만) ────────────────────────────────
         resultCard = card(root);
         cardLabel(resultCard, "결과");
+        // 179: 결과 카드 기록 복사도 상단에서 바로 보이게 한다.
+        LinearLayout resultCopyRow = new LinearLayout(this);
+        resultCopyRow.setOrientation(LinearLayout.HORIZONTAL);
+        resultCopyRow.setGravity(Gravity.END);
+        resultCopyRow.setPadding(dp(13), 0, dp(13), 0);
+        copyDiagButton = rowChip("기록 복사", v -> copyRecord());
+        resultCopyRow.addView(copyDiagButton);
+        resultCard.addView(resultCopyRow);
         resultView = new ImageView(this);
         resultView.setScaleType(ImageView.ScaleType.FIT_CENTER);
         resultView.setBackgroundColor(Color.TRANSPARENT);
@@ -490,10 +499,8 @@ public final class ImageAiActivity extends Activity {
         resultRow.setPadding(dp(13), dp(8), dp(13), dp(10));
         saveButton = rowChip("갤러리에 저장", v -> saveToGallery());
         shareButton = rowChip("공유하기", v -> share());
-        copyDiagButton = rowChip("기록 복사", v -> copyRecord());
         resultRow.addView(saveButton);
         resultRow.addView(shareButton);
-        resultRow.addView(copyDiagButton);
         resultCard.addView(resultRow);
         resultCard.setVisibility(View.GONE);
         showResultCard(false);
