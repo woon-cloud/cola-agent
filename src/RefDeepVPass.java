@@ -460,12 +460,15 @@ public final class RefDeepVPass {
                     + "see-through lower body, exposed genitals";
 
     /**
-     * 참고 깊은V pass2 네거티브(추정 74토큰 예산).
+     * 참고 깊은V pass2 네거티브(추정 71토큰 예산, 1패스와 통일).
      * 164 피클 처방: exposed nipples와 하반신 가드를 맨 앞에 예약해
      * 예산 절단으로 빠지는 일이 없게 하고, 나머지를 우선순위 순으로
-     * 예산 안에서만 붙인다. 회색 목표면 흰 셔츠·연파랑 방향을 막고
-     * (163 흰 긴소매 셔츠 실패), navy sleeves/green shirt는 뺀다.
-     * black lace는 넣지 않는다(레이스 톤 약화 방지, 159 재검증).
+     * 예산 안에서만 붙인다.
+     * 176: 옛 조립은 긴 구 단위라 예산을 넘으면 구 전체가 빠져
+     * all-black/pinstripes/dress/sleeveless/exposed bra가 실제로는
+     * 하나도 안 들어갔다(175 p2negTok≈74인데 검은 브라형 상의).
+     * 짧은 구로 쪼개 우선순위대로 채우고, striped fabric은
+     * positive three black stripes와 충돌해 뺀다(피클 비차단).
      */
     public static String negative(String firstPrompt) {
         String lower = low(firstPrompt);
@@ -476,32 +479,20 @@ public final class RefDeepVPass {
         // 앞단 예약: 과노출·하반신 가드는 어떤 예산에서도 빠지지 않는다.
         phrases.add("exposed nipples");
         phrases.add(P2_LOWER_GUARD_NEG);
-        // 175: 상의 시스루/레이스 차단(174 레이스 상의 번짐).
-        phrases.add("sheer top, see-through top, lace top");
-        // 171: 170 p2 neg는 예산 74에서 잘려 high neckline·flat chest가
-        // 아예 안 들어갔다. 가슴골 반대 방향을 색 방향보다 앞에 둔다.
-        phrases.add("high neckline, closed shirt, flat chest, small bust");
-        phrases.add("off-shoulder, strapless");
+        // 175/176: 상의 시스루·레이스 소매·검은 브라 차단.
+        phrases.add("sheer top, lace top, lace sleeves");
+        phrases.add("black bra, sleeveless");
+        // 171: 가슴골 반대 방향을 색 방향보다 앞에 둔다.
+        phrases.add("high neckline, flat chest");
+        phrases.add("off-shoulder");
         if (gray) {
-            // 163 실패 방향(흰 셔츠)과 검은 오프숄더 방향을 먼저 막는다.
-            // 168: "dark clothing"은 dark gray 긍정과 정면 충돌해 뺐다.
-            // 검정 트림 신호가 있으면 black fabric/sleeves가 트림·소매
-            // 줄무늬까지 눌러서, 옷 전체가 검어지는 방향만 막는다.
-            // 167 검정/회색 혼합은 patchy/two-tone으로 따로 막는다.
-            phrases.add("white shirt, navy blue shirt");
-            // 168델타 P0③: 검정 네거티브를 '옷 전체 검정'으로 좁힌다.
-            // black shirt/fabric/sleeves는 검정 이중 줄무늬 트림·소매줄까지
-            // 눌렀다. 트림은 positive double black stripe trim이 유지한다.
-            phrases.add("all-black shirt, entirely black garment, "
-                    + "black sleeves, black shoulders, pinstripes, "
-                    + "striped fabric, dress, "
-                    + "patchy two-tone fabric");
+            phrases.add("white shirt");
+            phrases.add("all-black shirt, black sleeves");
+            phrases.add("pinstripes, dress");
         }
         if (shortSleeves) phrases.add("long sleeves");
-        phrases.add("turtleneck, crew neck, modest bust, t-shirt, modest");
-        phrases.add("sleeveless, exposed bra, bra as outerwear");
+        phrases.add("turtleneck, modest");
         if (!hasLaceEdge(lower)) phrases.add("sheer, see-through");
-        phrases.add("blurry, deformed, plastic");
         StringBuilder out = new StringBuilder();
         for (int i = 0; i < phrases.size(); i++) {
             String phrase = phrases.get(i);
@@ -510,7 +501,7 @@ public final class RefDeepVPass {
                     ? phrase : out + ", " + phrase;
             // 앞단 예약 두 구(exposed nipples·하반신 가드)는 예산과
             // 무관하게 반드시 포함한다.
-            if (i >= 2 && estimateTokens(candidate) > 74) continue;
+            if (i >= 2 && estimateTokens(candidate) > 71) continue;
             out.setLength(0);
             out.append(candidate);
         }
