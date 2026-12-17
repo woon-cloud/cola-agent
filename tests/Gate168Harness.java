@@ -338,6 +338,165 @@ public class Gate168Harness {
             check("p2 gate opens", RefDeepVPass.gate(true, pos));
         }
 
+
+        // 10) 168 delta (Pickle 13:33 P0-P2)
+        {
+            // P0-1 forearm zone gated by clothes mask: background untouched
+            int w = 200, h = 200;
+            int[] init = new int[w * h];
+            int[] mask = new int[w * h];
+            int[] clothes = new int[w * h];
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+                // left half dark sleeve (clothes), right half bright bg
+                init[y * w + x] = x < 100 ? rgb(20, 20, 22) : rgb(240, 242, 240);
+                mask[y * w + x] = y >= 60 ? 0xFFFFFFFF : 0xFF000000;
+                clothes[y * w + x] = x < 100 ? 0xFFFFFFFF : 0xFF000000;
+            }
+            long[] c = RefRepaint.scaffold(init, mask, w, h,
+                    RefRepaint.fillColorFor("dark gray shirt"),
+                    RefRepaint.DEFAULT_SKIN, 0.5f, 0.30f, 0.34f,
+                    true, true, true, true, true, true, clothes, false);
+            System.out.println("delta scaffold counts="
+                    + java.util.Arrays.toString(c));
+            check("delta forearm blocked counted", c.length > 6 && c[6] > 0);
+            check("delta forearm bg untouched",
+                    init[190 * w + 190] == rgb(240, 242, 240));
+            check("delta forearm clothes painted skin", c[2] > 0);
+            check("delta forearmPaintAllowed bg no",
+                    !RefRepaint.forearmPaintAllowed(rgb(240, 242, 240), false, true)
+                    && !RefRepaint.forearmPaintAllowed(rgb(60, 140, 60), false, false)
+                    && RefRepaint.forearmPaintAllowed(rgb(20, 20, 22), false, false)
+                    && RefRepaint.forearmPaintAllowed(rgb(240, 242, 240), true, true));
+            check("wire mask shrink", engine.contains("maskShrink")
+                    && engine.contains("forearmPaintAllowed")
+                    && engine.contains("clothesCropFor"));
+        }
+        {
+            // P0-2 neck curve top: centre higher than shoulder, always >= jaw
+            float centre = RefRepaint.neckMaskTopY(0.30f, 0f);
+            float shoulder = RefRepaint.neckMaskTopY(0.30f, 1.0f);
+            System.out.println("delta neckTop centre/shoulder="
+                    + centre + "/" + shoulder);
+            check("delta neck curve shape", centre >= 0.30f
+                    && shoulder > centre + 0.03f);
+            check("delta neck curve gate",
+                    !RefRepaint.belowNeckCurve(0.305f, 0.30f, 0f)
+                    && RefRepaint.belowNeckCurve(0.32f, 0.30f, 0f)
+                    && !RefRepaint.belowNeckCurve(0.34f, 0.30f, 1.0f));
+            check("wire neck curve", engine.contains("belowNeckCurve")
+                    && seg.contains("belowNeckCurve")
+                    && seg.contains("neckSkin"));
+            // V seed does not paint above curve
+            int w = 200, h = 200;
+            int[] init = new int[w * h];
+            java.util.Arrays.fill(init, rgb(70, 72, 76));
+            RefRepaint.seedCleavageV(init, w, h, RefRepaint.DEFAULT_SKIN,
+                    0.5f, 0.30f, 0.34f, false, false);
+            check("delta vSeed above curve untouched",
+                    init[61 * w + 100] == rgb(70, 72, 76));
+        }
+        {
+            // P0-3 black negative narrowed to whole garment, trim kept
+            String p2neg = RefDeepVPass.negative(
+                    "dark gray cotton button shirt, short sleeves, "
+                    + "double black stripe trim, deep plunging V-neckline, "
+                    + "visible cleavage, black lace bra edge");
+            System.out.println("delta p2neg=" + p2neg);
+            check("delta neg all-black garment",
+                    p2neg.contains("all-black shirt")
+                    && p2neg.contains("entirely black garment"));
+            check("delta neg no broad black",
+                    !p2neg.contains(", black shirt")
+                    && !p2neg.contains("black fabric")
+                    && !p2neg.contains("black sleeves")
+                    && !p2neg.contains("black top"));
+            String p2pos = RefDeepVPass.prompt(
+                    "dark gray shirt, double black stripe trim, "
+                    + "deep plunging V-neckline, visible cleavage");
+            check("delta trim kept in positive",
+                    p2pos.contains("double black stripe trim"));
+        }
+        {
+            // P1-4 V-skin ratio gate replaces chestLight
+            check("delta vskin meet", RefDeepVPass.metricsMeetVSkin(25, 49.9)
+                    && RefDeepVPass.metricsMeetVSkin(40, 20));
+            check("delta vskin under", !RefDeepVPass.metricsMeetVSkin(24.9, 20)
+                    && !RefDeepVPass.metricsMeetVSkin(40, 50)
+                    && !RefDeepVPass.metricsMeetVSkin(Double.NaN, 20));
+            check("delta vskin adopt meet",
+                    RefDeepVPass.pass2AdoptVSkin(5, 83, 30, 40));
+            check("delta vskin adopt improved",
+                    RefDeepVPass.pass2AdoptVSkin(5, 83, 15, 70));
+            check("delta vskin adopt under rejected",
+                    !RefDeepVPass.pass2AdoptVSkin(20, 55, 21, 54));
+            check("delta vskin adopt NaN keeps",
+                    RefDeepVPass.pass2AdoptVSkin(Double.NaN, Double.NaN, 5, 83));
+            check("wire chestLight retired", !engine.contains("chestLight%=")
+                    && engine.contains("V피부")
+                    && engine.contains("pass2AdoptVSkin")
+                    && engine.contains("metricsMeetVSkin"));
+        }
+        {
+            // P1-5 pass2 init scaffold: closed shirt band -> V skin + cloth
+            int w = 200, h = 200;
+            int[] init = new int[w * h];
+            int[] band = new int[w * h];
+            java.util.Arrays.fill(init, rgb(45, 46, 50)); // closed dark shirt
+            for (int y = 55; y < 150; y++)
+                for (int x = 55; x < 145; x++) band[y * w + x] = 0xFFFFFFFF;
+            long[] c = RefRepaint.scaffold(init, band, w, h,
+                    RefRepaint.fillColorFor("dark gray shirt"),
+                    RefRepaint.DEFAULT_SKIN, 0.5f, 0.30f, 0.34f,
+                    false, true, true, true, true, true, null, false);
+            System.out.println("delta p2 scaffold counts="
+                    + java.util.Arrays.toString(c));
+            check("delta p2 scaffold V skin", c[1] > 0);
+            check("delta p2 scaffold cloth tint", c[5] > 0);
+            check("delta p2 scaffold trim/buttons", c[3] > 0);
+            check("delta p2 scaffold outside band untouched",
+                    init[20 * w + 20] == rgb(45, 46, 50));
+            int[] init2 = new int[w * h];
+            java.util.Arrays.fill(init2, rgb(45, 46, 50));
+            long[] cw = RefRepaint.scaffold(init2, band, w, h,
+                    RefRepaint.fillColorFor("dark gray shirt"),
+                    RefRepaint.DEFAULT_SKIN, 0.5f, 0.30f, 0.34f,
+                    false, true, true, true, true, true, null, true);
+            check("delta p2 scaffold wide V bigger", cw[1] > c[1]);
+            // tall photo: jaw above pass2 crop (negative jawY) still paints
+            int[] init3 = new int[w * h];
+            java.util.Arrays.fill(init3, rgb(45, 46, 50));
+            long[] cn = RefRepaint.scaffold(init3, band, w, h,
+                    RefRepaint.fillColorFor("dark gray shirt"),
+                    RefRepaint.DEFAULT_SKIN, 0.5f, -0.39f, 0.78f,
+                    false, true, true, true, true, true, null, false);
+            check("delta p2 scaffold negative jaw", cn[1] > 0);
+            check("wire p2 scaffold", engine.contains("p2스캐폴드")
+                    && engine.contains("lastPass2Wide"));
+        }
+        {
+            // P2-6 threads A/B + per-size step seconds
+            check("delta threads default 6",
+                    RefRepaint.nativeThreadsForPref(0) == 6
+                    && RefRepaint.nativeThreadsForPref(7) == 6
+                    && RefRepaint.NATIVE_THREADS_DEFAULT == 6);
+            check("delta threads AB",
+                    RefRepaint.nativeThreadsForPref(4) == 4
+                    && RefRepaint.nativeThreadsForPref(8) == 8);
+            check("delta step sec keys per size",
+                    !RefRepaint.stepSecondsKey(512)
+                            .equals(RefRepaint.stepSecondsKey(448))
+                    && RefRepaint.stepSecondsKey(448)
+                            .equals("image_step_sec_448"));
+            check("delta effective steps",
+                    RefRepaint.effectiveSteps(20, 0.80f, 0) == 16
+                    && RefRepaint.effectiveSteps(16, 0.98f, 16) == 16
+                    && RefRepaint.effectiveSteps(16, 0.98f, 0) == 16);
+            check("wire threads AB diag",
+                    engine.contains("image_native_threads")
+                    && engine.contains("stepSecondsKey")
+                    && engine.contains("stepSec"));
+        }
+
         System.out.println("Gate168 total=" + total + " fail=" + fail);
         if (fail > 0) System.exit(1);
     }
