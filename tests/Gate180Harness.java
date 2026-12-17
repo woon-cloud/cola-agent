@@ -36,10 +36,10 @@ public class Gate180Harness {
         check("version 180",gradle.contains("versionCode = 180")&&gradle.contains("versionName = \"0.11.5\""));
         int W=512,H=900; float cx=0.5f,jaw=0.36f,fw=0.34f;
 
-        check("trim alpha soft",RefRepaint.FINISH180_TRIM_ALPHA<=0.60f);
-        check("cuff alpha soft",RefRepaint.FINISH180_CUFF_ALPHA<=0.56f);
+        check("trim alpha soft",RefRepaint.FINISH180_TRIM_ALPHA<=0.45f);
+        check("cuff alpha soft",RefRepaint.FINISH180_CUFF_ALPHA<=0.45f);
         check("cuff geom weak",RefRepaint.FINISH180_CUFF_GEOM_ALPHA<=0.32f);
-        check("lace width 3",RefRepaint.FINISH180_LACE_WIDTH==3);
+        check("lace width 2",RefRepaint.FINISH180_LACE_WIDTH==2);
 
         // colorGuard: blue removed + edge feather gradient
         int[][] s=scene();
@@ -76,11 +76,11 @@ public class Gate180Harness {
         System.out.println("finish180 trim="+c[0]+" btn="+c[1]+" cuff="+c[2]+" lace="+c[3]
             +" move="+c[4]+" skip="+c[5]+" clothLum="+c[6]+" src="+c[7]+"/"+c[8]
             +" laceRows="+c[9]+" clamp="+c[10]+" a="+c[11]+"/"+c[12]+" laceW="+c[13]);
-        check("diag alpha",c[11]==55&&c[12]==52&&c[13]==3);
-        check("trim painted but soft range",c[0]>300&&c[0]<2600);
+        check("diag alpha",c[11]==42&&c[12]==42&&c[13]==2);
+        check("trim painted but soft range",c[0]>200&&c[0]<1800);
         check("buttons smaller range",c[1]>80&&c[1]<900);
-        check("cuff soft range",c[2]>150&&c[2]<2600);
-        check("lace soft range",c[3]>200&&c[3]<1300);
+        check("cuff soft range",c[2]<2600&&(c[2]>100||(c[5]&8)!=0));
+        check("lace soft range",c[3]>100&&c[3]<900);
         // trim visible yet not pure black bar: min lum in trim zone >45
         int trimMin=999; boolean trimSeen=false;
         for(int y=560;y<690;y++)for(int x=232;x<282;x++){
@@ -95,7 +95,7 @@ public class Gate180Harness {
         // cuff stripes: darkened rows exist in sleeve-end zone, and
         // upper-arm zone (y<470) has no strong dark bar on left sleeve
         boolean cuffSeen=false;
-        for(int y=450;y<500;y++){if(lum(f[0][y*W+150])<125)cuffSeen=true;if(lum(f[0][y*W+400])<125)cuffSeen=true;}
+        for(int y=520;y<575;y++){if(lum(f[0][y*W+150])<125)cuffSeen=true;if(lum(f[0][y*W+400])<125)cuffSeen=true;}
         int upperDark=0;
         for(int y=380;y<445;y++)for(int x=150;x<210;x++)if(lum(f[0][y*W+x])<80)upperDark++;
         System.out.println("upperDark="+upperDark);
@@ -108,6 +108,19 @@ public class Gate180Harness {
         check("finish hair protected",fHair==0);
         check("finish bg protected",fBg==0);
         check("finish skin protected",fSkin==0);
+
+        int beyondCh=0;
+        for(int y=0;y<H;y++)for(int x=0;x<W;x++){
+            float adx=Math.abs((x+0.5f)/W-cx);
+            if(adx>1.55f*fw&&s[0][y*W+x]!=before[y*W+x])beyondCh++;}
+        check("beyond 1.55faceW unchanged",beyondCh==0);
+        // cuff fallback off: no sleeve-end boundary -> skip, source 0
+        int[][] nb=scene();
+        for(int y=560;y<700;y++)for(int x=61;x<452;x++)
+            if(nb[2][y*W+x]==0&&nb[3][y*W+x]==0){nb[0][y*W+x]=rgb(145,146,147);nb[2][y*W+x]=0xFFFFFFFF;}
+        long[] nc=RefRepaint.finishDetails(nb[0],nb[1],nb[2],nb[3],W,H,cx,jaw,fw,false,false,true,false);
+        System.out.println("noBand cuff="+nc[2]+" skip="+nc[5]+" src="+nc[8]);
+        check("cuff fallback skipped",nc[2]==0&&(nc[5]&8)!=0&&nc[8]==0);
 
         // regressions kept
         String eng=Files.readString(src.resolve("ImageEngine.java"));
