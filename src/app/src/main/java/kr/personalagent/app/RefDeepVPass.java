@@ -410,7 +410,7 @@ public final class RefDeepVPass {
         // 168: 색 통일. uniform을 붙여 검정/회색 얼룩 방향을 막는다.
         phrases.add(color.isEmpty() ? "cotton fabric"
                 // 173: light gray 반복이 흰 셔츠를 만들어 gray로 낮춘다.
-                : "uniform " + ("light gray".equals(color) ? "gray" : color)
+                : "uniform opaque " + ("light gray".equals(color) ? "gray" : color)
                         + " cotton fabric");
         phrases.add("deep plunging V-neckline");
         phrases.add("visible cleavage gathered at center");
@@ -421,9 +421,9 @@ public final class RefDeepVPass {
         // 168: 1패스에 실제로 있는 레이스 브라·검정 트림만 상속한다.
         // 167은 pass2에서 둘 다 사라져 넥라인이 민무늬로 닫혔다.
         if (lower.contains("lace bra")) {
-            phrases.add("lace bra edge at the neckline");
+            phrases.add("narrow lace edge only along neckline");
         } else if (hasLaceEdge(lower)) {
-            phrases.add("thin lace neckline edge");
+            phrases.add("narrow lace edge only along neckline");
         }
         // 171: 1패스 문구는 "trim lines"라 stripe 검사에 안 걸려
         // pass2에서 트림이 사라졌다. 두 표기 모두 상속한다.
@@ -476,6 +476,8 @@ public final class RefDeepVPass {
         // 앞단 예약: 과노출·하반신 가드는 어떤 예산에서도 빠지지 않는다.
         phrases.add("exposed nipples");
         phrases.add(P2_LOWER_GUARD_NEG);
+        // 175: 상의 시스루/레이스 차단(174 레이스 상의 번짐).
+        phrases.add("sheer top, see-through top, lace top");
         // 171: 170 p2 neg는 예산 74에서 잘려 high neckline·flat chest가
         // 아예 안 들어갔다. 가슴골 반대 방향을 색 방향보다 앞에 둔다.
         phrases.add("high neckline, closed shirt, flat chest, small bust");
@@ -486,13 +488,13 @@ public final class RefDeepVPass {
             // 검정 트림 신호가 있으면 black fabric/sleeves가 트림·소매
             // 줄무늬까지 눌러서, 옷 전체가 검어지는 방향만 막는다.
             // 167 검정/회색 혼합은 patchy/two-tone으로 따로 막는다.
-            phrases.add("white shirt, navy blue shirt, charcoal shirt");
+            phrases.add("white shirt, navy blue shirt");
             // 168델타 P0③: 검정 네거티브를 '옷 전체 검정'으로 좁힌다.
             // black shirt/fabric/sleeves는 검정 이중 줄무늬 트림·소매줄까지
             // 눌렀다. 트림은 positive double black stripe trim이 유지한다.
             phrases.add("all-black shirt, entirely black garment, "
                     + "black sleeves, black shoulders, pinstripes, "
-                    + "vertical stripes, striped fabric, dress, "
+                    + "striped fabric, dress, "
                     + "patchy two-tone fabric");
         }
         if (shortSleeves) phrases.add("long sleeves");
