@@ -349,6 +349,13 @@ public final class ImageEngine {
     private static double inpaintStepSeconds448(Context context) {
         android.content.SharedPreferences prefs =
                 context.getSharedPreferences("owner", Context.MODE_PRIVATE);
+        // 168델타 P2⑥: 448 기록이 따로 있으면 그 값을 그대로 쓴다.
+        // 512(1패스)와 448(pass2) 스텝초를 한 기록에 섞던 버그 수정.
+        float t448 = prefs.getFloat(
+                RefRepaint.stepSecondsKey(INPAINT_BASE_SIZE), 0f);
+        if (t448 > 0f && t448 <= 60f) {
+            return Math.max(1.0, Math.min(90.0, t448));
+        }
         float t = prefs.getFloat("image_step_sec", 0f);
         int size = prefs.getInt("image_step_sec_size", INPAINT_BASE_SIZE);
         // 기록이 없으면 102 실측 T=29.6초(448px)를 기준으로 쓴다.
@@ -406,26 +413,41 @@ public final class ImageEngine {
         return new int[]{size, INPAINT_BASE_STEPS};
     }
 
+    /**
+     * 168델타 P2⑥: 패스별(크기별) 스텝초 기록. 종전에는 종료 시점에
+     * 전체 샘플링 시간(p1 512 + pass2 448 + 합성)을 합산 스텝으로 나눠
+     * 512 기록에 넣어, 448 스텝이 섞여 512 스텝초가 과소 기록됐다.
+     * 이제 네이티브 호출마다 그 크기 키(image_step_sec_<size>)에 따로
+     * 기록하고, 같은 크기 기록끼리만 반반 섞는다. 레거시 키는 마지막
+     * 기록으로만 갱신한다(구버전 읽기 호환).
+     */
     private static void recordInpaintStepSeconds(Context context, int size,
                                                  int completedSteps,
-                                                 long samplingSeconds) {
-        if (size <= 0 || samplingSeconds < 10L) return;
+                                                 long samplingSeconds,
+                                                 boolean secondPass) {
+        if (context == null || size <= 0 || samplingSeconds < 10L) return;
         if (completedSteps < 1) return;
         double t = (double) samplingSeconds / completedSteps;
         t = Math.max(1.0, Math.min(300.0, t));
-        // 126: 완주한 판끼리도 발열·메모리 사정으로 스텝 시간이 흔들린다. 한 판 값을
-        //      그대로 덮어쓰면 다음 첫 예상이 널뛰므로, 기존 기록과 반반 섮는다.
-        float prev = context.getSharedPreferences("owner", Context.MODE_PRIVATE)
-                .getFloat("image_step_sec", 0f);
-        boolean sameSize = context.getSharedPreferences("owner", Context.MODE_PRIVATE)
-                .getInt("image_step_sec_size", size) == size;
-        if (prev > 0f && prev <= 60f && sameSize) t = prev * 0.5 + t * 0.5;
-        context.getSharedPreferences("owner", Context.MODE_PRIVATE).edit()
+        android.content.SharedPreferences prefs =
+                context.getSharedPreferences("owner", Context.MODE_PRIVATE);
+        String key = RefRepaint.stepSecondsKey(size);
+        float prev = prefs.getFloat(key, 0f);
+        if (prev > 0f && prev <= 60f) t = prev * 0.5 + t * 0.5;
+        prefs.edit()
+                .putFloat(key, (float) t)
+                .putInt("image_step_last_steps_" + size, completedSteps)
+                .putLong("image_step_last_sampling_seconds_" + size,
+                        samplingSeconds)
                 .putFloat("image_step_sec", (float) t)
                 .putInt("image_step_sec_size", size)
                 .putInt("image_step_last_steps", completedSteps)
                 .putLong("image_step_last_sampling_seconds", samplingSeconds)
                 .apply();
+        String diag = String.format(java.util.Locale.US,
+                "·stepSec%d%s=%.1f초(%d스텝/%d초)", size,
+                secondPass ? "p2" : "p1", t, completedSteps, samplingSeconds);
+        if (!lastStepSecDiag.contains(diag)) lastStepSecDiag += diag;
     }
 
     /** 167 일반 생성 기본값(검증 중 모델 기준, 실측 후 조정): 비LCM SD1.5 계열. */
@@ -524,6 +546,17 @@ public final class ImageEngine {
     /** 164 피클: p1 지표 숫자. pass2 생략/A-B 채택 판단용. NaN=미측정. */
     private static volatile double lastP1VOpen = Double.NaN;
     private static volatile double lastP1CleavDip = Double.NaN;
+    /** 168델타 P1④: p1 V피부%·chestDark%. pass2 생략/채택 게이트 기준. */
+    private static volatile double lastP1VSkin = Double.NaN;
+    private static volatile double lastP1ChestDark = Double.NaN;
+    /** 168델타 P0①: 옷 실루엣 밖이라 닫은 마스크 비율. -1이면 미측정. */
+    public static volatile float lastRefMaskShrinkPct = -1f;
+    /** 168델타 P2⑥: 패스별(크기별) 스텝초 기록 진단. */
+    private static volatile String lastStepSecDiag = "";
+    /** 168델타 P1⑤: pass2 스캐폴드 구역 진단. */
+    private static volatile String lastPass2ScaffoldDiag = "";
+    /** 168델타 P1⑤: pass2 에스컬레이션 때 V 쐐기를 넓힌다. */
+    private static volatile boolean lastPass2Wide = false;
     /** 163: 재시도 때만 CFG를 덮는다. 0이면 기본 규칙. */
     private static volatile float cfgOverride = 0f;
     /** 전용 이미지 JNI 컨텍스트 핸들. 0이면 없음. */
@@ -532,7 +565,15 @@ public final class ImageEngine {
     /** 진단용: 마지막 모델 로드 시간(ms)과 재사용 여부. -1이면 아직 로드 전. */
     private static volatile long lastModelLoadMs = -1L;
     private static volatile boolean lastModelReused = false;
-    private static final int NATIVE_THREADS = 6;
+    /** 168델타 P2⑥: 스레드 A/B. 기본 6(167 실측 기록), 설정
+     *  image_native_threads=4/6/8로 바꿔 비교할 수 있다. */
+    private static volatile int nativeThreadsUsed = -1;
+    private static int nativeThreads(Context context) {
+        int pref = context == null ? 0 : context
+                .getSharedPreferences("owner", Context.MODE_PRIVATE)
+                .getInt("image_native_threads", 0);
+        return RefRepaint.nativeThreadsForPref(pref);
+    }
     private static android.os.PowerManager.WakeLock generationWakeLock;
     /** 이미지 엔진 동시 사용은 1개만. 대기에도 제한을 둬 다음 요청이 무한 대기하지 않는다. */
     private static final java.util.concurrent.Semaphore ENGINE_GATE =
@@ -895,6 +936,11 @@ public final class ImageEngine {
         lastSafeLevelDiag = "";
         lastP1VOpen = Double.NaN;
         lastP1CleavDip = Double.NaN;
+        lastP1VSkin = Double.NaN;
+        lastP1ChestDark = Double.NaN;
+        lastRefMaskShrinkPct = -1f;
+        lastStepSecDiag = "";
+        lastPass2ScaffoldDiag = "";
         cfgOverride = 0f;
         long token = generationToken.incrementAndGet();
         generating = true;
@@ -940,10 +986,8 @@ public final class ImageEngine {
             //      모든 스텝을 끝낸 정상 완주만 스텝 평균에 반영한다.
             boolean completedRun = cancelReason.isEmpty() && lastProgressTotal > 0
                     && lastProgressStep >= lastProgressTotal;
-            if (completedRun && "inpaint".equals(lastRunMode)) {
-                recordInpaintStepSeconds(context, lastRunSize, lastProgressStep,
-                        lastSamplingSeconds);
-            }
+            // 168델타 P2⑥: 스텝초는 네이티브 호출마다 크기별로 기록한다.
+            // 여기서 합산 기록하면 p1/p2 크기가 섞인다(버그였음).
             if (completedRun) {
                 // 164 피클: 완주하면 안전 단계 -1(크래시 +1은 유지).
                 int before = safeLevel(context);
@@ -1271,6 +1315,14 @@ public final class ImageEngine {
             closeNativeInternal();
             handle = 0L;
         }
+        // 168델타 P2⑥: 스레드 A/B 값을 바꾸면 컨텍스트를 다시 연다.
+        // 안 그러면 설정만 바뀌고 실제 스레드는 옛 값으로 남는다.
+        int threads = nativeThreads(context);
+        if (handle != 0L && nativeThreadsUsed > 0
+                && nativeThreadsUsed != threads) {
+            closeNativeInternal();
+            handle = 0L;
+        }
         if (handle != 0L) {
             // 같은 모델이면 컨텍스트를 그대로 재사용한다. 1.75GB 재로드를 피한다.
             lastModelReused = true;
@@ -1281,7 +1333,8 @@ public final class ImageEngine {
             long loadStart = System.currentTimeMillis();
             // v0.10.10 Vulkan 빌드 뒤 앱이 안 열리는 보고가 있어 CPU 전용으로 되돌렸다.
             handle = NativeSd.nativeCreate(file.getAbsolutePath(),
-                    NATIVE_THREADS, false);
+                    threads, false);
+            nativeThreadsUsed = threads;
             lastModelLoadMs = System.currentTimeMillis() - loadStart;
             lastModelReused = false;
             if (handle == 0L) {
@@ -1381,7 +1434,10 @@ public final class ImageEngine {
                 + " · " + (meta.nineChannel ? "9채널" : "4채널")
                 + " · sha=" + (meta.sha256.isEmpty() ? "미핀" : "핀")
                 + " · 출처 " + meta.source
-                + " · 스레드 " + NATIVE_THREADS
+                + " · 스레드 " + nativeThreads(context)
+                + "(기본" + RefRepaint.NATIVE_THREADS_DEFAULT
+                + "·A/B image_native_threads·코어"
+                + Runtime.getRuntime().availableProcessors() + ")"
                 + " · " + nativeOptionStatus()
                 + (lastModelReused ? " · 모델 재사용"
                         : lastModelLoadMs >= 0
@@ -1439,7 +1495,7 @@ public final class ImageEngine {
                 n++;
             }
             // 111(피클) 지표: chestDark%(쐐기 결과 휘도<100), sleeveΔ(소매 띠 옷 변화량)
-            double chestDark = 0, chestLight = 0, sleeveDelta = 0, cleavDip = 0, vOpen = 0;
+            double chestDark = 0, vSkin = 0, sleeveDelta = 0, cleavDip = 0, vOpen = 0;
             try {
                 float[] wg = lastSegmentation.wedge;
                 float[] fb = lastSegmentation.faceBoxFor(source.getWidth(), source.getHeight());
@@ -1448,7 +1504,7 @@ public final class ImageEngine {
                         : Bitmap.createScaledBitmap(lastSegmentation.clothesMask, w, h, true);
                 int[] cp = new int[w*h];
                 if (cm != null) cm.getPixels(cp,0,w,0,0,w,h);
-                long darkN=0, lightN=0, wedgeN=0, sleeveN=0, cleavCN=0, cleavSN=0, vUpN=0, vDownN=0; double sleeveSum=0, cleavCSum=0, cleavSSum=0, vUpSum=0, vDownSum=0;
+                long darkN=0, skinN=0, wedgeN=0, sleeveN=0, cleavCN=0, cleavSN=0, vUpN=0, vDownN=0; double sleeveSum=0, cleavCSum=0, cleavSSum=0, vUpSum=0, vDownSum=0;
                 float faceCx = fb[0] + fb[2]/2f;
                 for (int y=0;y<h;y++) {
                     float ny=(y+0.5f)/h;
@@ -1461,7 +1517,10 @@ public final class ImageEngine {
                             int rp2=rp[i];
                             int lum=(((rp2>>16)&0xFF)*77+((rp2>>8)&0xFF)*151+(rp2&0xFF)*28)>>8;
                             if (lum<100) darkN++;
-                            if (lum>=200) lightN++; // 114 chestLight%
+                            // 168델타 P1④: chestLight(휘도>=200)는 피부
+                            // 휘도가 보통 그 아래라 도달 불가였다. 쐐기 안
+                            // 피부 비율 V피부%로 교체한다.
+                            if (RefRepaint.isSkinLikePixel(rp2)) skinN++;
                         }
                         float adxFace = fb[2]>0 ? Math.abs(nx-faceCx)/fb[2] : 99f;
                         int cv=cp[i];
@@ -1492,14 +1551,14 @@ public final class ImageEngine {
                     }
                 }
                 chestDark = wedgeN==0?0:darkN*100.0/wedgeN;
-                chestLight = wedgeN==0?0:lightN*100.0/wedgeN;
+                vSkin = wedgeN==0?0:skinN*100.0/wedgeN;
                 sleeveDelta = sleeveN==0?0:sleeveSum/sleeveN;
                 cleavDip = (cleavCN==0||cleavSN==0||cleavCSum<=0)?0:(cleavSSum/cleavSN)/(cleavCSum/cleavCN);
                 vOpen = (vUpN==0||vDownN==0||vDownSum<=0)?0:(vUpSum/vUpN)/(vDownSum/vDownN);
             } catch (Throwable ignored) {}
             return String.format(java.util.Locale.US,
-                    " · bandRev%%=%.1f · genΔ머리=%.1f · chestDark%%=%.1f · chestLight%%=%.1f · sleeveΔ=%.1f · cleavDip=%.2f · vOpen=%.2f",
-                    lastBandRevPct, n==0?0:sum/n, chestDark, chestLight, sleeveDelta, cleavDip, vOpen);
+                    " · bandRev%%=%.1f · genΔ머리=%.1f · chestDark%%=%.1f · V피부%%=%.1f · sleeveΔ=%.1f · cleavDip=%.2f · vOpen=%.2f",
+                    lastBandRevPct, n==0?0:sum/n, chestDark, vSkin, sleeveDelta, cleavDip, vOpen);
         } catch (Throwable e) { return ""; }
     }
 
@@ -1534,7 +1593,11 @@ public final class ImageEngine {
                         ? String.format(java.util.Locale.US,
                                 "·hairProtect%%=%.1f", lastRefHairProtectPct)
                         : "")
-                + lastCompositeDiag;
+                + (lastRefMaskShrinkPct >= 0
+                        ? String.format(java.util.Locale.US,
+                                "·maskShrink%%=%.1f", lastRefMaskShrinkPct)
+                        : "")
+                + lastCompositeDiag + lastStepSecDiag;
         return String.format(java.util.Locale.US,
                 " · promptTok≈%d · negTok≈%d · example=%s · lookId=%s · keepFace=%s"
                         + " · wristCloth=%.2f · trimB=%.2f · armFill%%=%.1f · armHairSkip%%=%.1f"
@@ -1634,6 +1697,21 @@ public final class ImageEngine {
      */
     private static Bitmap neutralizeInit(Bitmap init, Bitmap mask, String prompt,
                                          float[] geom) {
+        return neutralizeInit(init, mask, prompt, geom, null, false, -1);
+    }
+
+    /**
+     * 168델타: clothes(init와 같은 크기 옷 마스크)가 있으면 전완존
+     * 피부 칠을 옷 실루엣 안쪽으로 제한한다(P0①). pass2=true면
+     * 1패스와 같은 스캐폴드를 pass2 init에도 적용한다(P1⑤): 옷 tint
+     * 통일·V 피부 쐐기 음영·플래킷/트림/단추 씨앗을 같은 기하로 다시
+     * 심어, 닫힌 셔츠 init이 그대로 재생성되는 구조를 끊는다. 반소매
+     * 전완존은 넥라인 띠 밖이라 pass2에서는 칠하지 않는다.
+     * skinOverride>=0이면 피부 샘플 대신 그 색을 쓴다(pass2 샘플 재사용).
+     */
+    private static Bitmap neutralizeInit(Bitmap init, Bitmap mask, String prompt,
+                                         float[] geom, Bitmap clothes,
+                                         boolean pass2, int skinOverride) {
         try {
             if (init == null || mask == null
                     || init.getWidth() != mask.getWidth()
@@ -1643,17 +1721,25 @@ public final class ImageEngine {
             int[] maskPx = new int[w * h];
             init.getPixels(initPx, 0, w, 0, 0, w, h);
             mask.getPixels(maskPx, 0, w, 0, 0, w, h);
+            int[] clothesPx = null;
+            if (clothes != null && clothes.getWidth() == w
+                    && clothes.getHeight() == h) {
+                clothesPx = new int[w * h];
+                clothes.getPixels(clothesPx, 0, w, 0, 0, w, h);
+            }
             int fill = RefRepaint.fillColorFor(prompt);
             String lower = prompt == null ? ""
                     : prompt.toLowerCase(java.util.Locale.ROOT);
             long[] counts = null;
             int[] skin = null;
             if (geom != null && geom.length >= 3) {
-                skin = RefRepaint.sampleSkin(initPx, maskPx, w, h,
-                        geom[0], geom[1], geom[2]);
+                skin = skinOverride >= 0
+                        ? new int[]{skinOverride, 999}
+                        : RefRepaint.sampleSkin(initPx, maskPx, w, h,
+                                geom[0], geom[1], geom[2]);
                 counts = RefRepaint.scaffold(initPx, maskPx, w, h, fill,
                         skin[0], geom[0], geom[1], geom[2],
-                        RefDeepVPass.isShortSleeves(lower),
+                        !pass2 && RefDeepVPass.isShortSleeves(lower),
                         lower.contains("deep plunging")
                                 || lower.contains("visible cleavage"),
                         lower.contains("shirt") || lower.contains("buttons")
@@ -1661,7 +1747,8 @@ public final class ImageEngine {
                         // 168: 프롬프트에 실제로 있는 디테일만 init에 씨앗으로 칠한다.
                         lower.contains("stripe"),
                         lower.contains("white buttons"),
-                        lower.contains("lace bra") || lower.contains("lace trim"));
+                        lower.contains("lace bra") || lower.contains("lace trim"),
+                        clothesPx, pass2 && lastPass2Wide);
                 // 전부 피부라 바꾼 픽셀이 0이어도 스캐폴드는 성공이다.
                 if (counts[0] == 0 && (counts.length < 5 || counts[4] == 0)) {
                     counts = null;
@@ -1672,19 +1759,37 @@ public final class ImageEngine {
                 changed = counts[0];
                 long skinKept = counts.length > 4 ? counts[4] : 0;
                 long tinted = counts.length > 5 ? counts[5] : 0;
-                lastRepaintDiag = String.format(java.util.Locale.US,
+                long forearmBlocked = counts.length > 6 ? counts[6] : 0;
+                String diag = String.format(java.util.Locale.US,
                         " · scaffoldFill=#%06X(%.1f%%)·V피부%.1f%%·전완피부%.1f%%"
-                                + "·플래킷%.2f%%·옷tint%.1f%%·피부유지%.1f%%"
+                                + "·전완차단%.1f%%·플래킷%.2f%%·옷tint%.1f%%·피부유지%.1f%%"
                                 + "·피부#%06X(%s)·geom=%.2f/%.2f/%.2f",
                         fill & 0xFFFFFF, changed * 100.0 / Math.max(1, w * h),
                         counts[1] * 100.0 / Math.max(1, changed),
                         counts[2] * 100.0 / Math.max(1, changed),
+                        forearmBlocked * 100.0
+                                / Math.max(1, changed + forearmBlocked),
                         counts[3] * 100.0 / Math.max(1, changed),
                         tinted * 100.0 / Math.max(1, changed),
                         skinKept * 100.0 / Math.max(1, changed + skinKept),
                         skin[0] & 0xFFFFFF,
                         skin[1] >= 20 ? "샘플" + skin[1] : "기본값",
-                        geom[0], geom[1], geom[2]) + lastRepaintDiag;
+                        geom[0], geom[1], geom[2]);
+                if (pass2) {
+                    lastPass2ScaffoldDiag = "·p2스캐폴드(V피부"
+                            + String.format(java.util.Locale.US, "%.1f",
+                                    counts[1] * 100.0 / Math.max(1, changed))
+                            + "%·옷tint"
+                            + String.format(java.util.Locale.US, "%.1f",
+                                    tinted * 100.0 / Math.max(1, changed))
+                            + "%)";
+                } else {
+                    lastRepaintDiag = diag + lastRepaintDiag;
+                }
+            } else if (pass2) {
+                // 168델타: pass2 스캐폴드 실패 시 띠 전체를 옷색으로
+                // 중화하면 V가 사라진다. 1패스 합성본 그대로 둔다.
+                return init;
             } else {
                 changed = RefRepaint.neutralize(initPx, maskPx, fill);
                 if (changed == 0) return init;
@@ -1709,7 +1814,7 @@ public final class ImageEngine {
     }
 
     /**
-     * 164 단계 지표: 기존 genDeltaHair 지표(chestLight/cleavDip/vOpen/
+     * 164 단계 지표: 기존 genDeltaHair 지표(V피부/cleavDip/vOpen/
      * chestDark)를 재사용해 p1/p2를 분리 표기한다. 지표 미달이면
      * (cleavDip<1.15 또는 vOpen<1.2) 미달로 표시만 하고 재시도 기준은
      * 기존 genΔ 문턱을 유지한다. 측정 불가면 그 사실을 남긴다.
@@ -1720,24 +1825,26 @@ public final class ImageEngine {
             if (metrics == null || metrics.isEmpty()) {
                 return " · " + label + "[지표측정불가]";
             }
-            String chestLight = metricValue(metrics, "chestLight%=");
+            // 168델타 P1④: 판정은 V피부%·chestDark% 비율로 한다.
+            String vSkin = metricValue(metrics, "V피부%=");
             String chestDark = metricValue(metrics, "chestDark%=");
             String cleavDip = metricValue(metrics, "cleavDip=");
             String vOpen = metricValue(metrics, "vOpen=");
             boolean under = false;
             try {
-                double dip = Double.parseDouble(cleavDip);
-                double open = Double.parseDouble(vOpen);
-                under = dip < 1.15 || open < 1.2;
-                // 164 피클: p1 숫자를 pass2 생략/A-B 판단에 쓴다.
+                double skin = Double.parseDouble(vSkin);
+                double dark = Double.parseDouble(chestDark);
+                under = !RefDeepVPass.metricsMeetVSkin(skin, dark);
                 if ("p1".equals(label)) {
-                    lastP1CleavDip = dip;
-                    lastP1VOpen = open;
+                    lastP1VSkin = skin;
+                    lastP1ChestDark = dark;
+                    lastP1CleavDip = Double.parseDouble(cleavDip);
+                    lastP1VOpen = Double.parseDouble(vOpen);
                 }
             } catch (Throwable ignored) {}
             return String.format(java.util.Locale.US,
-                    " · %s[chestLight%%=%s·chestDark%%=%s·cleavDip=%s·vOpen=%s%s]",
-                    label, chestLight, chestDark, cleavDip, vOpen,
+                    " · %s[V피부%%=%s·chestDark%%=%s·cleavDip=%s·vOpen=%s%s]",
+                    label, vSkin, chestDark, cleavDip, vOpen,
                     under ? "·지표미달" : "");
         } catch (Throwable e) {
             return " · " + label + "[지표측정불가]";
@@ -1766,9 +1873,10 @@ public final class ImageEngine {
      * 164 피클 처방: p1 지표가 이미 합격선(vOpen≥1.2·cleavDip≥1.15)이면
      * pass2를 생략한다. 측정 불가(NaN)면 생략하지 않는다.
      */
-    public static boolean pass2SkipByMetrics(double vOpen, double cleavDip) {
-        return !Double.isNaN(vOpen) && !Double.isNaN(cleavDip)
-                && vOpen >= 1.2 && cleavDip >= 1.15;
+    public static boolean pass2SkipByMetrics(double vSkinPct,
+                                             double chestDarkPct) {
+        // 168델타 P1④: V피부>=25·chestDark<50이면 pass2 생략.
+        return RefDeepVPass.metricsMeetVSkin(vSkinPct, chestDarkPct);
     }
 
     /**
@@ -1790,18 +1898,19 @@ public final class ImageEngine {
      */
     private static Bitmap choosePass2Result(Bitmap p1, Bitmap p2,
                                             String p1Diag, String p2Diag) {
-        double p2VOpen = metricDouble(p2Diag, "vOpen=");
-        double p2CleavDip = metricDouble(p2Diag, "cleavDip=");
-        boolean adopt = RefDeepVPass.pass2Adopt(lastP1VOpen, lastP1CleavDip,
-                p2VOpen, p2CleavDip);
+        // 168델타 P1④: 채택 판정은 V피부%·chestDark% 기준이다.
+        double p2VSkin = metricDouble(p2Diag, "V피부%=");
+        double p2ChestDark = metricDouble(p2Diag, "chestDark%=");
+        boolean adopt = RefDeepVPass.pass2AdoptVSkin(lastP1VSkin,
+                lastP1ChestDark, p2VSkin, p2ChestDark);
         String label;
-        if (Double.isNaN(lastP1VOpen) || Double.isNaN(p2VOpen)) {
+        if (Double.isNaN(lastP1VSkin) || Double.isNaN(p2VSkin)) {
             label = "·p2채택(지표비교불가)";
         } else {
             label = String.format(java.util.Locale.US,
-                    "·%s(score%.2f→%.2f)",
+                    "·%s(V피부%.1f→%.1f·chestDark%.1f→%.1f)",
                     adopt ? "p2채택" : "p2미달→p1채택",
-                    lastP1VOpen + lastP1CleavDip, p2VOpen + p2CleavDip);
+                    lastP1VSkin, p2VSkin, lastP1ChestDark, p2ChestDark);
         }
         lastStageDiag = p1Diag + p2Diag + label;
         return adopt ? p2 : p1;
@@ -1846,10 +1955,11 @@ public final class ImageEngine {
             }
         }
         String p2Diag = stageDiag("p2", src, pass2);
-        double p2VOpen = metricDouble(p2Diag, "vOpen=");
-        double p2CleavDip = metricDouble(p2Diag, "cleavDip=");
-        if (!refDeepV || Double.isNaN(p2VOpen) || Double.isNaN(p2CleavDip)
-                || RefDeepVPass.metricsMeet(p2VOpen, p2CleavDip)) {
+        // 168델타 P1④: 에스컬레이션 판정도 V피부%·chestDark% 기준.
+        double p2VSkin = metricDouble(p2Diag, "V피부%=");
+        double p2ChestDark = metricDouble(p2Diag, "chestDark%=");
+        if (!refDeepV || Double.isNaN(p2VSkin) || Double.isNaN(p2ChestDark)
+                || RefDeepVPass.metricsMeetVSkin(p2VSkin, p2ChestDark)) {
             Bitmap chosen = choosePass2Result(p1, pass2, p1Diag, p2Diag);
             recycleIfOther(chosen == pass2 ? p1 : pass2, chosen);
             return chosen;
@@ -1867,24 +1977,25 @@ public final class ImageEngine {
             return chosen;
         }
         String p2bDiag = stageDiag("p2b", src, pass2b);
-        double p2bVOpen = metricDouble(p2bDiag, "vOpen=");
-        double p2bCleavDip = metricDouble(p2bDiag, "cleavDip=");
-        double score2 = RefDeepVPass.metricScore(p2VOpen, p2CleavDip);
-        double score2b = RefDeepVPass.metricScore(p2bVOpen, p2bCleavDip);
+        double p2bVSkin = metricDouble(p2bDiag, "V피부%=");
+        double p2bChestDark = metricDouble(p2bDiag, "chestDark%=");
+        double score2 = RefDeepVPass.vSkinScore(p2VSkin, p2ChestDark);
+        double score2b = RefDeepVPass.vSkinScore(p2bVSkin, p2bChestDark);
         boolean bBetter = !Double.isNaN(score2b)
                 && (Double.isNaN(score2) || score2b > score2);
         Bitmap best = bBetter ? pass2b : pass2;
-        double bestVOpen = bBetter ? p2bVOpen : p2VOpen;
-        double bestCleavDip = bBetter ? p2bCleavDip : p2CleavDip;
-        boolean adopt = RefDeepVPass.pass2Adopt(lastP1VOpen, lastP1CleavDip,
-                bestVOpen, bestCleavDip);
-        String label = (Double.isNaN(lastP1VOpen) || Double.isNaN(bestVOpen))
+        double bestVSkin = bBetter ? p2bVSkin : p2VSkin;
+        double bestChestDark = bBetter ? p2bChestDark : p2ChestDark;
+        boolean adopt = RefDeepVPass.pass2AdoptVSkin(lastP1VSkin,
+                lastP1ChestDark, bestVSkin, bestChestDark);
+        String label = (Double.isNaN(lastP1VSkin) || Double.isNaN(bestVSkin))
                 ? "·p2채택(지표비교불가)"
-                : String.format(java.util.Locale.US, "·%s(score%.2f→%.2f)",
+                : String.format(java.util.Locale.US,
+                        "·%s(V피부%.1f→%.1f·chestDark%.1f→%.1f)",
                         adopt ? (bBetter ? "p2b채택" : "p2채택")
                                 : "p2·p2b미달→p1채택",
-                        lastP1VOpen + lastP1CleavDip,
-                        bestVOpen + bestCleavDip);
+                        lastP1VSkin, bestVSkin,
+                        lastP1ChestDark, bestChestDark);
         lastStageDiag = p1Diag + p2Diag + p2bDiag + label;
         Bitmap chosen = adopt ? best : p1;
         if (p1 != chosen) recycleIfOther(p1, chosen);
@@ -1974,6 +2085,7 @@ public final class ImageEngine {
                 && segResult.faceBoxFor(sw0, sh0)[2] > 0.45f)
                 ? " · ⚠faceW%>45" : "";
         return seg + faceWarn + " · mask " + pct + "% · cropBox " + box
+                        + " · neckTop=곡선(maskTop>=jawY·faceInMask=0목표)" 
                 + " · faceBox " + faceBox
                 + String.format(java.util.Locale.US,
                         " · maskTop %.3f · jawY %.3f · faceInMask=%d%%",
@@ -2194,8 +2306,21 @@ public final class ImageEngine {
                         (box.x + geom[0] * box.width) / (float) size,
                         (box.y + geom[1] * box.height) / (float) size,
                         geom[2] * box.width / (float) size};
+                // 168델타 P0①: 전체프레임도 옷 마스크를 letterbox로 맞춰
+                // 전완존 피부 칠을 옷 실루엣 안쪽으로 제한한다.
+                Bitmap clothesCanvas = null;
+                if (lastSegmentation != null
+                        && lastSegmentation.clothesMask != null
+                        && lastSegmentation.clothesMask.getWidth()
+                                == src.getWidth()
+                        && lastSegmentation.clothesMask.getHeight()
+                                == src.getHeight()) {
+                    clothesCanvas = letterboxMask(
+                            lastSegmentation.clothesMask, size, box).canvas;
+                }
                 Bitmap neutral = neutralizeInit(box.canvas, maskBox.canvas, prompt,
-                        canvasGeom);
+                        canvasGeom, clothesCanvas, false, -1);
+                recycleQuietly(clothesCanvas);
                 if (neutral != null) box.canvas = neutral;
             }
             byte[] rgb = bitmapToRgb(box.canvas);
@@ -2205,6 +2330,7 @@ public final class ImageEngine {
             float useStrength = Math.max(0.50f, Math.min(1.0f, strength));
             byte[] out = null;
             String inpaintError = "";
+            long nativeStartMs = System.currentTimeMillis();
             try {
                 long handle = ensureNativeFor(context, true);
                 diagnosticContext = "강도 " + Math.round(useStrength * 100)
@@ -2213,6 +2339,7 @@ public final class ImageEngine {
                 checkToken(token);
                 markSamplingStart(token);
                 final String enginePrompt = prompt;
+                nativeStartMs = System.currentTimeMillis();
                 out = AdultOutfitIntent.runEngineIfAllowed(enginePrompt,
                         () -> NativeSd.nativeInpaint(handle, enginePrompt,
                                 negativePrompt == null ? "" : negativePrompt, rgb, maskGray,
@@ -2243,6 +2370,18 @@ public final class ImageEngine {
                 throw new IllegalStateException("사진을 수정하지 못했어요. "
                         + (inpaintError.isEmpty() ? NativeSd.nativeLastError() : inpaintError)
                         + "\n" + runDiagnostic());
+            }
+            // 168델타 P2⑥: 전체프레임 1패스도 크기별로 따로 기록한다.
+            if (cancelReason.isEmpty()) {
+                int nativeTotal = 0;
+                try { nativeTotal = NativeSd.nativeProgressTotal(); }
+                catch (Throwable ignored) {}
+                recordInpaintStepSeconds(context, size,
+                        RefRepaint.effectiveSteps(steps, useStrength,
+                                nativeTotal),
+                        Math.max(0L, (System.currentTimeMillis()
+                                - nativeStartMs) / 1000L),
+                        false);
             }
             lastProgressStep = steps;
             lastProgressTotal = steps;
@@ -2335,13 +2474,34 @@ public final class ImageEngine {
      * 크롭 영역 마스크를 이미 만들어 둔 상태의 크롭 인페인팅이다.
      * maskRegion은 호출자가 빌려준 것이라 여기서 해제하지 않는다(src와 같은 이유).
      */
+    /** 분할 옷 마스크를 크롭 박스로 잘라 cropSize로 맞춘다. 없으면 null. */
+    private static Bitmap clothesCropFor(Bitmap src, int[] box, int cropSize) {
+        try {
+            if (src == null || box == null || lastSegmentation == null
+                    || lastSegmentation.clothesMask == null
+                    || lastSegmentation.clothesMask.getWidth() != src.getWidth()
+                    || lastSegmentation.clothesMask.getHeight()
+                            != src.getHeight()) {
+                return null;
+            }
+            Bitmap region = Bitmap.createBitmap(
+                    lastSegmentation.clothesMask, box[0], box[1], box[2], box[3]);
+            Bitmap scaled = Bitmap.createScaledBitmap(
+                    region, cropSize, cropSize, false);
+            recycleIfOther(region, scaled);
+            return scaled;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
     private static Bitmap inpaintCroppedMask(Context context, Bitmap src, Bitmap maskRegion,
                                              int[] box, String prompt, String negativePrompt,
                                              float strength, long token, int cropSize, int steps,
                                              boolean secondPass) {
         return inpaintCroppedMask(context, src, maskRegion, box, prompt,
                 negativePrompt, strength, token, cropSize, steps, secondPass,
-                null, RefRepaint.DEFAULT_SKIN, false, false);
+                null, RefRepaint.DEFAULT_SKIN, false, false, prompt);
     }
 
     /**
@@ -2355,7 +2515,8 @@ public final class ImageEngine {
                                              float strength, long token, int cropSize, int steps,
                                              boolean secondPass, float[] vSeedGeom,
                                              int vSeedSkin, boolean vSeedWide,
-                                             boolean vSeedLace) {
+                                             boolean vSeedLace,
+                                             String scaffoldPrompt) {
         Bitmap initRegion = null, initCrop = null;
         Bitmap maskCrop = null, maskRaw = null;
         Bitmap generated = null, restored = null;
@@ -2386,29 +2547,32 @@ public final class ImageEngine {
                         (geom[0] * src.getWidth() - box[0]) / (float) box[2],
                         (geom[1] * src.getHeight() - box[1]) / (float) box[3],
                         geom[2] * src.getWidth() / (float) box[2]};
-                Bitmap neutral = neutralizeInit(initCrop, maskCrop, prompt, cropGeom);
+                // 168델타 P0①: 옷 마스크를 같은 크롭으로 잘라 전완존
+                // 피부 칠을 옷 실루엣 안쪽으로 제한한다.
+                Bitmap clothesCrop = clothesCropFor(src, box, cropSize);
+                Bitmap neutral = neutralizeInit(initCrop, maskCrop, prompt,
+                        cropGeom, clothesCrop, false, -1);
+                recycleQuietly(clothesCrop);
                 if (neutral != null && neutral != initCrop) {
                     if (initCrop != src) recycleQuietly(initCrop);
                     initCrop = neutral;
                 }
             }
             if (secondPass && vSeedGeom != null && vSeedGeom.length >= 3) {
-                // 원본/호출자 비트맵을 직접 칠하지 않게 사본에 씨앗을 심는다.
-                Bitmap seeded = initCrop.copy(Bitmap.Config.ARGB_8888, true);
-                if (seeded != null) {
-                    int sw = seeded.getWidth(), sh = seeded.getHeight();
-                    int[] seedPx = new int[sw * sh];
-                    seeded.getPixels(seedPx, 0, sw, 0, 0, sw, sh);
-                    long painted = RefRepaint.seedCleavageV(seedPx, sw, sh,
-                            vSeedSkin, vSeedGeom[0], vSeedGeom[1],
-                            vSeedGeom[2], vSeedWide, vSeedLace);
-                    if (painted > 0) {
-                        seeded.setPixels(seedPx, 0, sw, 0, 0, sw, sh);
-                        if (initCrop != src) recycleQuietly(initCrop);
-                        initCrop = seeded;
-                    } else {
-                        recycleQuietly(seeded);
-                    }
+                // 168델타 P1⑤: 2패스 init에도 1패스와 같은 스캐폴드를
+                // 적용한다. V 삼각형 씨앗만으로는 띠 나머지 닫힌 셔츠
+                // 픽셀이 init 조건으로 남아 재생성됐다. 같은 기하로
+                // 옷 tint 통일·V 피부 쐐기 음영·플래킷/트림/단추를 다시
+                // 심되, 피부 픽셀은 스캐폴드가 유지하므로 1패스 피부·
+                // 가슴골은 덮지 않는다. 신호(색·트림·단추·레이스)는
+                // 1패스 프롬프트에서 가져온다.
+                lastPass2Wide = vSeedWide;
+                Bitmap seeded = neutralizeInit(initCrop, maskCrop,
+                        scaffoldPrompt == null ? prompt : scaffoldPrompt,
+                        vSeedGeom, null, true, vSeedSkin);
+                if (seeded != null && seeded != initCrop) {
+                    if (initCrop != src) recycleQuietly(initCrop);
+                    initCrop = seeded;
                 }
             }
             byte[] rgb = bitmapToRgb(initCrop);
@@ -2437,6 +2601,7 @@ public final class ImageEngine {
             } else {
                 markSamplingStart(token);
             }
+            long nativeStartMs = System.currentTimeMillis();
             byte[] out = AdultOutfitIntent.runEngineIfAllowed(prompt,
                     () -> NativeSd.nativeInpaint(handle, prompt,
                             negativePrompt == null ? "" : negativePrompt, rgb, maskGray,
@@ -2447,6 +2612,18 @@ public final class ImageEngine {
             checkToken(token);
             if (out == null || out.length != cropSize * cropSize * 3) {
                 return null;
+            }
+            // 168델타 P2⑥: 이 패스의 크기·실행스텝으로만 스텝초를 기록한다.
+            if (cancelReason.isEmpty()) {
+                int nativeTotal = 0;
+                try { nativeTotal = NativeSd.nativeProgressTotal(); }
+                catch (Throwable ignored) {}
+                recordInpaintStepSeconds(context, cropSize,
+                        RefRepaint.effectiveSteps(steps, useStrength,
+                                nativeTotal),
+                        Math.max(0L, (System.currentTimeMillis()
+                                - nativeStartMs) / 1000L),
+                        secondPass);
             }
             generated = rgbToBitmap(out, cropSize, cropSize);
             restored = Bitmap.createScaledBitmap(generated, box[2], box[3], true);
@@ -2535,10 +2712,10 @@ public final class ImageEngine {
             }
             // 164 피클: p1 지표가 이미 합격선이면 pass2를 생략한다.
             // 룩 디테일 전용 pass2(cleavagePass 아님)는 지표와 무관하게 돈다.
-            if (cleavagePass && pass2SkipByMetrics(lastP1VOpen, lastP1CleavDip)) {
+            if (cleavagePass && pass2SkipByMetrics(lastP1VSkin, lastP1ChestDark)) {
                 lastPass2Diag = String.format(java.util.Locale.US,
-                        " · pass2=건너뜀(p1지표충족 vOpen=%.2f·cleavDip=%.2f)",
-                        lastP1VOpen, lastP1CleavDip);
+                        " · pass2=건너뜀(p1지표충족 V피부%%=%.1f·chestDark%%=%.1f)",
+                        lastP1VSkin, lastP1ChestDark);
                 return null;
             }
             // 128: 2패스는 1패스 결과 위에 448 생성을 한 번 더 얹는다(모델은 그대로 들고 있음).
@@ -2749,7 +2926,8 @@ public final class ImageEngine {
             Bitmap generated = inpaintCroppedMask(context, composited, mask2, box,
                     pass2Prompt, pass2Negative, pass2Strength, token, pass2Canvas,
                     pass2Steps, true, vSeedGeom, vSeedSkin, attempt >= 1,
-                    lower.contains("lace bra") || lower.contains("lace trim"));
+                    lower.contains("lace bra") || lower.contains("lace trim"),
+                    prompt);
             recycleQuietly(mask2);
             mask2 = null;
             if (generated == null) {
@@ -2760,7 +2938,7 @@ public final class ImageEngine {
                     " · pass2=넥라인띠크롭%dpx·캔버스%d·강도%d%%·%d스텝"
                             + "·반폭상%.2f/하%.2ffaceW·jaw+%.2f~%.2f·페더%dpx·%s"
                             + "·p2promptTok≈%d·p2negTok≈%d·p2전가용%s·gate=%s·p2색=%s·경로=%s"
-                            + "·p2promptFull=[%s]·p2negFull=[%s]·attempt=%d·vSeed=%s",
+                            + "·p2promptFull=[%s]·p2negFull=[%s]·attempt=%d·vSeed=%s%s",
                     side, pass2Canvas, Math.round(pass2Strength * 100), pass2Steps,
                     halfTop / Math.max(0.01f, fb[2]),
                     halfBottom / Math.max(0.01f, fb[2]),
@@ -2772,7 +2950,8 @@ public final class ImageEngine {
                     RefDeepVPass.gateDiag(lastReferenceAsIs, lower), color, p2path,
                     pass2Prompt.replace('\n', ' '), pass2Negative.replace('\n', ' '),
                     attempt, vSeedGeom == null ? "없음"
-                            : (attempt >= 1 ? "넓게" : "기본"));
+                            : (attempt >= 1 ? "스캐폴드넓게" : "스캐폴드기본"),
+                    lastPass2ScaffoldDiag);
             // 띠 밖은 1패스 합성본 픽셀 그대로, 턱 위는 원본 복원 유지.
             // 합성용 사본만 아래 가장자리 구간을 알파 램프로 눅인다
             // (인페인팅 마스크는 원본 띠 그대로 써서 생성 강도는 유지).
@@ -3396,14 +3575,61 @@ public final class ImageEngine {
                         // 다시 그린다. 트림(마스크 제거)은 원본 소매 복원이라
                         // 반소매가 될 수 없었다(159 실기기). 어깨 캡 아래부터
                         // 손·컵 보호 구간 전까지만 연다.
+                        // 168델타 P0①: 사각형 확장이 배경까지 열어 전완피부
+                        // 칠이 배경에 번졌다. 옷 실루엣(옷 마스크) 안쪽,
+                        // 마스크가 없으면 옷처럼 보이는 원본 픽셀만 연다.
                         if (ny > jaw + 0.10f && ny < armBottom
-                                && adx > boundary && adx <= expandOuter) {
+                                && adx > boundary && adx <= expandOuter
+                                && srcPx != null
+                                && RefRepaint.forearmPaintAllowed(
+                                        srcPx[y * w + x],
+                                        clothesPx != null
+                                                && ((clothesPx[y * w + x] >> 16)
+                                                        & 0xFF) > 32,
+                                        clothesPx != null)) {
                             px[y * w + x] = 0xFFFFFFFF;
                         }
                     } else if (refShortSleeveTrim(nx, ny, fcx, jaw, boundary)) {
                         px[y * w + x] = 0xFF000000;
                     }
                 }
+            }
+            // 168델타 P0①②: 마스크를 옷 실루엣+넥라인 쐐기로 축소한다.
+            // 전완/옆 영역에서 옷 클래스도 어두운 옷 픽셀도 아닌 열린
+            // 픽셀(배경·피부)은 닫고, 목 곡선 위 비옷 픽셀도 닫아
+            // 상단이 턱선 가로 직선이 되지 않게 한다.
+            {
+                long shrink = 0;
+                float faceW = Math.max(0.05f, fr * 2f);
+                for (int y = 0; y < h; y++) {
+                    float ny = (float) y / h;
+                    for (int x = 0; x < w; x++) {
+                        int i = y * w + x;
+                        if (px[i] != 0xFFFFFFFF) continue;
+                        float nx = (float) x / w;
+                        float adx = Math.abs(nx - fcx);
+                        boolean clothesOpen = clothesPx != null
+                                && ((clothesPx[i] >> 16) & 0xFF) > 32;
+                        boolean aboveCurve = !clothesOpen
+                                && !RefRepaint.belowNeckCurve(
+                                        ny, jaw, adx / faceW);
+                        boolean lateralBg = clothesPx != null
+                                && !clothesOpen
+                                && ny > jaw + 0.10f && adx > boundary
+                                && (srcPx == null
+                                    || !RefDeepVPass.armGarmentPixel(
+                                            nx, ny, fcx, jaw,
+                                            (srcPx[i] >> 16) & 0xFF,
+                                            (srcPx[i] >> 8) & 0xFF,
+                                            srcPx[i] & 0xFF));
+                        if (aboveCurve || lateralBg) {
+                            px[i] = 0xFF000000;
+                            shrink++;
+                        }
+                    }
+                }
+                lastRefMaskShrinkPct = w * h == 0 ? 0f
+                        : shrink * 100f / (w * h);
             }
             // 162 피클: 최종 마스크 기준 칼라띠/어깨띠/팔 총 개방% (신규 개방 아님)
             {
@@ -3428,6 +3654,44 @@ public final class ImageEngine {
             if (keepFace) {
                 android.graphics.Canvas guard = new android.graphics.Canvas(copy);
                 guard.drawRect(new android.graphics.RectF(0f, 0f, w, h * jaw), black);
+            }
+        }
+        if (deepV && !shortSleeves && keepFace) {
+            // 168델타 P0②: 반소매가 아닌 깊은V 판도 쐐기 상단을 목
+            // 곡선 아래로 제한한다(옷 실루엣 픽셀은 예외).
+            try {
+                int[] px = new int[w * h];
+                copy.getPixels(px, 0, w, 0, 0, w, h);
+                int[] clothesPx = null;
+                if (lastSegmentation != null
+                        && lastSegmentation.clothesMask != null
+                        && lastSegmentation.clothesMask.getWidth() == w
+                        && lastSegmentation.clothesMask.getHeight() == h) {
+                    clothesPx = new int[w * h];
+                    lastSegmentation.clothesMask.getPixels(
+                            clothesPx, 0, w, 0, 0, w, h);
+                }
+                float faceW = Math.max(0.05f, fr * 2f);
+                long shrink = 0;
+                for (int y = 0; y < h; y++) {
+                    float ny = (float) y / h;
+                    for (int x = 0; x < w; x++) {
+                        int i = y * w + x;
+                        if (px[i] != 0xFFFFFFFF) continue;
+                        boolean clothesOpen = clothesPx != null
+                                && ((clothesPx[i] >> 16) & 0xFF) > 32;
+                        float adx = Math.abs((float) x / w - fcx);
+                        if (!clothesOpen && !RefRepaint.belowNeckCurve(
+                                ny, jaw, adx / faceW)) {
+                            px[i] = 0xFF000000;
+                            shrink++;
+                        }
+                    }
+                }
+                lastRefMaskShrinkPct = w * h == 0 ? 0f
+                        : shrink * 100f / (w * h);
+                copy.setPixels(px, 0, w, 0, 0, w, h);
+            } catch (Throwable ignored) {
             }
         }
         // 168: 쐐기 삼각형·팔 확장이 연 중심 코어 밖 머리카락을 마지막에
