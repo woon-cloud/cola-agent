@@ -234,8 +234,15 @@ public final class RefDeepVPass {
         return p2 >= p1 + 5.0;
     }
 
-    /** 171 가슴골 합격선. 1.15는 도달이 드물어 1.0을 채택 하한으로 쓴다. */
-    public static final double CLEAV_DIP_MEET = 1.0;
+    /**
+     * 171 가슴골 합격선 1.0 → 172 실물 보정 0.90.
+     * 171 실기기에서 가슴골이 실제로 생긴 판이 p2 0.91·p2b 0.99였는데
+     * 1.0 기준이라 지표미달로 p2b 재시도(568초)를 한 번 더 돌았다.
+     * 가슴골이 없던 170은 0.79였다. 생김(0.91)과 없음(0.79) 사이인
+     * 0.90을 합격선으로 두면 시간만 먹는 재시도를 줄이면서 170형
+     * 골 소실 채택은 계속 막는다.
+     */
+    public static final double CLEAV_DIP_MEET = 0.90;
 
     /** V피부·chestDark·cleavDip 동시 합격(170: 앞 둘만 봐 골 없는 판 채택). */
     public static boolean metricsMeetFull(double vSkinPct, double chestDarkPct,
