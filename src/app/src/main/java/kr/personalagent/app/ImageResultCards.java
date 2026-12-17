@@ -94,6 +94,13 @@ public final class ImageResultCards {
             card.put("detail", detail == null ? "" : detail);
             card.put("summary", summary == null ? "" : summary);
             card.put("generationId", generationId == null ? "" : generationId);
+            // 177: 기록 복사용 앱 버전(작업이 끝난 판 기준).
+            try {
+                UpdateManager versions = new UpdateManager(app);
+                card.put("appVersionCode", versions.currentVersionCode());
+                card.put("appVersionName", versions.currentVersionName());
+            } catch (Throwable ignored) {
+            }
             card.put("actualWork", true);
             card.put("toolCount", Math.max(1, card.optInt("toolCount", 0)));
             if (!card.has("events")) card.put("events", new JSONArray());
