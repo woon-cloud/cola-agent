@@ -248,6 +248,22 @@ public final class ExampleClothing {
             }
         }
         String result = out.toString().replaceAll(",\\s*,", ",").replaceAll("^,\\s*", "").trim();
+        // 169: 트림 신호와 일반 striped pattern이 같이 오면 일반 무늬를
+        // 버린다. 168 핀스트라이프 원피스형의 직접 원인이었다.
+        String rLow = result.toLowerCase(Locale.ROOT);
+        if (rLow.contains("stripe trim") || rLow.contains("cuff trim")) {
+            java.util.List<String> kept = new java.util.ArrayList<>();
+            for (String piece : result.split(",")) {
+                String low = piece.trim().toLowerCase(Locale.ROOT);
+                if (low.contains("striped pattern")
+                        || low.contains("plaid pattern")) {
+                    dropped.add("generic:" + piece.trim());
+                    continue;
+                }
+                if (!piece.trim().isEmpty()) kept.add(piece.trim());
+            }
+            result = String.join(", ", kept);
+        }
         // 163 피클: 강등으로 legacy long sleeves만 단독 잔류하면
         // dark_gray_long_sleeves처럼 옷 명사·넥라인이 통째로 사라진다.
         // 명사 없는 long sleeves 단독 반환을 금지하고 셔츠 폴백으로 바꾼다.
