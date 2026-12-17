@@ -201,7 +201,7 @@ public final class ImagePromptTranslator {
                         if (!colorWord.isEmpty()) compact.append(colorWord).append(' ');
                         compact.append(noun);
                         if (refShort) {
-                            compact.append(", gray short sleeves, gray shoulders");
+                            compact.append(", gray short sleeves");
                         } else if (refLong) {
                             compact.append(", long sleeves, shoulder seam on shoulders, shirt over shoulders");
                         } else {
@@ -218,9 +218,11 @@ public final class ImagePromptTranslator {
                                 || exLow.contains("white buttons"))
                                 ? ", white buttons" : ", buttons");
                         // 168 색 통일: 한 가지 색 천임을 반복해 얼룩을 막는다.
-                        if (!refColor.isEmpty() && !exLow.contains("stripe")) {
+                        // 170: 트림이 있어도 색 통일 문구를 유지한다.
+                        // 169에서 이 문구가 빠져 베이지로 밀렸다.
+                        if (!refColor.isEmpty()) {
                             compact.append(", uniform ").append(refColor)
-                                    .append(" fabric");
+                                    .append(" fabric, long hem covering waist");
                         }
                         if (refShort) {
                             // 168: 소매줄 신호가 있으면 아래 cuff 문구가
@@ -241,12 +243,12 @@ public final class ImagePromptTranslator {
                             // 169: 트림 위치를 앞단추 양쪽으로 못 박고
                             // 나머지 천은 무늬 없는 단색임을 명시한다.
                             compact.append(exLow.contains("gray stripe")
-                                    ? ", two gray trim lines on front placket only, solid plain fabric"
-                                    : ", two black trim lines on front placket only, solid plain fabric");
+                                    ? ", two gray trim lines on placket only, solid plain fabric"
+                                    : ", two black trim lines on placket only, solid plain fabric");
                             // 168: 소매 끝 줄무늬 신호가 따로 있을 때만 낸다.
                             if (exLow.contains("cuff")) {
                                 compact.append(
-                                        ", short sleeve cuffs with three black stripes");
+                                        ", cuffs with three black stripes");
                             }
                         }
                         compact.append(", deep plunging V-neckline, visible cleavage");
@@ -303,10 +305,9 @@ public final class ImagePromptTranslator {
                 // black shirt/fabric/sleeves가 검정 이중 줄무늬 트림까지
                 // 눌렀다. 트림은 positive가 유지한다.
                 neg161 = (RefDeepVPass.isShortSleeves(positive) ? "long sleeves, " : "")
-                        + "white shirt, light blue shirt, pale blue blouse, "
-                        + "all-black shirt, entirely black garment, "
-                        + "black sleeves, black shoulders, "
-                        + "pinstripes, vertical stripes, striped fabric, dress, "
+                        + "crop top, bare midriff, beige shirt, white shirt, "
+                        + "all-black shirt, black sleeves, black shoulders, "
+                        + "pinstripes, striped fabric, dress, "
                         + "patchy two-tone fabric, "
                         + "off-shoulder, strapless, one shoulder"
                         + (neg161.isEmpty() ? "" : ", " + neg161);
