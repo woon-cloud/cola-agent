@@ -1748,7 +1748,8 @@ public final class ImageEngine {
                         lower.contains("stripe"),
                         lower.contains("white buttons"),
                         lower.contains("lace bra") || lower.contains("lace trim"),
-                        clothesPx, pass2 && lastPass2Wide);
+                        clothesPx, pass2 && lastPass2Wide,
+                        lower.contains("three black stripes"));
                 // 전부 피부라 바꾼 픽셀이 0이어도 스캐폴드는 성공이다.
                 if (counts[0] == 0 && (counts.length < 5 || counts[4] == 0)) {
                     counts = null;
