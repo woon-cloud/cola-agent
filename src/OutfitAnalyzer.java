@@ -67,6 +67,8 @@ public final class OutfitAnalyzer {
         public int whiteButtonCount = 0;
         /** 169: V 아래 레이스 브라 가장자리 점수(0~1). 진단용. */
         public double laceBraScore = 0;
+        /** 172: 옷 밝기 상위 분위 휘도. 색 상향 판정 진단용. */
+        public int brightLum = 0;
 
         /** 프롬프트에 붙일 영어 특징. null/빈 문자열이면 아무것도 못 뽑은 것. */
         public String toEnglish() {
@@ -230,8 +232,14 @@ public final class OutfitAnalyzer {
         // 트림에 끌려 dark gray가 되고, 그 문구+채움(#606468)이 결과를
         // 남색/검회색으로 만들었다(170). 옷 픽셀 밝기 상위 분위(검정
         // 트림·흰 단추 제외)가 밝으면 light gray로 올린다.
-        if ("dark gray".equals(a.color)
-                && clothBrightLum(in.px, w, h, cloth, bg) >= 138) {
+        // 172: 171 실기기에서도 상향이 발동하지 않았다(colorFrom=dark
+        // gray, scaffoldFill=#606468). 어두운 실내 사진의 밝은 회색은
+        // 72분위가 138에 못 미친다. 65분위·문턱 120으로 현실화하되,
+        // 진짜 짙은 회색(65분위 ~105)은 올리지 않는다. 결과 색은
+        // 171에서 이미 밝았으므로 채움은 오히려 살짝 낮춰 흰셔츠화를
+        // 막는다(RefRepaint light 172→164).
+        a.brightLum = clothBrightLum(in.px, w, h, cloth, bg);
+        if ("dark gray".equals(a.color) && a.brightLum >= 120) {
             a.color = "light gray";
         }
         a.materials = materials(in.px, w, h, cloth, bg);
@@ -287,13 +295,13 @@ public final class OutfitAnalyzer {
         a.diag = String.format(java.util.Locale.US,
                 "shoulderY=%.2f cx=%.2f shoulderW=%.2f faceW=%.2f neckDepth=%.2f"
                         + " faceGuess=%d cloth%%=%.1f bg%%=%.1f confN=%.2f confS=%.2f confB=%.2f sleeveR=%.2f/%.2f"
-                        + " stripeScore=%.2f stripeOff=%.3f cuffStripe=%.2f whiteBtn=%d laceBra=%.2f",
+                        + " stripeScore=%.2f stripeOff=%.3f cuffStripe=%.2f whiteBtn=%d laceBra=%.2f brightLum=%d",
                 shoulderY / (float) h, cx, shoulderW / (float) w, face[2],
                 a.neckDepth, faceGuessed ? 1 : 0,
                 clothN * 100.0 / cloth.length, bgN * 100.0 / bg.length,
                 a.confNeck, a.confSleeve, a.confBottom, a.sleeveUpper, a.sleeveLower,
                 a.stripeScore, a.stripeOffset, a.cuffStripeScore,
-                a.whiteButtonCount, a.laceBraScore);
+                a.whiteButtonCount, a.laceBraScore, a.brightLum);
         return a;
     }
 
@@ -885,7 +893,9 @@ public final class OutfitAnalyzer {
         return new int[]{(int) (best[1] / best[0]), (int) (best[2] / best[0]), (int) (best[3] / best[0])};
     }
 
-    /** 171: 옷 픽셀(무채색, 검정 트림·흰 단추 제외) 밝기 72분위. */
+    /** 171/172: 옷 픽셀(무채색, 검정 트림·흰 단추 제외) 밝기 65분위.
+     *  레터박스 검은 띠는 backgroundMask가 bg로 빼고, lum<55도 제외해
+     *  검은 띠·트림이 분위를 끌어내리지 않는다. */
     static int clothBrightLum(int[] px, int w, int h, boolean[] cloth, boolean[] bg) {
         int[] hist = new int[256];
         long n = 0;
@@ -902,7 +912,7 @@ public final class OutfitAnalyzer {
             }
         }
         if (n < 100) return 0;
-        long target = (long) (n * 0.72);
+        long target = (long) (n * 0.65);
         long acc = 0;
         for (int lum = 0; lum < 256; lum++) {
             acc += hist[lum];
@@ -1321,19 +1331,25 @@ public final class OutfitAnalyzer {
                     int chroma = Math.max(r, Math.max(g, b))
                             - Math.min(r, Math.min(g, b));
                     sum += lum; sum2 += lum * lum;
-                    // 밝은 레이스: 셔츠 회색보다 밝고 무채색, 피부 아님
-                    if (lum > 148 && chroma < 46 && !skin[i]) laceN++;
+                    // 밝은 레이스: 셔츠 회색보다 밝고 무채색, 피부 아님.
+                    // 172: 어두운 사진 레이스는 휘도 130 안팎이라 148
+                    // 문턱에서 통째로 탈락했다(laceBraTok=0 반복).
+                    // 평면 셔츠 오인은 요철(sd) 조건이 막는다.
+                    if (lum > 126 && chroma < 52 && !skin[i]) laceN++;
                 }
                 if (n < 8) continue;
                 double mean = sum / n;
                 double sd = Math.sqrt(Math.max(0, sum2 / n - mean * mean));
-                if (skinN * 2 >= n) {
+                // 172: V 피부는 창(폭 11%)의 절반을 채우지 못해
+                // skinN*2>=n(과반) 조건이 사실상 도달 불가였다.
+                // 피부 25% 이상이면 피부 행으로 본다.
+                if (skinN * 4 >= n) {
                     skinRows++; seenSkin = true; sinceSkin = 0;
                 } else {
                     sinceSkin++;
                     // 피부 바로 아래(간격 12%h 이내)의 요철 밝은 띠만
                     if (seenSkin && sinceSkin <= Math.max(6, h * 0.12f)
-                            && laceN * 3 >= n && sd > 13) laceRows++;
+                            && laceN * 4 >= n && sd > 14) laceRows++;
                 }
             }
             if (skinRows >= 3 && laceRows >= 2) {
