@@ -187,8 +187,13 @@ public final class ImagePromptTranslator {
                         // 163 실기기에서 강등+밝은 채움이 흰 셔츠를 만들었다.
                         // 분석기가 낸 명도를 그대로 맨 앞에 둔다.
                         boolean refGray = RefDeepVPass.isGrayFamily(refColor);
+                        // 173: 172에서 light gray 3회 반복이 흰 셔츠를
+                        // 만들었다(neg white shirt에도). 프롬프트 색은
+                        // gray로 낮춰 참고옷 밝은 회색 수준에 맞춘다.
+                        String promptColor = "light gray".equals(refColor)
+                                ? "gray" : refColor;
                         String colorWord = refGray
-                                ? (refColor.isEmpty() ? "gray" : refColor) + " cotton"
+                                ? (promptColor.isEmpty() ? "gray" : promptColor) + " cotton"
                                 : refColor.isEmpty() ? (genericFallback ? "medium gray cotton" : "")
                                 : refColor;
                         boolean refShort = RefDeepVPass.isShortSleeves(exLow)
@@ -202,7 +207,7 @@ public final class ImagePromptTranslator {
                         compact.append(noun);
                         if (refShort) {
                             // 171: 소매 색도 참고 명도 그대로(light gray면 소매도 light gray).
-                            compact.append(", ").append(refColor.isEmpty() ? "gray" : refColor)
+                            compact.append(", ").append(promptColor.isEmpty() ? "gray" : promptColor)
                                     .append(" short sleeves");
                         } else if (refLong) {
                             compact.append(", long sleeves, shoulder seam on shoulders, shirt over shoulders");
@@ -225,7 +230,7 @@ public final class ImagePromptTranslator {
                         // 170: 트림이 있어도 색 통일 문구를 유지한다.
                         // 169에서 이 문구가 빠져 베이지로 밀렸다.
                         if (!refColor.isEmpty()) {
-                            compact.append(", uniform ").append(refColor)
+                            compact.append(", uniform ").append(promptColor)
                                     .append(" fabric, long hem");
                         }
                         if (refShort) {
