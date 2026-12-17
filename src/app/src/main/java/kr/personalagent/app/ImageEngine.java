@@ -563,6 +563,7 @@ public final class ImageEngine {
     private static volatile String lastFinishDiag = "";
     /** 175: 하단피부 임계 초과 시 원본 복원 진단. */
     private static volatile String lastLowerGuardDiag = "";
+    private static volatile String lastUpperGuardDiag = "";
     /** 163: 재시도 때만 CFG를 덮는다. 0이면 기본 규칙. */
     private static volatile float cfgOverride = 0f;
     /** 전용 이미지 JNI 컨텍스트 핸들. 0이면 없음. */
@@ -1769,7 +1770,9 @@ public final class ImageEngine {
                         // 170 트림 씨앗이 아예 안 칠해졌다. 두 표기 모두.
                         lower.contains("stripe") || lower.contains("trim lines"),
                         lower.contains("white buttons"),
-                        lower.contains("lace bra") || lower.contains("lace trim"),
+                        lower.contains("lace bra") || lower.contains("lace trim")
+                                || lower.contains("lace edge")
+                                || lower.contains("lace neckline"),
                         clothesPx, pass2 && lastPass2Wide,
                         lower.contains("three black stripes"));
                 // 전부 피부라 바꾼 픽셀이 0이어도 스캐폴드는 성공이다.
@@ -1877,6 +1880,71 @@ public final class ImageEngine {
             lastLowerGuardDiag = String.format(java.util.Locale.US,
                     " · lowerGuard175=복원%dpx(하단피부%.1f→%.1f)",
                     restored, lower, after);
+            recycleIfOther(composited, out);
+            return out;
+        } catch (Throwable e) {
+            return composited;
+        }
+    }
+
+    /**
+     * 176: 상단 검은 영역 강제 회색화 적용. 175는 회색 셔츠·불투명·
+     * 시스루 차단 토큰이 다 있었는데도 상단이 검은 브라형+레이스
+     * 소매로 나왔다. 마감(finish) 전에 상단 몸통 검은 픽셀을
+     * 결정적으로 회색 천으로 되칠하고, 반소매 끝 아래 검은 소매는
+     * 피부로 끊는다(RefRepaint.repaintUpperDark). 참고 모드에서만.
+     */
+    private static Bitmap applyUpperDarkGuard(Bitmap composited, Bitmap src,
+                                              Bitmap mask, String prompt) {
+        lastUpperGuardDiag = "";
+        try {
+            if (!lastReferenceAsIs || composited == null || mask == null
+                    || composited.getWidth() != mask.getWidth()
+                    || composited.getHeight() != mask.getHeight()) {
+                return composited;
+            }
+            float[] geom = scaffoldGeometry(src);
+            if (geom == null) {
+                lastUpperGuardDiag = " · upperGuard176=기하없음";
+                return composited;
+            }
+            String lower = prompt == null ? ""
+                    : prompt.toLowerCase(java.util.Locale.ROOT);
+            int w = composited.getWidth(), h = composited.getHeight();
+            int[] px = new int[w * h];
+            int[] maskPx = new int[w * h];
+            composited.getPixels(px, 0, w, 0, 0, w, h);
+            mask.getPixels(maskPx, 0, w, 0, 0, w, h);
+            int[] clothesPx = null;
+            int[] hairPx = null;
+            if (lastSegmentation != null) {
+                if (lastSegmentation.clothesMask != null
+                        && lastSegmentation.clothesMask.getWidth() == w
+                        && lastSegmentation.clothesMask.getHeight() == h) {
+                    clothesPx = new int[w * h];
+                    lastSegmentation.clothesMask.getPixels(
+                            clothesPx, 0, w, 0, 0, w, h);
+                }
+                if (lastSegmentation.hairMask != null
+                        && lastSegmentation.hairMask.getWidth() == w
+                        && lastSegmentation.hairMask.getHeight() == h) {
+                    hairPx = new int[w * h];
+                    lastSegmentation.hairMask.getPixels(
+                            hairPx, 0, w, 0, 0, w, h);
+                }
+            }
+            int[] skin = RefRepaint.sampleSkin(px, maskPx, w, h,
+                    geom[0], geom[1], geom[2]);
+            long[] counts = RefRepaint.repaintUpperDark(px, maskPx,
+                    clothesPx, hairPx, w, h, geom[0], geom[1], geom[2],
+                    RefRepaint.fillColorFor(prompt), skin[0],
+                    RefDeepVPass.isShortSleeves(lower));
+            lastUpperGuardDiag = String.format(java.util.Locale.US,
+                    " · upperGuard176[회색%d·피부%d·검은비율%.1f%%]",
+                    counts[0], counts[1], counts[2] / 10.0);
+            if (counts[0] + counts[1] == 0) return composited;
+            Bitmap out = Bitmap.createBitmap(px, w, h,
+                    Bitmap.Config.ARGB_8888);
             recycleIfOther(composited, out);
             return out;
         } catch (Throwable e) {
@@ -2442,6 +2510,8 @@ public final class ImageEngine {
                     // 이중트림·흰 단추·소매 3줄·레이스를 마스크 안 옷
                     // 픽셀에만 입힌다(RefRepaint.finishDetails).
                     composited = applyLowerSkinGuard(composited, src);
+                    composited = applyUpperDarkGuard(composited, src,
+                            useMask, prompt);
                     if (lastReferenceAsIs) {
                         composited = finishReferenceDetails(composited, src,
                                 useMask, prompt);
@@ -2455,7 +2525,8 @@ public final class ImageEngine {
                                 lastProgressTotal > 0 ? lastProgressTotal : steps);
                     }
                     diagnosticContext = diagnosticContext + tokenDiag(prompt, negativePrompt)
-                            + lastPass2Diag + lastLowerGuardDiag + lastFinishDiag
+                            + lastPass2Diag + lastLowerGuardDiag + lastUpperGuardDiag
+                            + lastFinishDiag
                             + genDeltaHair(src, composited);
                     lastDiagnostic = runDiagnostic();
                     return composited;
@@ -2572,6 +2643,8 @@ public final class ImageEngine {
                     src, useMask, prompt, negativePrompt, token,
                     cropSize, steps, keepFace, detailPass);
             composited2 = applyLowerSkinGuard(composited2, src);
+            composited2 = applyUpperDarkGuard(composited2, src,
+                    useMask, prompt);
             if (lastReferenceAsIs) {
                 composited2 = finishReferenceDetails(composited2, src,
                         useMask, prompt);
@@ -2579,7 +2652,8 @@ public final class ImageEngine {
             if (lastProgressTotal > 0) lastProgressStep = lastProgressTotal;
             composited2 = trimBlackBorders(composited2);
             diagnosticContext = diagnosticContext + tokenDiag(prompt, negativePrompt)
-                    + lastPass2Diag + lastLowerGuardDiag + lastFinishDiag
+                    + lastPass2Diag + lastLowerGuardDiag + lastUpperGuardDiag
+                            + lastFinishDiag
                     + genDeltaHair(src, composited2);
             lastDiagnostic = runDiagnostic();
             return composited2;
@@ -3108,7 +3182,9 @@ public final class ImageEngine {
             Bitmap generated = inpaintCroppedMask(context, composited, mask2, box,
                     pass2Prompt, pass2Negative, pass2Strength, token, pass2Canvas,
                     pass2Steps, true, vSeedGeom, vSeedSkin, attempt >= 1,
-                    lower.contains("lace bra") || lower.contains("lace trim"),
+                    lower.contains("lace bra") || lower.contains("lace trim")
+                                || lower.contains("lace edge")
+                                || lower.contains("lace neckline"),
                     prompt);
             recycleQuietly(mask2);
             mask2 = null;
@@ -3139,8 +3215,12 @@ public final class ImageEngine {
             // (인페인팅 마스크는 원본 띠 그대로 써서 생성 강도는 유지).
             // 164 피클: 램프도 페더와 같은 32px로 맞춘다.
             Bitmap fullBand = drawBandMask(w, h, 0f, 0f, bandPts);
+            // 176: 띠 하단 직선 램프가 가슴 수평 절단선을 남겼다.
+            // 곡선 램프(중심 낮고 가장자리 높게)+56px로 눅인다.
             Bitmap blendMask = fullBand == null ? null
-                    : rampBandBottom(fullBand, bandBottom, PASS2_FEATHER_PX);
+                    : rampBandBottom(fullBand, bandBottom, 56,
+                            Math.round(wg[0] * w),
+                            Math.round(halfBottom * w));
             recycleIfOther(fullBand, blendMask);
             // 168: 합성 마스크에서도 중심 코어 밖 머리카락은 닫아
             // 페더가 머리 위로 생성 결과를 번지게 하지 않는다.
@@ -3277,30 +3357,21 @@ public final class ImageEngine {
      * 위·옆 가장자리는 건드리지 않는다(넥라인 경계는 또렷해야 한다).
      * bandBottomNorm은 띠 하단의 정규화 y(0~1)다.
      */
-    private static Bitmap rampBandBottom(Bitmap mask, float bandBottomNorm, int rampPx) {
+    private static Bitmap rampBandBottom(Bitmap mask, float bandBottomNorm,
+                                         int rampPx, int cxPx,
+                                         int halfBottomPx) {
         try {
             int w = mask.getWidth(), h = mask.getHeight();
             int bottomY = Math.max(0, Math.min(h, Math.round(bandBottomNorm * h)));
-            int topY = Math.max(0, bottomY - rampPx);
-            if (bottomY - topY < 2) return mask;
+            if (bottomY < 2) return mask;
             Bitmap copy = mask.copy(Bitmap.Config.ARGB_8888, true);
             if (copy == null) return mask;
-            int rows = bottomY - topY;
-            int[] px = new int[w * rows];
-            copy.getPixels(px, 0, w, 0, topY, w, rows);
-            for (int y = 0; y < rows; y++) {
-                // 아래 가장자리로 갈수록 0에 가까워지는 배율.
-                float scale = (rows - 1 - y) / (float) rows;
-                int row = y * w;
-                for (int x = 0; x < w; x++) {
-                    int v = px[row + x];
-                    int r = Math.round(((v >> 16) & 0xFF) * scale);
-                    int g = Math.round(((v >> 8) & 0xFF) * scale);
-                    int b = Math.round((v & 0xFF) * scale);
-                    px[row + x] = 0xFF000000 | (r << 16) | (g << 8) | b;
-                }
-            }
-            copy.setPixels(px, 0, w, 0, topY, w, rows);
+            int[] px = new int[w * h];
+            copy.getPixels(px, 0, w, 0, 0, w, h);
+            // 176: 곡선 하단 램프(RefRepaint.applyCurvedBandRamp).
+            RefRepaint.applyCurvedBandRamp(px, w, h, bottomY, cxPx,
+                    halfBottomPx, rampPx);
+            copy.setPixels(px, 0, w, 0, 0, w, h);
             return copy;
         } catch (Throwable e) {
             return mask;
@@ -4101,8 +4172,16 @@ public final class ImageEngine {
                 int i = y * w + x;
                 // v0.10.26: 얼굴 그대로면 턱선 위 픽셀은 무조건 원본이다.
                 // 생성 결과가 얼굴·머리카락·배경 상단을 바꿔도 합성에서 버린다.
+                // 176: 턱선 가로 직선에서 원본 100%로 점프하던 복원이
+                // 가슴 수평 사각 경계를 만들었다(175). 턱 위는 원본
+                // 그대로, 턱 아래 0.025 구간은 smoothstep으로 넘어간다.
                 if (ny < jaw) {
                     resPx[i] = origPx[i];
+                    continue;
+                }
+                float jawFactor = RefRepaint.jawBlendFactor(ny, jaw, 0.025f);
+                if (jawFactor < 1f) {
+                    resPx[i] = blend(origPx[i], resPx[i], jawFactor);
                     continue;
                 }
                 float nx = (float) x / w;
