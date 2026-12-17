@@ -1245,9 +1245,12 @@ public final class MainActivity extends Activity {
         }
         if (isImageGenRequest(text)) {
             String imagePrompt = extractImagePrompt(text);
-            db.addMessage("agent", ImageEngine.ready(this)
+            db.addMessage("agent", ImageEngine.readyFor(this, false)
                     ? "이미지 AI 화면을 열었어요. 말한 내용을 채워뒀으니 확인하고 그려주기 버튼을 눌러주세요."
-                    : "이미지 AI 화면을 열었어요. 먼저 사진 수정 모델(SD1.5 인페인팅, 약 1.75GB)을 한 번 받아주세요.");
+                    : "이미지 AI 화면을 열었어요. 먼저 그림 생성 모델(약 "
+                            + String.format(java.util.Locale.KOREA, "%.2fGB",
+                                    ImageEngine.modelBytesFor(false) / 1e9)
+                            + ")을 한 번 받아주세요.");
             Intent imageIntent = new Intent(this, ImageAiActivity.class);
             if (!imagePrompt.isEmpty()) imageIntent.putExtra("prompt", imagePrompt);
             startActivity(imageIntent);
@@ -4292,7 +4295,13 @@ public final class MainActivity extends Activity {
         if (text.length() <= 30 && text.contains("다운") && (text.contains("끝") || text.contains("됐"))) {
             StringBuilder status = new StringBuilder();
             status.append(LocalBrain.ready(this) ? "폰 두뇌는 준비됐어요. " : "폰 두뇌는 아직 준비 안 됐어요. ");
-            status.append(ImageEngine.ready(this) ? "이미지 AI 모델도 준비됐어요." : "이미지 AI 모델은 아직 안 받았어요.");
+            boolean inpaintReady = ImageEngine.readyFor(this, true);
+            boolean generalReady = ImageEngine.readyFor(this, false);
+            status.append(inpaintReady && generalReady
+                    ? "이미지 모델도 사진 수정·그림 생성 둘 다 준비됐어요."
+                    : inpaintReady ? "이미지 모델은 사진 수정만 준비됐고 그림 생성 모델은 아직 안 받았어요."
+                    : generalReady ? "이미지 모델은 그림 생성만 준비됐고 사진 수정 모델은 아직 안 받았어요."
+                    : "이미지 모델은 아직 안 받았어요.");
             return status.toString();
         }
         if (text.startsWith("기억해") && !text.trim().endsWith("?")) {
