@@ -522,6 +522,8 @@ public final class ImageEngine {
     /** 156: 의도 플래그(translator가 설정). pass2는 단어가 아니라 의도로 건다. */
     public static volatile boolean lastSexyRequested = false;
     public static volatile boolean lastReferenceAsIs = false;
+    /** 178: "참고 옷처럼 입기" 버튼으로 시작한 작업인지. */
+    public static volatile boolean lastRefButton178 = false;
     /** 158 재검증 진단: 손목 띠 옷 비율과 적용된 트림 경계. -1이면 미측정. */
     public static volatile float lastRefWristClothRatio = -1f;
     public static volatile float lastRefTrimBoundary = -1f;
@@ -1618,7 +1620,8 @@ public final class ImageEngine {
                                 "·maskShrink%%=%.1f", lastRefMaskShrinkPct)
                         : "")
                 + lastCompositeDiag + lastStepSecDiag;
-        return String.format(java.util.Locale.US,
+        return " · " + RefWear.diagnostic(lastRefButton178, lastReferenceAsIs, lastExampleDesc)
+                + String.format(java.util.Locale.US,
                 " · promptTok≈%d · negTok≈%d · example=%s · lookId=%s · keepFace=%s"
                         + " · wristCloth=%.2f · trimB=%.2f · armFill%%=%.1f · armHairSkip%%=%.1f"
                         + " · collarBandOpen%%=%.1f · shoulderBandOpen%%=%.1f · armOpen%%=%.1f"
