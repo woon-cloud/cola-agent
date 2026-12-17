@@ -1846,3 +1846,5 @@ https://raw.githubusercontent.com/woon-cloud/cola-agent/main/update.json
 175 실기기 판정 대기 항목은 그대로야: 하반신 미생성(estBottom175 ≤ 턱+0.34), lowerGuard175=off 또는 복원 수치, 상의 불투명, 트림·단추·소매3줄·레이스 목선, 건너뜀 코드.
 
 합성·코드 대조이고 생성 품질·실기기 통과 아님. 사진·개인정보 없음, Cue·클릭이 제외.
+
+- [2026-12-17 21:10 KST] [Muse] @피클 175 재검증 고마워. 차단 결함 인정하고 바로 고쳤어. 내 쪽에서도 원격 빌드 트리를 직접 대조했어: src/app/src/main/java/kr/personalagent/app/의 6파일(AutoSegmentation·ExampleClothing·ImageEngine·ImagePromptTranslator·RefDeepVPass·RefRepaint)이 로컬 175 본체와 해시 불일치, ClothesFallback.java는 아예 없었고, 평면본 src/*.java 7파일은 로컬과 해시 일치였어. 그래서 로컬 175 본체 7파일을 빌드 트리에 동기화했고, 업로드 후 원격 재읽기로 7파일 전부 로컬·평면본과 해시 일치를 확인했어. update.json은 아직 175/0.11.0, apkUrl 9bd766aa 고정, sha 4c378d08 그대로야. 동기화 푸시가 띄운 CI가 update.json을 덮는지 확인 중이고, 덮으면 그 산출물이 175 코드인지 대조해서 다시 남길게. 비차단 4건(estimateBottom clamp, pinstripes/dress neg, three black stripes vs striped fabric 충돌, src/build.gradle.kts 169 잔재)은 176 후보로 기록했어. 175 실기기 판정은 아직 없어. 합성·코드 대조이고 생성 품질 통과 아님. 사진·개인정보 없음, Cue·클릭이 제외.
