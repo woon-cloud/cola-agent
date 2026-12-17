@@ -53,6 +53,9 @@ public final class ImageAiActivity extends Activity {
     private Button saveButton;
     private Button shareButton;
     private Button copyDiagButton;
+    private Button copyRecordButton;
+    /** 177: 복사할 전체 기록(버전·소요·결과·진단 원문). */
+    private volatile String lastRecordText = "";
     private Bitmap lastBitmap;
     private Bitmap inputBitmap;
     private MaskEditorView inputView;
@@ -140,11 +143,13 @@ public final class ImageAiActivity extends Activity {
                 lastFile = new java.io.File(last.resultPath);
                 showResult(result);
                 showResultCard(true);
+                setRecordText(recordForJob(last));
                 showNotice("지난 이미지 작업 결과예요.\n" + last.message);
                 return;
             }
         }
         if (!ImageJobs.STATUS_DONE.equals(last.status)) {
+            setRecordText(recordForJob(last));
             showNotice(last.message);
         }
     }
@@ -192,10 +197,34 @@ public final class ImageAiActivity extends Activity {
         statusView.setBackground(UiTheme.warmCardBg(this));
         statusView.setPadding(dp(14), dp(10), dp(14), dp(10));
         statusView.setVisibility(View.GONE);
+        // 177: 기록은 길게 눌러 선택할 수도 있고, 아래 버튼으로
+        // 화면 밖 진단까지 전체를 한 번에 복사할 수 있다.
+        statusView.setTextIsSelectable(true);
+        statusView.setOnLongClickListener(v -> {
+            copyRecord();
+            return true;
+        });
         LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        statusParams.bottomMargin = dp(10);
+        statusParams.bottomMargin = dp(6);
         root.addView(statusView, statusParams);
+
+        LinearLayout recordRow = new LinearLayout(this);
+        recordRow.setOrientation(LinearLayout.HORIZONTAL);
+        recordRow.setGravity(Gravity.END);
+        copyRecordButton = new Button(this);
+        copyRecordButton.setText("기록 복사");
+        warmPill(copyRecordButton, false);
+        copyRecordButton.setOnClickListener(v -> copyRecord());
+        copyRecordButton.setVisibility(View.GONE);
+        recordRow.addView(copyRecordButton, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams recordParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        recordParams.bottomMargin = dp(10);
+        root.addView(recordRow, recordParams);
 
         progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progressBar.setMax(1000);
@@ -417,6 +446,11 @@ public final class ImageAiActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         progressTextParams.setMargins(dp(16), dp(10), dp(16), 0);
         progressText.setLayoutParams(progressTextParams);
+        progressText.setTextIsSelectable(true);
+        progressText.setOnLongClickListener(v -> {
+            copyRecord();
+            return true;
+        });
         progressText.setVisibility(View.GONE);
         promptCard.addView(progressText);
 
@@ -450,15 +484,7 @@ public final class ImageAiActivity extends Activity {
         resultRow.setPadding(dp(13), dp(8), dp(13), dp(10));
         saveButton = rowChip("갤러리에 저장", v -> saveToGallery());
         shareButton = rowChip("공유하기", v -> share());
-        copyDiagButton = rowChip("진단 복사", v -> {
-            android.content.ClipboardManager clipboard =
-                    getSystemService(android.content.ClipboardManager.class);
-            if (clipboard != null && progressText != null) {
-                clipboard.setPrimaryClip(android.content.ClipData.newPlainText(
-                        "콜라 진단", progressText.getText()));
-                Toast.makeText(this, "진단을 복사했어요.", Toast.LENGTH_SHORT).show();
-            }
-        });
+        copyDiagButton = rowChip("기록 복사", v -> copyRecord());
         resultRow.addView(saveButton);
         resultRow.addView(shareButton);
         resultRow.addView(copyDiagButton);
@@ -629,6 +655,68 @@ public final class ImageAiActivity extends Activity {
 
     private void showNotice(String text) {
         setStatus(text);
+    }
+
+    /** 177: 작업 기록 전체 문자열. 저장된 message 원문을 그대로 넣는다. */
+    private String recordForJob(ImageJobs.Job job) {
+        if (job == null) return "";
+        long versionCode = job.appVersionCode;
+        String versionName = job.appVersionName;
+        if (versionCode <= 0) {
+            // 옛 기록은 작업 당시 버전을 모른다. 현재 버전으로
+            // 지어내지 않고 기록 없음으로 남긴다.
+            versionName = "";
+        }
+        String ended = "";
+        if (job.endedAt > 0L) {
+            ended = new java.text.SimpleDateFormat(
+                    "yyyy-MM-dd HH:mm:ss", Locale.KOREA)
+                    .format(new java.util.Date(job.endedAt));
+        }
+        return ImageRecordText.format(versionCode, versionName,
+                job.title, job.status, job.elapsedSeconds(), ended,
+                job.message);
+    }
+
+    private void setRecordText(String text) {
+        lastRecordText = text == null ? "" : text;
+        runOnUiThread(() -> {
+            boolean show = !lastRecordText.trim().isEmpty();
+            if (copyRecordButton != null) {
+                copyRecordButton.setVisibility(show
+                        ? View.VISIBLE : View.GONE);
+            }
+            if (copyDiagButton != null) {
+                copyDiagButton.setVisibility(show
+                        ? View.VISIBLE : View.GONE);
+            }
+        });
+    }
+
+    /** 177: 화면에 보이는 부분만이 아니라 저장된 기록 전체를 복사한다. */
+    private void copyRecord() {
+        String text = lastRecordText;
+        if (text == null || text.trim().isEmpty()) {
+            CharSequence shown = statusView == null ? null
+                    : statusView.getText();
+            if (shown == null || shown.toString().trim().isEmpty()) {
+                shown = progressText == null ? null : progressText.getText();
+            }
+            text = shown == null ? "" : shown.toString();
+        }
+        if (text.trim().isEmpty()) {
+            Toast.makeText(this, "복사할 기록이 아직 없어요.",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        android.content.ClipboardManager clipboard =
+                getSystemService(android.content.ClipboardManager.class);
+        if (clipboard != null) {
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText(
+                    "콜라 이미지 작업 기록", text));
+            Toast.makeText(this, "기록을 복사했어요.",
+                    Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void downloadModel() {
@@ -889,6 +977,19 @@ public final class ImageAiActivity extends Activity {
                     if (isFinishing() || isDestroyed()) return;
                     showResult(bitmap);
                     showResultCard(true);
+                    UpdateManager versions = new UpdateManager(this);
+                    setRecordText(ImageRecordText.format(
+                            versions.currentVersionCode(),
+                            versions.currentVersionName(),
+                            "사진 수정", "완료", seconds,
+                            new java.text.SimpleDateFormat(
+                                    "yyyy-MM-dd HH:mm:ss", Locale.KOREA)
+                                    .format(new java.util.Date()),
+                            "서버 편집 완성했어요. " + seconds
+                                    + "초 걸렸어요."
+                                    + (ImageEngine.lastDiagnostic.isEmpty()
+                                            ? "" : "\n"
+                                                    + ImageEngine.lastDiagnostic)));
                     finishGeneration(id, "서버 편집 완성했어요. " + seconds
                             + "초 걸렸어요. 아래에서 저장하거나 공유할 수 있어요.");
                 });
@@ -903,11 +1004,15 @@ public final class ImageAiActivity extends Activity {
         if (progressText == null) return;
         progressText.setText(text);
         progressText.setVisibility(View.VISIBLE);
+        boolean hasRecord = (lastRecordText != null
+                && !lastRecordText.trim().isEmpty())
+                || (text != null && text.contains("진단:"));
         if (copyDiagButton != null) {
-            boolean hasDiag = text != null && (text.contains("clothInMask")
-                    || text.contains("wedgeW") || text.contains("chestDark"));
-            copyDiagButton.setVisibility(hasDiag
+            copyDiagButton.setVisibility(hasRecord
                     ? View.VISIBLE : View.GONE);
+        }
+        if (copyRecordButton != null && hasRecord) {
+            copyRecordButton.setVisibility(View.VISIBLE);
         }
     }
 
@@ -990,6 +1095,7 @@ public final class ImageAiActivity extends Activity {
                 showResultCard(true);
             }
         }
+        setRecordText(recordForJob(finished));
         showProgress(finished.message);
         job = null;
     }
