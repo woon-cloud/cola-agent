@@ -86,6 +86,66 @@ public final class RefRepaint {
     }
 
     /**
+     * 168델타 P0②: 마스크 상단 곡선. 턱선 가로 직선이 목 아래 사각
+     * 경계를 만들었다. 상단은 목·어깨 피부 경계를 따라 중심(목)에서
+     * jaw+0.015, 어깨 쪽(|dx|>=0.95 얼굴폭)에서 jaw+0.060으로
+     * 내려가는 곡선이다. 항상 jawY보다 아래라 maskTop>=jawY이고
+     * 얼굴(faceInMask=0)은 열리지 않는다. 반환은 세로 정규화 y.
+     */
+    public static float neckMaskTopY(float jawY, float adxFaceW) {
+        float t = smoothstep(0.25f, 0.95f, Math.abs(adxFaceW));
+        return jawY + 0.015f + 0.045f * t;
+    }
+
+    /** 곡선 상단 아래인지. 옷 실루엣 픽셀은 호출측이 예외로 둔다. */
+    public static boolean belowNeckCurve(float ny, float jawY, float adxFaceW) {
+        return ny >= neckMaskTopY(jawY, adxFaceW);
+    }
+
+    /**
+     * 168델타 P0①: 전완존 피부 칠 허용 판정. 옷 마스크가 있으면
+     * 옷 실루엣 안쪽만 칠한다(배경 칠함 방지). 옷 마스크가 없으면
+     * 원본이 옷처럼 보일 때만(어둡고 초록 배경·피부가 아님) 칠한다.
+     */
+    public static boolean forearmPaintAllowed(int originalPixel,
+                                              boolean clothesOpen,
+                                              boolean hasClothesMask) {
+        if (hasClothesMask) return clothesOpen;
+        if (isSkinLikePixel(originalPixel)) return false;
+        int r = (originalPixel >> 16) & 0xFF;
+        int g = (originalPixel >> 8) & 0xFF;
+        int b = originalPixel & 0xFF;
+        if (g > r + 15 && g > b + 10) return false; // 초록 배경
+        int lum = (r * 77 + g * 151 + b * 28) >> 8;
+        return lum < 200; // 밝은 배경·벽은 전완 피부로 칠하지 않는다
+    }
+
+    /**
+     * 168델타 P2⑥: 네이티브 스레드 A/B. 기본 6 유지 근거: 167 실기기
+     * 1076초 완주가 6스레드 기록이고, 더 늘리면 발열·메모리 대역폭
+     * 경합만 늘 수 있어 실측 없이 기본을 바꾸지 않는다. 설정값
+     * image_native_threads가 4/6/8이면 그 값을, 아니면 기본 6을 쓴다.
+     */
+    public static final int NATIVE_THREADS_DEFAULT = 6;
+    public static int nativeThreadsForPref(int pref) {
+        return (pref == 4 || pref == 6 || pref == 8)
+                ? pref : NATIVE_THREADS_DEFAULT;
+    }
+
+    /** 168델타 P2⑥: 크기별 스텝초 기록 키. 패스(크기)를 섞지 않는다. */
+    public static String stepSecondsKey(int size) {
+        return "image_step_sec_" + size;
+    }
+
+    /** 실제 실행 스텝 근사: 네이티브 총스텝이 있으면 그 값, 없으면 요청×강도. */
+    public static int effectiveSteps(int requestedSteps, float strength,
+                                     int nativeTotal) {
+        if (nativeTotal > 0) return nativeTotal;
+        return Math.max(1, Math.round(requestedSteps
+                * Math.max(0.05f, Math.min(1f, strength))));
+    }
+
+    /**
      * 164 피클 처방: 단색 채움 대신 원본 휘도를 압축 보존하는 tint.
      * 목표색 채널 비율(색 방향)은 그대로 두고, 밝기만 원본 휘도에 따라
      * 0.82~1.18배로 흔들어 옷 주름·명암이 init 조건에 남게 한다.
@@ -254,7 +314,8 @@ public final class RefRepaint {
      *     선이 있어야 모델이 그 자리를 따라 그린다.
      * 마스크 밖은 건드리지 않는다. 피부처럼 보이는 원본 픽셀은 덮지
      * 않는다(원래 피부 유지).
-     * 반환 {바꾼 픽셀, V피부, 전완피부, 플래킷/트림/단추, 피부 유지, 옷 tint}.
+     * 반환 {바꾼 픽셀, V피부, 전완피부, 플래킷/트림/단추, 피부 유지, 옷 tint,
+     * 전완차단(배경이라 안 칠함)}.
      * 입력이 어긋나면 전부 0(호출측이 중화로 폴백).
      */
     public static long[] scaffold(int[] initPx, int[] maskPx, int w, int h,
@@ -273,11 +334,31 @@ public final class RefRepaint {
                                   boolean shortSleeves, boolean deepV,
                                   boolean buttonShirt, boolean stripeTrim,
                                   boolean whiteButtons, boolean laceBra) {
-        long[] counts = new long[6];
+        return scaffold(initPx, maskPx, w, h, clothColor, skinColor,
+                cx, jawY, faceW, shortSleeves, deepV, buttonShirt,
+                stripeTrim, whiteButtons, laceBra, null, false);
+    }
+
+    /**
+     * 168델타: clothesPx(옷 마스크, init와 같은 크기)가 있으면 전완존
+     * 피부 칠을 옷 실루엣 안쪽으로 제한하고, vWide면 V 쐐기를 넓힌다
+     * (pass2 에스컬레이션·pass2 스캐폴드 공용).
+     */
+    public static long[] scaffold(int[] initPx, int[] maskPx, int w, int h,
+                                  int clothColor, int skinColor,
+                                  float cx, float jawY, float faceW,
+                                  boolean shortSleeves, boolean deepV,
+                                  boolean buttonShirt, boolean stripeTrim,
+                                  boolean whiteButtons, boolean laceBra,
+                                  int[] clothesPx, boolean vWide) {
+        long[] counts = new long[7];
         if (initPx == null || maskPx == null || w <= 0 || h <= 0
                 || initPx.length != w * h || maskPx.length != w * h
-                || faceW <= 0.02f || faceW > 0.80f
-                || cx < 0f || cx > 1f || jawY < -0.30f || jawY > 0.95f) {
+                // 168델타: pass2 띠 크롭에서는 턱이 크롭 위쪽 밖(jawY 음수)
+                // 일 수 있고 얼굴폭이 크롭의 80%를 넘을 수도 있다. 종전
+                // 범위면 큰 사진에서 스캐폴드가 통째로 폴백으로 떨어졌다.
+                || faceW <= 0.02f || faceW > 0.95f
+                || cx < -0.20f || cx > 1.20f || jawY < -0.60f || jawY > 0.95f) {
             return counts;
         }
         float faceH = faceW * w / (float) h;
@@ -286,8 +367,9 @@ public final class RefRepaint {
         // 깊이 1.00→1.15×얼굴폭. 마스크 안쪽만 칠하므로 얼굴·머리
         // 보호는 마스크 쪽(168 hair 보호)이 맡는다.
         float vTop = jawY + 0.02f * faceH;
-        float vApex = jawY + (deepV ? 1.15f : 1.00f) * faceH;
-        float vHalfTop = 0.34f * faceW;
+        float vApex = jawY + (vWide ? 1.30f : deepV ? 1.15f : 1.00f) * faceH;
+        float vHalfTop = (vWide ? 0.38f : 0.34f) * faceW;
+        boolean hasClothes = clothesPx != null && clothesPx.length == w * h;
         float forearmTop = jawY + 0.55f * faceH;
         float placketTop = vApex - 0.06f * faceH;
         float placketHalfPx = Math.max(1.0f, w * 0.0035f);
@@ -318,11 +400,22 @@ public final class RefRepaint {
                     float t = Math.min(1f, (ny - forearmTop) / (0.90f * faceH));
                     float outer = faceW * (1.05f - 0.35f * t);
                     if (adx > outer) {
+                        // 168델타 P0①: 전완 피부는 옷 실루엣 안쪽만.
+                        // 배경 픽셀은 칠하지 않고 원본 그대로 둔다.
+                        boolean clothesOpen = hasClothes
+                                && maskOpen(clothesPx[i]);
+                        if (!forearmPaintAllowed(initPx[i], clothesOpen,
+                                hasClothes)) {
+                            counts[6]++;
+                            continue;
+                        }
                         paint = tintCompressed(initPx[i], skinColor);
                         zone = 2;
                     }
                 }
-                if (deepV && ny >= vTop && ny <= vApex) {
+                // 168델타 P0②: V 피부 쐐기 상단도 목 곡선을 따른다.
+                if (deepV && ny >= vTop && ny <= vApex
+                        && belowNeckCurve(ny, jawY, adx / faceW)) {
                     float t = (ny - vTop) / Math.max(0.0001f, vApex - vTop);
                     float half = vHalfTop * (1f - t);
                     if (adx <= half) {
@@ -389,6 +482,8 @@ public final class RefRepaint {
                 float nx = (x + 0.5f) / w;
                 float adx = Math.abs(nx - cx);
                 if (adx > half) continue;
+                // 168델타 P0②: 씨앗 상단도 목 곡선 아래만 칠한다.
+                if (!belowNeckCurve(ny, jawY, adx / faceW)) continue;
                 int i = y * w + x;
                 if (isSkinLikePixel(initPx[i])) continue;
                 float u = half <= 0.0001f ? 1f : adx / half;
