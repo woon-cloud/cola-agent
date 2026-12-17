@@ -234,6 +234,38 @@ public final class RefDeepVPass {
         return p2 >= p1 + 5.0;
     }
 
+    /**
+     * 171 가슴골 합격선 1.0 → 172 실물 보정 0.90.
+     * 171 실기기에서 가슴골이 실제로 생긴 판이 p2 0.91·p2b 0.99였는데
+     * 1.0 기준이라 지표미달로 p2b 재시도(568초)를 한 번 더 돌았다.
+     * 가슴골이 없던 170은 0.79였다. 생김(0.91)과 없음(0.79) 사이인
+     * 0.90을 합격선으로 두면 시간만 먹는 재시도를 줄이면서 170형
+     * 골 소실 채택은 계속 막는다.
+     */
+    public static final double CLEAV_DIP_MEET = 0.90;
+
+    /** V피부·chestDark·cleavDip 동시 합격(170: 앞 둘만 봐 골 없는 판 채택). */
+    public static boolean metricsMeetFull(double vSkinPct, double chestDarkPct,
+                                          double cleavDip) {
+        return metricsMeetVSkin(vSkinPct, chestDarkPct)
+                && !Double.isNaN(cleavDip) && cleavDip >= CLEAV_DIP_MEET;
+    }
+
+    /**
+     * 171 채택: cleavDip가 합격선 아래로 p1보다 0.10 넘게 나빠지면
+     * V피부 점수가 좋아져도 채택하지 않는다(170 p1 1.14→p2b 0.79
+     * 채택이 골 소실의 직접 원인). 그 외는 기존 V피부 규칙.
+     */
+    public static boolean pass2AdoptFull(double p1VSkin, double p1ChestDark,
+                                         double p1CleavDip,
+                                         double p2VSkin, double p2ChestDark,
+                                         double p2CleavDip) {
+        if (!Double.isNaN(p1CleavDip) && !Double.isNaN(p2CleavDip)
+                && p2CleavDip < CLEAV_DIP_MEET
+                && p2CleavDip < p1CleavDip - 0.10) return false;
+        return pass2AdoptVSkin(p1VSkin, p1ChestDark, p2VSkin, p2ChestDark);
+    }
+
     /** 참고 모드 + 상의 + 깊은V + 가슴골일 때 2패스를 연다.
      *  160: 분석기가 shirt가 아닌 top/short sleeves로 낸 판에서도
      *  게이트가 조용히 닫혀 pass2가 아예 안 돌던 구멍을 연다. */
@@ -380,16 +412,24 @@ public final class RefDeepVPass {
                 : "uniform " + color + " cotton fabric");
         phrases.add("deep plunging V-neckline");
         phrases.add("visible cleavage gathered at center");
-        phrases.add("bare skin at the neckline");
+        // 171: 170은 V만 열리고 중앙 골이 없었다(cleavDip 0.79).
+        // 골 음영·모임을 pass2 프롬프트에 직접 넣는다.
+        phrases.add("large full breasts pressed together");
+        phrases.add("deep shadow groove between breasts");
         // 168: 1패스에 실제로 있는 레이스 브라·검정 트림만 상속한다.
         // 167은 pass2에서 둘 다 사라져 넥라인이 민무늬로 닫혔다.
         if (lower.contains("lace bra")) {
-            phrases.add("black lace bra edge at the neckline");
+            phrases.add("lace bra edge at the neckline");
         } else if (hasLaceEdge(lower)) {
             phrases.add("thin lace neckline edge");
         }
-        if (lower.contains("stripe")) {
-            phrases.add("double black stripe trim along the neckline");
+        // 171: 1패스 문구는 "trim lines"라 stripe 검사에 안 걸려
+        // pass2에서 트림이 사라졌다. 두 표기 모두 상속한다.
+        if (lower.contains("stripe") || lower.contains("trim lines")) {
+            phrases.add("two black trim lines on placket");
+        }
+        if (lower.contains("three black stripes")) {
+            phrases.add("cuffs, three black stripes, gray gaps");
         }
         phrases.add("soft natural skin");
         StringBuilder out = new StringBuilder();
@@ -434,24 +474,27 @@ public final class RefDeepVPass {
         // 앞단 예약: 과노출·하반신 가드는 어떤 예산에서도 빠지지 않는다.
         phrases.add("exposed nipples");
         phrases.add(P2_LOWER_GUARD_NEG);
+        // 171: 170 p2 neg는 예산 74에서 잘려 high neckline·flat chest가
+        // 아예 안 들어갔다. 가슴골 반대 방향을 색 방향보다 앞에 둔다.
+        phrases.add("high neckline, closed shirt, flat chest, small bust");
+        phrases.add("off-shoulder, strapless");
         if (gray) {
             // 163 실패 방향(흰 셔츠)과 검은 오프숄더 방향을 먼저 막는다.
             // 168: "dark clothing"은 dark gray 긍정과 정면 충돌해 뺐다.
             // 검정 트림 신호가 있으면 black fabric/sleeves가 트림·소매
             // 줄무늬까지 눌러서, 옷 전체가 검어지는 방향만 막는다.
             // 167 검정/회색 혼합은 patchy/two-tone으로 따로 막는다.
-            phrases.add("white shirt, light blue shirt, pale blue blouse");
+            phrases.add("white shirt, navy blue shirt, charcoal shirt");
             // 168델타 P0③: 검정 네거티브를 '옷 전체 검정'으로 좁힌다.
             // black shirt/fabric/sleeves는 검정 이중 줄무늬 트림·소매줄까지
             // 눌렀다. 트림은 positive double black stripe trim이 유지한다.
             phrases.add("all-black shirt, entirely black garment, "
+                    + "black sleeves, black shoulders, pinstripes, "
+                    + "vertical stripes, striped fabric, dress, "
                     + "patchy two-tone fabric");
         }
         if (shortSleeves) phrases.add("long sleeves");
-        phrases.add("off-shoulder, strapless, one shoulder");
-        phrases.add("high neckline, turtleneck, crew neck, closed shirt");
-        phrases.add("flat chest, small bust, modest bust");
-        phrases.add("t-shirt, modest");
+        phrases.add("turtleneck, crew neck, modest bust, t-shirt, modest");
         phrases.add("sleeveless, exposed bra, bra as outerwear");
         if (!hasLaceEdge(lower)) phrases.add("sheer, see-through");
         phrases.add("blurry, deformed, plastic");
