@@ -87,6 +87,13 @@ public final class ImagePromptTranslator {
 
     public static Result translate(Context context, String instruction, boolean hasPhoto,
                                    String stylePrompt, String exampleDesc) {
+        return translate(context, instruction, hasPhoto, stylePrompt, exampleDesc, false);
+    }
+
+    /** 178: 버튼 실행이면 텍스트 분류와 무관하게 참고옷 모드를 결정적으로 켠다. */
+    public static Result translate(Context context, String instruction, boolean hasPhoto,
+                                   String stylePrompt, String exampleDesc,
+                                   boolean forceReference) {
         String text = instruction == null ? "" : instruction.trim();
         if (text.isEmpty()) return new Result("", "기본 변환");
         // 미성년자 관련 성적 내용은 설정과 무관하게 절대 차단한다.
@@ -103,14 +110,15 @@ public final class ImagePromptTranslator {
         //      - 섹시룩은 130에서 실기기로 검증된 기존 경로(SEXY_CORE·넥라인 쐐기 2패스)를 그대로 쓴다.
         //        지금 잘 도는 경로를 사전 값으로 갈아치우면 재질·넥라인이 다시 흔들리기 때문이다.
         //      - 속옷 명시·성인 노출 지시는 종전 전용 경로를 유지한다.
-        OutfitPrompt.Result outfit = outfitFor(text, exampleDesc, hasPhoto);
+        OutfitPrompt.Result outfit = outfitFor(text, exampleDesc, hasPhoto, forceReference);
         // 154: 참고옷이 셔츠/니트 상의라 기본룩을 금지한 경우 lookId가 비어 있어도
         // 참고 garment로 조립된 프롬프트를 버리지 않는다(버리면 사전 경로로 새어
         // 참고옷이 통째로 사라진다).
         // 155: 분석기 top이 generic "top"이면 refGarment 게이트를 못 통과해
         // 기본 스타일(깊은V 레이스 긴소매 원피스)로 떨어지던 구멍을 닫는다.
         // 참고옷 그대로 지시에서는 룩이 비어도 참고 조립 프롬프트를 쓴다.
-        boolean refMode = isReferenceAsIs(text, exampleDesc);
+        boolean refMode = (forceReference && exampleDesc != null && !exampleDesc.trim().isEmpty())
+                || isReferenceAsIs(text, exampleDesc);
         boolean refGarment = outfit != null && outfit.lookId.isEmpty()
                 && exampleDesc != null && !exampleDesc.trim().isEmpty()
                 && (outfit.positive.contains("shirt") || outfit.positive.contains("blouse")
@@ -386,7 +394,8 @@ public final class ImagePromptTranslator {
                 exampleDesc);
         Result out = new Result(withQuality(english, text, hasPhoto, exampleDeepV),
                 negativePrompt(text, hasPhoto, exampleDesc), source);
-        out.referenceAsIs = isReferenceAsIs(text, exampleDesc);
+        out.referenceAsIs = (forceReference && exampleDesc != null && !exampleDesc.trim().isEmpty())
+                || isReferenceAsIs(text, exampleDesc);
         out.sexyRequested = !out.referenceAsIs && isSexyClothing(text);
         ImageEngine.lastSexyRequested = out.sexyRequested;
         ImageEngine.lastReferenceAsIs = out.referenceAsIs;
@@ -397,11 +406,13 @@ public final class ImagePromptTranslator {
      * 133: 옷 변경 지시·참고 옷을 룩 사전 조립기에 넘긴다.
      * 옷과 무관한 지시(배경·표정)와 속옷 명시·성인 노출 지시는 넘기지 않는다(종전 경로 유지).
      */
-    private static OutfitPrompt.Result outfitFor(String text, String exampleDesc, boolean hasPhoto) {
+    private static OutfitPrompt.Result outfitFor(String text, String exampleDesc, boolean hasPhoto,
+                                                 boolean forceReference) {
         // 옷 지시일 때만 사전 조립기를 쓴다. "배경 바꿔"·"웃는 표정"에 참고 옷 사진이
         // 붙어 있어도 옷 프롬프트로 갈아치우면 안 되기 때문이다.
         String t = text == null ? "" : text.trim();
-        if (!t.isEmpty() && !isClothingChange(t)) return null;
+        // 178: 버튼 실행은 옷 변경 지시로 확정한다. 분류가 빗나가도 참고옷을 버리지 않는다.
+        if (!forceReference && !t.isEmpty() && !isClothingChange(t)) return null;
         if (!isClothingChange(t) && (exampleDesc == null || exampleDesc.trim().isEmpty())) {
             return null;
         }
@@ -427,7 +438,7 @@ public final class ImagePromptTranslator {
         // 157(승운님 캡처 방향): 참고옷 그대로여도 참고옷 자체의 깊은 V·가슴골은
         // 반영한다. 강등하면 단정한 일반 셔츠로 닫혀 참고옷과 달라진다.
         // 레이스·원피스·긴소매 변환 차단은 OutfitPrompt 참고 상의 가드가 맡는다.
-        req.referenceAsIs = isReferenceAsIs(t, req.exampleDesc);
+        req.referenceAsIs = forceReference || isReferenceAsIs(t, req.exampleDesc);
         req.gender = "";              // 화면 토글 없이 지시 문구·참고 옷 분석으로만 판단한다
         req.lookId = null;
         req.hasPhoto = hasPhoto;
