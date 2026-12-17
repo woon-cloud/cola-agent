@@ -410,9 +410,14 @@ public final class RefRepaint {
                 if (isSkinLikePixel(initPx[i])) { counts[4]++; continue; }
                 int paint = tintCompressed(initPx[i], clothColor);
                 int zone = 0;
-                if (shortSleeves && ny > forearmTop) {
+                // 170: 전완 피부존이 아래로 갈수록 안쪽으로 좁아져
+                // 허리·배까지 피부로 칠해 크롭탑을 씨앗으로 만들었다
+                // (169 베이지 크롭·배 노출). 전완은 소매 아래 구간만,
+                // 몸통 중앙(adx<=0.88얼굴폭)은 끝까지 옷으로 둔다.
+                if (shortSleeves && ny > forearmTop
+                        && ny < jawY + 1.45f * faceH) {
                     float t = Math.min(1f, (ny - forearmTop) / (0.90f * faceH));
-                    float outer = faceW * (1.05f - 0.35f * t);
+                    float outer = faceW * Math.max(0.88f, 1.05f - 0.17f * t);
                     if (adx > outer) {
                         // 168델타 P0①: 전완 피부는 옷 실루엣 안쪽만.
                         // 배경 픽셀은 칠하지 않고 원본 그대로 둔다.
