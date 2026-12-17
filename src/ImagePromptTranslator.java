@@ -216,9 +216,11 @@ public final class ImagePromptTranslator {
                         // white buttons를 낸다. 164에서 흰 셔츠 우려로 막았지만
                         // 참고옷 실제 디테일이고, 색은 맨 앞 dark gray와
                         // uniform 문구가 고정한다. 신호 없으면 지어내지 않는다.
+                        // 172: 흰 단추 신호가 있는데도 검정 단추로
+                        // 재생성됐다. large로 키워 단추 색을 못 박는다.
                         compact.append(("white".equals(refColor)
                                 || exLow.contains("white buttons"))
-                                ? ", white buttons" : ", buttons");
+                                ? ", large white buttons" : ", buttons");
                         // 168 색 통일: 한 가지 색 천임을 반복해 얼룩을 막는다.
                         // 170: 트림이 있어도 색 통일 문구를 유지한다.
                         // 169에서 이 문구가 빠져 베이지로 밀렸다.
@@ -262,6 +264,13 @@ public final class ImagePromptTranslator {
                         // 조건에 걸리지 않아 토큰이 사라졌다.
                         if (exLow.contains("lace bra")
                                 || exLow.contains("lace trim")) {
+                            compact.append(
+                                    ", lace bra edge at the neckline");
+                        } else if (exLow.contains("stripe")
+                                && exLow.contains("cuff")) {
+                            // 172 폴백: 레이스 검출이 0이어도 깊은V+
+                            // 이중트림+소매줄 조합은 참고옷의 레이스
+                            // 브라가 V에 드러나는 형태라 테두리를 넣는다.
                             compact.append(
                                     ", lace bra edge at the neckline");
                         } else if (genericFallback || exLow.contains("lace")) {
@@ -309,6 +318,10 @@ public final class ImagePromptTranslator {
                 // black shirt/fabric/sleeves가 검정 이중 줄무늬 트림까지
                 // 눌렀다. 트림은 positive가 유지한다.
                 neg161 = (RefDeepVPass.isShortSleeves(positive) ? "long sleeves, " : "")
+                        // 172: 흰 단추 목표인데 검정 단추로 나왔다.
+                        + (positive.toLowerCase(Locale.ROOT)
+                                .contains("white buttons")
+                                ? "black buttons, " : "")
                         + "crop top, bare midriff, beige shirt, white shirt, "
                         + "navy blue shirt, charcoal shirt, dark navy fabric, "
                         + "all-black shirt, black sleeves, black shoulders, "
