@@ -201,7 +201,9 @@ public final class ImagePromptTranslator {
                         if (!colorWord.isEmpty()) compact.append(colorWord).append(' ');
                         compact.append(noun);
                         if (refShort) {
-                            compact.append(", short sleeves, shoulder seam on shoulders, shirt over shoulders");
+                            // 171: 소매 색도 참고 명도 그대로(light gray면 소매도 light gray).
+                            compact.append(", ").append(refColor.isEmpty() ? "gray" : refColor)
+                                    .append(" short sleeves");
                         } else if (refLong) {
                             compact.append(", long sleeves, shoulder seam on shoulders, shirt over shoulders");
                         } else {
@@ -214,13 +216,17 @@ public final class ImagePromptTranslator {
                         // white buttons를 낸다. 164에서 흰 셔츠 우려로 막았지만
                         // 참고옷 실제 디테일이고, 색은 맨 앞 dark gray와
                         // uniform 문구가 고정한다. 신호 없으면 지어내지 않는다.
+                        // 172: 흰 단추 신호가 있는데도 검정 단추로
+                        // 재생성됐다. large로 키워 단추 색을 못 박는다.
                         compact.append(("white".equals(refColor)
                                 || exLow.contains("white buttons"))
-                                ? ", white buttons" : ", buttons");
+                                ? ", large white buttons" : ", buttons");
                         // 168 색 통일: 한 가지 색 천임을 반복해 얼룩을 막는다.
+                        // 170: 트림이 있어도 색 통일 문구를 유지한다.
+                        // 169에서 이 문구가 빠져 베이지로 밀렸다.
                         if (!refColor.isEmpty()) {
                             compact.append(", uniform ").append(refColor)
-                                    .append(" fabric");
+                                    .append(" fabric, long hem");
                         }
                         if (refShort) {
                             // 168: 소매줄 신호가 있으면 아래 cuff 문구가
@@ -238,14 +244,17 @@ public final class ImagePromptTranslator {
                         // 낸 판과 번역기가 지어낸 판을 구분할 수 없었다.
                         // 분석기(ExampleClothing)가 stripe를 내면 그대로 실린다.
                         if (exLow.contains("stripe")) {
+                            // 169: 트림 위치를 앞단추 양쪽으로 못 박고
+                            // 나머지 천은 무늬 없는 단색임을 명시한다.
                             compact.append(exLow.contains("gray stripe")
-                                    ? ", double gray stripe trim"
-                                    : ", double black stripe trim");
-                            // 168: 소매 끝 줄무늬 신호가 따로 있을 때만 낸다.
-                            if (exLow.contains("cuff")) {
-                                compact.append(
-                                        ", short sleeve cuffs with three black stripes");
-                            }
+                                    ? ", two gray trim lines on placket only, solid plain fabric"
+                                    : ", two black trim lines on placket only, solid plain fabric");
+                        }
+                        // 171: 소매줄은 트림 신호와 독립으로 낸다(한쪽만
+                        // 검출돼도 토큰이 사라지지 않게).
+                        if (exLow.contains("cuff")) {
+                            compact.append(
+                                    ", cuffs, three black stripes, gray gaps");
                         }
                         compact.append(", deep plunging V-neckline, visible cleavage");
                         // 162 피클: lace bra 참고의 레이스 축을 지우면
@@ -256,7 +265,14 @@ public final class ImagePromptTranslator {
                         if (exLow.contains("lace bra")
                                 || exLow.contains("lace trim")) {
                             compact.append(
-                                    ", black lace bra edge at the neckline");
+                                    ", lace bra edge at the neckline");
+                        } else if (exLow.contains("stripe")
+                                && exLow.contains("cuff")) {
+                            // 172 폴백: 레이스 검출이 0이어도 깊은V+
+                            // 이중트림+소매줄 조합은 참고옷의 레이스
+                            // 브라가 V에 드러나는 형태라 테두리를 넣는다.
+                            compact.append(
+                                    ", lace bra edge at the neckline");
                         } else if (genericFallback || exLow.contains("lace")) {
                             compact.append(", thin lace neckline edge");
                         }
@@ -267,7 +283,8 @@ public final class ImagePromptTranslator {
             // 159 재검증(클릭이): 1패스 positive에 레이스 브라를 넣었으면
             // 기존 네거티브의 black lace가 그 톤을 약하게 하지 않게 뺀다.
             String outfitNegative = outfit.negative;
-            if ((positive.toLowerCase(Locale.ROOT).contains("lace bra")
+            if (((refMode && positive.toLowerCase(Locale.ROOT).contains("deep plunging"))
+                    || positive.toLowerCase(Locale.ROOT).contains("lace bra")
                     || positive.toLowerCase(Locale.ROOT).contains("thin lace")
                     || positive.toLowerCase(Locale.ROOT).contains("lace edge")
                     || positive.toLowerCase(Locale.ROOT).contains("lace neckline"))
@@ -301,9 +318,14 @@ public final class ImagePromptTranslator {
                 // black shirt/fabric/sleeves가 검정 이중 줄무늬 트림까지
                 // 눌렀다. 트림은 positive가 유지한다.
                 neg161 = (RefDeepVPass.isShortSleeves(positive) ? "long sleeves, " : "")
-                        + "white shirt, light blue shirt, pale blue blouse, "
-                        + "all-black shirt, entirely black garment, "
-                        + "patchy two-tone fabric, "
+                        // 172: 흰 단추 목표인데 검정 단추로 나왔다.
+                        + (positive.toLowerCase(Locale.ROOT)
+                                .contains("white buttons")
+                                ? "black buttons, " : "")
+                        + "crop top, bare midriff, beige shirt, white shirt, "
+                        + "navy blue shirt, charcoal shirt, dark navy fabric, "
+                        + "all-black shirt, black sleeves, black shoulders, "
+                        + "pinstripes, striped fabric, dress, "
                         + "off-shoulder, strapless, one shoulder"
                         + (neg161.isEmpty() ? "" : ", " + neg161);
             } else if (refMode && RefDeepVPass.isShortSleeves(positive)
