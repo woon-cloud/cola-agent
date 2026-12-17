@@ -50,7 +50,7 @@ public final class AgentForegroundService extends Service {
             // 잡히기 전에는 모델 기준 전체 예상에서 지난 시간을 뺀다.
             long elapsed = imageStartMs > 0
                     ? Math.max(0L, (System.currentTimeMillis() - imageStartMs) / 1000L) : 0L;
-            remain = Math.max(0L, ImageEngine.estimatedSeconds(context) - elapsed);
+            remain = Math.max(0L, ImageEngine.estimatedSecondsCurrent(context) - elapsed);
         }
         if (remain <= 0) return "";
         if (remain < 90) return "약 " + remain + "초 뒤 종료 예상";
@@ -191,7 +191,7 @@ public final class AgentForegroundService extends Service {
      */
     static boolean canRetryFromNotice(android.content.Context context) {
         try {
-            if (!ImageEngine.img2imgSupported() || !ImageEngine.ready(context)) return false;
+            if (!ImageEngine.img2imgSupported() || !ImageEngine.readyFor(context, true)) return false;
             java.io.File photo = PhotoEditWorker.pendingPhotoFile(context);
             return photo.exists() && photo.length() > 0L;
         } catch (Throwable e) {
