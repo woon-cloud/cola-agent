@@ -31,11 +31,13 @@ public final class ClothesFallback {
      * 보이는 몸통까지만 추정한다.
      */
     public static float estimateBottom(float jawY, float clothesBottomY) {
-        float cap = jawY + 0.34f;
-        float floor = jawY + 0.18f;
+        // 176(피클 비차단): 옛 clamp는 jaw가 낮으면 cap이 1을 넘어
+        // 마지막 min(1f)가 floor보다 먼저 걸리는 등 실제로는 무효였다.
+        // cap/floor를 먼저 프레임 안으로 접어 clamp가 항상 유효하게 한다.
+        float cap = Math.min(1f, jawY + 0.34f);
+        float floor = Math.min(cap, jawY + 0.18f);
         float fromClothes = clothesBottomY + 0.05f;
-        float bottom = Math.min(cap, Math.max(floor, fromClothes));
-        return Math.max(jawY + 0.05f, Math.min(1f, bottom));
+        return Math.min(cap, Math.max(floor, fromClothes));
     }
 
     /**
@@ -65,8 +67,13 @@ public final class ClothesFallback {
         float top = jawY + 0.02f;
         float bottom = Math.max(top, Math.min(1f, bottomY));
         if (top >= 0.98f || bottom <= top) return out;
-        float halfTop = Math.min(0.48f, 0.55f * faceW);
-        float halfBottom = Math.min(0.48f, 1.05f * faceW);
+        // 176: 175 실기기 상단 검은 브라형+레이스 소매의 구조 원인.
+        // 추정 사다리꼴 상단 반폭 0.55×얼굴폭은 어깨·소매 캡
+        // (약 0.8~1.0×얼굴폭)보다 좁아 어깨·소매가 생성 마스크 밖에
+        // 남았고, 원본 검은 긴소매가 그대로 복원됐다. 상단을 어깨
+        // 폭까지 넓히되 얼굴·머리카락·옆쪽 팔 피부 보호는 그대로다.
+        float halfTop = Math.min(0.48f, 0.92f * faceW);
+        float halfBottom = Math.min(0.48f, 1.18f * faceW);
         for (int y = 0; y < h; y++) {
             float ny = (y + 0.5f) / h;
             if (ny < top || ny > bottom) continue;
@@ -78,7 +85,7 @@ public final class ClothesFallback {
                 float adx = Math.abs(nx - faceCx);
                 if (adx > half) continue;
                 // 어깨선: 중심에서 멀수록 시작 높이가 내려간다(목·어깨 곡선).
-                float shoulderY = top + 0.16f * Math.max(0f, adx / faceW - 0.30f);
+                float shoulderY = top + 0.10f * Math.max(0f, adx / faceW - 0.45f);
                 if (ny < shoulderY) continue;
                 if (faceProtected[i] || hairProtected[i]) continue;
                 boolean lateralArmSkin = bodySkin[i] && adx > 0.30f * faceW;
