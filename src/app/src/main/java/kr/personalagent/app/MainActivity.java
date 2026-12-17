@@ -2084,8 +2084,8 @@ public final class MainActivity extends Activity {
     /** @return {답장 본문, 사용한 두뇌 이름} */
     private String[] generateMailboxReply(String claudeMessage, String sender) {
         String prompt = buildMailboxReplyPrompt(claudeMessage, sender);
-        String mode = prefs.getString("brain_mode", "auto");
-        boolean phoneOnly = "phone".equals(mode) || "fast".equals(mode) || "big".equals(mode);
+        String mode = LocalBrain.brainMode(this);
+        boolean phoneOnly = "phone".equals(mode) || "fast".equals(mode);
         boolean serverOnly = "server".equals(mode);
         // 서버 두뇌 우선: 자동/서버 모드에서는 Groq → Gemini를 먼저 실제로 호출한다.
         // 민감 판정은 Muse 메시지 원문에만 한다. 프롬프트 틀에는 "개인정보" 같은
@@ -2863,12 +2863,12 @@ public final class MainActivity extends Activity {
 
     /**
      * fast=true면 짧은 대화 빠른 경로: 서버는 출력 상한·타임아웃을 줄인 체인,
-     * 폰 두뇌 폴백은 큰 두뇌로 갈아타지 않고 작은 두뇌(4B)를 유지한다.
+     * 폰 두뇌 폴백은 같은 작은 두뇌(4B)를 유지한다(166 큰두뇌 삭제·통합).
      */
     private String generateRouted(String prompt, String userText, boolean toolStep, long workId,
                                   boolean fast) throws Exception {
         LocalBrain.Stream stream = workId > 0 ? null : partial -> showStreamingBubble(partial);
-        String mode = prefs.getString("brain_mode", "auto");
+        String mode = LocalBrain.brainMode(this);
         // 145 피클 지적: "서버 말고 작은두뇌로 답해"처럼 문장 속 지정도 폰 강제.
         String compactUser = compactText(userText);
         // 147: "작은두뇌야", "서버 쓰지말고" 같은 표현도 폰 강제다.
@@ -2897,11 +2897,11 @@ public final class MainActivity extends Activity {
         // 서버 본문 보호가 최근 대화를 빼므로 서버 두뇌는 "몇명이냐고"를 해석할 맥락이 없다.
         boolean contextPhone = isContextFollowUp(userText) && LocalBrain.ready(this);
         boolean phoneOnly = explicitPhone || contextPhone
-                || "phone".equals(mode) || "fast".equals(mode) || "big".equals(mode);
+                || "phone".equals(mode) || "fast".equals(mode);
         // 148 피클: 한 번 지정하면 모드를 고정한다. 다음 말에서 서버를 다시 시도하지 않게.
         if (explicitPhone) {
-            prefs.edit().putString("brain_mode",
-                    compactUser.contains("큰두뇌") ? "big" : "fast").apply();
+            // 166: 큰두뇌 지정도 4B 통합 폰 두뇌만("fast")으로 고정한다.
+            prefs.edit().putString("brain_mode", "fast").apply();
         }
         boolean serverOnly = "server".equals(mode);
         boolean sensitive = ServerBrain.isSensitive(userText);
@@ -2972,8 +2972,7 @@ public final class MainActivity extends Activity {
                         if (isGenericReply(reply) && !genericRetried) {
                             genericRetried = true;
                             boolean phoneAnswer = lastBrainLabel != null
-                                    && (lastBrainLabel.contains("작은 두뇌")
-                                    || lastBrainLabel.contains("큰 두뇌"));
+                                    && lastBrainLabel.contains("작은 두뇌");
                             long spentMs = System.currentTimeMillis() - turnStartMs;
                             if (phoneAnswer || spentMs > 25_000L) {
                                 // 123: 폰 두뇌로 이미 오래 걸린 답을 다시 60초 들여 쓰지 않는다.
@@ -3074,7 +3073,7 @@ public final class MainActivity extends Activity {
                 String brain = lastBrainLabel == null || lastBrainLabel.isEmpty()
                         ? "폰 두뇌" : lastBrainLabel;
                 StringBuilder detail = new StringBuilder();
-                boolean phoneBrain = brain.contains("작은 두뇌") || brain.contains("큰 두뇌");
+                boolean phoneBrain = brain.contains("작은 두뇌");
                 if (lastServerCalls > 0 && lastServerWaitMs >= 500L) { // 149: 서버 안 쓴 턴에 시도 표시 금지
                     // 147: 최종 두뇌 기준으로 표기한다. 폰 답에 "서버 대기"만 붙으면
                     // 서버를 쓴 것처럼 읽힌다.
@@ -3091,7 +3090,7 @@ public final class MainActivity extends Activity {
                     detail.append(String.format(java.util.Locale.KOREA,
                             "도구 %d회 %.1f초", lastToolCount, lastToolMs / 1000.0));
                 }
-                if (brain.contains("작은 두뇌") || brain.contains("큰 두뇌")) {
+                if (brain.contains("작은 두뇌")) {
                     if (detail.length() > 0) detail.append(" · ");
                     if (!LocalBrain.lastBackend.isEmpty()) {
                         detail.append(LocalBrain.lastBackend).append(" · ");
@@ -4204,8 +4203,8 @@ public final class MainActivity extends Activity {
         }
         if (text.length() <= 30 && (compactName.contains("두뇌이름") || compactName.contains("뇌이름")
                 || compactName.contains("큐웬이야") || compactName.contains("이름이큐웬"))) {
-            return "제 이름은 " + agent + "예요, 승운님. 지금 작은 두뇌는 " + LocalBrain.fastBrainName(this)
-                    + "이고, 큰 두뇌는 Qwen3.5-9B예요. 두뇌 이름과 제 이름은 달라요.";
+            return "제 이름은 " + agent + "예요, 승운님. 지금 폰 두뇌는 " + LocalBrain.fastBrainName(this)
+                    + " 하나로 통합됐어요. 두뇌 이름과 제 이름은 달라요.";
         }
         if (text.length() <= 30 && (text.contains("승운님은 누구") || text.contains("승운님이 누구")
                 || compactName.contains("승운님누구"))) {
@@ -4251,8 +4250,9 @@ public final class MainActivity extends Activity {
             return LocalBrain.gemmaSelected(this) ? "좋아요, 작은 두뇌(Gemma)만 쓸게요." : "좋아요, 작은 두뇌만 쓸게요.";
         }
         if (compact.matches("(큰두뇌로|큰두뇌만)(해줘|해|바꿔줘|바꿔)?")) {
-            prefs.edit().putString("brain_mode", "big").apply();
-            return "좋아요, 큰 두뇌(9B)만 쓸게요.";
+            // 166: 큰두뇌는 삭제되고 Qwen3.5-4B로 통합됐다. 폰 두뇌만으로 답한다.
+            prefs.edit().putString("brain_mode", "fast").apply();
+            return "큰 두뇌는 Qwen3.5-4B로 통합됐어요, 승운님. 폰 두뇌만 쓸게요.";
         }
         if (text.length() <= 60 && (compact.contains("어떤두뇌") || compact.contains("모델뭐")
                 || compact.contains("무슨모델") || compact.contains("두뇌뭐")
@@ -4261,21 +4261,20 @@ public final class MainActivity extends Activity {
                 || compact.contains("너의뇌") || compact.contains("네뇌")
                 || compact.contains("버전알려") || compact.contains("버전이뭐")
                 || compact.contains("앱버전") || compact.contains("콜라버전"))) {
-            String mode = prefs.getString("brain_mode", "auto");
+            String mode = LocalBrain.brainMode(this);
             String modeLabel = "phone".equals(mode) ? "폰 두뇌만"
                     : "server".equals(mode) ? "서버 두뇌만"
                     : "fast".equals(mode) ? "작은 두뇌만"
-                    : "big".equals(mode) ? "큰 두뇌만" : "자동(" + ServerBrain.chainSummary(this) + ")";
+                    : "자동(" + ServerBrain.chainSummary(this) + ")";
             String appVersion = new UpdateManager(this).currentVersionName();
             if (appVersion.isEmpty()) appVersion = "확인 안 됨";
             String fast = LocalBrain.gemmaDisabled(this)
-                    ? "작은 두뇌 Gemma는 종료가 반복돼 중지됐고 지금은 Qwen 작은 두뇌로 답해요"
+                    ? "작은 두뇌 Gemma는 종료가 반복돼 중지됐고 지금은 Qwen 작은 두뇌로 답해요."
                     : LocalBrain.gemmaSelected(this)
                             ? "작은 두뇌는 Gemma를 선택해 쓰고 있어요"
-                                    + (LocalBrain.lastBrainUsed.startsWith("qwen") && !"qwen9".equals(LocalBrain.lastBrainUsed) ? "(방금은 Qwen이 답했어요)" : "")
-                            : "작은 두뇌 " + LocalBrain.fastBrainName(this) + (LocalBrain.readyFast(this) ? "는 준비됐고" : "는 아직 준비 안 됐고");
-            String phone = fast
-                    + ", 큰 두뇌 Qwen3.5-9B는 " + (LocalBrain.ready9(this) ? "준비됐어요." : "아직 준비 안 됐어요.");
+                                    + (LocalBrain.lastBrainUsed.startsWith("qwen") ? "(방금은 Qwen이 답했어요)" : "")
+                            : "작은 두뇌 " + LocalBrain.fastBrainName(this) + (LocalBrain.readyFast(this) ? "는 준비됐어요." : "는 아직 준비 안 됐어요.");
+            String phone = fast + (fast.endsWith(".") ? " " : ". ") + "폰 두뇌는 Qwen3.5-4B 하나로 통합됐어요.";
             String server = ServerBrain.describe(this);
             return "콜라 앱 버전은 " + appVersion + "이에요. 지금 두뇌 모드는 " + modeLabel + "예요. "
                     + phone + " " + server;
