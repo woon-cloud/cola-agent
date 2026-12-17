@@ -2012,10 +2012,12 @@ public final class ImageEngine {
                     geom[0], geom[1], geom[2]);
             lastColorGuardDiag = String.format(java.util.Locale.US,
                     " · colorGuard177[%s·칠%d·중앙휘도%d→%d"
-                            + "·흰색비율%.1f→%.1f%%]",
+                            + "·흰색비율%.1f→%.1f%%·파랑비율%.1f→%.1f%%]",
                     counts[0] > 0 ? "발동" : "미발동", counts[0],
                     counts[1], counts[2], counts[3] / 10.0,
-                    counts[4] / 10.0);
+                    counts[4] / 10.0,
+                    counts.length > 6 ? counts[6] / 10.0 : -1,
+                    counts.length > 7 ? counts[7] / 10.0 : -1);
             if (counts[0] == 0) return composited;
             Bitmap out = Bitmap.createBitmap(px, w, h,
                     Bitmap.Config.ARGB_8888);
@@ -2081,13 +2083,15 @@ public final class ImageEngine {
             lastFinishDiag = String.format(java.util.Locale.US,
                     " · finish173[트림%d·단추%d·소매줄%d·레이스%d"
                             + "·중심이동%dpx·건너뜀%d·옷휘도%d"
-                            + "·중심출처%d·소매출처%d·레이스행%d]",
+                            + "·중심출처%d·소매출처%d·레이스행%d"
+                            + "·중심제한%d]",
                     counts[0], counts[1], counts[2], counts[3], counts[4],
                     counts.length > 5 ? counts[5] : -1,
                     counts.length > 6 ? counts[6] : -1,
                     counts.length > 7 ? counts[7] : -1,
                     counts.length > 8 ? counts[8] : -1,
-                    counts.length > 9 ? counts[9] : -1);
+                    counts.length > 9 ? counts[9] : -1,
+                    counts.length > 10 ? counts[10] : -1);
             if (counts[0] + counts[1] + counts[2] + counts[3] == 0) {
                 return composited;
             }
