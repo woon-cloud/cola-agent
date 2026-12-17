@@ -50,6 +50,7 @@ public final class ImageAiActivity extends Activity {
     private ImageView resultView;
     private Button downloadButton;
     private Button generateButton;
+    private Button refWearButton;
     private Button saveButton;
     private Button shareButton;
     private Button copyDiagButton;
@@ -332,6 +333,11 @@ public final class ImageAiActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         promptParams.setMargins(dp(16), 0, dp(16), 0);
         promptCard.addView(promptView, promptParams);
+
+        // 178: 참고 옷 사진처럼 입히는 실행 버튼. 문장을 쓰지 않아도
+        // 원본+참고옷이 있으면 참고옷 모드로 바로 시작한다.
+        refWearButton = fullButton(promptCard, RefWear.BUTTON_LABEL,
+                v -> wearReference(), false);
 
         // 영어 그림 설명은 평소엔 한 줄로 접어 두고 눌렀을 때만 펼친다.
         promptToggle = new TextView(this);
@@ -637,6 +643,7 @@ public final class ImageAiActivity extends Activity {
                     : ImageEngine.purposeLabel(inpaint) + " 모델 받기 (약 " + mb(total) + ")");
         }
         generateButton.setEnabled(ready && !busy);
+        if (refWearButton != null) refWearButton.setEnabled(!busy);
     }
 
     private String mb(long bytes) {
@@ -758,13 +765,34 @@ public final class ImageAiActivity extends Activity {
         }).start();
     }
 
+    /** 178: "참고 옷처럼 입기" 버튼. 누락이면 안내하고 해당 선택으로 잇는다. */
+    private void wearReference() {
+        int decision = RefWear.decide(inputBitmap != null, exampleBitmap != null,
+                busy || ImageJobs.isRunning() || ImageEngine.isGenerating());
+        if (decision != RefWear.START) {
+            String message = RefWear.messageFor(decision);
+            showProgress(message);
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+            if (decision == RefWear.NEED_SOURCE) pickPhoto();
+            else if (decision == RefWear.NEED_EXAMPLE) pickExample();
+            return;
+        }
+        generate(true);
+    }
+
     private void generate() {
+        generate(false);
+    }
+
+    private void generate(boolean refButton) {
         if (busy) return;
         if (ImageEngine.isGenerating()) {
             showProgress("이전 작업이 아직 엔진에서 끝나지 않았어요. 잠시 뒤 다시 눌러주세요.");
             return;
         }
-        String instruction = promptView.getText().toString().trim();
+        String instruction = refButton
+                ? RefWear.mergeInstruction(promptView.getText().toString())
+                : promptView.getText().toString().trim();
         boolean hasPhoto = inputBitmap != null;
         if (hasPhoto && !ImageEngine.img2imgSupported()) {
             showProgress(ImageEngine.IMG2IMG_UNSUPPORTED_MESSAGE);
@@ -779,7 +807,7 @@ public final class ImageAiActivity extends Activity {
             promptView.requestFocus();
             return;
         }
-        if (hasPhoto && serverMode) {
+        if (hasPhoto && serverMode && !refButton) {
             confirmServerEdit(instruction);
             return;
         }
@@ -797,14 +825,16 @@ public final class ImageAiActivity extends Activity {
         resetPromptBox();
         job = ImageJobs.start(this, ImageJobs.KIND_IMAGE, source, mask, inputView.userEditedMask(),
                 instruction, 0, keepFace, strength,
-                exampleBitmap == null ? "" : ExampleClothing.describe(this, exampleBitmap));
+                exampleBitmap == null ? "" : ExampleClothing.describe(this, exampleBitmap),
+                refButton);
         if (job == null) {
             showProgress("이미 다른 이미지 작업이 돌고 있어요. 그 작업이 끝난 뒤에 다시 눌러주세요.");
             return;
         }
         // v0.10.28(103): 생성은 ImageJobs(프로세스 공용)에서 돈다.
         // 화면을 나갔다 들어와도 n/12·취소·결과가 그대로 남고, 채팅은 이 상태로 즉답한다.
-        showProgress(hasPhoto ? "지시대로 사진 수정을 시작했어요…" : "말한 대로 그림 만들기를 시작했어요…");
+        showProgress(refButton ? "참고 옷처럼 입히기를 시작했어요…"
+                : hasPhoto ? "지시대로 사진 수정을 시작했어요…" : "말한 대로 그림 만들기를 시작했어요…");
         scrollView.post(() -> scrollView.fullScroll(View.FOCUS_DOWN));
         bindRunning();
     }
