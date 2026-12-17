@@ -389,7 +389,11 @@ public final class RefRepaint {
         float vApex = jawY + (vWide ? 1.30f : deepV ? 1.15f : 1.00f) * faceH;
         float vHalfTop = (vWide ? 0.38f : 0.34f) * faceW;
         boolean hasClothes = clothesPx != null && clothesPx.length == w * h;
-        float forearmTop = jawY + 0.55f * faceH;
+        // 176: 전완 피부존이 jaw+0.55×얼굴높이부터 시작해 상완까지
+        // 피부로 칠했고, 그 위 소매 캡은 마스크 밖이라 검은 레이스
+        // 소매가 남았다(175). 반소매 끝(약 jaw+0.95) 아래부터만
+        // 피부로 칠해 회색 소매 구간을 먼저 확보한다.
+        float forearmTop = jawY + 0.95f * faceH;
         float placketTop = vApex - 0.06f * faceH;
         float placketHalfPx = Math.max(1.0f, w * 0.0035f);
         int placketColor = darken(clothColor, 0.55f);
@@ -433,8 +437,8 @@ public final class RefRepaint {
                 // (169 베이지 크롭·배 노출). 전완은 소매 아래 구간만,
                 // 몸통 중앙(adx<=0.88얼굴폭)은 끝까지 옷으로 둔다.
                 if (shortSleeves && ny > forearmTop
-                        && ny < jawY + 1.45f * faceH) {
-                    float t = Math.min(1f, (ny - forearmTop) / (0.90f * faceH));
+                        && ny < jawY + 1.95f * faceH) {
+                    float t = Math.min(1f, (ny - forearmTop) / (0.60f * faceH));
                     float outer = faceW * Math.max(0.88f, 1.05f - 0.17f * t);
                     if (adx > outer) {
                         // 168델타 P0①: 전완 피부는 옷 실루엣 안쪽만.
@@ -485,10 +489,13 @@ public final class RefRepaint {
                 // 169 소매 끝 3줄 씨앗: 어깨 캡 아래 바깥 소매 구역에
                 // 가로 검정 줄 3개를 칠한다. 토큰만으로는 168에서
                 // 소매줄이 나오지 않았다.
-                if (cuffStripes && shortSleeves && zone == 0) {
+                if (cuffStripes && zone == 0) {
                     // 171: 띠를 높이고 줄을 얇게(170 굵은 띠 1개로 합쳐짐).
-                    float cuffTop = jawY + 0.36f * faceH;
-                    float cuffBot = jawY + 0.68f * faceH;
+                    // 176: 소매 끝 구간(jaw+0.68~0.95)으로 내리고,
+                    // pass2 스캐폴드(shortSleeves=false)에서도 씨앗이
+                    // 칠해지게 shortSleeves 조건을 뺐다.
+                    float cuffTop = jawY + 0.68f * faceH;
+                    float cuffBot = jawY + 0.95f * faceH;
                     float sleeveInner = faceW * 0.72f;
                     float sleeveOuter = faceW * 1.18f;
                     if (ny >= cuffTop && ny <= cuffBot
@@ -502,7 +509,7 @@ public final class RefRepaint {
                     }
                 }
                 if (skinOrig && zone == 0 && adx > 0.95f * faceW
-                        && ny < jawY + 1.45f * faceH) {
+                        && ny < jawY + 1.95f * faceH) {
                     counts[4]++; continue; // 옆쪽 원래 피부(팔) 보존
                 }
                 initPx[i] = paint;
@@ -704,6 +711,135 @@ public final class RefRepaint {
         return restored;
     }
 
+    /**
+     * 176 상단 검은 영역 강제 회색화. 175는 프롬프트·neg에 회색
+     * 셔츠·불투명·시스루 차단이 다 있었는데도 상단이 검은 브라형+
+     * 레이스 시스루 소매로 나왔다. 토큰을 더 얹는 대신 생성 뒤
+     * 상단 몸통 구역의 검은 비피부 픽셀을 결정적으로 회색 셔츠
+     * 천으로 되칠한다. 반소매 끝 아래 옆쪽 검은 소매는 피부로
+     * 되칠해 소매 길이를 끊는다.
+     * 보호: 생성 마스크 밖, 옷 마스크 밖, 머리카락(3px 팽창),
+     * 피부, 가슴골 중심 그림자, 앞 이중트림선·단추 열은 건드리지
+     * 않는다. 구역 검은 비율이 18% 미만이면 정상 판으로 보고
+     * 아무것도 칠하지 않는다(그림자 평탄화 방지).
+     * 반환 {회색칠px, 피부칠px, 검은비율×10, 구역px}.
+     */
+    public static long[] repaintUpperDark(int[] px, int[] maskPx,
+                                          int[] clothesPx, int[] hairPx,
+                                          int w, int h, float cx, float jawY,
+                                          float faceW, int clothColor,
+                                          int skinColor, boolean shortSleeves) {
+        long[] counts = new long[4];
+        if (px == null || maskPx == null || w <= 0 || h <= 0
+                || px.length != w * h || maskPx.length != w * h
+                || faceW <= 0.02f || faceW > 0.80f) return counts;
+        if (clothesPx != null && clothesPx.length != w * h) clothesPx = null;
+        int[] hairAlpha = (hairPx != null && hairPx.length == w * h)
+                ? boxBlurAlphaValues(hairPx, w, h, 3) : null;
+        float faceH = faceW * w / (float) h;
+        float apexY = jawY + 1.15f * faceH;
+        // 1차: 구역 검은 비율 측정.
+        long zone = 0, dark = 0;
+        for (int y = 0; y < h; y++) {
+            float ny = (y + 0.5f) / h;
+            if (ny < jawY + 0.05f * faceH || ny > jawY + 2.30f * faceH) continue;
+            for (int x = 0; x < w; x++) {
+                int i = y * w + x;
+                float adx = Math.abs((x + 0.5f) / w - cx);
+                if (adx > 1.25f * faceW) continue;
+                if (!maskOpen(maskPx[i])) continue;
+                if (clothesPx != null && !maskOpen(clothesPx[i])) continue;
+                if (hairAlpha != null && hairAlpha[i] > 0) continue;
+                if (isSkinLikePixel(px[i])) continue;
+                zone++;
+                if (lumOf(px[i]) < 92 && chromaOf(px[i]) < 48) dark++;
+            }
+        }
+        counts[3] = zone;
+        counts[2] = zone == 0 ? 0 : Math.round(dark * 1000.0 / zone);
+        if (zone == 0 || dark * 100 < zone * 18) return counts;
+        for (int y = 0; y < h; y++) {
+            float ny = (y + 0.5f) / h;
+            if (ny < jawY + 0.05f * faceH || ny > jawY + 2.30f * faceH) continue;
+            for (int x = 0; x < w; x++) {
+                int i = y * w + x;
+                float adx = Math.abs((x + 0.5f) / w - cx);
+                if (adx > 1.25f * faceW) continue;
+                if (!maskOpen(maskPx[i])) continue;
+                if (clothesPx != null && !maskOpen(clothesPx[i])) continue;
+                if (hairAlpha != null && hairAlpha[i] > 0) continue;
+                if (isSkinLikePixel(px[i])) continue;
+                int lum = lumOf(px[i]);
+                if (lum >= 92 || chromaOf(px[i]) >= 48) continue;
+                // 가슴골 중심 그림자와 앞 트림선·단추 열은 남긴다.
+                if (ny <= apexY && adx <= 0.06f * faceW) continue;
+                if (ny >= apexY - 0.10f * faceH && adx <= 0.035f * faceW) continue;
+                float trim1 = Math.abs(adx - 0.070f * faceW);
+                float trim2 = Math.abs(adx - 0.112f * faceW);
+                if (ny >= apexY - 0.10f * faceH
+                        && (trim1 <= 0.018f * faceW
+                        || trim2 <= 0.018f * faceW)) continue;
+                float alpha = lum < 55 ? 0.94f : lum < 75 ? 0.88f : 0.78f;
+                boolean sleeveSkin = shortSleeves && adx > 0.78f * faceW
+                        && ny > jawY + 1.05f * faceH;
+                if (sleeveSkin) {
+                    px[i] = blend(px[i],
+                            tintCompressed(px[i], skinColor), alpha);
+                    counts[1]++;
+                } else {
+                    px[i] = blend(px[i],
+                            tintCompressed(px[i], clothColor), alpha);
+                    counts[0]++;
+                }
+            }
+        }
+        return counts;
+    }
+
+    /**
+     * 176 턱선 블렌딩 계수. 합성 뒤 턱 위 원본 100% 복원이 턱선
+     * 가로 직선에서 알파를 0→100%로 점프시켜 가슴 수평 사각
+     * 경계를 만들었다. 턱 위는 그대로 원본, 턱 아래 ramp 구간에서
+     * 생성 결과로 smoothstep으로 넘어간다. 반환은 생성 결과 가중치.
+     */
+    public static float jawBlendFactor(float ny, float jawY, float ramp) {
+        if (ramp <= 0f) return ny < jawY ? 0f : 1f;
+        return smoothstep(jawY, jawY + ramp, ny);
+    }
+
+    /**
+     * 176 pass2 띠 하단 곡선 램프. 띠 하단 가로 직선 램프는
+     * 가슴에 수평 절단선을 남겼다. 하단 경계를 중심에서 가장자리로
+     * 갈수록 위로 휘게 하고 ramp 구간 smoothstep으로 눅인다.
+     * 마스크 알파(최대 채널)에 배율을 곱한다. 바꾼 픽셀 수 반환.
+     */
+    public static long applyCurvedBandRamp(int[] maskPx, int w, int h,
+                                           int bottomY, int cxPx,
+                                           int halfBottomPx, int rampPx) {
+        if (maskPx == null || w <= 0 || h <= 0 || maskPx.length != w * h
+                || rampPx < 2) return 0;
+        long changed = 0;
+        int topY = Math.max(0, bottomY - rampPx * 3 / 2 - 1);
+        int botY = Math.min(h, bottomY + 1);
+        for (int y = topY; y < botY; y++) {
+            for (int x = 0; x < w; x++) {
+                int i = y * w + x;
+                int v = Math.max((maskPx[i] >> 16) & 0xFF,
+                        Math.max((maskPx[i] >> 8) & 0xFF, maskPx[i] & 0xFF));
+                if (v == 0) continue;
+                float adx = halfBottomPx <= 0 ? 0f
+                        : Math.min(1f, Math.abs(x - cxPx) / (float) halfBottomPx);
+                float edgeY = bottomY - rampPx * 0.45f * adx * adx;
+                float scale = 1f - smoothstep(edgeY - rampPx, edgeY, y + 0.5f);
+                if (scale >= 0.999f) continue;
+                int nv = Math.round(v * scale);
+                maskPx[i] = rgb(nv, nv, nv);
+                changed++;
+            }
+        }
+        return changed;
+    }
+
     private static int blend(int base, int target, float alpha) {
         float a = Math.max(0f, Math.min(1f, alpha));
         int r = Math.round(((base >> 16) & 0xFF) * (1f - a)
@@ -824,6 +960,11 @@ public final class RefRepaint {
 
         // 단추 덩어리 탐지: 꼭짓점 아래, 중심 ±0.10w 안 어두운 덩어리.
         // 머리카락 열은 세로로 길게 이어져 덩어리 높이 조건에서 탈락한다.
+        // 176: 흰 단추가 실제로 보이는 판(175)에서는 어두운 덩어리가
+        // 없어 중심을 못 잡고 트림·단추 마감이 통째로 건너뛰어졌다
+        // (건너뜀 2). 옷 휘도보다 충분히 밝은 흰 덩어리도 단추로
+        // 탐지한다. 같은 종류끼리만 flood해 셔츠 천으로 번지지 않는다.
+        final int brightBtnLum = Math.max(195, clothLum + 60);
         int yBtn0 = Math.max(0, Math.round(apexY * h));
         int xLo = Math.max(0, Math.round((cx - 0.10f) * w));
         int xHi = Math.min(w - 1, Math.round((cx + 0.10f) * w));
@@ -836,8 +977,11 @@ public final class RefRepaint {
                 int i = y * w + x;
                 if (seen[i] || !maskOpen(maskPx[i])) continue;
                 if (fHair != null && maskOpen(fHair[i])) continue;
-                if (lumOf(px[i]) >= 85 || chromaOf(px[i]) >= 45
-                        || isSkinLikePixel(px[i])) continue;
+                boolean seedDark = lumOf(px[i]) < 85
+                        && chromaOf(px[i]) < 45 && !isSkinLikePixel(px[i]);
+                boolean seedBright = lumOf(px[i]) >= brightBtnLum
+                        && chromaOf(px[i]) < 32 && !isSkinLikePixel(px[i]);
+                if (!seedDark && !seedBright) continue;
                 // flood fill
                 java.util.ArrayDeque<Integer> stack =
                         new java.util.ArrayDeque<>();
@@ -865,8 +1009,13 @@ public final class RefRepaint {
                         }
                         if (!maskOpen(maskPx[n])) continue;
                         if (fHair != null && maskOpen(fHair[n])) continue;
-                        if (lumOf(px[n]) >= 85 || chromaOf(px[n]) >= 45
-                                || isSkinLikePixel(px[n])) continue;
+                        boolean nDark = lumOf(px[n]) < 85
+                                && chromaOf(px[n]) < 45
+                                && !isSkinLikePixel(px[n]);
+                        boolean nBright = lumOf(px[n]) >= brightBtnLum
+                                && chromaOf(px[n]) < 32
+                                && !isSkinLikePixel(px[n]);
+                        if (seedDark ? !nDark : !nBright) continue;
                         seen[n] = true;
                         stack.push(n);
                     }
@@ -952,7 +1101,11 @@ public final class RefRepaint {
                         if (isSkinLikePixel(px[i])) continue;
                         boolean dark = lumOf(px[i]) < 110
                                 && chromaOf(px[i]) < 50;
-                        if (!dark && !paintable.test(i)) continue;
+                        // 176: 이미 흰 단추 픽셀은 옷 휘도 범위 밖이라
+                        // paintable이 아니지만 단추 재색 대상이다.
+                        boolean brightBtn = lumOf(px[i]) >= brightBtnLum
+                                && chromaOf(px[i]) < 32;
+                        if (!dark && !brightBtn && !paintable.test(i)) continue;
                         if (d <= rPx) {
                             px[i] = blend(px[i], btnColor, dark ? 0.96f : 0.88f);
                         } else {
@@ -968,8 +1121,10 @@ public final class RefRepaint {
         // 그 아래쪽 끝에만 줄을 입힌다. 밴드를 못 찾으면 건너뛴다.
         if (cuffStripes) {
             int yTop = Math.max(0, Math.round((jawY + 0.25f * faceH) * h));
+            // 176: 소매 끝 탐색을 jaw+1.60×얼굴높이까지 넓힌다.
+            // 얼굴이 작게 잡힌 판에서는 반소매 끝이 1.30 밖에 있었다.
             int yBot = Math.min(h - 1,
-                    Math.round((jawY + 1.30f * faceH) * h));
+                    Math.round((jawY + 1.60f * faceH) * h));
             for (int sgn = -1; sgn <= 1; sgn += 2) {
                 int sx0 = Math.round((cx + sgn * faceW * 0.62f) * w);
                 int sx1 = Math.round((cx + sgn * faceW * 1.30f) * w);
@@ -983,7 +1138,17 @@ public final class RefRepaint {
                     int cloth = 0, skin = 0;
                     for (int x = xa; x <= xb; x++) {
                         int i = y * w + x;
-                        if (paintable.test(i)) cloth++;
+                        // 176: 검은 레이스 소매는 옷 휘도 범위 밖이라
+                        // paintable만 세면 소매 밴드 자체를 못 찾았다
+                        // (175 건너뜀 8). 밴드 탐지는 마스크·옷 마스크
+                        // 안 검은 천까지 세고, 실제 칠하기는 paintable만.
+                        boolean darkCloth = maskOpen(maskPx[i])
+                                && (fClothes == null || maskOpen(fClothes[i]))
+                                && (fHair == null || !maskOpen(fHair[i]))
+                                && !isSkinLikePixel(px[i])
+                                && lumOf(px[i]) < lumHi
+                                && chromaOf(px[i]) < 48;
+                        if (paintable.test(i) || darkCloth) cloth++;
                         else if (isSkinLikePixel(px[i])) skin++;
                     }
                     clothFrac[y - yTop] = cloth / (float) (xb - xa + 1);
