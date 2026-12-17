@@ -208,7 +208,11 @@ public final class ExampleClothing {
             for (String piece : b.split(",")) {
                 String low = piece.trim().toLowerCase(Locale.ROOT);
                 // deep plunging은 버리지 않는다(참고옷 자체 깊은 V 유지).
-                if (low.contains("sheer") || low.contains("lace")
+                // 168: lace trim(V 테두리 레이스)은 레이스 브라 신호라
+                // 남긴다. sheer/lace fabric(옷 전체 레이스화)만 버린다.
+                // 167은 여기서 레이스가 통째로 사라져 토큰이 안 나왔다.
+                if (low.contains("sheer")
+                        || (low.contains("lace") && !low.contains("lace trim"))
                         || low.contains("long sleeves")
                         || low.contains("mini skirt")) {
                     dropped.add("legacy:" + piece.trim());
