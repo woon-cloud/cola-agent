@@ -59,6 +59,9 @@ public final class ImageJobs {
         public volatile int step = 0;
         public volatile int total = 0;
         public volatile long endedAt = 0L;
+        /** 177: 기록 복사용 앱 버전. 옛 기록은 0/빈 문자열. */
+        public volatile long appVersionCode = 0L;
+        public volatile String appVersionName = "";
         volatile Thread runner;
 
         Job(long cardId, String kind, String title, String instruction, long startedAt) {
@@ -179,6 +182,12 @@ public final class ImageJobs {
             if (db != null) { try { db.close(); } catch (Throwable ignored) {} }
         }
         final Job job = new Job(cardId, kind, title, instruction, System.currentTimeMillis());
+        try {
+            UpdateManager versions = new UpdateManager(app);
+            job.appVersionCode = versions.currentVersionCode();
+            job.appVersionName = versions.currentVersionName();
+        } catch (Throwable ignored) {
+        }
         current = job;
         final long card = cardId;
         Thread runner = new Thread(() -> run(app, job, card, source, mask, userEditedMask,
@@ -571,6 +580,9 @@ public final class ImageJobs {
             o.put("englishPrompt", job.englishPrompt == null ? "" : job.englishPrompt);
             o.put("sourcePath", job.sourcePath == null ? "" : job.sourcePath);
             o.put("resultPath", job.resultPath == null ? "" : job.resultPath);
+            o.put("appVersionCode", job.appVersionCode);
+            o.put("appVersionName", job.appVersionName == null
+                    ? "" : job.appVersionName);
             prefs(context).edit().putString(KEY_LAST, o.toString()).apply();
         } catch (Throwable ignored) {}
     }
@@ -595,6 +607,8 @@ public final class ImageJobs {
             job.englishPrompt = o.optString("englishPrompt", "");
             job.sourcePath = o.optString("sourcePath", "");
             job.resultPath = o.optString("resultPath", "");
+            job.appVersionCode = o.optLong("appVersionCode", 0L);
+            job.appVersionName = o.optString("appVersionName", "");
             job.running = false;
             if (STATUS_RUNNING.equals(job.status)) {
                 // 지금 도는 바로 그 작업이면 중단으로 마감하지 않는다(종류 불일치 오탐 방지).
