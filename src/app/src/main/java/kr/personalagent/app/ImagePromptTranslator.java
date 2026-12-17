@@ -329,12 +329,15 @@ public final class ImagePromptTranslator {
                                 ? "black buttons, " : "")
                         // 175: 상의 시스루/레이스 차단. 174는 하반신
                         // 시스루 neg만 있어 lace 토큰이 상의 전체
-                        // 레이스로 번졌다. 예산 확보로 중복 항목
-                        // (charcoal/dark navy/pinstripes/one shoulder) 제거.
-                        + "sheer top, see-through top, lace top, "
-                        + "crop top, bare midriff, beige shirt, white shirt, "
-                        + "navy blue shirt, all-black shirt, black sleeves, "
-                        + "black shoulders, striped fabric, off-shoulder"
+                        // 레이스로 번졌다.
+                        // 176(피클 비차단+175 판정): pinstripes/dress를
+                        // 되살리고 black bra/lace sleeves를 넣는다.
+                        // striped fabric은 positive three black stripes와
+                        // 충돌해 빼고, 예산은 beige/crop 중복을 줄여 맞춘다.
+                        + "sheer top, see-through top, lace top, lace sleeves, "
+                        + "black bra, bare midriff, white shirt, "
+                        + "navy shirt, all-black shirt, black sleeves, "
+                        + "black shoulders, pinstripes, dress, off-shoulder"
                         + (neg161.isEmpty() ? "" : ", " + neg161);
             } else if (refMode && RefDeepVPass.isShortSleeves(positive)
                     && !neg161.contains("off-shoulder")) {
