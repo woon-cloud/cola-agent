@@ -495,8 +495,7 @@ public final class AdminActivity extends Activity {
         if (chipApp == null) return;
         boolean ax = AgentAccessibilityService.isRunning();
         boolean nl = isNotificationListenerEnabled();
-        boolean brain = LocalBrain.ready9(this) || LocalBrain.readyFast(this)
-                || ServerBrain.anyConnected(this);
+        boolean brain = LocalBrain.readyFast(this) || ServerBrain.anyConnected(this);
         styleChip(chipApp, "앱 제어", ax);
         styleChip(chipNoti, "알림 읽기", nl);
         styleChip(chipBrain, "두뇌", brain);
@@ -542,7 +541,7 @@ public final class AdminActivity extends Activity {
 
         if (phoneBrainSub != null) phoneBrainSub.setText(phoneBrainSummary());
         if (phoneBrainValue != null) {
-            phoneBrainValue.setText(brainModeLabel(prefs.getString("brain_mode", "auto")));
+            phoneBrainValue.setText(brainModeLabel(LocalBrain.brainMode(this)));
         }
         if (serverBrainSub != null) serverBrainSub.setText(ServerBrain.statusSummary(this));
         if (serverBrainValue != null) serverBrainValue.setText(ServerBrain.chainSummary(this));
@@ -579,10 +578,9 @@ public final class AdminActivity extends Activity {
         }
     }
 
-    /** 폰 두뇌 부제: 큰두뇌·작은두뇌 준비 상태를 한 줄로. */
+    /** 폰 두뇌 부제: 166 큰두뇌 삭제·4B 통합, 작은두뇌 준비 상태를 한 줄로. */
     private String phoneBrainSummary() {
         if (LocalBrain.downloading) return "두뇌 받는 중… 상단바에서 진행률 확인";
-        String big = LocalBrain.ready9(this) ? "큰두뇌 준비됨" : "큰두뇌 받기 필요(약 5.7GB)";
         String small;
         if (LocalBrain.readyQwen4(this)) small = "작은두뇌 Qwen3.5-4B 사용 중";
         else if (LocalBrain.qwen4PartBytes(this) > 0) {
@@ -591,7 +589,7 @@ public final class AdminActivity extends Activity {
         } else if (LocalBrain.readyFast(this)) {
             small = "작은두뇌 " + LocalBrain.fastBrainName(this) + " 준비됨 · 4B 받기 가능";
         } else small = "작은두뇌 Qwen3.5-4B 받기 필요(약 2.6GB)";
-        return big + " · " + small;
+        return small;
     }
 
     private String imageEngineStatus() {
@@ -602,31 +600,29 @@ public final class AdminActivity extends Activity {
         return "받기 필요";
     }
 
-    /** 폰 두뇌 탭: 받기 두 가지와 두뇌 모드를 한 다이얼로그에서 고른다. */
+    /** 폰 두뇌 탭: 4B 받기와 두뇌 모드를 한 다이얼로그에서 고른다. */
     private void showPhoneBrainDialog() {
         String[] items = {
-                "큰두뇌 받기" + (LocalBrain.ready9(this) ? " · 준비됨 ✓ 최신" : " · 약 5.7GB"),
                 "작은두뇌 Qwen3.5-4B 받기" + (LocalBrain.readyQwen4(this)
                         ? " · 사용 중 ✓" : " · 약 2.6GB"),
-                "두뇌 모드 · " + brainModeLabel(prefs.getString("brain_mode", "auto"))};
+                "두뇌 모드 · " + brainModeLabel(LocalBrain.brainMode(this))};
         new AlertDialog.Builder(this)
                 .setTitle("폰 두뇌")
                 .setItems(items, (dialog, which) -> {
-                    if (which == 0) downloadBigBrain();
-                    else if (which == 1) downloadSmallBrain();
+                    if (which == 0) downloadSmallBrain();
                     else showBrainModeDialog();
                 })
                 .setNegativeButton("닫기", null)
                 .show();
     }
 
-    /** 두뇌 모드 5선택지. brain_mode 키·값(auto/phone/server/fast/big)은 그대로다. */
+    /** 두뇌 모드 4선택지. 166 큰두뇌 삭제로 옛 big는 fast로 읽는다. */
     private void showBrainModeDialog() {
-        String[] modeValues = {"auto", "phone", "server", "fast", "big"};
+        String[] modeValues = {"auto", "phone", "server", "fast"};
         String[] labels = new String[modeValues.length];
         for (int i = 0; i < modeValues.length; i++) labels[i] = brainModeLabel(modeValues[i]);
         int checked = java.util.Arrays.asList(modeValues)
-                .indexOf(prefs.getString("brain_mode", "auto"));
+                .indexOf(LocalBrain.brainMode(this));
         new AlertDialog.Builder(this)
                 .setTitle("두뇌 모드")
                 .setSingleChoiceItems(labels, checked < 0 ? 0 : checked, (dialog, which) -> {
@@ -639,25 +635,9 @@ public final class AdminActivity extends Activity {
                 .show();
     }
 
-    private void downloadBigBrain() {
-        if (LocalBrain.ready9(this)) {
-            Toast.makeText(this, "이미 최신 두뇌예요.", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        if (LocalBrain.downloading) {
-            Toast.makeText(this, "이미 받는 중이에요.", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        Toast.makeText(this, "두뇌 다운로드 시작했어요. 다른 앱 써도 계속 받아요.",
-                Toast.LENGTH_LONG).show();
-        android.content.Intent i = new android.content.Intent(this, AgentForegroundService.class);
-        i.setAction(AgentForegroundService.ACTION_DOWNLOAD_BRAIN);
-        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
-    }
-
     private void downloadSmallBrain() {
         if (LocalBrain.readyQwen4(this)) {
-            Toast.makeText(this, "작은 두뇌는 이미 Qwen3.5-4B예요. Qwen3.5-2B 폴백과 큰 두뇌 9B는 그대로예요.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "폰 두뇌는 이미 Qwen3.5-4B예요. Qwen3.5-2B는 폴백으로 유지돼요.", Toast.LENGTH_LONG).show();
             return;
         }
         if (LocalBrain.downloading) {
@@ -1214,7 +1194,6 @@ public final class AdminActivity extends Activity {
         if ("phone".equals(mode)) return "폰 두뇌만";
         if ("server".equals(mode)) return "서버 두뇌만";
         if ("fast".equals(mode)) return "작은 두뇌만";
-        if ("big".equals(mode)) return "큰 두뇌만";
         // 129: 제공자가 늘어 이름을 다 적으면 줄을 넘치므로 개수로 짧게.
         int linked = ServerBrain.connectedCount(this);
         return linked == 0 ? "자동 (폰 두뇌)" : "자동 (서버 " + linked + "개 → 폰)";
