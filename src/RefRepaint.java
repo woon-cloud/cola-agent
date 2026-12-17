@@ -42,7 +42,7 @@ public final class RefRepaint {
         String color = RefDeepVPass.garmentColor(
                 prompt == null ? "" : prompt.toLowerCase(Locale.ROOT));
         switch (color) {
-            case "light gray": return rgb(160, 164, 168);
+            case "light gray": return rgb(172, 176, 180); // 171: 밝은 회색 고정(170 남색화 방지)
             case "dark gray": return rgb(96, 100, 104);
             case "medium gray": return rgb(132, 136, 140);
             case "charcoal": return rgb(92, 96, 100);
@@ -389,9 +389,9 @@ public final class RefRepaint {
         float placketHalfPx = Math.max(1.0f, w * 0.0035f);
         int placketColor = darken(clothColor, 0.55f);
         // 168 이중 트림선: 플래킷 양쪽 ±0.055·±0.090 얼굴폭, 검정.
-        float trimOff1 = 0.055f * faceW * w;
-        float trimOff2 = 0.090f * faceW * w;
-        float trimHalfPx = Math.max(1.0f, w * 0.004f);
+        float trimOff1 = 0.070f * faceW * w; // 171 참고 트림 간격
+        float trimOff2 = 0.112f * faceW * w;
+        float trimHalfPx = Math.max(1.5f, w * 0.005f);
         int trimColor = rgb(24, 24, 28);
         // 168 흰 단추 점: 꼭짓점 아래 중앙, 0.20×얼굴폭 간격.
         float buttonStep = 0.20f * faceH;
@@ -406,8 +406,19 @@ public final class RefRepaint {
                 float nx = (x + 0.5f) / w;
                 float adx = Math.abs(nx - cx);
                 float adxPx = Math.abs(x + 0.5f - cx * w);
-                // 피부 픽셀 불변: 구역과 무관하게 원래 피부를 유지한다.
-                if (isSkinLikePixel(initPx[i])) { counts[4]++; continue; }
+                // 171: V 쐐기 안 피부는 보존하지 않고 골 음영을 다시
+                // 칠한다. 170 pass2는 이미 열린 평평한 피부 V를 보존해
+                // 중앙 음영 씨앗이 아예 안 들어갔고 골이 안 생겼다.
+                boolean inV = deepV && ny >= vTop && ny <= vApex
+                        && belowNeckCurve(ny, jawY, adx / faceW)
+                        && adx <= vHalfTop * (1f - (ny - vTop)
+                                / Math.max(0.0001f, vApex - vTop));
+                boolean skinOrig = isSkinLikePixel(initPx[i]);
+                // 목·얼굴 쪽 피부만 보존한다. 몸통 중앙 아래 피부는
+                // 셔츠 밑단 자리라 옷으로 칠한다(크롭 씨앗 방지).
+                if (skinOrig && !inV && ny < jawY + 0.35f * faceH) {
+                    counts[4]++; continue;
+                }
                 int paint = tintCompressed(initPx[i], clothColor);
                 int zone = 0;
                 // 170: 전완 피부존이 아래로 갈수록 안쪽으로 좁아져
@@ -440,10 +451,13 @@ public final class RefRepaint {
                     if (adx <= half) {
                         float u = half <= 0.0001f ? 1f : adx / half;
                         // 168: 평평한 피부 대신 중심 골 음영을 칠한다.
-                        paint = cleavageSkinColor(skinColor, t, u);
+                        // 171: 원래 피부면 그 톤에 음영만 입힌다.
+                        paint = cleavageSkinColor(
+                                isSkinLikePixel(initPx[i]) ? initPx[i] : skinColor,
+                                t, u);
                         zone = 1;
-                        // 레이스 브라 가장자리: V 경계 안쪽 띠를 어둡게.
-                        if (laceBra && u > 0.82f) paint = laceColor;
+                        // 레이스 브라 가장자리: V 경계 안쪽 띠(171 폭 확대).
+                        if (laceBra && u > 0.74f) paint = laceColor;
                     }
                 }
                 if (buttonShirt && ny >= placketTop) {
@@ -465,8 +479,9 @@ public final class RefRepaint {
                 // 가로 검정 줄 3개를 칠한다. 토큰만으로는 168에서
                 // 소매줄이 나오지 않았다.
                 if (cuffStripes && shortSleeves && zone == 0) {
-                    float cuffTop = jawY + 0.42f * faceH;
-                    float cuffBot = jawY + 0.62f * faceH;
+                    // 171: 띠를 높이고 줄을 얇게(170 굵은 띠 1개로 합쳐짐).
+                    float cuffTop = jawY + 0.36f * faceH;
+                    float cuffBot = jawY + 0.68f * faceH;
                     float sleeveInner = faceW * 0.72f;
                     float sleeveOuter = faceW * 1.18f;
                     if (ny >= cuffTop && ny <= cuffBot
@@ -475,8 +490,13 @@ public final class RefRepaint {
                                 / Math.max(0.0001f, cuffBot - cuffTop);
                         float band = rel * 3f;
                         float frac = band - (float) Math.floor(band);
-                        if (frac < 0.42f) { paint = trimColor; zone = 3; }
+                        if (frac < 0.30f) { paint = trimColor; zone = 3; }
+                        else { paint = tintCompressed(initPx[i], clothColor); }
                     }
+                }
+                if (skinOrig && zone == 0 && adx > 0.95f * faceW
+                        && ny < jawY + 1.45f * faceH) {
+                    counts[4]++; continue; // 옆쪽 원래 피부(팔) 보존
                 }
                 initPx[i] = paint;
                 counts[0]++;
@@ -521,10 +541,12 @@ public final class RefRepaint {
                 // 168델타 P0②: 씨앗 상단도 목 곡선 아래만 칠한다.
                 if (!belowNeckCurve(ny, jawY, adx / faceW)) continue;
                 int i = y * w + x;
-                if (isSkinLikePixel(initPx[i])) continue;
                 float u = half <= 0.0001f ? 1f : adx / half;
-                initPx[i] = (laceBra && u > 0.82f) ? laceColor
-                        : cleavageSkinColor(skinColor, t, u);
+                // 171: 피부 픽셀도 골 음영을 입힌다(평평한 V 보존 금지).
+                initPx[i] = (laceBra && u > 0.74f) ? laceColor
+                        : cleavageSkinColor(
+                                isSkinLikePixel(initPx[i]) ? initPx[i] : skinColor,
+                                t, u);
                 painted++;
             }
         }
