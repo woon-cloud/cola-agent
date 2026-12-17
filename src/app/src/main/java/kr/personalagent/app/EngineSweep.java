@@ -7,8 +7,8 @@ import java.io.File;
 
 /**
  * 153: 최선안 확정 뒤 기존 엔진 충돌 잔재를 한 번에 밀어버린다.
- * 남기는 것: 작은두뇌 Qwen3.5-4B(폴백 Qwen3.5-2B), 큰두뇌 Qwen3.5-9B,
- * 이미지 SD1.5 인페인팅 기본.
+ * 남기는 것: 작은두뇌 Qwen3.5-4B(폴백 Qwen3.5-2B), 이미지 SD1.5 인페인팅 기본.
+ * 166: 큰두뇌 삭제·4B 통합으로 옛 큰두뇌 파일도 정리 대상이다.
  * 지우는 것: 옛 Gemma 두뇌 파일, SDXS·DreamShaper·SDXL-Turbo 이미지 모델,
  * 다운로드 방식 Klein .so 잔재(filesDir/codeCache), 그 선택을 가리키던 설정.
  * 164: Klein은 폰에서 완주한 적이 없어 filesDir/klein 전체와 klein_trial 설정을 지운다.
@@ -42,6 +42,56 @@ final class EngineSweep {
                 lastDiag = lastDiag.isEmpty() ? diag165 : lastDiag + " · " + diag165;
             }
         }
+        if (!prefs.getBoolean("engine_sweep_166_done", false)) {
+            run166(c, prefs);
+        } else {
+            String diag166 = prefs.getString("engine_sweep_166_diag", "");
+            if (!diag166.isEmpty()) {
+                lastDiag = lastDiag.isEmpty() ? diag166 : lastDiag + " · " + diag166;
+            }
+        }
+    }
+
+    /**
+     * 166 승운님 결정: 큰두뇌 삭제·Qwen3.5-4B 통합. 옛 큰두뇌 모델 파일과
+     * 이어받기 파일을 지워 용량을 회수하고, 옛 brain_mode=big는 fast로 이관한다.
+     * 단, 대체 두뇌 4B(새 파일 또는 옛 4B 파일)가 준비됐을 때만 파일을 지운다.
+     * 준비 전이면 파일을 남기고 다음 실행에 다시 시도한다(모드 이관은 먼저 한다).
+     * 대화·기억·사진은 건드리지 않는다.
+     */
+    private static void run166(Context c, SharedPreferences prefs) {
+        if ("big".equals(prefs.getString("brain_mode", ""))) {
+            prefs.edit().putString("brain_mode", "fast").apply();
+        }
+        File filesDir = c.getFilesDir();
+        File[] targets = {
+                new File(filesDir, "brain9.gguf"),
+                new File(filesDir, "brain9.gguf.part"),
+        };
+        boolean replacementReady = LocalBrain.readyQwen4(c) || LocalBrain.readyLegacy4(c);
+        boolean anyLeft = false;
+        for (File f : targets) if (f.isFile()) anyLeft = true;
+        if (anyLeft && !replacementReady) {
+            lastDiag = (lastDiag.isEmpty() ? "" : lastDiag + " · ")
+                    + "166 큰두뇌 정리 보류: 대체 4B 준비 전이라 파일 유지";
+            return;
+        }
+        int files = 0;
+        long bytes = 0L;
+        for (File f : targets) {
+            try {
+                if (f.isFile()) {
+                    long len = f.length();
+                    if (f.delete()) { files++; bytes += len; }
+                }
+            } catch (Throwable ignored) {}
+        }
+        String diag = "166 큰두뇌 정리: 파일 " + files + "개·" + bytes + "바이트 삭제";
+        prefs.edit()
+                .putBoolean("engine_sweep_166_done", true)
+                .putString("engine_sweep_166_diag", diag)
+                .apply();
+        lastDiag = lastDiag.isEmpty() ? diag : lastDiag + " · " + diag;
     }
 
     /**
