@@ -520,8 +520,8 @@ public final class LearnActivity extends Activity {
 
     private AnalysisResult analyzeApp(String label, String pkg, String screenBody,
                                       String existing) throws Exception {
-        String mode = getSharedPreferences("owner", MODE_PRIVATE).getString("brain_mode", "auto");
-        boolean phoneOnly = "phone".equals(mode) || "fast".equals(mode) || "big".equals(mode);
+        String mode = LocalBrain.brainMode(this);
+        boolean phoneOnly = "phone".equals(mode) || "fast".equals(mode);
         boolean serverOnly = "server".equals(mode);
         boolean sensitive = ServerBrain.isSensitive(screenBody);
         if (!phoneOnly && !sensitive && ServerBrain.anyConnected(this)) {
