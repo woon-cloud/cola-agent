@@ -409,7 +409,9 @@ public final class RefDeepVPass {
         java.util.List<String> phrases = new java.util.ArrayList<>();
         // 168: 색 통일. uniform을 붙여 검정/회색 얼룩 방향을 막는다.
         phrases.add(color.isEmpty() ? "cotton fabric"
-                : "uniform " + color + " cotton fabric");
+                // 173: light gray 반복이 흰 셔츠를 만들어 gray로 낮춘다.
+                : "uniform " + ("light gray".equals(color) ? "gray" : color)
+                        + " cotton fabric");
         phrases.add("deep plunging V-neckline");
         phrases.add("visible cleavage gathered at center");
         // 171: 170은 V만 열리고 중앙 골이 없었다(cleavDip 0.79).
