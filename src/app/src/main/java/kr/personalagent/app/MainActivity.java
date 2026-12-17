@@ -5397,8 +5397,10 @@ public final class MainActivity extends Activity {
                     new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT,
                             ViewGroup.LayoutParams.WRAP_CONTENT);
-            copyParams.setMargins(0, dp(6), 0, 0);
-            box.addView(copyRecord, copyParams);
+            copyParams.setMargins(0, 0, 0, dp(6));
+            copyParams.gravity = Gravity.END;
+            // 179(승운님): 채팅 결과 카드 기록 복사도 카드 상단에.
+            box.addView(copyRecord, 0, copyParams);
         }
         if ("진행 중".equals(cardStatus) || "대기 중".equals(cardStatus)) {
             Button cancel = button("취소");
