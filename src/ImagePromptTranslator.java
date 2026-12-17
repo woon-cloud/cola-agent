@@ -201,7 +201,9 @@ public final class ImagePromptTranslator {
                         if (!colorWord.isEmpty()) compact.append(colorWord).append(' ');
                         compact.append(noun);
                         if (refShort) {
-                            compact.append(", gray short sleeves");
+                            // 171: 소매 색도 참고 명도 그대로(light gray면 소매도 light gray).
+                            compact.append(", ").append(refColor.isEmpty() ? "gray" : refColor)
+                                    .append(" short sleeves");
                         } else if (refLong) {
                             compact.append(", long sleeves, shoulder seam on shoulders, shirt over shoulders");
                         } else {
@@ -222,7 +224,7 @@ public final class ImagePromptTranslator {
                         // 169에서 이 문구가 빠져 베이지로 밀렸다.
                         if (!refColor.isEmpty()) {
                             compact.append(", uniform ").append(refColor)
-                                    .append(" fabric, long hem covering waist");
+                                    .append(" fabric, long hem");
                         }
                         if (refShort) {
                             // 168: 소매줄 신호가 있으면 아래 cuff 문구가
@@ -245,11 +247,12 @@ public final class ImagePromptTranslator {
                             compact.append(exLow.contains("gray stripe")
                                     ? ", two gray trim lines on placket only, solid plain fabric"
                                     : ", two black trim lines on placket only, solid plain fabric");
-                            // 168: 소매 끝 줄무늬 신호가 따로 있을 때만 낸다.
-                            if (exLow.contains("cuff")) {
-                                compact.append(
-                                        ", cuffs with three black stripes");
-                            }
+                        }
+                        // 171: 소매줄은 트림 신호와 독립으로 낸다(한쪽만
+                        // 검출돼도 토큰이 사라지지 않게).
+                        if (exLow.contains("cuff")) {
+                            compact.append(
+                                    ", cuffs, three black stripes, gray gaps");
                         }
                         compact.append(", deep plunging V-neckline, visible cleavage");
                         // 162 피클: lace bra 참고의 레이스 축을 지우면
@@ -271,7 +274,8 @@ public final class ImagePromptTranslator {
             // 159 재검증(클릭이): 1패스 positive에 레이스 브라를 넣었으면
             // 기존 네거티브의 black lace가 그 톤을 약하게 하지 않게 뺀다.
             String outfitNegative = outfit.negative;
-            if ((positive.toLowerCase(Locale.ROOT).contains("lace bra")
+            if (((refMode && positive.toLowerCase(Locale.ROOT).contains("deep plunging"))
+                    || positive.toLowerCase(Locale.ROOT).contains("lace bra")
                     || positive.toLowerCase(Locale.ROOT).contains("thin lace")
                     || positive.toLowerCase(Locale.ROOT).contains("lace edge")
                     || positive.toLowerCase(Locale.ROOT).contains("lace neckline"))
@@ -306,9 +310,9 @@ public final class ImagePromptTranslator {
                 // 눌렀다. 트림은 positive가 유지한다.
                 neg161 = (RefDeepVPass.isShortSleeves(positive) ? "long sleeves, " : "")
                         + "crop top, bare midriff, beige shirt, white shirt, "
+                        + "navy blue shirt, charcoal shirt, dark navy fabric, "
                         + "all-black shirt, black sleeves, black shoulders, "
                         + "pinstripes, striped fabric, dress, "
-                        + "patchy two-tone fabric, "
                         + "off-shoulder, strapless, one shoulder"
                         + (neg161.isEmpty() ? "" : ", " + neg161);
             } else if (refMode && RefDeepVPass.isShortSleeves(positive)
