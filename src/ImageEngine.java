@@ -549,6 +549,8 @@ public final class ImageEngine {
     /** 168델타 P1④: p1 V피부%·chestDark%. pass2 생략/채택 게이트 기준. */
     private static volatile double lastP1VSkin = Double.NaN;
     private static volatile double lastP1ChestDark = Double.NaN;
+    /** 170: p1 하단(허리) 피부%. 크롭탑을 지표충족으로 오판 방지. */
+    private static volatile double lastP1LowerSkin = Double.NaN;
     /** 168델타 P0①: 옷 실루엣 밖이라 닫은 마스크 비율. -1이면 미측정. */
     public static volatile float lastRefMaskShrinkPct = -1f;
     /** 168델타 P2⑥: 패스별(크기별) 스텝초 기록 진단. */
@@ -938,6 +940,7 @@ public final class ImageEngine {
         lastP1CleavDip = Double.NaN;
         lastP1VSkin = Double.NaN;
         lastP1ChestDark = Double.NaN;
+        lastP1LowerSkin = Double.NaN;
         lastRefMaskShrinkPct = -1f;
         lastStepSecDiag = "";
         lastPass2ScaffoldDiag = "";
@@ -1495,7 +1498,7 @@ public final class ImageEngine {
                 n++;
             }
             // 111(피클) 지표: chestDark%(쐐기 결과 휘도<100), sleeveΔ(소매 띠 옷 변화량)
-            double chestDark = 0, vSkin = 0, sleeveDelta = 0, cleavDip = 0, vOpen = 0;
+            double chestDark = 0, vSkin = 0, sleeveDelta = 0, cleavDip = 0, vOpen = 0, lowerSkin = 0;
             try {
                 float[] wg = lastSegmentation.wedge;
                 float[] fb = lastSegmentation.faceBoxFor(source.getWidth(), source.getHeight());
@@ -1504,7 +1507,7 @@ public final class ImageEngine {
                         : Bitmap.createScaledBitmap(lastSegmentation.clothesMask, w, h, true);
                 int[] cp = new int[w*h];
                 if (cm != null) cm.getPixels(cp,0,w,0,0,w,h);
-                long darkN=0, skinN=0, wedgeN=0, sleeveN=0, cleavCN=0, cleavSN=0, vUpN=0, vDownN=0; double sleeveSum=0, cleavCSum=0, cleavSSum=0, vUpSum=0, vDownSum=0;
+                long darkN=0, skinN=0, wedgeN=0, sleeveN=0, cleavCN=0, cleavSN=0, vUpN=0, vDownN=0, lowerN=0, lowerSkinN=0; double sleeveSum=0, cleavCSum=0, cleavSSum=0, vUpSum=0, vDownSum=0;
                 float faceCx = fb[0] + fb[2]/2f;
                 for (int y=0;y<h;y++) {
                     float ny=(y+0.5f)/h;
@@ -1543,6 +1546,14 @@ public final class ImageEngine {
                         // 아래쪽(jaw+0.30~0.38)보다 밝으면 V넥이 열린 것.
                         // vOpen>=1.2가 합격선. cleavDip만으로는 검은 옷이
                         // 남아 있어도 골 그림자만으로 합격이 나올 수 있다.
+                        // 170 하단피부%: 허리 구간(jaw+0.38~0.62) 몸통
+                        // 중앙에서 원래 옷이던 자리가 피부로 바뀐 비율.
+                        // 169 크롭탑·배 노출이 V 지표만으로 통과했다.
+                        if (isClothes && ny>=jaw+0.38f && ny<=jaw+0.62f
+                                && adxFace<=0.85f) {
+                            lowerN++;
+                            if (RefRepaint.isSkinLikePixel(rp[i])) lowerSkinN++;
+                        }
                         if (centerCol && ny>=jaw+0.30f && ny<=jaw+0.38f) {
                             int rp4=rp[i];
                             int lum4=(((rp4>>16)&0xFF)*77+((rp4>>8)&0xFF)*151+(rp4&0xFF)*28)>>8;
@@ -1555,10 +1566,11 @@ public final class ImageEngine {
                 sleeveDelta = sleeveN==0?0:sleeveSum/sleeveN;
                 cleavDip = (cleavCN==0||cleavSN==0||cleavCSum<=0)?0:(cleavSSum/cleavSN)/(cleavCSum/cleavCN);
                 vOpen = (vUpN==0||vDownN==0||vDownSum<=0)?0:(vUpSum/vUpN)/(vDownSum/vDownN);
+                lowerSkin = lowerN==0?0:lowerSkinN*100.0/lowerN;
             } catch (Throwable ignored) {}
             return String.format(java.util.Locale.US,
-                    " · bandRev%%=%.1f · genΔ머리=%.1f · chestDark%%=%.1f · V피부%%=%.1f · sleeveΔ=%.1f · cleavDip=%.2f · vOpen=%.2f",
-                    lastBandRevPct, n==0?0:sum/n, chestDark, vSkin, sleeveDelta, cleavDip, vOpen);
+                    " · bandRev%%=%.1f · genΔ머리=%.1f · chestDark%%=%.1f · V피부%%=%.1f · 하단피부%%=%.1f · sleeveΔ=%.1f · cleavDip=%.2f · vOpen=%.2f",
+                    lastBandRevPct, n==0?0:sum/n, chestDark, vSkin, lowerSkin, sleeveDelta, cleavDip, vOpen);
         } catch (Throwable e) { return ""; }
     }
 
@@ -1578,13 +1590,14 @@ public final class ImageEngine {
                 : prompt.toLowerCase(java.util.Locale.ROOT);
         // 168: 트림·소매줄·흰단추·레이스브라 토큰이 실제로 나갔는지 분리 표기.
         String stripeDiag = " · stripeTok="
-                + (promptLower.contains("stripe") ? 1 : 0)
+                + ((promptLower.contains("stripe")
+                        || promptLower.contains("trim lines")) ? 1 : 0)
                 + "·cuffStripeTok="
                 + (promptLower.contains("three black stripes") ? 1 : 0)
                 + "·whiteBtnTok="
                 + (promptLower.contains("white buttons") ? 1 : 0)
                 + "·laceBraTok="
-                + (promptLower.contains("lace bra") ? 1 : 0)
+                + (promptLower.contains("lace") ? 1 : 0)
                 + "·exampleStripe="
                 + (lastExampleDesc != null
                         && lastExampleDesc.toLowerCase(java.util.Locale.ROOT)
@@ -1831,21 +1844,25 @@ public final class ImageEngine {
             String chestDark = metricValue(metrics, "chestDark%=");
             String cleavDip = metricValue(metrics, "cleavDip=");
             String vOpen = metricValue(metrics, "vOpen=");
+            String lowerSkin = metricValue(metrics, "하단피부%=");
             boolean under = false;
             try {
                 double skin = Double.parseDouble(vSkin);
                 double dark = Double.parseDouble(chestDark);
-                under = !RefDeepVPass.metricsMeetVSkin(skin, dark);
+                double lower = Double.parseDouble(lowerSkin);
+                under = !RefDeepVPass.metricsMeetVSkin(skin, dark)
+                        || lower >= 12.0; // 170 크롭 오판 방지
                 if ("p1".equals(label)) {
                     lastP1VSkin = skin;
                     lastP1ChestDark = dark;
                     lastP1CleavDip = Double.parseDouble(cleavDip);
                     lastP1VOpen = Double.parseDouble(vOpen);
+                    lastP1LowerSkin = lower;
                 }
             } catch (Throwable ignored) {}
             return String.format(java.util.Locale.US,
-                    " · %s[V피부%%=%s·chestDark%%=%s·cleavDip=%s·vOpen=%s%s]",
-                    label, vSkin, chestDark, cleavDip, vOpen,
+                    " · %s[V피부%%=%s·chestDark%%=%s·하단피부%%=%s·cleavDip=%s·vOpen=%s%s]",
+                    label, vSkin, chestDark, lowerSkin, cleavDip, vOpen,
                     under ? "·지표미달" : "");
         } catch (Throwable e) {
             return " · " + label + "[지표측정불가]";
@@ -2713,10 +2730,11 @@ public final class ImageEngine {
             }
             // 164 피클: p1 지표가 이미 합격선이면 pass2를 생략한다.
             // 룩 디테일 전용 pass2(cleavagePass 아님)는 지표와 무관하게 돈다.
-            if (cleavagePass && pass2SkipByMetrics(lastP1VSkin, lastP1ChestDark)) {
+            if (cleavagePass && pass2SkipByMetrics(lastP1VSkin, lastP1ChestDark)
+                    && (Double.isNaN(lastP1LowerSkin) || lastP1LowerSkin < 12.0)) {
                 lastPass2Diag = String.format(java.util.Locale.US,
-                        " · pass2=건너뜀(p1지표충족 V피부%%=%.1f·chestDark%%=%.1f)",
-                        lastP1VSkin, lastP1ChestDark);
+                        " · pass2=건너뜀(p1지표충족 V피부%%=%.1f·chestDark%%=%.1f·하단피부%%=%.1f)",
+                        lastP1VSkin, lastP1ChestDark, lastP1LowerSkin);
                 return null;
             }
             // 128: 2패스는 1패스 결과 위에 448 생성을 한 번 더 얹는다(모델은 그대로 들고 있음).
