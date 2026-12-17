@@ -450,7 +450,16 @@ public final class AutoSegmentation {
                 // 그 밖 팔 피부는 armProtected가 그대로 지켜 경계가 갈리지 않는다.
                 boolean lateralArmSkin = bodySkin[i]
                         && Math.abs(nx - wedgeCx) > 0.30f * trimmedFaceBox[2];
-                if (Math.abs(nx - wedgeCx) <= half && !faceProtected[i] && !lateralArmSkin) {
+                // 168: 쐐기가 머리 클래스를 무조건 열어 hairEaten%=28.6이
+                // 됐다. 중심 가슴골 코어(0.16×얼굴폭) 밖 머리카락은 열지
+                // 않고, 이미 열려 있던 것도 닫아 원본 머리를 지킨다.
+                boolean protectedHair = hair[i] && trimmedFaceBox[2] > 0
+                        && RefDeepVPass.hairProtectedAt(
+                                Math.abs(nx - wedgeCx) / trimmedFaceBox[2]);
+                if (protectedHair) {
+                    chosenMask[i] = false;
+                } else if (Math.abs(nx - wedgeCx) <= half && !faceProtected[i]
+                        && !lateralArmSkin) {
                     chosenMask[i] = true;
                 }
             }
