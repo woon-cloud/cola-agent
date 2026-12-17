@@ -84,7 +84,7 @@ public final class PhotoEditActivity extends Activity {
         // v0.10.28(103): 돌고 있는 작업이나 방금 끝난 결과를 화면에 복원한다.
         resumeJob();
         // 사진 화면 진입 시 이미지 모델을 미리 열어 생성 시작 로드를 줄인다.
-        ImageEngine.preloadAsync(this);
+        ImageEngine.preloadAsyncFor(this, true);
     }
 
     /** 화면을 나갔다 다시 들어와도 진행 n/12·취소·결과가 그대로 보이게 복원한다. */
@@ -435,7 +435,7 @@ public final class PhotoEditActivity extends Activity {
 
     private void refreshStatus() {
         if (statusView == null) return;
-        if (!ImageEngine.ready(this)) {
+        if (!ImageEngine.readyFor(this, true)) {
             statusView.setText("사진 수정 전용 모델이 아직 없어요. 수정을 누르면 받는 화면으로 안내할게요. (SD1.5 인페인팅 약 1.75GB, 한 번만 받아요)");
         } else if (current == null) {
             statusView.setText("사진을 선택하거나 촬영해 주세요.");
@@ -574,7 +574,7 @@ public final class PhotoEditActivity extends Activity {
             confirmServerEdit(instruction);
             return;
         }
-        if (!ImageEngine.ready(this)) {
+        if (!ImageEngine.readyFor(this, true)) {
             Toast.makeText(this, "먼저 이미지 모델을 받아주세요.", Toast.LENGTH_LONG).show();
             startActivity(new Intent(this, ImageAiActivity.class));
             return;
@@ -630,7 +630,7 @@ public final class PhotoEditActivity extends Activity {
                 String phase = ImageEngine.generationPhaseLabel();
                 String step = (phase.isEmpty() ? "" : " · " + phase + " 단계")
                         + (stepText.isEmpty() ? "" : " · " + stepText);
-                long eta = ImageEngine.estimatedSeconds(PhotoEditActivity.this);
+                long eta = ImageEngine.estimatedSecondsFor(PhotoEditActivity.this, true);
                 long remaining = ImageEngine.estimatedRemainingSeconds();
                 String etaText = remaining >= 0L ? "약 " + remaining + "초 남음"
                         : "약 " + eta + "초 예상";
