@@ -122,7 +122,7 @@ public final class AutoSegmentation {
             // 105: 핵심 숫자(chestW 등)를 앞줄에 둬 잘리지 않게 하고 2줄로 나눈다.
             // 111(피클): 못 받던 숫자를 1줄로. 잘림은 shortLine 400자였다.
             this.diagnostic = String.format(java.util.Locale.US,
-                    "clothInMask%%=%.1f · armCls %s · shlCut%%=%.1f · armCut%%=%.1f · neckSkin%%=%.1f"
+                    "clothInMask%%=%.1f · armCls %s · shlCut%%=%.1f · armCut%%=%.1f · neckSkin%%=%.1f(목표30)"
                             + "\nwedgeW=%dpx(%.0f%%) · faceW=%dpx · chestRun=%dpx · wedgeCut%%=%.1f · wedgeSkin%%=%.1f"
                             + " · hairEaten%%=%.1f · hairInMask%%=%.1f · clothesCover%%=%.1f · chestMask%%=%.1f"
                             + "\narmProtect=on · shoulderProtect=on · faceSrc=분할 · trim[%d,%d,%d,%d]"
@@ -459,7 +459,14 @@ public final class AutoSegmentation {
                 if (protectedHair) {
                     chosenMask[i] = false;
                 } else if (Math.abs(nx - wedgeCx) <= half && !faceProtected[i]
-                        && !lateralArmSkin) {
+                        && !lateralArmSkin
+                        // 168델타 P0②: 쐐기 상단은 턱선 가로 직선이 아니라
+                        // 목·어깨 피부 경계 곡선 아래만 연다. 옷 실루엣
+                        // 픽셀은 분할 경계 자체가 피부 경계라 예외다.
+                        && (clothes[i] || trimmedFaceBox[2] <= 0
+                            || RefRepaint.belowNeckCurve(ny, trimmedJawY,
+                                    Math.abs(nx - wedgeCx)
+                                            / trimmedFaceBox[2]))) {
                     chosenMask[i] = true;
                 }
             }
@@ -604,7 +611,10 @@ public final class AutoSegmentation {
                 if (ny >= trimmedJawY && ny <= trimmedJawY + 0.20f
                         && adxFace >= 0.45f && adxFace <= 0.90f) {
                     neckTotal++;
-                    if (bodySkin[i]) neckSkinPx++;
+                    // 168델타 P0②: neckSkin%는 목 띠에서 마스크 밖에
+                    // 지켜진 피부 비율이다(목표 >=30). 마스크가 목 피부를
+                    // 열면 이 값이 떨어져 사각 경계 위험을 드러낸다.
+                    if (bodySkin[i] && !chosenMask[i]) neckSkinPx++;
                 }
             }
         }
