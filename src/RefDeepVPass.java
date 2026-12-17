@@ -384,12 +384,12 @@ public final class RefDeepVPass {
         // 168: 1패스에 실제로 있는 레이스 브라·검정 트림만 상속한다.
         // 167은 pass2에서 둘 다 사라져 넥라인이 민무늬로 닫혔다.
         if (lower.contains("lace bra")) {
-            phrases.add("black lace bra edge at the neckline");
+            phrases.add("lace bra edge at the neckline");
         } else if (hasLaceEdge(lower)) {
             phrases.add("thin lace neckline edge");
         }
         if (lower.contains("stripe")) {
-            phrases.add("double black stripe trim along the neckline");
+            phrases.add("two black trim lines on front placket only, solid plain fabric");
         }
         phrases.add("soft natural skin");
         StringBuilder out = new StringBuilder();
@@ -445,6 +445,8 @@ public final class RefDeepVPass {
             // black shirt/fabric/sleeves는 검정 이중 줄무늬 트림·소매줄까지
             // 눌렀다. 트림은 positive double black stripe trim이 유지한다.
             phrases.add("all-black shirt, entirely black garment, "
+                    + "black sleeves, black shoulders, pinstripes, "
+                    + "vertical stripes, striped fabric, dress, "
                     + "patchy two-tone fabric");
         }
         if (shortSleeves) phrases.add("long sleeves");
