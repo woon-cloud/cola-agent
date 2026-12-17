@@ -230,7 +230,7 @@ public final class ImagePromptTranslator {
                         // 170: 트림이 있어도 색 통일 문구를 유지한다.
                         // 169에서 이 문구가 빠져 베이지로 밀렸다.
                         if (!refColor.isEmpty()) {
-                            compact.append(", uniform ").append(promptColor)
+                            compact.append(", uniform opaque ").append(promptColor)
                                     .append(" fabric, long hem");
                         }
                         if (refShort) {
@@ -270,16 +270,16 @@ public final class ImagePromptTranslator {
                         if (exLow.contains("lace bra")
                                 || exLow.contains("lace trim")) {
                             compact.append(
-                                    ", lace bra edge at the neckline");
+                                    ", narrow lace edge only along neckline");
                         } else if (exLow.contains("stripe")
                                 && exLow.contains("cuff")) {
                             // 172 폴백: 레이스 검출이 0이어도 깊은V+
                             // 이중트림+소매줄 조합은 참고옷의 레이스
                             // 브라가 V에 드러나는 형태라 테두리를 넣는다.
                             compact.append(
-                                    ", lace bra edge at the neckline");
+                                    ", narrow lace edge only along neckline");
                         } else if (genericFallback || exLow.contains("lace")) {
-                            compact.append(", thin lace neckline edge");
+                            compact.append(", narrow lace edge only along neckline");
                         }
                         positive = compact.toString();
                     }
@@ -327,11 +327,14 @@ public final class ImagePromptTranslator {
                         + (positive.toLowerCase(Locale.ROOT)
                                 .contains("white buttons")
                                 ? "black buttons, " : "")
+                        // 175: 상의 시스루/레이스 차단. 174는 하반신
+                        // 시스루 neg만 있어 lace 토큰이 상의 전체
+                        // 레이스로 번졌다. 예산 확보로 중복 항목
+                        // (charcoal/dark navy/pinstripes/one shoulder) 제거.
+                        + "sheer top, see-through top, lace top, "
                         + "crop top, bare midriff, beige shirt, white shirt, "
-                        + "navy blue shirt, charcoal shirt, dark navy fabric, "
-                        + "all-black shirt, black sleeves, black shoulders, "
-                        + "pinstripes, striped fabric, dress, "
-                        + "off-shoulder, strapless, one shoulder"
+                        + "navy blue shirt, all-black shirt, black sleeves, "
+                        + "black shoulders, striped fabric, off-shoulder"
                         + (neg161.isEmpty() ? "" : ", " + neg161);
             } else if (refMode && RefDeepVPass.isShortSleeves(positive)
                     && !neg161.contains("off-shoulder")) {
