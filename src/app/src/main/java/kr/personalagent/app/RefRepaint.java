@@ -836,6 +836,10 @@ public final class RefRepaint {
             if (ny < jawY + 0.05f * faceH || adx > 1.30f * faceW) {
                 return false;
             }
+            // 179 피클 권장: 후보 행에 상의 하한을 둔다. 턱+0.38
+            // 아래(하단피부 측정·하반신 구간)의 연청 하의까지
+            // 탈색·압축하지 않게 제외한다.
+            if (ny >= jawY + 0.38f) return false;
             if (!maskOpen(maskPx[i])) return false;
             if (fClothes != null && !maskOpen(fClothes[i])) return false;
             if (hairAlpha != null && hairAlpha[i] > 0) return false;
