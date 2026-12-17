@@ -1,0 +1,504 @@
+package kr.personalagent.app;
+
+import java.util.Locale;
+
+/**
+ * 163: 참고옷 재그리기 구조 수정.
+ *
+ * 154~162 실기기에서 프롬프트·마스크·강도를 바꿔도 원본 검은 긴소매가
+ * 반복 복원됐다. 인페인팅 모델은 init 이미지 자체를 조건으로 받으므로,
+ * 마스크 안 원본 픽셀(검은 옷)이 조건에 그대로 실리면 프롬프트보다
+ * 원본 복원이 이긴다. 그래서 참고 모드에서는 네이티브 호출 전에
+ * 마스크 안쪽 init 픽셀을 목표 옷 색으로 중화해 원본 옷 정보를 지운다.
+ * 마스크 밖(얼굴·배경·손·컵)은 건드리지 않는다.
+ *
+ * 또 생성 뒤 마스크 안 변화량(genΔ)을 재서, 거의 안 바뀌었으면
+ * 한 번만 더 강하게(강도 1.0·CFG 상향·스텝 추가) 재시도한다.
+ * 순수 로직만 둬서 합성 하네스가 실제 코드를 실행할 수 있다.
+ */
+public final class RefRepaint {
+    private RefRepaint() {
+    }
+
+    /** 마스크 안 평균 변화량이 이보다 작으면 "거의 안 바뀐 판"으로 본다. */
+    public static final double RETRY_DELTA_THRESHOLD = 18.0;
+    /** 재시도 CFG. 1차 8.5에서 프롬프트 쪽으로 더 민다. */
+    public static final float RETRY_CFG = 10.0f;
+    /** 재시도 추가 스텝. */
+    public static final int RETRY_EXTRA_STEPS = 8;
+
+    /**
+     * 프롬프트 옷 색 → 중화 채움색(RGB packed). 색을 못 찾으면 중간 회색.
+     * 164: 163 흰 셔츠 실패로 회색 채움을 어둡게 보상했다.
+     * 168: 167 실기기에서 그 보상이 과했다. dark gray 채움 #4E5256
+     * (휘도 약 80)에 휘도 tint 하한 0.82가 겹치면 휘도 64대까지 내려가
+     * 검정으로 읽혔고, 원본 밝은 자리만 회색으로 남아 검정/회색 혼합이
+     * 됐다(chestDark%=82.9). 새 실사 인페인팅 모델에서는 흰색화보다
+     * 검정화가 문제라 회색 가족 채움을 목표 명도 쪽으로 되돌린다
+     * (dark 78→96, medium 122→132, gray 118→128, light 150→160,
+     * charcoal 88→92). 프롬프트·네거티브도 dark gray 하나로 맞춘다.
+     */
+    public static int fillColorFor(String prompt) {
+        String color = RefDeepVPass.garmentColor(
+                prompt == null ? "" : prompt.toLowerCase(Locale.ROOT));
+        switch (color) {
+            case "light gray": return rgb(160, 164, 168);
+            case "dark gray": return rgb(96, 100, 104);
+            case "medium gray": return rgb(132, 136, 140);
+            case "charcoal": return rgb(92, 96, 100);
+            case "gray": return rgb(128, 132, 136);
+            case "black": return rgb(42, 42, 46);
+            case "white": return rgb(232, 232, 230);
+            case "ivory": case "cream": return rgb(238, 230, 214);
+            case "beige": return rgb(214, 196, 172);
+            case "navy": case "navy blue": return rgb(38, 48, 84);
+            case "light blue": return rgb(158, 196, 228);
+            case "blue": return rgb(70, 110, 180);
+            case "red": return rgb(178, 52, 52);
+            case "pink": return rgb(238, 178, 196);
+            case "green": return rgb(84, 138, 92);
+            case "brown": return rgb(128, 92, 66);
+            case "yellow": return rgb(238, 210, 110);
+            case "purple": return rgb(128, 92, 168);
+            case "orange": return rgb(232, 138, 70);
+            default: return rgb(124, 124, 124); // 색 미상도 밝은 단색은 흰색화 위험이라 어둡게
+        }
+    }
+
+    private static int rgb(int r, int g, int b) {
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
+    /**
+     * 164 피클 처방: 피부처럼 보이는 픽셀 판정(순수 함수, 하네스 검증용).
+     * sampleSkin의 피부 근사와 같은 기준을 쓴다: r>g>b, 붉은기 적당,
+     * 너무 어둡거나(머리카락) 너무 밝은(배경·흰 옷) 픽셀 제외.
+     * 회색·검정·흰색 옷은 r≈g≈b라 걸리지 않는다.
+     */
+    public static boolean isSkinLike(int r, int g, int b) {
+        if (r < 90 || r > 252 || r <= g || g <= b) return false;
+        if (r - b < 15 || r - b > 95 || r - g > 55) return false;
+        return true;
+    }
+
+    public static boolean isSkinLikePixel(int pixel) {
+        return isSkinLike((pixel >> 16) & 0xFF, (pixel >> 8) & 0xFF, pixel & 0xFF);
+    }
+
+    /**
+     * 164 피클 처방: 단색 채움 대신 원본 휘도를 압축 보존하는 tint.
+     * 목표색 채널 비율(색 방향)은 그대로 두고, 밝기만 원본 휘도에 따라
+     * 0.82~1.18배로 흔들어 옷 주름·명암이 init 조건에 남게 한다.
+     * 원본 휘도를 1:1로 보존하면 검은 긴소매(휘도~30)가 검은 덩어리
+     * 그대로 조건에 실려 복원되므로, 범위를 압축하는 것이 핵심이다.
+     * 원본이 밝을수록 결과도 밝아지는 단조성은 유지한다.
+     */
+    public static int tintPreservingLuminance(int originalPixel, int targetColor) {
+        int lum = ((((originalPixel >> 16) & 0xFF) * 77
+                + ((originalPixel >> 8) & 0xFF) * 151
+                + (originalPixel & 0xFF) * 28) >> 8);
+        float factor = 0.82f + 0.36f * (lum / 255f);
+        int r = Math.min(255, Math.round(((targetColor >> 16) & 0xFF) * factor));
+        int g = Math.min(255, Math.round(((targetColor >> 8) & 0xFF) * factor));
+        int b = Math.min(255, Math.round((targetColor & 0xFF) * factor));
+        return rgb(r, g, b);
+    }
+
+    /**
+     * 168: 옷 구역 전용 압축 tint. 167 검정/회색 혼합의 메커니즘은
+     * tintPreservingLuminance의 0.82~1.18 폭이 원본 휘도 지도(검은
+     * 원본 옷 자리=어둡게, 밝은 배경·피부 자리=밝게)를 그대로 옷 색
+     * 얼룩으로 옮긴 것이다. 옷 색은 한 가지로 통일돼야 하므로 배율을
+     * 0.94~1.06으로 좁혀 주름 명암만 살짝 남기고 색 얼룩을 없앤다.
+     */
+    public static int tintCompressed(int originalPixel, int targetColor) {
+        int lum = ((((originalPixel >> 16) & 0xFF) * 77
+                + ((originalPixel >> 8) & 0xFF) * 151
+                + (originalPixel & 0xFF) * 28) >> 8);
+        float factor = 0.94f + 0.12f * (lum / 255f);
+        int r = Math.min(255, Math.round(((targetColor >> 16) & 0xFF) * factor));
+        int g = Math.min(255, Math.round(((targetColor >> 8) & 0xFF) * factor));
+        int b = Math.min(255, Math.round((targetColor & 0xFF) * factor));
+        return rgb(r, g, b);
+    }
+
+    /**
+     * 168: V 피부 음영. 평평한 피부색 삼각형만 칠하면 모델이 가슴골
+     * 그림자를 발명해야 해서 167 cleavDip=0.36(중심이 양옆보다 밝음)이
+     * 됐다. 중심선에 좁고 부드러운 그림자 골을 미리 칠하고 양옆을
+     * 살짝 밝게 해, init 조건 자체가 "중앙으로 모인 골" 모양을 갖게 한다.
+     * t는 V 상단 0→꼭짓점 1, u는 중심 0→가장자리 1이다.
+     * 골 그림자는 아래쪽(t가 클수록)에서 진해진다.
+     */
+    public static int cleavageSkinColor(int skinColor, float t, float u) {
+        float tt = Math.max(0f, Math.min(1f, t));
+        float uu = Math.max(0f, Math.min(1f, u));
+        float groove = (float) Math.exp(-(uu * uu) / (2f * 0.16f * 0.16f));
+        float factor = 1.04f - 0.38f * groove * (0.35f + 0.65f * tt);
+        int r = Math.min(255, Math.round(((skinColor >> 16) & 0xFF) * factor));
+        int g = Math.min(255, Math.round(((skinColor >> 8) & 0xFF) * factor));
+        int b = Math.min(255, Math.round((skinColor & 0xFF) * factor));
+        return rgb(r, g, b);
+    }
+
+    /**
+     * init 픽셀 배열에서 마스크(최대 채널>32) 안쪽을 중화한다.
+     * 164 피클 처방: 피부처럼 보이는 픽셀은 원래 피부로 보고 덮지 않고,
+     * 옷 픽셀은 단색이 아니라 휘도 압축 tint로 물들인다.
+     * 바꾼(tint한) 픽셀 수를 돌려준다. 배열 길이가 다르면 아무것도 하지 않는다.
+     */
+    public static long neutralize(int[] initPx, int[] maskPx, int fillColor) {
+        if (initPx == null || maskPx == null || initPx.length != maskPx.length) return 0;
+        long changed = 0;
+        for (int i = 0; i < initPx.length; i++) {
+            int v = Math.max((maskPx[i] >> 16) & 0xFF,
+                    Math.max((maskPx[i] >> 8) & 0xFF, maskPx[i] & 0xFF));
+            if (v > 32) {
+                if (isSkinLikePixel(initPx[i])) continue; // 원래 피부 유지
+                // 168: 옷 색 얼룩 방지 압축 tint(위 tintCompressed 주석).
+                initPx[i] = tintCompressed(initPx[i], fillColor);
+                changed++;
+            }
+        }
+        return changed;
+    }
+
+    /** 마스크 안 |생성-원본| 채널 평균. 마스크가 비면 -1. */
+    public static double maskDelta(int[] srcPx, int[] genPx, int[] maskPx) {
+        if (srcPx == null || genPx == null || maskPx == null
+                || srcPx.length != genPx.length || srcPx.length != maskPx.length) {
+            return -1;
+        }
+        double sum = 0;
+        long n = 0;
+        for (int i = 0; i < srcPx.length; i++) {
+            int v = Math.max((maskPx[i] >> 16) & 0xFF,
+                    Math.max((maskPx[i] >> 8) & 0xFF, maskPx[i] & 0xFF));
+            if (v <= 32) continue;
+            sum += (Math.abs(((genPx[i] >> 16) & 0xFF) - ((srcPx[i] >> 16) & 0xFF))
+                    + Math.abs(((genPx[i] >> 8) & 0xFF) - ((srcPx[i] >> 8) & 0xFF))
+                    + Math.abs((genPx[i] & 0xFF) - (srcPx[i] & 0xFF))) / 3.0;
+            n++;
+        }
+        return n == 0 ? -1 : sum / n;
+    }
+
+    /** 참고 모드에서 변화량이 문턱 미만이면 재시도한다. 측정 실패(-1)는 재시도 안 함. */
+    public static boolean shouldRetry(boolean referenceAsIs, double delta) {
+        return referenceAsIs && delta >= 0 && delta < RETRY_DELTA_THRESHOLD;
+    }
+
+    /** 피부톤 샘플 실패 시 기본값. 중간 밝기 따뜻한 피부톤 근사. */
+    public static final int DEFAULT_SKIN = 0xFF000000 | (222 << 16) | (184 << 8) | 158;
+
+    private static boolean maskOpen(int pixel) {
+        return Math.max((pixel >> 16) & 0xFF,
+                Math.max((pixel >> 8) & 0xFF, pixel & 0xFF)) > 32;
+    }
+
+    /**
+     * init에서 목·턱 옆 피부톤을 샘플한다. 반환 {packedColor, 샘플수}.
+     * 기하는 init 좌표계 정규화값(cx, jawY, faceW=얼굴폭/너비).
+     * 턱 위 양옆 띠에서 피부처럼 보이는 픽셀만 모아 채널별 중앙값을 쓴다
+     * (머리카락·배경·옷이 섞여도 중앙값이 버틴다). 샘플이 20개 미만이면
+     * DEFAULT_SKIN과 샘플수(진단에서 기본값 사용을 구분)를 돌려준다.
+     * 마스크 안 픽셀은 원본 옷일 수 있어 제외한다.
+     */
+    public static int[] sampleSkin(int[] initPx, int[] maskPx, int w, int h,
+                                   float cx, float jawY, float faceW) {
+        if (initPx == null || maskPx == null || w <= 0 || h <= 0
+                || initPx.length != w * h || maskPx.length != w * h
+                || faceW <= 0.02f) {
+            return new int[]{DEFAULT_SKIN, 0};
+        }
+        float faceH = faceW * w / (float) h; // 세로 정규화 단위의 얼굴폭
+        java.util.List<Integer> rs = new java.util.ArrayList<>();
+        java.util.List<Integer> gs = new java.util.ArrayList<>();
+        java.util.List<Integer> bs = new java.util.ArrayList<>();
+        for (int y = 0; y < h; y++) {
+            float ny = (y + 0.5f) / h;
+            if (ny < jawY - 0.42f * faceH || ny > jawY - 0.02f * faceH) continue;
+            for (int x = 0; x < w; x++) {
+                float nx = (x + 0.5f) / w;
+                float adx = Math.abs(nx - cx);
+                if (adx < 0.10f * faceW || adx > 0.55f * faceW) continue;
+                int i = y * w + x;
+                if (maskOpen(maskPx[i])) continue;
+                int r = (initPx[i] >> 16) & 0xFF;
+                int g = (initPx[i] >> 8) & 0xFF;
+                int b = initPx[i] & 0xFF;
+                if (!isSkinLike(r, g, b)) continue;
+                rs.add(r); gs.add(g); bs.add(b);
+            }
+        }
+        if (rs.size() < 20) return new int[]{DEFAULT_SKIN, rs.size()};
+        return new int[]{rgb(median(rs), median(gs), median(bs)), rs.size()};
+    }
+
+    private static int median(java.util.List<Integer> values) {
+        java.util.Collections.sort(values);
+        return values.get(values.size() / 2);
+    }
+
+    /**
+     * 164 init 레이아웃 스캐폴드: 참고 모드 1패스 중화 때 단색 덩어리 대신
+     * 거친 목표 레이아웃을 init 조건으로 칠한다.
+     *  ① 옷 영역 = 옷색(168 압축 tint로 한 가지 색 통일)
+     *  ② deepV면 V 쐐기 = 피부톤+중심 골 음영 (가슴골 자리 선점)
+     *  ③ 반소매면 어깨 캡 아래 바깥 띠(전완 튜브) = 피부톤 (맨팔 선점)
+     *  ④ 버튼 셔츠면 V 꼭짓점 아래 중앙 플래킷 세로선 = 어두운 선
+     *     (단추 열은 중앙 한 줄만)
+     *  ⑤ 168: 참고 신호가 있으면 플래킷 양쪽 검정 이중 트림선과
+     *     흰 단추 점을 init에 미리 칠한다. 토큰만으로는 167에서
+     *     stripeTok=0으로 트림이 통째로 사라졌고, init 레이아웃에
+     *     선이 있어야 모델이 그 자리를 따라 그린다.
+     * 마스크 밖은 건드리지 않는다. 피부처럼 보이는 원본 픽셀은 덮지
+     * 않는다(원래 피부 유지).
+     * 반환 {바꾼 픽셀, V피부, 전완피부, 플래킷/트림/단추, 피부 유지, 옷 tint}.
+     * 입력이 어긋나면 전부 0(호출측이 중화로 폴백).
+     */
+    public static long[] scaffold(int[] initPx, int[] maskPx, int w, int h,
+                                  int clothColor, int skinColor,
+                                  float cx, float jawY, float faceW,
+                                  boolean shortSleeves, boolean deepV,
+                                  boolean buttonShirt) {
+        return scaffold(initPx, maskPx, w, h, clothColor, skinColor,
+                cx, jawY, faceW, shortSleeves, deepV, buttonShirt,
+                false, false, false);
+    }
+
+    public static long[] scaffold(int[] initPx, int[] maskPx, int w, int h,
+                                  int clothColor, int skinColor,
+                                  float cx, float jawY, float faceW,
+                                  boolean shortSleeves, boolean deepV,
+                                  boolean buttonShirt, boolean stripeTrim,
+                                  boolean whiteButtons, boolean laceBra) {
+        long[] counts = new long[6];
+        if (initPx == null || maskPx == null || w <= 0 || h <= 0
+                || initPx.length != w * h || maskPx.length != w * h
+                || faceW <= 0.02f || faceW > 0.80f
+                || cx < 0f || cx > 1f || jawY < -0.30f || jawY > 0.95f) {
+            return counts;
+        }
+        float faceH = faceW * w / (float) h;
+        // 168 V 쐐기 확대: 167 V피부 5.0%·chestDark 82.9%로 쐐기가
+        // 좁고 얕아 닫힌 셔츠로 재생성됐다. 상단 반폭 0.28→0.34×얼굴폭,
+        // 깊이 1.00→1.15×얼굴폭. 마스크 안쪽만 칠하므로 얼굴·머리
+        // 보호는 마스크 쪽(168 hair 보호)이 맡는다.
+        float vTop = jawY + 0.02f * faceH;
+        float vApex = jawY + (deepV ? 1.15f : 1.00f) * faceH;
+        float vHalfTop = 0.34f * faceW;
+        float forearmTop = jawY + 0.55f * faceH;
+        float placketTop = vApex - 0.06f * faceH;
+        float placketHalfPx = Math.max(1.0f, w * 0.0035f);
+        int placketColor = darken(clothColor, 0.55f);
+        // 168 이중 트림선: 플래킷 양쪽 ±0.055·±0.090 얼굴폭, 검정.
+        float trimOff1 = 0.055f * faceW * w;
+        float trimOff2 = 0.090f * faceW * w;
+        float trimHalfPx = Math.max(1.0f, w * 0.004f);
+        int trimColor = rgb(24, 24, 28);
+        // 168 흰 단추 점: 꼭짓점 아래 중앙, 0.20×얼굴폭 간격.
+        float buttonStep = 0.20f * faceH;
+        float buttonRPx = Math.max(2.0f, w * 0.008f);
+        int buttonColor = rgb(238, 238, 235);
+        int laceColor = rgb(32, 30, 34);
+        for (int y = 0; y < h; y++) {
+            float ny = (y + 0.5f) / h;
+            for (int x = 0; x < w; x++) {
+                int i = y * w + x;
+                if (!maskOpen(maskPx[i])) continue;
+                float nx = (x + 0.5f) / w;
+                float adx = Math.abs(nx - cx);
+                float adxPx = Math.abs(x + 0.5f - cx * w);
+                // 피부 픽셀 불변: 구역과 무관하게 원래 피부를 유지한다.
+                if (isSkinLikePixel(initPx[i])) { counts[4]++; continue; }
+                int paint = tintCompressed(initPx[i], clothColor);
+                int zone = 0;
+                if (shortSleeves && ny > forearmTop) {
+                    float t = Math.min(1f, (ny - forearmTop) / (0.90f * faceH));
+                    float outer = faceW * (1.05f - 0.35f * t);
+                    if (adx > outer) {
+                        paint = tintCompressed(initPx[i], skinColor);
+                        zone = 2;
+                    }
+                }
+                if (deepV && ny >= vTop && ny <= vApex) {
+                    float t = (ny - vTop) / Math.max(0.0001f, vApex - vTop);
+                    float half = vHalfTop * (1f - t);
+                    if (adx <= half) {
+                        float u = half <= 0.0001f ? 1f : adx / half;
+                        // 168: 평평한 피부 대신 중심 골 음영을 칠한다.
+                        paint = cleavageSkinColor(skinColor, t, u);
+                        zone = 1;
+                        // 레이스 브라 가장자리: V 경계 안쪽 띠를 어둡게.
+                        if (laceBra && u > 0.82f) paint = laceColor;
+                    }
+                }
+                if (buttonShirt && ny >= placketTop) {
+                    if (adxPx <= placketHalfPx) {
+                        paint = placketColor; zone = 3;
+                    }
+                    if (stripeTrim && (Math.abs(adxPx - trimOff1) <= trimHalfPx
+                            || Math.abs(adxPx - trimOff2) <= trimHalfPx)) {
+                        paint = trimColor; zone = 3;
+                    }
+                    if (whiteButtons && adxPx <= buttonRPx) {
+                        float rel = (ny - placketTop) / Math.max(0.0001f, buttonStep);
+                        float frac = rel - (float) Math.floor(rel);
+                        float dyPx = Math.min(frac, 1f - frac) * buttonStep * h;
+                        if (dyPx <= buttonRPx) { paint = buttonColor; zone = 3; }
+                    }
+                }
+                initPx[i] = paint;
+                counts[0]++;
+                if (zone > 0) counts[zone]++;
+                else counts[5]++;
+            }
+        }
+        return counts;
+    }
+
+    /**
+     * 168 pass2 V 씨앗: 넥라인 띠 init에서 중앙 V 삼각형만 피부 음영으로
+     * 칠한다. 164에서 pass2 중화를 끈 뒤로는 닫힌 셔츠 픽셀이 그대로
+     * init 조건이라 강도 80%에서도 닫힌 셔츠가 재생성됐다(167
+     * cleavDip=0.36·vOpen=0.51). 띠 전체를 중화하면 163처럼 칼라·단추가
+     * 재생성되므로, V 삼각형 안쪽만 칠하고 띠의 나머지(칼라·플래킷·
+     * 트림)는 1패스 결과를 조건으로 남긴다.
+     * 기하는 init(크롭) 좌표계 정규화값이다. wide면 삼각형을 넓히고
+     * 깊게 한다(지표 미달 재시도용). 칠한 픽셀 수를 돌려준다.
+     * 피부처럼 보이는 픽셀은 원래 피부라 건드리지 않는다.
+     */
+    public static long seedCleavageV(int[] initPx, int w, int h, int skinColor,
+                                     float cx, float jawY, float faceW,
+                                     boolean wide, boolean laceBra) {
+        if (initPx == null || w <= 0 || h <= 0 || initPx.length != w * h
+                || faceW <= 0.02f || faceW > 0.90f) return 0;
+        float faceH = faceW * w / (float) h;
+        float vTop = jawY + 0.02f * faceH;
+        float vApex = jawY + (wide ? 1.30f : 1.15f) * faceH;
+        float vHalfTop = (wide ? 0.38f : 0.34f) * faceW;
+        int laceColor = rgb(32, 30, 34);
+        long painted = 0;
+        for (int y = 0; y < h; y++) {
+            float ny = (y + 0.5f) / h;
+            if (ny < vTop || ny > vApex) continue;
+            float t = (ny - vTop) / Math.max(0.0001f, vApex - vTop);
+            float half = vHalfTop * (1f - t);
+            for (int x = 0; x < w; x++) {
+                float nx = (x + 0.5f) / w;
+                float adx = Math.abs(nx - cx);
+                if (adx > half) continue;
+                int i = y * w + x;
+                if (isSkinLikePixel(initPx[i])) continue;
+                float u = half <= 0.0001f ? 1f : adx / half;
+                initPx[i] = (laceBra && u > 0.82f) ? laceColor
+                        : cleavageSkinColor(skinColor, t, u);
+                painted++;
+            }
+        }
+        return painted;
+    }
+
+    /**
+     * 168 구역별 합성 페더 알파(0~255). 167 목 아래 사각 경계의 구조:
+     * 마스크 상단이 턱선 가로 직선인데 페더가 5px뿐이고, 합성 뒤
+     * 턱 위는 원본 100% 복원이라 경계에서 알파가 0→약 50%로 점프한다.
+     * 그래서 목 중앙 구역에서는 (a) 넓은 블러(18px 이상)를 쓰고
+     * (b) 턱선에서 알파 0으로 시작해 아래로 램프업하는 안쪽 페더로
+     * 점프를 없앤다. 소매·팔 구역(|dx|>0.85×얼굴폭)은 111 교훈대로
+     * 좁은 기본 페더를 유지해 얇은 소매 띠가 반씩 섞이지 않게 한다.
+     * 구역 경계는 smoothstep으로 섞어 새 이음선을 만들지 않는다.
+     * 기하가 어긋나면 기본 블러만 돌려준다.
+     */
+    public static int[] zonedFeatherAlpha(int[] maskPx, int w, int h,
+                                          float cx, float jawY, float faceW,
+                                          int baseRadius) {
+        int[] narrow = boxBlurAlphaValues(maskPx, w, h, Math.max(0, baseRadius));
+        if (maskPx == null || w <= 0 || h <= 0 || maskPx.length != w * h
+                || faceW <= 0.02f || faceW > 0.80f
+                || cx < 0f || cx > 1f || jawY < -0.10f || jawY > 0.95f) {
+            return narrow;
+        }
+        int wideRadius = Math.max(18, baseRadius);
+        int[] wide = boxBlurAlphaValues(maskPx, w, h, wideRadius);
+        float faceWpx = faceW * w;
+        float neckRampPx = Math.max(14f, Math.min(32f, faceWpx * 0.10f));
+        float jawPx = jawY * h;
+        int[] out = new int[w * h];
+        for (int y = 0; y < h; y++) {
+            float ny = (y + 0.5f) / h;
+            // 목 구역 세로 가중치: 턱~턱+0.16h에서 1, 턱+0.28h에서 0.
+            float yWeight = 1f - smoothstep(jawY + 0.16f, jawY + 0.28f, ny);
+            if (ny < jawY - 0.06f) yWeight = 0f;
+            float cap = 255f * smoothstep(0f, neckRampPx, (y + 0.5f) - jawPx);
+            for (int x = 0; x < w; x++) {
+                int i = y * w + x;
+                float adxFaceW = Math.abs((x + 0.5f) / w - cx) / faceW;
+                float xWeight = 1f - smoothstep(0.60f, 0.85f, adxFaceW);
+                float weight = xWeight * yWeight;
+                if (weight <= 0.001f) { out[i] = narrow[i]; continue; }
+                float neckAlpha = Math.min(wide[i], cap);
+                out[i] = Math.round(narrow[i] * (1f - weight) + neckAlpha * weight);
+            }
+        }
+        return out;
+    }
+
+    /** 목 램프 길이(px). 진단 표기용으로 같은 식을 공유한다. */
+    public static int neckRampPx(int w, float faceW) {
+        return Math.round(Math.max(14f, Math.min(32f, faceW * w * 0.10f)));
+    }
+
+    private static float smoothstep(float edge0, float edge1, float x) {
+        if (edge1 <= edge0) return x >= edge1 ? 1f : 0f;
+        float t = Math.max(0f, Math.min(1f, (x - edge0) / (edge1 - edge0)));
+        return t * t * (3f - 2f * t);
+    }
+
+    /** 마스크 최대 채널 알파에 분리형 박스 블러. 반환값은 0~255 알파 배열. */
+    static int[] boxBlurAlphaValues(int[] px, int w, int h, int radius) {
+        int[] alpha = new int[w * h];
+        if (px == null || px.length != w * h) return alpha;
+        for (int i = 0; i < px.length; i++) {
+            alpha[i] = Math.max((px[i] >> 16) & 0xFF,
+                    Math.max((px[i] >> 8) & 0xFF, px[i] & 0xFF));
+        }
+        if (radius <= 0) return alpha;
+        int[] tmp = new int[w * h];
+        for (int y = 0; y < h; y++) {
+            int row = y * w;
+            long sum = 0;
+            for (int x = -radius; x <= radius; x++) {
+                sum += alpha[row + Math.max(0, Math.min(w - 1, x))];
+            }
+            for (int x = 0; x < w; x++) {
+                tmp[row + x] = (int) (sum / (radius * 2 + 1));
+                int outX = Math.max(0, Math.min(w - 1, x - radius));
+                int inX = Math.max(0, Math.min(w - 1, x + radius + 1));
+                sum += alpha[row + inX] - alpha[row + outX];
+            }
+        }
+        int[] out = new int[w * h];
+        for (int x = 0; x < w; x++) {
+            long sum = 0;
+            for (int y = -radius; y <= radius; y++) {
+                sum += tmp[Math.max(0, Math.min(h - 1, y)) * w + x];
+            }
+            for (int y = 0; y < h; y++) {
+                out[y * w + x] = (int) (sum / (radius * 2 + 1));
+                int outY = Math.max(0, Math.min(h - 1, y - radius));
+                int inY = Math.max(0, Math.min(h - 1, y + radius + 1));
+                sum += tmp[inY * w + x] - tmp[outY * w + x];
+            }
+        }
+        return out;
+    }
+
+    private static int darken(int color, float factor) {
+        int r = Math.round(((color >> 16) & 0xFF) * factor);
+        int g = Math.round(((color >> 8) & 0xFF) * factor);
+        int b = Math.round((color & 0xFF) * factor);
+        return rgb(r, g, b);
+    }
+}
