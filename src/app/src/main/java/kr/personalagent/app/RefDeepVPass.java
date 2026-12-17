@@ -157,6 +157,47 @@ public final class RefDeepVPass {
     public static final float REF_STRENGTH_FLOOR = 0.98f;
     public static final float REF_CFG = 8.5f; // 162 피클: CFG 10 근거 없음, 강도만 조정
     public static final int PASS2_STEPS = 20;
+    /** 168: pass2 지표 미달 시 한 번만 더 여는 재시도 강도.
+     *  167 강도 80%·닫힌 셔츠 init에서 cleavDip=0.36·vOpen=0.51이었다.
+     *  재시도는 V 씨앗을 넓히고 강도를 올려 같은 조건 반복을 피한다. */
+    public static final float PASS2_ESCALATE_STRENGTH = 0.92f;
+    /** 168 머리 보호: 중심에서 이만큼(얼굴폭 배수) 밖의 머리카락은
+     *  쐐기·띠 마스크가 열지 않는다. 안쪽은 가슴골 자리라 연다.
+     *  167 hairEaten%=28.6의 주범은 쐐기/띠가 머리 클래스를
+     *  무조건 연 것이었다. */
+    public static final float HAIR_PROTECT_ADX_FACEW = 0.16f;
+
+    /** 중심에서 adxFaceW(얼굴폭 배수) 떨어진 머리카락을 보호할지. */
+    public static boolean hairProtectedAt(float adxFaceW) {
+        return adxFaceW > HAIR_PROTECT_ADX_FACEW;
+    }
+
+    /** 가슴골 지표 합격선(164부터 같은 기준). */
+    public static boolean metricsMeet(double vOpen, double cleavDip) {
+        return !Double.isNaN(vOpen) && !Double.isNaN(cleavDip)
+                && vOpen >= 1.2 && cleavDip >= 1.15;
+    }
+
+    public static double metricScore(double vOpen, double cleavDip) {
+        return (Double.isNaN(vOpen) || Double.isNaN(cleavDip))
+                ? Double.NaN : vOpen + cleavDip;
+    }
+
+    /**
+     * 168 pass2 채택 규칙. 167까지는 지표 미달이어도 p1보다 0.05 넘게
+     * 나빠지지 않으면 p2를 채택해, 닫힌 셔츠를 다시 그린 판이 단추·
+     * 소매가 맞은 p1을 덮었다. 이제는 합격선을 넘거나 지표 합이
+     * p1보다 0.05 이상 좋아질 때만 p2를 채택한다. 측정 불가면
+     * 기존대로 p2를 유지한다(판단 근거가 없을 때 되돌리지 않는다).
+     */
+    public static boolean pass2Adopt(double p1VOpen, double p1CleavDip,
+                                     double p2VOpen, double p2CleavDip) {
+        double p1 = metricScore(p1VOpen, p1CleavDip);
+        double p2 = metricScore(p2VOpen, p2CleavDip);
+        if (Double.isNaN(p1) || Double.isNaN(p2)) return true;
+        if (metricsMeet(p2VOpen, p2CleavDip)) return true;
+        return p2 >= p1 + 0.05;
+    }
 
     /** 참고 모드 + 상의 + 깊은V + 가슴골일 때 2패스를 연다.
      *  160: 분석기가 shirt가 아닌 top/short sleeves로 낸 판에서도
@@ -277,10 +318,12 @@ public final class RefDeepVPass {
         return best.isEmpty() ? fallback : best;
     }
 
-    /** 번역기가 lace bra를 thin lace edge로 바꿔 내므로 둘 다 본다. */
+    /** 번역기가 lace bra를 thin lace edge로 바꿔 내므로 둘 다 본다.
+     *  168: lace trim 표기도 레이스 신호로 본다(병합에서 살아남는 표기). */
     static boolean hasLaceEdge(String lower) {
         return lower.contains("lace bra") || lower.contains("thin lace")
-                || lower.contains("lace edge") || lower.contains("lace neckline");
+                || lower.contains("lace edge") || lower.contains("lace neckline")
+                || lower.contains("lace trim");
     }
 
     /**
@@ -297,10 +340,22 @@ public final class RefDeepVPass {
         String lower = low(firstPrompt);
         String color = garmentColor(lower);
         java.util.List<String> phrases = new java.util.ArrayList<>();
-        phrases.add(color.isEmpty() ? "cotton fabric" : color + " cotton fabric");
+        // 168: 색 통일. uniform을 붙여 검정/회색 얼룩 방향을 막는다.
+        phrases.add(color.isEmpty() ? "cotton fabric"
+                : "uniform " + color + " cotton fabric");
         phrases.add("deep plunging V-neckline");
         phrases.add("visible cleavage gathered at center");
         phrases.add("bare skin at the neckline");
+        // 168: 1패스에 실제로 있는 레이스 브라·검정 트림만 상속한다.
+        // 167은 pass2에서 둘 다 사라져 넥라인이 민무늬로 닫혔다.
+        if (lower.contains("lace bra")) {
+            phrases.add("black lace bra edge at the neckline");
+        } else if (hasLaceEdge(lower)) {
+            phrases.add("thin lace neckline edge");
+        }
+        if (lower.contains("stripe")) {
+            phrases.add("double black stripe trim along the neckline");
+        }
         phrases.add("soft natural skin");
         StringBuilder out = new StringBuilder();
         for (String phrase : phrases) {
@@ -346,8 +401,14 @@ public final class RefDeepVPass {
         phrases.add(P2_LOWER_GUARD_NEG);
         if (gray) {
             // 163 실패 방향(흰 셔츠)과 검은 오프숄더 방향을 먼저 막는다.
+            // 168: "dark clothing"은 dark gray 긍정과 정면 충돌해 뺐다.
+            // 검정 트림 신호가 있으면 black fabric/sleeves가 트림·소매
+            // 줄무늬까지 눌러서, 옷 전체가 검어지는 방향만 막는다.
+            // 167 검정/회색 혼합은 patchy/two-tone으로 따로 막는다.
             phrases.add("white shirt, light blue shirt, pale blue blouse");
-            phrases.add("black fabric, black top, black sleeves, dark clothing");
+            phrases.add(lower.contains("stripe")
+                    ? "black shirt, black top, patchy two-tone fabric"
+                    : "black fabric, black top, black sleeves, patchy two-tone fabric");
         }
         if (shortSleeves) phrases.add("long sleeves");
         phrases.add("off-shoulder, strapless, one shoulder");
