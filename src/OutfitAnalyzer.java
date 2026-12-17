@@ -62,6 +62,9 @@ public final class OutfitAnalyzer {
         /** 164: 플래킷 양옆 세로 두 줄 점수(0~1)와 중심 오프셋(폭 비율). 진단용. */
         public double stripeScore = 0;
         public double stripeOffset = 0;
+        /** 168: 소매 끝 검정 줄무늬 점수(0~1)와 흰 단추 검출 개수. 진단용. */
+        public double cuffStripeScore = 0;
+        public int whiteButtonCount = 0;
 
         /** 프롬프트에 붙일 영어 특징. null/빈 문자열이면 아무것도 못 뽑은 것. */
         public String toEnglish() {
@@ -69,10 +72,20 @@ public final class OutfitAnalyzer {
             // 154(피클 02:36): 분석기 색(clothColor)이 프롬프트에 아예 안 들어가
             // 회색 참고옷이 룩 기본색(cream)으로 바뀌던 경로를 닫는다. 색이 맨 앞이다.
             if (color != null && !color.trim().isEmpty()) add(sb, color.trim());
-            // 크롭 강등(conf 전부 0.3)이면 재질·패턴·종류도 단정하지 않는다.
+            // 크롭 강등(conf 전부 0.3)이면 재질·종류는 단정하지 않는다.
+            // 168: 단, 줄무늬·흰 단추 패턴은 좌표계가 아니라 픽셀 증거라
+            // 강등에서도 방출한다. 167 stripeTok=0의 한 갈래가 여기서
+            // 검출된 패턴까지 버려진 것이었다.
             boolean demoted = confNeck <= 0.3f && confSleeve <= 0.3f && confBottom <= 0.3f;
             this.demoted = demoted;
-            if (demoted) return sb.toString();
+            if (demoted) {
+                for (String pat : patterns) {
+                    if (pat.contains("stripe") || pat.contains("white buttons")) {
+                        add(sb, pat);
+                    }
+                }
+                return sb.toString();
+            }
             for (String m : materials) add(sb, m);
             for (String p : patterns) add(sb, p);
             // 154: 저신뢰 속성은 화면 진단에만 남기고 프롬프트에는 넣지 않는다.
@@ -221,10 +234,20 @@ public final class OutfitAnalyzer {
         double[] stripe = placketStripe(in.px, w, h, cloth, bg, cx, stripeY0, stripeY1);
         a.stripeScore = stripe[0];
         a.stripeOffset = stripe[1];
-        if (stripe[0] >= 0.55 && !"black".equals(a.color)) {
+        // 168: 소매 끝 줄무늬·흰 단추도 따로 검출한다. 검출기가 아예
+        // 없어서 토큰이 나올 길이 없었다(167 stripeTok=0과 같은 구조).
+        a.cuffStripeScore = cuffStripe(in.px, w, h, cloth, bg, cx,
+                shoulderW, shoulderY);
+        a.whiteButtonCount = whiteButtons(in.px, w, h, cloth, bg, cx,
+                shoulderY);
+        if (!"black".equals(a.color)
+                && (stripe[0] >= 0.55 || a.cuffStripeScore >= 0.55
+                        || a.whiteButtonCount >= 3)) {
             java.util.List<String> pats = new java.util.ArrayList<>(
                     java.util.Arrays.asList(a.patterns));
-            add(pats, "black stripe trim");
+            if (stripe[0] >= 0.55) add(pats, "black stripe trim");
+            if (a.cuffStripeScore >= 0.55) add(pats, "black stripe cuff trim");
+            if (a.whiteButtonCount >= 3) add(pats, "white buttons");
             a.patterns = pats.toArray(new String[0]);
         }
 
@@ -236,12 +259,13 @@ public final class OutfitAnalyzer {
         a.diag = String.format(java.util.Locale.US,
                 "shoulderY=%.2f cx=%.2f shoulderW=%.2f faceW=%.2f neckDepth=%.2f"
                         + " faceGuess=%d cloth%%=%.1f bg%%=%.1f confN=%.2f confS=%.2f confB=%.2f sleeveR=%.2f/%.2f"
-                        + " stripeScore=%.2f stripeOff=%.3f",
+                        + " stripeScore=%.2f stripeOff=%.3f cuffStripe=%.2f whiteBtn=%d",
                 shoulderY / (float) h, cx, shoulderW / (float) w, face[2],
                 a.neckDepth, faceGuessed ? 1 : 0,
                 clothN * 100.0 / cloth.length, bgN * 100.0 / bg.length,
                 a.confNeck, a.confSleeve, a.confBottom, a.sleeveUpper, a.sleeveLower,
-                a.stripeScore, a.stripeOffset);
+                a.stripeScore, a.stripeOffset, a.cuffStripeScore,
+                a.whiteButtonCount);
         return a;
     }
 
@@ -921,12 +945,19 @@ public final class OutfitAnalyzer {
     }
 
     /**
-     * 164 피클: 플래킷 양옆 세로 두 줄(어두운 띠) 검출(순수 함수).
-     * 중심 cx에서 같은 오프셋 d(폭의 0.02~0.10) 양쪽에, 옷 픽셀인 행의
-     * 과반에서 주변보다 어두운 세로 띠가 대칭으로 있으면 두 줄로 본다.
-     * 한쪽만 어두우면 머리카락·그림자로 보고 점수를 낮춘다(양쪽 최소값).
+     * 164 플래킷 양옆 세로 두 줄(어두운 띠) 검출(순수 함수).
+     * 168 재작성: 167에서 검정 이중 트림이 있는데도 stripeTok=0이었다.
+     * 옛 검출기의 실패 갈래를 하나씩 닫는다.
+     *  ① 중심 cx가 실제 플래킷과 어긋나면 양쪽 대칭 검사가 무너진다
+     *     → 중심 이동(-0.03~+0.03폭)까지 함께 탐색한다.
+     *  ② 이중 줄은 얇은 선 두 개라 띠 평균 휘도가 희석된다
+     *     → 띠 창 안에서 가장 어두운 열을 본다.
+     *  ③ 깊은 V 위쪽 구간은 중앙이 피부라 옷 행 비율(coverage)이
+     *     떨어져 통째로 0이 됐다 → 구간 시작점을 밀어 가며 재고,
+     *     coverage 하한을 0.55→0.35로 낮추되 hit 행 수 하한을 둔다.
+     *  ④ dark gray 옷(휘도 85~110)과 검정 트림의 차이는 25 문턱에
+     *     걸렸다 → 차이 문턱 18, 띠 절대 휘도 <105.
      * 반환 {점수 0~1, 오프셋(폭 비율), 왼쪽 점수, 오른쪽 점수}.
-     * y0/y1은 세로 정규화 구간(어깨 아래 몸통)이다.
      */
     static double[] placketStripe(int[] px, int w, int h, boolean[] cloth,
                                   boolean[] bg, float cx, float y0, float y1) {
@@ -937,19 +968,27 @@ public final class OutfitAnalyzer {
         int row0 = Math.max(0, Math.round(y0 * h));
         int row1 = Math.min(h - 1, Math.round(y1 * h));
         if (row1 - row0 < 12) return none;
-        int cxPx = Math.round(cx * w);
         int bandHalf = Math.max(1, Math.round(w * 0.006f));
         int flankOff = Math.max(3, Math.round(w * 0.028f));
         double best = 0, bestOff = 0, bestL = 0, bestR = 0;
-        for (float off = 0.020f; off <= 0.101f; off += 0.008f) {
-            int d = Math.round(off * w);
-            double left = stripeSideScore(px, w, cloth, bg, cxPx - d,
-                    bandHalf, flankOff, row0, row1);
-            double right = stripeSideScore(px, w, cloth, bg, cxPx + d,
-                    bandHalf, flankOff, row0, row1);
-            double score = Math.min(left, right);
-            if (score > best) {
-                best = score; bestOff = off; bestL = left; bestR = right;
+        // 구간 시작 밀기: V 아래 구간만으로 재는 경우를 포함한다.
+        for (float startFrac : new float[]{0f, 0.25f, 0.5f}) {
+            int r0 = row0 + Math.round((row1 - row0) * startFrac);
+            if (row1 - r0 < 12) continue;
+            for (float shift = -0.03f; shift <= 0.031f; shift += 0.01f) {
+                int cxPx = Math.round((cx + shift) * w);
+                for (float off = 0.016f; off <= 0.111f; off += 0.004f) {
+                    int d = Math.round(off * w);
+                    double left = stripeSideScore(px, w, cloth, bg, cxPx - d,
+                            bandHalf, flankOff, r0, row1);
+                    if (left <= best) continue; // min(left,right)는 left를 못 넘는다
+                    double right = stripeSideScore(px, w, cloth, bg, cxPx + d,
+                            bandHalf, flankOff, r0, row1);
+                    double score = Math.min(left, right);
+                    if (score > best) {
+                        best = score; bestOff = off; bestL = left; bestR = right;
+                    }
+                }
             }
         }
         return new double[]{best, bestOff, bestL, bestR};
@@ -961,20 +1000,23 @@ public final class OutfitAnalyzer {
                                           int flankOff, int row0, int row1) {
         int hit = 0, tot = 0;
         for (int y = row0; y <= row1; y++) {
-            double band = columnLum(px, w, cloth, bg, bandCx, bandHalf, y);
+            // 168: 이중 얇은 줄은 평균이 희석되므로 창 안 가장 어두운 열.
+            double band = darkestColumnLum(px, w, cloth, bg, bandCx,
+                    bandHalf * 2, y);
             if (band < 0) continue; // 옷 픽셀이 아닌 행은 세지 않는다
             double flankL = columnLum(px, w, cloth, bg, bandCx - flankOff, bandHalf, y);
             double flankR = columnLum(px, w, cloth, bg, bandCx + flankOff, bandHalf, y);
             double flank = Math.max(flankL, flankR);
             if (flank < 0) continue;
             tot++;
-            // 검정 띠: 절대적으로 어둡고(휘도<110) 주변 옷보다 25 이상 어둡다.
-            if (band < 110 && flank - band >= 25) hit++;
+            // 검정 띠: 절대적으로 어둡고 주변 옷보다 확실히 어둡다.
+            if (band < 105 && flank - band >= 18) hit++;
         }
-        if (tot < 10) return 0;
+        if (tot < 10 || hit < 8) return 0;
         // 구간 대부분이 옷이어야 한다(머리카락·배경 띠 오인 방지).
+        // 168: V 피부 구간이 섞이면 0.55를 못 넘겨 통째로 버려졌다.
         double coverage = tot / (double) (row1 - row0 + 1);
-        if (coverage < 0.55) return 0;
+        if (coverage < 0.35) return 0;
         return hit / (double) tot;
     }
 
@@ -993,6 +1035,132 @@ public final class OutfitAnalyzer {
             n++;
         }
         return n == 0 ? -1 : sum / n;
+    }
+
+    /** 168: 창 안에서 가장 어두운 열(±1px 평균)의 휘도. 없으면 -1. */
+    private static double darkestColumnLum(int[] px, int w, boolean[] cloth,
+                                           boolean[] bg, int cxPx, int half,
+                                           int y) {
+        double best = -1;
+        for (int x = cxPx - half; x <= cxPx + half; x++) {
+            double lum = columnLum(px, w, cloth, bg, x, 1, y);
+            if (lum >= 0 && (best < 0 || lum < best)) best = lum;
+        }
+        return best;
+    }
+
+    /**
+     * 168 소매 끝 검정 줄무늬 검출(순수 함수). 양쪽 소매 구역
+     * (어깨폭 0.34~0.62배 바깥, 어깨 아래 0.04~0.34h)에서 가로로
+     * 어두운 행이 2줄 이상 반복되면 점수를 준다. 한쪽만 어두우면
+     * 그림자로 보고 양쪽 최소값을 쓴다. 반환 0~1.
+     */
+    static double cuffStripe(int[] px, int w, int h, boolean[] cloth,
+                             boolean[] bg, float cx, float shoulderW,
+                             int shoulderY) {
+        if (px == null || cloth == null || bg == null || w < 40 || h < 40
+                || px.length != w * h || shoulderW < 20f) return 0;
+        int cxPx = Math.round(cx * w);
+        int y0 = Math.max(0, shoulderY + Math.round(h * 0.04f));
+        int y1 = Math.min(h - 1, shoulderY + Math.round(h * 0.34f));
+        if (y1 - y0 < 16) return 0;
+        double left = cuffSideScore(px, w, cloth, bg, cxPx, -1,
+                shoulderW, y0, y1);
+        double right = cuffSideScore(px, w, cloth, bg, cxPx, 1,
+                shoulderW, y0, y1);
+        return Math.min(left, right);
+    }
+
+    private static double cuffSideScore(int[] px, int w, boolean[] cloth,
+                                        boolean[] bg, int cxPx, int sign,
+                                        float shoulderW, int y0, int y1) {
+        int x0 = cxPx + sign * Math.round(shoulderW * 0.34f);
+        int x1 = cxPx + sign * Math.round(shoulderW * 0.62f);
+        int lo = Math.min(x0, x1), hi = Math.max(x0, x1);
+        // 행별 소매 옷 평균 휘도. 옷 픽셀이 적은 행은 건너뛴다.
+        java.util.List<Double> rows = new java.util.ArrayList<>();
+        for (int y = y0; y <= y1; y++) {
+            double sum = 0;
+            int n = 0;
+            for (int x = lo; x <= hi; x++) {
+                if (x < 0 || x >= w) continue;
+                int i = y * w + x;
+                if (!cloth[i] || bg[i]) continue;
+                int p = px[i];
+                sum += ((((p >> 16) & 0xFF) * 77 + ((p >> 8) & 0xFF) * 151
+                        + (p & 0xFF) * 28) >> 8);
+                n++;
+            }
+            if (n >= Math.max(4, (hi - lo + 1) / 3)) rows.add(sum / n);
+        }
+        if (rows.size() < 16) return 0;
+        double[] sorted = rows.stream().mapToDouble(Double::doubleValue)
+                .sorted().toArray();
+        double median = sorted[sorted.length / 2];
+        if (median < 70) return 0; // 소매 자체가 검으면 줄이 안 보인다
+        // 어두운 행 덩어리(줄) 개수와 그 행 비율을 센다.
+        int bands = 0, darkRows = 0;
+        boolean inBand = false;
+        for (double lum : rows) {
+            boolean dark = lum < median - 28 && lum < 105;
+            if (dark) {
+                darkRows++;
+                if (!inBand) { bands++; inBand = true; }
+            } else {
+                inBand = false;
+            }
+        }
+        if (bands < 2) return 0;
+        double frac = darkRows / (double) rows.size();
+        // 줄이 소매 대부분을 덮으면 줄무늬가 아니라 어두운 소매다.
+        if (frac > 0.55) return 0;
+        return Math.min(1.0, 0.45 + 0.18 * bands + frac);
+    }
+
+    /**
+     * 168 흰 단추 검출(순수 함수). 중심 플래킷 열(±0.012폭)에서
+     * 밝고 무채색인 덩어리가 세로로 3개 이상 반복되면 단추로 본다.
+     * 중심 이동(±0.02폭)도 함께 본다. 반환 검출 개수(최대값).
+     */
+    static int whiteButtons(int[] px, int w, int h, boolean[] cloth,
+                            boolean[] bg, float cx, int shoulderY) {
+        if (px == null || cloth == null || bg == null || w < 40 || h < 40
+                || px.length != w * h) return 0;
+        int y0 = Math.max(0, shoulderY + Math.round(h * 0.10f));
+        int y1 = Math.min(h - 1, shoulderY + Math.round(h * 0.62f));
+        if (y1 - y0 < 24) return 0;
+        int half = Math.max(1, Math.round(w * 0.012f));
+        int best = 0;
+        for (float shift = -0.02f; shift <= 0.021f; shift += 0.01f) {
+            int cxPx = Math.round((cx + shift) * w);
+            int clusters = 0, run = 0, gap = 0;
+            for (int y = y0; y <= y1; y++) {
+                boolean bright = false;
+                for (int x = cxPx - half; x <= cxPx + half && !bright; x++) {
+                    if (x < 0 || x >= w) continue;
+                    int i = y * w + x;
+                    if (bg[i]) continue;
+                    int p = px[i];
+                    int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
+                    int lum = (r * 77 + g * 151 + b * 28) >> 8;
+                    int chroma = Math.max(r, Math.max(g, b))
+                            - Math.min(r, Math.min(g, b));
+                    // 흰 단추: 밝고 무채색. 피부(채도 있음)와 구분한다.
+                    if (lum > 185 && chroma < 28) bright = true;
+                }
+                if (bright) {
+                    run++;
+                    gap = 0;
+                } else {
+                    if (run >= 2 && run <= Math.max(4, h / 40)) clusters++;
+                    run = 0;
+                    gap++;
+                }
+            }
+            if (run >= 2 && run <= Math.max(4, h / 40)) clusters++;
+            best = Math.max(best, clusters);
+        }
+        return best;
     }
 
     static String[] patterns(int[] px, int w, int h, boolean[] cloth, boolean[] bg) {
