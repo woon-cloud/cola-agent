@@ -6,7 +6,6 @@ import java.security.MessageDigest;
 import net.ladenthin.llama.LlamaModel;
 import net.ladenthin.llama.parameters.*;
 public class LocalBrain {
-    public static final String MODEL_URL = "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf";
     public static final String GEMMA_URL = "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/main/gemma-4-E4B-it-Q4_K_M.gguf";
     public static final long GEMMA_BYTES = 4977171584L;
     /** 142 총집합: 작은두뇌 Qwen3.5-2B Q4_K_M. 기존 brain.gguf 자리에 검증 후 교체. */
@@ -15,7 +14,7 @@ public class LocalBrain {
     public static final String SMALL_SHA256 = "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223";
     public static boolean readySmall(Context c) { File f=fallbackFile(c); return f.exists() && f.length()==SMALL_BYTES; }
     // 165 승운님 결정(2026-12-17): Kanana 제거, Qwen3.5-4B Q4_0(unsloth)이 작은두뇌 기본.
-    // Qwen3.5-2B는 폴백, 큰두뇌 9B는 유지(삭제 여부는 상담 후 승운님 결정).
+    // Qwen3.5-2B는 폴백. 166 승운님 결정으로 큰두뇌는 삭제하고 4B로 통합했다.
     // 바이트·SHA256·리비전은 HF 파일 페이지와 LFS 포인터에서 확인(2026-12-17).
     public static final String QWEN4_URL = "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q4_0.gguf";
     public static final long QWEN4_BYTES = 2583221408L;
@@ -27,7 +26,6 @@ public class LocalBrain {
     public static long smallPartBytes(Context c) { File f=new File(c.getFilesDir(),"brain2.gguf.part"); return f.exists()?f.length():0L; }
     private static LlamaModel model;
     public static volatile boolean downloading = false;
-    public static File modelFile(Context c) { return new File(c.getFilesDir(), "brain9.gguf"); }
     public static File fallbackFile(Context c) { return new File(c.getFilesDir(), "brain.gguf"); }
     /** 134 시험: 작은 두뇌 Gemma 4 E4B. 파일이 있을 때만 쓰고, 없으면 Qwen 작은 두뇌 그대로. */
     public static File gemmaFile(Context c) { return new File(c.getFilesDir(), "brain_gemma.gguf"); }
@@ -97,7 +95,7 @@ public class LocalBrain {
     private static void clearGemmaTrying(Context c) {
         try { gemmaMarker(c).delete(); } catch (Throwable ignored) {}
     }
-    /** 마지막으로 실제로 답한 폰 두뇌: gemma / qwen2 / qwen4 / qwen4legacy(옛 파일) / qwen9 / "" */
+    /** 마지막으로 실제로 답한 폰 두뇌: gemma / qwen2 / qwen4 / qwen4legacy(옛 파일) / "" */
     public static volatile String lastBrainUsed = "";
     /** Gemma가 실제로 GPU로 도는지 CPU 폴백인지. GPU / CPU 폴백 / "" */
     public static volatile String lastGemmaBackend = "";
@@ -111,20 +109,15 @@ public class LocalBrain {
     public static volatile boolean downloadCancelled = false;
     public static void cancelDownload() { downloadCancelled = true; }
     private static boolean isGemma(File f) { return f != null && f.getName().contains("gemma"); }
-    public static boolean ready9(Context c) { File f = modelFile(c); return f.exists() && f.length() > 5000000000L; }
     // 옛 brain.gguf 자리 4B 판정. 새 작은두뇌 파일(brain_qwen4.gguf)과 혼동하지
     // 않게 legacy로 분리한다. 옛 파일은 지우지 않는다.
     public static boolean readyLegacy4(Context c) { File f = fallbackFile(c); return f.exists() && f.length() > 2000000000L; } // 143 피클: 4B(2.74GB)만
     public static boolean ready4(Context c) { return readyLegacy4(c); }
     public static boolean readyFast(Context c) { return readyQwen4(c) || readySmall(c) || readyLegacy4(c); }
     public static String fastBrainName(Context c) { return readyQwen4(c) ? "Qwen3.5-4B" : readySmall(c) ? "Qwen3.5-2B" : readyLegacy4(c) ? "Qwen3.5-4B(옛 파일)" : "Qwen3.5-4B"; }
-    public static boolean ready(Context c) { return ready9(c) || readyFast(c); }
+    public static boolean ready(Context c) { return readyFast(c); }
     public interface Progress { void on(long done, long total); }
     public interface Stream { void onPartial(String partial); }
-    public static void download(Context c, Progress p) throws Exception {
-        if (ready9(c)) return;
-        downloadFile(c, MODEL_URL, modelFile(c), "brain9.gguf.part", 5000000000L, p);
-    }
     /** 135 받기, 136부터 다 받아도 자동 전환 없이 직접 선택할 때만 쓴다. */
     /** 165: 작은두뇌 Qwen3.5-4B 받기. SHA 검증 통과 후에만 교체하고, 실패하면 기존 폴백 유지. */
     public static void downloadSmall(Context c, Progress p) throws Exception {
@@ -254,23 +247,11 @@ public class LocalBrain {
         if (model != null) { try { model.close(); } catch (Throwable ignored) {} model = null; }
         loadedPath = null;
     }
+    /** 두뇌 모드. 166: 큰두뇌 삭제로 옛 "big" 값은 폰 두뇌만("fast")으로 읽는다. */
     public static String brainMode(Context c) {
-        return c.getSharedPreferences("owner", Context.MODE_PRIVATE).getString("brain_mode", "auto");
-    }
-    private static boolean chooseBig(Context c, String text, boolean toolStep) {
-        String mode = brainMode(c);
-        if ("big".equals(mode)) return true;
-        if ("fast".equals(mode)) return false;
-        if (toolStep) return true;
-        if (text == null) return false;
-        // 능력 질문·짧은 질문은 작은 두뇌
-        if (text.contains("할 수 있") || text.contains("가능해") || text.contains("가능하니")) return false;
-        String t = text.replace(" ", "");
-        if (t.length() > 140) return true;
-        String[] hard = {"코딩","코드","분석","계획","비교","작성","써줘","만들어줘",
-            "장단점","계산","티켓","정리해","조사","초안"};
-        for (String k : hard) if (t.contains(k)) return true;
-        return false;
+        String mode = c.getSharedPreferences("owner", Context.MODE_PRIVATE)
+                .getString("brain_mode", "auto");
+        return "big".equals(mode) ? "fast" : mode;
     }
     public static boolean isLoaded() { return model != null; }
     private static boolean fallbackNotice = false;
@@ -382,7 +363,7 @@ public class LocalBrain {
     public static synchronized String generate(Context c, String prompt, String userText, boolean toolStep, Stream stream) throws Exception {
         return generateInternal(c, prompt, userText, toolStep, stream, -1, null, false);
     }
-    /** 어플 학습 분석용 긴 생성. 큰 두뇌를 우선하고 지정 형식을 따르게 한다. */
+    /** 어플 학습 분석용 긴 생성. 폰 두뇌(Qwen3.5-4B)로 지정 형식을 따르게 한다. */
     public static synchronized String generateAnalysis(Context c, String prompt) throws Exception {
         String system = "너는 개인 에이전트 콜라의 앱 학습 분석기다. 주어진 접근성 노드 구조와 화면 글자만 근거로 앱 구조를 한국어로 정리하라. 생각 과정은 출력하지 말고 마크다운 기호와 도구 지시를 쓰지 마라. 화면에 없는 기능은 만들지 말고 추정인 경우 추정이라고 표시하라.";
         return generateInternal(c, prompt, "어플 학습 구조 분석", true, null, 650, system, false);
@@ -439,28 +420,20 @@ public class LocalBrain {
     }
 
     private static String generateInternalLocked(Context c, String prompt, String userText, boolean toolStep, Stream stream, int maxTokens, String systemOverride, boolean yieldable) throws Exception {
-        boolean big = !forceQwen4 && chooseBig(c, userText, toolStep);
         java.util.List<File> candidates = new java.util.ArrayList<>();
-        if (big) {
-            if (ready9(c)) candidates.add(modelFile(c));
-            // 165: 큰 경로 두 번째 후보는 Kanana 대신 작은두뇌 4B다.
-            if (readyQwen4(c)) candidates.add(qwen4File(c));
-            if (readySmall(c) || readyLegacy4(c)) candidates.add(fallbackFile(c));
-        } else {
-            // 165: 작은두뇌 기본은 Qwen3.5-4B, 실패하면 2B 폴백이 답한다.
-            // 이미지 프롬프트 변환(forceQwen4)도 같은 작은두뇌를 쓴다(Gemma 제외).
-            if (readyQwen4(c)) candidates.add(qwen4File(c));
-            if (!forceQwen4 && gemmaSelected(c)) candidates.add(gemmaFile(c));
-            if (readySmall(c) || readyLegacy4(c)) candidates.add(fallbackFile(c));
-        }
+        // 166: 큰두뇌 삭제·4B 통합. 어려운 질문·도구 단계도 같은 4B가 맡고,
+        // 실패하면 2B 폴백이 답한다. 이미지 프롬프트 변환(forceQwen4)은 Gemma 제외.
+        if (readyQwen4(c)) candidates.add(qwen4File(c));
+        if (!forceQwen4 && gemmaSelected(c)) candidates.add(gemmaFile(c));
+        if (readySmall(c) || readyLegacy4(c)) candidates.add(fallbackFile(c));
         if (candidates.isEmpty()) throw new IllegalStateException("폰 두뇌가 준비되지 않았어요.");
-        // 후보 진입 전 가용 메모리 체크: Gemma/9B 로드가 메모리로 죽을 상황이면
-        // 더 큰 모델로 가지 않고 Qwen4로 바로 답한다.
+        // 후보 진입 전 가용 메모리 체크: 첫 후보 로드가 메모리로 죽을 상황이면
+        // 다음 후보로 바로 답한다.
         long avail = availMemBytes(c);
         if (candidates.size() > 1 && avail > 0L) {
             File first = candidates.get(0);
             boolean loadedAlready = first.getAbsolutePath().equals(loadedPath);
-            long need = (isGemma(first) ? 5300L : first.equals(modelFile(c)) ? 6600L : isQwen4(first) ? 3400L : 1600L) * 1024 * 1024; // 143 피클: 9B 5.68GB 게이트 상향, 165: Qwen4 첫 후보 약 3400MiB
+            long need = (isGemma(first) ? 5300L : isQwen4(first) ? 3400L : 1600L) * 1024 * 1024; // 165: Qwen4 첫 후보 약 3400MiB
             if (!loadedAlready && avail < need) {
                 candidates.remove(0);
                 fallbackNotice = true;
@@ -482,8 +455,7 @@ public class LocalBrain {
         try {
             for (int i = 0; i < candidates.size(); i++) {
                 File candidate = candidates.get(i);
-                activeBrainLabel = candidate.equals(modelFile(c)) ? "큰 두뇌"
-                        : isQwen4(candidate) ? "작은 두뇌(Qwen3.5-4B)"
+                activeBrainLabel = isQwen4(candidate) ? "작은 두뇌(Qwen3.5-4B)"
                         : isGemma(candidate) ? "작은 두뇌(Gemma)"
                         : (i > 0 ? "작은 두뇌(Qwen 폴백)" : "작은 두뇌");
                 try {
@@ -515,7 +487,7 @@ public class LocalBrain {
                     }
                     lastBrainUsed = isGemma(candidate) ? "gemma"
                             : isQwen4(candidate) ? "qwen4"
-                            : candidate.equals(modelFile(c)) ? "qwen9" : (readySmall(c) ? "qwen2" : "qwen4legacy");
+                            : (readySmall(c) ? "qwen2" : "qwen4legacy");
                     if (i > 0) fallbackNotice = true;
                     return out;
                 } catch (UserPriorityException yielded) {
