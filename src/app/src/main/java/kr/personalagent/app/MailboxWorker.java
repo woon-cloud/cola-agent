@@ -344,8 +344,8 @@ public final class MailboxWorker {
     private static String[] generateWithRouting(Context app, String prompt, String message,
                                                 String sender, boolean owner) {
         SharedPreferences prefs = app.getSharedPreferences("owner", Context.MODE_PRIVATE);
-        String mode = prefs.getString("brain_mode", "auto");
-        boolean phoneOnly = "phone".equals(mode) || "fast".equals(mode) || "big".equals(mode);
+        String mode = LocalBrain.brainMode(app);
+        boolean phoneOnly = "phone".equals(mode) || "fast".equals(mode);
         boolean serverOnly = "server".equals(mode);
         String fallbackReason = "";
         if (phoneOnly) {
