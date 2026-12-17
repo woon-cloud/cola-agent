@@ -210,12 +210,28 @@ public final class ImagePromptTranslator {
                         // 164 피클: white buttons는 목표가 흰색일 때만.
                         // 회색 목표에서 white 토큰이 흰 셔츠로 끌었다(163).
                         compact.append(", open collar");
-                        compact.append("white".equals(refColor)
+                        // 168: 분석기가 흰 단추를 검출했으면 회색 목표에서도
+                        // white buttons를 낸다. 164에서 흰 셔츠 우려로 막았지만
+                        // 참고옷 실제 디테일이고, 색은 맨 앞 dark gray와
+                        // uniform 문구가 고정한다. 신호 없으면 지어내지 않는다.
+                        compact.append(("white".equals(refColor)
+                                || exLow.contains("white buttons"))
                                 ? ", white buttons" : ", buttons");
+                        // 168 색 통일: 한 가지 색 천임을 반복해 얼룩을 막는다.
+                        if (!refColor.isEmpty()) {
+                            compact.append(", uniform ").append(refColor)
+                                    .append(" fabric");
+                        }
                         if (refShort) {
-                            compact.append(", short sleeve cuffs");
+                            // 168: 소매줄 신호가 있으면 아래 cuff 문구가
+                            // 커프스를 겸하므로 중복 문구를 빼 토큰 예산을 지킨다.
+                            if (!exLow.contains("cuff")) {
+                                compact.append(", short sleeve cuffs");
+                            }
                             // 164 피클: 반소매 참고면 1패스에도 맨팔을 명시.
-                            compact.append(", bare arms, bare forearms");
+                            // 168: bare arms/forearms 중복을 하나로 줄인다
+                            // (디테일 토큰이 늘며 추정 82토큰으로 77을 넘었다).
+                            compact.append(", bare forearms");
                         }
                         // 164: example에 stripe 신호가 없으면 지어내지 않는다.
                         // 163에서 줄무늬 토큰이 소실됐는데, 분석기가 stripe를
@@ -225,14 +241,23 @@ public final class ImagePromptTranslator {
                             compact.append(exLow.contains("gray stripe")
                                     ? ", double gray stripe trim"
                                     : ", double black stripe trim");
+                            // 168: 소매 끝 줄무늬 신호가 따로 있을 때만 낸다.
+                            if (exLow.contains("cuff")) {
+                                compact.append(
+                                        ", short sleeve cuffs with three black stripes");
+                            }
                         }
                         compact.append(", deep plunging V-neckline, visible cleavage");
                         // 162 피클: lace bra 참고의 레이스 축을 지우면
                         // pass2까지 레이스가 소실된다. 짧은 구로 복원.
-                        if (genericFallback || exLow.contains("lace bra")
-                                || exLow.contains("thin lace")
-                                || exLow.contains("lace edge")
-                                || exLow.contains("lace neckline")) {
+                        // 168: plain "lace" 재질 신호와 lace trim 표기도
+                        // 레이스 신호로 본다. 167은 분석기 lace가 여기
+                        // 조건에 걸리지 않아 토큰이 사라졌다.
+                        if (exLow.contains("lace bra")
+                                || exLow.contains("lace trim")) {
+                            compact.append(
+                                    ", black lace bra edge at the neckline");
+                        } else if (genericFallback || exLow.contains("lace")) {
                             compact.append(", thin lace neckline edge");
                         }
                         positive = compact.toString();
@@ -269,10 +294,17 @@ public final class ImagePromptTranslator {
                     && !neg161.contains("white shirt")) {
                 // 164 피클: 회색 목표면 흰 셔츠·연파랑 방향을 막고
                 // (163 흰 긴소매 셔츠 실패), navy sleeves/green shirt는 뺀다.
+                // 168: dark clothing은 dark gray 긍정과 충돌해 뺐다.
+                // 검정 트림 신호가 있으면 black fabric/sleeves가 트림까지
+                // 눌러서 옷 전체 검정 방향만 막고, 얼룩은 patchy로 막는다.
+                boolean stripeSignal = positive.toLowerCase(Locale.ROOT)
+                        .contains("stripe");
                 neg161 = (RefDeepVPass.isShortSleeves(positive) ? "long sleeves, " : "")
                         + "white shirt, light blue shirt, pale blue blouse, "
-                        + "black fabric, black top, black sleeves, "
-                        + "off-shoulder, strapless, one shoulder, dark clothing"
+                        + (stripeSignal
+                                ? "black shirt, black top, patchy two-tone fabric, "
+                                : "black fabric, black top, black sleeves, patchy two-tone fabric, ")
+                        + "off-shoulder, strapless, one shoulder"
                         + (neg161.isEmpty() ? "" : ", " + neg161);
             } else if (refMode && RefDeepVPass.isShortSleeves(positive)
                     && !neg161.contains("off-shoulder")) {
