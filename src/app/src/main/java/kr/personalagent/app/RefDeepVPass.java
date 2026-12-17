@@ -199,6 +199,41 @@ public final class RefDeepVPass {
         return p2 >= p1 + 0.05;
     }
 
+    /**
+     * 168델타 P1④: 지표 교체. chestLight%(휘도>=200)는 피부 휘도가
+     * 보통 200 아래라 도달 불가 지표였다. 대신 쐐기 안 피부 비율
+     * V피부%와 chestDark%로 판정한다: V피부>=25이고 chestDark<50이면
+     * V가 열린 것으로 본다. pass2 생략·채택·에스컬레이션 게이트가
+     * 전부 이 기준을 쓴다(vOpen/cleavDip는 진단 표기만 유지).
+     */
+    public static final double VSKIN_MEET_PCT = 25.0;
+    public static final double CHEST_DARK_MEET_PCT = 50.0;
+
+    public static boolean metricsMeetVSkin(double vSkinPct, double chestDarkPct) {
+        return !Double.isNaN(vSkinPct) && !Double.isNaN(chestDarkPct)
+                && vSkinPct >= VSKIN_MEET_PCT
+                && chestDarkPct < CHEST_DARK_MEET_PCT;
+    }
+
+    /** V피부-어둠 점수(%p). 채택 개선폭 판정용. */
+    public static double vSkinScore(double vSkinPct, double chestDarkPct) {
+        return (Double.isNaN(vSkinPct) || Double.isNaN(chestDarkPct))
+                ? Double.NaN : vSkinPct - chestDarkPct;
+    }
+
+    /**
+     * 168델타 pass2 채택(V피부 기준): 합격선을 넘거나 점수가 p1보다
+     * 5%p 이상 좋아질 때만 p2를 채택한다. 측정 불가면 p2 유지.
+     */
+    public static boolean pass2AdoptVSkin(double p1VSkin, double p1ChestDark,
+                                          double p2VSkin, double p2ChestDark) {
+        double p1 = vSkinScore(p1VSkin, p1ChestDark);
+        double p2 = vSkinScore(p2VSkin, p2ChestDark);
+        if (Double.isNaN(p1) || Double.isNaN(p2)) return true;
+        if (metricsMeetVSkin(p2VSkin, p2ChestDark)) return true;
+        return p2 >= p1 + 5.0;
+    }
+
     /** 참고 모드 + 상의 + 깊은V + 가슴골일 때 2패스를 연다.
      *  160: 분석기가 shirt가 아닌 top/short sleeves로 낸 판에서도
      *  게이트가 조용히 닫혀 pass2가 아예 안 돌던 구멍을 연다. */
@@ -406,9 +441,11 @@ public final class RefDeepVPass {
             // 줄무늬까지 눌러서, 옷 전체가 검어지는 방향만 막는다.
             // 167 검정/회색 혼합은 patchy/two-tone으로 따로 막는다.
             phrases.add("white shirt, light blue shirt, pale blue blouse");
-            phrases.add(lower.contains("stripe")
-                    ? "black shirt, black top, patchy two-tone fabric"
-                    : "black fabric, black top, black sleeves, patchy two-tone fabric");
+            // 168델타 P0③: 검정 네거티브를 '옷 전체 검정'으로 좁힌다.
+            // black shirt/fabric/sleeves는 검정 이중 줄무늬 트림·소매줄까지
+            // 눌렀다. 트림은 positive double black stripe trim이 유지한다.
+            phrases.add("all-black shirt, entirely black garment, "
+                    + "patchy two-tone fabric");
         }
         if (shortSleeves) phrases.add("long sleeves");
         phrases.add("off-shoulder, strapless, one shoulder");
