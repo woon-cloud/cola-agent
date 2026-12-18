@@ -1,0 +1,63 @@
+package kr.personalagent.app;
+import java.nio.file.*;
+import java.util.*;
+/** 186: girlfriend-name extraction false-positive guard. Synthetic/code checks only. */
+public class Gate186Harness {
+    static int fail=0,total=0;
+    static void check(String n,boolean ok){total++;System.out.println(n+" "+(ok?"OK":"FAIL"));if(!ok)fail++;}
+    static String from(String... lines){return LocalTools.girlfriendNameFromMemories(Arrays.asList(lines));}
+    public static void main(String[] a)throws Exception{
+        String base=a.length>0?a[0]:System.getProperty("user.home")+"/workspace/personal-agent-app";
+        Path root=Paths.get(base);
+        Path src=root.resolve("app/src/main/java/kr/personalagent/app");
+        String gradle=Files.readString(root.resolve("app/build.gradle.kts"));
+        check("version 186",gradle.contains("versionCode = 186")&&gradle.contains("versionName = \"0.11.11\""));
+        // 185 device failure: question verb must never become the name
+        check("question verb not name",from("사용자: 내 이름이랑 여자친구 이름 알려줘")==null);
+        check("question what not name",from("여자친구 이름이 뭐야")==null);
+        check("question remember not name",from("여자친구 이름 기억해?")==null);
+        check("question who not name",from("여자친구 이름은 누구야")==null);
+        // Pickle probes from 185 review
+        check("student not name",from("여자친구는 학생이에요")==null);
+        check("our princess not name",from("우리 공주는 예뻐")==null);
+        check("loving princess not name",from("사랑하는 공주는 항상 예뻐")==null);
+        // poisoned agent claim is not evidence
+        check("agent claim ignored",from("콜라: 여자친구 이름은 알려줘이에요.")==null);
+        check("agent claim ignored 2",from("콜라: 네, 기억해요. 여자친구 이름은 가나다예요.")==null);
+        // explicit declarative records still work (synthetic names)
+        check("explicit statement", "가나다".equals(from("여자친구 이름은 가나다예요")));
+        check("explicit colon", "라마바".equals(from("여자친구 이름: 라마바")));
+        check("explicit short", "가나".equals(from("여친 이름은 가나야")));
+        check("princess explicit", "가나다".equals(from("내 공주 이름은 가나다")));
+        check("is girlfriend", "가나다".equals(from("가나다는 내 여자친구야")));
+        check("question then record", "가나다".equals(from(
+            "사용자: 여자친구 이름 알려줘","여자친구 이름은 가나다")));
+        // user-provided name saving structure
+        check("statement extracted","가나다".equals(LocalTools.girlfriendNameStatement("여자친구 이름은 가나다야")));
+        check("statement question null",LocalTools.girlfriendNameStatement("여자친구 이름은 뭐야")==null);
+        check("bare name","가나다".equals(LocalTools.bareNameReply("가나다")));
+        check("bare question word null",LocalTools.bareNameReply("알려줘")==null);
+        check("dialogue bare recovery","가나다".equals(LocalTools.girlfriendNameFromRecentDialogue(Arrays.asList(
+            "사용자: 여자친구 이름 알려줘",
+            "콜라: 여자친구 이름이 제 기억에 없어요, 승운님. 알려주시면 기억해둘게요.",
+            "사용자: 가나다"))));
+        check("dialogue no context null",LocalTools.girlfriendNameFromRecentDialogue(Arrays.asList(
+            "사용자: 가나다"))==null);
+        // question detection narrowed for princess/her
+        check("gf question",LocalTools.isGirlfriendNameQuestion("여자친구 이름 알려줘"));
+        check("princess name question",LocalTools.isGirlfriendNameQuestion("공주 이름이 뭐야"));
+        check("princess memory not question",!LocalTools.isGirlfriendNameQuestion("공주 기억해"));
+        // wiring in MainActivity: save on statement, no hardcoding
+        String ma=Files.readString(src.resolve("MainActivity.java"));
+        check("statement save wired",ma.contains("girlfriendNameStatement(text)")
+            &&ma.contains("db.addMemory(\"여자친구 이름은 \" + statedName"));
+        check("bare save wired",ma.contains("bareNameReply(text)")
+            &&ma.contains("db.addMemory(\"여자친구 이름은 \" + bareName"));
+        check("dialogue recovery wired",ma.contains("girlfriendNameFromRecentDialogue(recent)"));
+        check("unknown answer kept",ma.contains("여자친구 이름은 기억에서 못 찾았어요"));
+        String lt=Files.readString(src.resolve("LocalTools.java"));
+        check("question guard present",lt.contains("isQuestionLike")&&lt.contains("isPlausibleName"));
+        System.out.println("Gate186 total="+total+" fail="+fail);
+        if(fail>0)System.exit(1);
+    }
+}
