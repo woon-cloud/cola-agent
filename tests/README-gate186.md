@@ -14,3 +14,8 @@ Synthetic/code checks only, not device or generation quality.
   another word is rejected; particle-ending tokens rejected; !~ endings work;
   reverse plain form 여자친구다 extracts again.
 - Result: Gate186 total=37 fail=0. Regression Gate165 56/0.
+- 186 final image fix: upperGuard texture-preserving recolor
+  (local-mean detail x1.15, continuous luminance weight, target 152),
+  colorGuard detail preservation, finish paintable widened.
+  Synthetic: painted 62520, median 138, textureSd 43.9,
+  maxBoundaryStep 10.2. Gate186 total=42 fail=0.
