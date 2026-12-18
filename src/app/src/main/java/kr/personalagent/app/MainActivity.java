@@ -2578,8 +2578,11 @@ public final class MainActivity extends Activity {
             db.addMessage("agent", cleaned);
             speakReplyIfEnabled(cleaned);
             if (!inForeground) {
-                NotificationHelper.showResult(this, "콜라 작업 완료",
-                        cleaned.length() > 120 ? cleaned.substring(0, 120) : cleaned);
+                String firstLine = cleaned.split("\n", 2)[0].trim();
+                NotificationHelper.showResult(this,
+                        firstLine.isEmpty() ? "콜라 답변" : (firstLine.length() > 42
+                                ? firstLine.substring(0, 42) + "…" : firstLine),
+                        cleaned.length() > 160 ? cleaned.substring(0, 160) : cleaned);
             }
             refresh();
         });
@@ -3292,6 +3295,10 @@ public final class MainActivity extends Activity {
                     String title = arg.contains("|") ? arg.substring(arg.indexOf('|') + 1).trim() : "예약 알림";
                     String recurrence = recurrenceRule(arg);
                     String body = recurrence.isEmpty() ? title : "[반복:" + recurrence + "] " + title;
+                    // 190: 콜라 자체 예약과 삼성 시계 연동 시도를 목록에서 구분한다.
+                    if (Alarm190.isWakeRequest(title) || Alarm190.isWakeRequest(arg)) {
+                        body = body + " [삼성시계]";
+                    }
                     long id = db.addTask(title, body, runAt);
                     boolean alarmOk = id > 0 && Scheduler.scheduleTask(this, id, runAt);
                     // 165 질문지 거짓 완료 방지: DB 행·시각·목록·알람 등록을
@@ -3311,8 +3318,14 @@ public final class MainActivity extends Activity {
                     }
                     String when = new java.text.SimpleDateFormat("M월 d일 HH:mm", java.util.Locale.KOREA)
                             .format(new java.util.Date(runAt));
-                    return "'" + title + "' " + (recurrence.isEmpty() ? "" : recurrence + " ")
+                    String base = "'" + title + "' " + (recurrence.isEmpty() ? "" : recurrence + " ")
                             + when + "에 예약했어요. (" + id + "번, \"예약 목록 보여줘\"에서 확인할 수 있어요)";
+                    // 190: 기상·알람은 삼성 시계에도 등록을 시도한다.
+                    // 콜라 자체 예약은 항상 유지하고, 시계 등록은 검증 뒤에만 성공이라 말한다.
+                    if (Alarm190.isWakeRequest(title) || Alarm190.isWakeRequest(arg)) {
+                        return base + "\n" + requestSamsungClockAlarm(title, runAt, recurrence);
+                    }
+                    return base;
                 }
                 case "전화": {
                     String number = arg.replaceAll("[^0-9+*#]", "");
@@ -3401,7 +3414,9 @@ public final class MainActivity extends Activity {
                     for (String[] t : tasks) {
                         sb.append(t[0]).append("번 · ").append(t[1]).append(" · ")
                                 .append(fmt.format(new java.util.Date(Long.parseLong(t[4]))))
-                                .append(t[2].startsWith("[반복:") ? " · 반복" : "").append("\n");
+                                .append(t[2].startsWith("[반복:") ? " · 반복" : "")
+                                .append(t[2].contains("[삼성시계]") ? " · 삼성 시계 연동" : "")
+                                .append("\n");
                     }
                     sb.append("취소하려면 \"예약 1번 취소해줘\"처럼 말해주세요.");
                     return sb.toString().trim();
@@ -3506,6 +3521,71 @@ public final class MainActivity extends Activity {
         return direct.exists() ? direct : null;
     }
 
+
+
+    /**
+     * 190: ACTION_SET_ALARM으로 삼성 시계(없으면 기본 시계 앱)에 알람 등록을 요청한다.
+     * 이 인텐트는 결과 콜백이 없어, 잠시 뒤 AlarmManager.getNextAlarmClock으로
+     * 등록 여부를 검증해 채팅으로 따로 보고한다. 검증 전에는 성공이라 말하지 않는다.
+     */
+    private String requestSamsungClockAlarm(String title, long runAt, String recurrence) {
+        if (!Alarm190.clockEligible(runAt, System.currentTimeMillis(), recurrence)) {
+            return "삼성 시계 알람은 다음 발생 시각만 잡을 수 있어 이번 예약은 콜라 자체 예약으로만 알려드릴게요.";
+        }
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.setTimeInMillis(runAt);
+        Intent intent = new Intent(android.provider.AlarmClock.ACTION_SET_ALARM)
+                .putExtra(android.provider.AlarmClock.EXTRA_HOUR, cal.get(java.util.Calendar.HOUR_OF_DAY))
+                .putExtra(android.provider.AlarmClock.EXTRA_MINUTES, cal.get(java.util.Calendar.MINUTE))
+                .putExtra(android.provider.AlarmClock.EXTRA_MESSAGE,
+                        Alarm190.reminderText(title, title))
+                .putExtra(android.provider.AlarmClock.EXTRA_VIBRATE, true)
+                .putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true);
+        java.util.List<Integer> days = Alarm190.daysFor(recurrence, runAt);
+        if (!days.isEmpty()) {
+            intent.putExtra(android.provider.AlarmClock.EXTRA_DAYS,
+                    new java.util.ArrayList<>(days));
+        }
+        // 삼성 시계가 있으면 그쪽으로 고정하고, 없으면 기본 시계 앱에 맡긴다.
+        try {
+            getPackageManager().getPackageInfo("com.sec.android.app.clockpackage", 0);
+            intent.setPackage("com.sec.android.app.clockpackage");
+        } catch (Throwable ignored) {}
+        if (intent.resolveActivity(getPackageManager()) == null) {
+            return "삼성 시계 앱을 찾지 못해 콜라 자체 예약으로만 알려드릴게요.";
+        }
+        try {
+            runOnUiThread(() -> {
+                try { startActivity(intent); } catch (Throwable ignored) {}
+            });
+        } catch (Throwable e) {
+            return "삼성 시계 알람 등록을 요청하지 못했어요. 콜라 자체 예약으로 알려드릴게요.";
+        }
+        // 등록 검증: 다음 알람이 이 예약과 같고 시계 앱 것이면 확인된 것으로 본다.
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            Alarm190.ClockVerify verify;
+            try {
+                android.app.AlarmManager manager =
+                        getSystemService(android.app.AlarmManager.class);
+                android.app.AlarmManager.AlarmClockInfo next =
+                        manager == null ? null : manager.getNextAlarmClock();
+                long trigger = next == null ? 0 : next.getTriggerTime();
+                String pkg = "";
+                if (next != null && next.getShowIntent() != null) {
+                    pkg = next.getShowIntent().getCreatorPackage();
+                }
+                verify = Alarm190.verifyNextAlarm(trigger, pkg, runAt);
+            } catch (Throwable e) {
+                verify = Alarm190.ClockVerify.UNVERIFIED;
+            }
+            db.audit("samsung_clock_alarm_" + verify.name().toLowerCase(java.util.Locale.ROOT),
+                    title + " / " + runAt);
+            db.addMessage("agent", Alarm190.clockStatusText(verify, runAt));
+            refresh();
+        }, 2500);
+        return "삼성 시계 알람 등록도 요청했어요. 등록이 확인되면 바로 알려드릴게요. "
+                + "콜라 자체 예약도 같이 걸어뒀어요.";
+    }
 
     private String recurrenceRule(String arg) {
         if (arg == null) return "";
