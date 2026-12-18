@@ -2563,9 +2563,10 @@ public final class MainActivity extends Activity {
         }
         if (workId > 0) {
             boolean actualWork = WorkCards.hasActualWork(db, workId) || file != null;
-            String status = !success ? "실패" : (actualWork ? "완료" : "답변 완료");
+            boolean unverified = success && !actualWork && WorkCards.hasUnverifiedAttempts(db, workId);
+            String status = !success ? "실패" : (actualWork ? "완료" : (unverified ? "확인 필요" : "답변 완료"));
             String detail = !success ? "작업을 마치지 못했어요."
-                    : (actualWork ? "작업이 끝났어요." : "대화 답변을 남겼어요.");
+                    : (actualWork ? "작업이 끝났어요." : (unverified ? "실행했지만 실제 결과 확인이 필요해요." : "대화 답변을 남겼어요."));
             String summary = success && actualWork ? "결과를 아래 답변에 남겼어요."
                     : (!success ? "자세한 내용은 아래 답변을 봐주세요." : "");
             WorkCards.update(db, workId, status, detail, summary, file);
@@ -3007,23 +3008,29 @@ public final class MainActivity extends Activity {
                     if (isShortChat(userText)) basePrompt = buildFullPrompt(userText);
                     setWorkLabel(toolLabel(tool[0], tool[1]));
                     if (workId > 0) {
-                        WorkCards.markToolExecuted(db, workId, tool[0]);
-                        WorkCards.setPlan(db, workId, "도구 실행 → 결과 확인 → 완료 보고");
+                        WorkCards.markToolAttempt(db, workId, tool[0]);
+                        WorkCards.setPlan(db, workId, "계획 → 도구 실행 → 실제 결과 검증 → 완료 보고");
                         WorkCards.addEvent(db, workId, toolLabel(tool[0], tool[1]));
                         runOnUiThread(this::refresh);
                     }
-                    String signature = tool[0] + ":" + tool[1];
-                    repeatedToolCount = signature.equals(lastToolSignature) ? repeatedToolCount + 1 : 0;
+                    String signature = ToolLoop187.signature(tool[0], tool[1]);
+                    int priorSame = signature.equals(lastToolSignature) ? repeatedToolCount + 1 : 0;
+                    repeatedToolCount = priorSame;
                     lastToolSignature = signature;
                     long toolStarted = System.currentTimeMillis();
-                    String result = executeTool(tool[0], tool[1]);
+                    boolean blocked187 = ToolLoop187.shouldBlock(tool[0], tool[1], priorSame);
+                    String result = blocked187 ? ToolLoop187.blocked(tool[0], tool[1]).text
+                            : executeTool(tool[0], tool[1]);
                     if ("예약".equals(tool[0]) && result.contains("예약했어요")) {
                         alarmToolSucceeded = true;
                     }
                     lastToolCount++;
                     lastToolMs += System.currentTimeMillis() - toolStarted;
-                    boolean toolFailed = result.contains("실패") || result.contains("못 찾")
-                            || result.contains("모르는 도구") || result.contains("꺼져 있어요");
+                    ToolLoop187.Result toolResult187 = blocked187
+                            ? ToolLoop187.blocked(tool[0], tool[1])
+                            : ToolLoop187.evaluate(tool[0], tool[1], result, false);
+                    boolean toolFailed = toolResult187.status == ToolLoop187.Status.FAILED
+                            || toolResult187.status == ToolLoop187.Status.BLOCKED;
                     if (toolFailed && workId > 0) {
                         WorkCards.addEvent(db, workId, "다른 방법으로 다시 시도하고 있어요");
                         runOnUiThread(this::refresh);
@@ -3042,11 +3049,19 @@ public final class MainActivity extends Activity {
                         }
                         }
                     }
+                    if (workId > 0) {
+                        WorkCards.recordToolResult(db, workId, blocked187 ? toolResult187
+                                : ToolLoop187.evaluate(tool[0], tool[1], result, !observed.isEmpty()));
+                    }
                     if (step == 15) { finalReply = result + "\n\n아직 끝나지 않았으면 \"이어서 계속해줘\"라고 하면 이어서 할게요."; break; }
                     String cappedResult = result.length() > 1200 ? result.substring(0, 1200) + "…" : result;
                     current = basePrompt + "\n\n[도구 실행 결과: " + tool[0] + "]\n" + cappedResult + observed
                             + "\n목표가 달성됐으면 도구 없이 최종 답변만 해라. 아직이면 다음 도구를 첫 줄에 [도구:이름:인자]로 써라. "
-                            + (toolFailed ? "방금 도구가 실패했으니 같은 방법을 반복하지 말고 화면읽기·다른 버튼·웹검색 등 대안을 써라. " : "")
+                            + (toolFailed ? (toolResult187.retryable
+                                ? "방금 읽기 전용 도구가 실패했으니 한 번만 다시 시도하거나 대안을 써라. "
+                                : "방금 도구가 실패했거나 반복이 막혔으니 같은 작업을 다시 실행하지 말고 원인과 대안을 보고하라. 결제·삭제·전송 등 위험 작업은 자동 재시도 금지다. ") : "")
+                            + (toolResult187.status == ToolLoop187.Status.UNVERIFIED
+                                ? "방금 작업은 실제 결과가 검증되지 않았으니 완료라고 말하지 말고 확인이 필요하다고 보고하라. " : "")
                             + (repeatedToolCount > 0 ? "같은 도구를 반복했으니 다른 방법을 써라. " : "")
                             + "민감한 버튼은 승인 없이 누르지 마라.";
                 }
@@ -3714,7 +3729,7 @@ public final class MainActivity extends Activity {
             // 서비스 시작이 막히면 기존 방식으로라도 처리하고 솔직히 알린다.
             db.addMessage("agent", "백그라운드 서비스를 시작하지 못해 앱 안에서 사진 수정을 이어갈게요.");
             submitWork(workId, () -> {
-                WorkCards.markToolExecuted(db, workId, "사진 수정 중");
+                WorkCards.markToolAttempt(db, workId, "사진 수정 중");
                 WorkCards.update(db, workId, "진행 중", "사진 수정 중", null, null);
                 String out = editPendingPhoto(instruction);
                 finishModelTask(workId, cleanReply(out),
@@ -3798,7 +3813,7 @@ public final class MainActivity extends Activity {
         showWorkProgress(label);
         beginWorkToken(workId);
         submitWork(workId, () -> {
-            WorkCards.markToolExecuted(db, workId, label);
+            WorkCards.markToolAttempt(db, workId, label);
             WorkCards.update(db, workId, "진행 중", label, null, null);
             runOnUiThread(this::refresh);
             String out;
