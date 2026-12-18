@@ -2588,6 +2588,12 @@ public final class ImageEngine {
                 : addFaceToMask(src, useMask);
         // 158: 참고 반소매+깊은 V 마스크 보정(아래 refTopMaskAdjust 주석).
         useMask = refTopMaskAdjust(src, useMask, prompt, keepFace);
+        // 182 정정: 원본은 팔짱이 아니다. fallback에서는 맨팔 유도
+        // 문구를 빼고 없는 팔짱 생성을 네거티브로 막는다.
+        if (fallback181()) {
+            prompt = RefRepaint.prompt182(prompt, true);
+            negativePrompt = RefRepaint.negative182(negativePrompt, true);
+        }
         // 164: 참조 편집 전용 엔진 분기 제거. SD 인페인팅이 유일한 경로다.
         acquireEngine();
         long token = 0L;
@@ -2749,10 +2755,11 @@ public final class ImageEngine {
                 checkToken(token);
                 markSamplingStart(token);
                 final String enginePrompt = prompt;
+                final String engineNegative = negativePrompt;
                 nativeStartMs = System.currentTimeMillis();
                 out = AdultOutfitIntent.runEngineIfAllowed(enginePrompt,
                         () -> NativeSd.nativeInpaint(handle, enginePrompt,
-                                negativePrompt == null ? "" : negativePrompt, rgb, maskGray,
+                                engineNegative == null ? "" : engineNegative, rgb, maskGray,
                                 size, size, useStrength, steps,
                                 lastReferenceAsIs ? RefDeepVPass.REF_CFG
                                         : modelCfgFor(context, true),
@@ -3298,7 +3305,7 @@ public final class ImageEngine {
             // 130: 1패스가 시스루 레이스면 2패스에서 sheer/see-through를
             //      네거티브로 두면 안 된다(중앙만 매끈한 천이 되는 직접 원인).
             //      대신 매끈한 천·이음선을 네거티브로 밀어 1패스 질감에 붙인다.
-            String pass2Negative = (!cleavagePass && !detail.isEmpty())
+            String pass2NegativeRaw = (!cleavagePass && !detail.isEmpty())
                     ? (negativePrompt == null ? "" : negativePrompt)
                     : refDeepVPass ? RefDeepVPass.negative(lower)
                     : ImagePromptTranslator.budgetNegative(
@@ -3319,6 +3326,8 @@ public final class ImageEngine {
                     refFabric
                             ? "smooth plain fabric, flat matte cotton, hard seam line" : "",
                     "blurry, deformed, plastic");
+            String pass2Negative = RefRepaint.negative182(
+                    pass2NegativeRaw, fallback181());
             String pass2FabricDiag = (!cleavagePass && !detail.isEmpty())
                     ? "p2디테일=" + (detail.length() > 24 ? detail.substring(0, 24) + "…" : detail)
                     : refFabric
