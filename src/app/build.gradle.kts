@@ -10,8 +10,8 @@ android {
         applicationId = "kr.personalagent.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 190
-        versionName = "0.11.15"
+        versionCode = 191
+        versionName = "0.11.16"
     }
 
     buildTypes {
