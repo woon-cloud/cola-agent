@@ -80,6 +80,45 @@ public class Gate186Harness {
         check("unknown answer kept",ma.contains("여자친구 이름은 기억에서 못 찾았어요"));
         String lt=Files.readString(src.resolve("LocalTools.java"));
         check("question guard present",lt.contains("isQuestionLike")&&lt.contains("isPlausibleName"));
+
+        // 186 image: texture-preserving upperGuard (185 flat patch failure)
+        {
+            int W=400,H=500; int[] px=new int[W*H]; int[] mask=new int[W*H];
+            int[] clothes=new int[W*H]; int[] hair=new int[W*H];
+            java.util.Random rnd=new java.util.Random(42);
+            for(int y=0;y<H;y++)for(int x=0;x<W;x++){int i=y*W+x;
+                int lum=28+((x/7+y/11)%2)*22+rnd.nextInt(14); // woven dark texture
+                if(x>300)lum=105+(x-300)/4; // gradient boundary zone
+                px[i]=0xFF000000|(lum<<16)|((lum+2)<<8)|(lum+4);
+                mask[i]=0xFFFFFFFF; clothes[i]=0xFFFFFFFF;
+            }
+            int[] before=px.clone();
+            long[] c=RefRepaint.repaintUpperDark(px,mask,clothes,hair,W,H,
+                0.5f,0.20f,0.30f,RefRepaint.fillColorFor("gray shirt"),
+                0xFFD4B09A,true,false);
+            java.util.List<Integer> lums=new java.util.ArrayList<>();
+            double mean=0; int n=0;
+            for(int y=180;y<420;y++)for(int x=60;x<280;x++){
+                int v=(px[y*W+x]>>8)&0xFF; lums.add(v); mean+=v; n++;}
+            mean/=n; double var=0; for(int v:lums)var+=(v-mean)*(v-mean);
+            double sd=Math.sqrt(var/n);
+            java.util.Collections.sort(lums); int med=lums.get(lums.size()/2);
+            System.out.println("upper186 painted="+c[0]+" darkPct="+(c[2]/10.0)
+                +" median="+med+" textureSd="+String.format("%.1f",sd));
+            check("upper186 fires",c[0]>20000);
+            check("upper186 median light gray",med>=118&&med<=162);
+            check("upper186 texture preserved",sd>=8.0);
+            // boundary: adjacent column mean step in gradient zone stays small
+            double maxStep=0;
+            for(int x=295;x<395;x++){double aa=0,bb=0;int m=0;
+                for(int y=200;y<400;y+=4){aa+=(px[y*W+x]>>8)&0xFF;bb+=(px[y*W+x+1]>>8)&0xFF;m++;}
+                maxStep=Math.max(maxStep,Math.abs(bb/m-aa/m));}
+            System.out.println("upper186 maxBoundaryStep="+String.format("%.1f",maxStep));
+            check("upper186 no hard boundary",maxStep<14.0);
+            check("texture lum detail kept",
+                RefRepaint.texturePreservingLum186(70,45,140)
+                -RefRepaint.texturePreservingLum186(30,45,140)>=30);
+        }
         System.out.println("Gate186 total="+total+" fail="+fail);
         if(fail>0)System.exit(1);
     }
