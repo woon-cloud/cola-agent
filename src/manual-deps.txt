@@ -1,7 +1,7 @@
 /home/hatch/workspace/personal-agent-app/manual-deps/core-1.16.0.aar
 /home/hatch/workspace/personal-agent-app/manual-deps/guava-33.4.8-android.jar
 /home/hatch/workspace/personal-agent-app/manual-deps/genai-prompt-1.0.0.aar
-/home/hatch/workspace/personal-agent-app/manual-deps/llama-android-6.0.0.aar
+/home/hatch/workspace/personal-agent-app/manual-deps/llama-android-6.1.0-20261115.100815-3.aar
 /home/hatch/workspace/personal-agent-app/manual-deps/litert-1.4.2.aar
 /home/hatch/workspace/personal-agent-app/manual-deps/litert-api-1.4.2.aar
 /home/hatch/workspace/personal-agent-app/manual-deps/jackson-databind-2.18.2.jar
