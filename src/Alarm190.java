@@ -133,6 +133,68 @@ final class Alarm190 {
         return ClockVerify.UNVERIFIED;
     }
 
+    /** GPT 검토: 등록 전후 비교. 같은 시각 알람이 이미 있었으면 신규 등록으로 오인하지 않는다. */
+    static ClockVerify verifyNextAlarm(long beforeTrigger, String beforePackage,
+                                       long nextTrigger, String nextPackage, long runAt) {
+        ClockVerify after = verifyNextAlarm(nextTrigger, nextPackage, runAt);
+        if (after != ClockVerify.VERIFIED) return after;
+        if (verifyNextAlarm(beforeTrigger, beforePackage, runAt) == ClockVerify.VERIFIED) {
+            return ClockVerify.UNVERIFIED;
+        }
+        return ClockVerify.VERIFIED;
+    }
+
+    static boolean sameClockAlarmAlready(long beforeTrigger, String beforePackage, long runAt) {
+        return verifyNextAlarm(beforeTrigger, beforePackage, runAt) == ClockVerify.VERIFIED;
+    }
+
+    static String recurrenceOf(String body) {
+        if (body == null) return "";
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^\\[반복:([^\\]]+)\\]").matcher(body);
+        return m.find() ? m.group(1).trim() : "";
+    }
+
+    static boolean isWakeTask(String title, String body) {
+        return (body != null && body.contains("[삼성시계]")) || isWakeRequest(title) || isWakeRequest(body);
+    }
+
+    /** 중복 키: 제목·시각(분)·반복요일·유형(기상/일반). 동일하면 기존 id, 없으면 -1. */
+    static long findDuplicateTask(java.util.List<String[]> tasks, String title, String body,
+                                  long runAt, String recurrence, boolean wake) {
+        if (tasks == null) return -1L;
+        String wantTitle = compact(reminderText(title, body));
+        String wantRec = recurrence == null ? "" : recurrence.trim();
+        for (String[] t : tasks) {
+            try {
+                long existingRunAt = Long.parseLong(t[4]);
+                if (Math.abs(existingRunAt - runAt) > 60_000L) continue;
+                if (!compact(reminderText(t[1], t[2])).equals(wantTitle)) continue;
+                if (!recurrenceOf(t[2]).equals(wantRec)) continue;
+                if (isWakeTask(t[1], t[2]) != wake) continue;
+                return Long.parseLong(t[0]);
+            } catch (Exception ignored) {}
+        }
+        return -1L;
+    }
+
+    static boolean isCancelAll(String text) {
+        if (text == null) return false;
+        String c = compact(text);
+        boolean all = c.contains("다취소") || c.contains("전부취소") || c.contains("모두취소")
+                || c.contains("전부지워") || c.contains("모두지워") || c.contains("다지워")
+                || c.contains("전부삭제") || c.contains("모두삭제");
+        return all && (c.contains("예약") || c.contains("알람") || c.contains("알림"));
+    }
+
+    static int notificationId(long taskId) {
+        return 4000 + (int) Math.floorMod(taskId, 100000L);
+    }
+
+    static String samsungCancelGuide() {
+        return "삼성 시계 앱 알람은 표준 기능으로 콜라가 확실히 취소할 수 없어요. "
+                + "시계 앱에서 직접 꺼주세요. 콜라 자체 예약은 취소했어요.";
+    }
+
     static String clockStatusText(ClockVerify v, long runAt) {
         String when = whenText(runAt);
         switch (v) {
@@ -141,7 +203,7 @@ final class Alarm190 {
                         + " 알람이 시계 앱에 걸려 있고, 콜라 자체 예약도 같이 유지해요.";
             case UNVERIFIED:
                 return "삼성 시계 알람 등록을 요청했지만, 다음 알람이 달라서 등록 여부를 "
-                        + "확인하지 못했어요, 승운님. 등록됐다고 단정하지 않을게요. "
+                        + "확인하지 못했어요, 승운님. 같은 시각 알람이 원래 있었을 수도 있어 등록됐다고 단정하지 않을게요. "
                         + "콜라 자체 예약(" + when + ")은 그대로 유지돼요.";
             default:
                 return "삼성 시계 알람 등록을 확인하지 못했어요, 승운님. "
