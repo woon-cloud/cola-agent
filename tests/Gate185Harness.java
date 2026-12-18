@@ -53,6 +53,10 @@ public class Gate185Harness {
         check("memory search structure",ma.contains("findGirlfriendNameFromRecords")&&ma.contains("searchAllMemories"));
         check("answer verification",ma.contains("verifyMemoryAnswer(userText, finalReply)"));
         check("fallback reason shown",ma.contains("LocalBrain.lastFallbackReason"));
+        check("upperGuard feather all",rp.contains("185: 184 정상 구도")&&rp.contains("alpha = lum < 55 ? 0.62f"));
+        check("white patch guard",rp.contains("whitePatch185"));
+        check("trim alpha 0.30",rp.contains("FINISH180_TRIM_ALPHA = 0.30f"));
+        check("v round stronger",rp.contains("0.65f * ellipse"));
         System.out.println("Gate185 total="+total+" fail="+fail);
         if(fail>0)System.exit(1);
     }
