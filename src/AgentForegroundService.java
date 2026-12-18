@@ -570,14 +570,20 @@ public final class AgentForegroundService extends Service {
                 }
             }
             db.close();
-            NotificationHelper.showResult(this, "콜라 작업 완료",
-                    result.length() > 160 ? result.substring(0, 160) : result);
+            // 190: '콜라 작업 완료'만 뜨지 않게 실제 예약 제목·시각을 표시한다.
+            NotificationHelper.showResult(this,
+                    Alarm190.notificationTitle(title, body, success),
+                    Alarm190.notificationBody(title, body, runAt, result, success));
             finishJob(startId);
         }).start();
     }
 
     private String executeRoutine(AgentDb db, String title, String body, long workId) throws Exception {
         String task = body.replaceFirst("^\\[반복:[^\\]]+\\]\\s*", "").trim();
+        // 190: 단순 리마인더는 두뇌를 거치지 않고 예약 내용 그대로 알린다.
+        if (Alarm190.isSimpleReminder(title, body)) {
+            return Alarm190.reminderText(title, body);
+        }
         // 조건 감시: 값이 바뀌면 알려준다
         if (task.startsWith("[감시]") || task.contains("바뀌면 알려")) {
             return executeWatch(db, title, task, workId);
