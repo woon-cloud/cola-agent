@@ -56,7 +56,7 @@ public final class ClothesFallback {
     }
 
     /**
-     * 181 피클 P0: 팔짱 전완·손 보호. 중심 bodySkin은 기존
+     * 181: 가로 피부 run 보호(182에서 전제 정정). 중심 bodySkin은 기존
      * lateral 예외(adx>0.30faceW)에 안 걸려 추정 마스크와 쐐기가
      * 삼켰다(180 neckSkin5.6·컵/전완 붕괴). 가로 연속 run이
      * 0.35×얼굴폭 이상인 bodySkin을 armCross로 본다.
@@ -82,7 +82,7 @@ public final class ClothesFallback {
     }
 
     /**
-     * 181 피클 P0: fallback에서 armCross와 목 띠 bodySkin을 생성
+     * 181: fallback에서 armCross와 목 띠 bodySkin을 생성
      * 마스크와 옷 마스크 양쪽에서 제외한다. 목 띠는 neckSkin
      * 측정 구간(adxFace0.45~0.90, jaw~jaw+0.20)과 같은 구간이며
      * 실제 옷 픽셀은 지킨다. 제외한 픽셀 수 반환.
@@ -107,6 +107,42 @@ public final class ClothesFallback {
                         && adxFace >= 0.45f && adxFace <= 0.90f
                         && (clothes == null || !clothes[i]);
                 if (!armCross[i] && !neckBand) continue;
+                if (chosen[i]) { chosen[i] = false; removed++; }
+                if (effectiveClothes != null
+                        && effectiveClothes.length == w * h) {
+                    effectiveClothes[i] = false;
+                }
+            }
+        }
+        return removed;
+    }
+
+    /**
+     * 182 정정: 원본은 팔짱이 아니라 셀카로 한쪽 팔을 뻗고 다른
+     * 손에 컵을 든 구도였다. 180 팔짱은 생성 붕괴다. armCross
+     * 가로 run만 지키면 원본 팔·손 피부 일부가 추정 마스크에 남아
+     * 모델이 없는 팔을 새로 그릴 수 있다. fallback에서는 중앙
+     * 가슴 코어(|dx|<=0.30faceW, jaw~jaw+0.22) 밖 bodySkin을
+     * 전부 생성/옷 마스크에서 제외해 원본 팔 자세·손·목·어깨
+     * 피부를 그대로 둔다. 제외 픽셀 수 반환.
+     */
+    public static long protectFallback182(boolean[] chosen,
+                                          boolean[] effectiveClothes,
+                                          boolean[] bodySkin,
+                                          int w, int h, float cx,
+                                          float faceWfrac, float jawY) {
+        if (chosen == null || bodySkin == null || chosen.length != w * h
+                || bodySkin.length != w * h || faceWfrac <= 0f) return 0;
+        long removed = 0;
+        for (int y = 0; y < h; y++) {
+            float ny = (y + 0.5f) / h;
+            for (int x = 0; x < w; x++) {
+                int i = y * w + x;
+                if (!bodySkin[i]) continue;
+                float adxFace = Math.abs((x + 0.5f) / w - cx) / faceWfrac;
+                boolean chestCore = adxFace <= 0.30f
+                        && ny >= jawY && ny <= jawY + 0.22f;
+                if (chestCore) continue;
                 if (chosen[i]) { chosen[i] = false; removed++; }
                 if (effectiveClothes != null
                         && effectiveClothes.length == w * h) {
