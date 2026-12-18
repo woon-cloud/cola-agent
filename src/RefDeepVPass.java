@@ -266,6 +266,46 @@ public final class RefDeepVPass {
         return pass2AdoptVSkin(p1VSkin, p1ChestDark, p2VSkin, p2ChestDark);
     }
 
+    /**
+     * 181: vOpen 과열림 상한. 180 fallback 판은 p2 vOpen9.50,
+     * p2b 2.57로 가슴이 하얗게 과노출·형태 붕괴했는데 V피부
+     * 점수만으로 채택됐다. 정상 판(179 p2 1.09·최종1.40)과
+     * 과열림(2.57) 사이인 2.20을 상한으로 둔다. 상한을 넘고
+     * p1보다 0.60 넘게 벌어진 판은 채택하지 않고, 에스컬레이션
+     * (더 강한 재시도)도 하지 않는다.
+     */
+    public static final double VOPEN_CAP = 2.20;
+    public static boolean vOpenOverOpened(double p1VOpen, double p2VOpen) {
+        if (Double.isNaN(p2VOpen)) return false;
+        if (p2VOpen <= VOPEN_CAP) return false;
+        return Double.isNaN(p1VOpen) || p2VOpen > p1VOpen + 0.60;
+    }
+    /** 181 채택: 기존 규칙 + vOpen 과열림 거부. */
+    public static boolean pass2Adopt181(double p1VSkin, double p1ChestDark,
+                                        double p1CleavDip, double p1VOpen,
+                                        double p2VSkin, double p2ChestDark,
+                                        double p2CleavDip, double p2VOpen) {
+        if (vOpenOverOpened(p1VOpen, p2VOpen)) return false;
+        return pass2AdoptFull(p1VSkin, p1ChestDark, p1CleavDip,
+                p2VSkin, p2ChestDark, p2CleavDip);
+    }
+    /** 181 후보 점수: 과열림 후보에 큰 벌점을 줘 약한 판을 고른다. */
+    public static double candidateScore181(double vSkin, double chestDark,
+                                           double cleavDip, double vOpen) {
+        double s = vSkinScore(vSkin, chestDark);
+        if (Double.isNaN(s)) return s;
+        if (!Double.isNaN(cleavDip)) s += cleavDip * 30.0;
+        if (!Double.isNaN(vOpen) && vOpen > VOPEN_CAP) {
+            s -= (vOpen - VOPEN_CAP) * 40.0;
+        }
+        return s;
+    }
+    /** 181 fallback 구도 pass2 강도(정상 0.80/0.92보다 약하게). */
+    public static float pass2Strength181(boolean fallback, int attempt) {
+        if (fallback) return attempt >= 1 ? 0.78f : 0.68f;
+        return attempt >= 1 ? PASS2_ESCALATE_STRENGTH : PASS2_STRENGTH;
+    }
+
     /** 참고 모드 + 상의 + 깊은V + 가슴골일 때 2패스를 연다.
      *  160: 분석기가 shirt가 아닌 top/short sleeves로 낸 판에서도
      *  게이트가 조용히 닫혀 pass2가 아예 안 돌던 구멍을 연다. */
