@@ -18,6 +18,8 @@ public final class ExperienceIds {
     public final int toolVersion;
     public final String modelId;
     public final String modelVersion;
+    /** Plan.Step.idempotencyKey와 같은 중복 방지 키. 시도마다 바뀌지 않는다. */
+    public final String idempotencyKey;
 
     public ExperienceIds(long taskId, String planId, int planVersion, String stepId,
                          int attemptNo, String toolId, int toolVersion,
@@ -31,6 +33,22 @@ public final class ExperienceIds {
         this.toolVersion = toolVersion;
         this.modelId = modelId == null ? "" : modelId.trim();
         this.modelVersion = modelVersion == null ? "" : modelVersion.trim();
+        this.idempotencyKey = "";
+    }
+
+    public ExperienceIds(long taskId, String planId, int planVersion, String stepId,
+                         int attemptNo, String toolId, int toolVersion,
+                         String modelId, String modelVersion, String idempotencyKey) {
+        this.taskId = taskId;
+        this.planId = planId == null ? "" : planId;
+        this.planVersion = planVersion;
+        this.stepId = stepId == null ? "" : stepId;
+        this.attemptNo = attemptNo;
+        this.toolId = toolId == null ? "" : toolId.trim();
+        this.toolVersion = toolVersion;
+        this.modelId = modelId == null ? "" : modelId.trim();
+        this.modelVersion = modelVersion == null ? "" : modelVersion.trim();
+        this.idempotencyKey = idempotencyKey == null ? "" : idempotencyKey.trim();
     }
 
     /**
@@ -57,9 +75,26 @@ public final class ExperienceIds {
                 "");
     }
 
-    /** 중복 실행 방지 키. 같은 작업·단계·도구·시도는 같은 키를 가진다. */
+    /**
+     * 192 B단계: 실제 Plan/Step 기준 식별자. 임시 planId가 아니라
+     * 실행 중인 계획 버전과 단계 ID를 그대로 싣는다.
+     */
+    public static ExperienceIds forStep(Plan plan, Plan.Step step, int priorSame,
+                                        String brainLabel) {
+        ToolRegistry.ToolSpec spec = ToolRegistry.specOf(step.toolId);
+        return new ExperienceIds(
+                plan.taskId, plan.planId, plan.version, step.stepId,
+                priorSame + 1, step.toolId,
+                spec == null ? 0 : spec.toolVersion, brainLabel, "",
+                step.idempotencyKey);
+    }
+
+    /**
+     * 중복 실행 방지 키. Plan.Step.idempotencyKey와 같은 체계(taskId:시그니처)이며
+     * 계획 버전·단계·시도 번호가 바뀌어도 같은 작업이면 같은 키다.
+     */
     public String idempotencyKey(String signature) {
-        return taskId + ":" + planId + ":" + stepId + ":" + attemptNo + ":"
-                + (signature == null ? toolId : signature);
+        if (!idempotencyKey.isEmpty()) return idempotencyKey;
+        return taskId + ":" + (signature == null ? toolId : signature);
     }
 }
