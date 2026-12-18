@@ -55,6 +55,68 @@ public final class ClothesFallback {
                 hairProtected, armProtected, bodySkin);
     }
 
+    /**
+     * 181 피클 P0: 팔짱 전완·손 보호. 중심 bodySkin은 기존
+     * lateral 예외(adx>0.30faceW)에 안 걸려 추정 마스크와 쐐기가
+     * 삼켰다(180 neckSkin5.6·컵/전완 붕괴). 가로 연속 run이
+     * 0.35×얼굴폭 이상인 bodySkin을 armCross로 본다.
+     */
+    public static boolean[] armCrossMask(boolean[] bodySkin, int w, int h,
+                                         float faceWfrac) {
+        boolean[] out = new boolean[w * h];
+        if (bodySkin == null || bodySkin.length != w * h
+                || faceWfrac <= 0f) return out;
+        int minRun = Math.max(8, Math.round(0.35f * faceWfrac * w));
+        for (int y = 0; y < h; y++) {
+            int run = 0;
+            for (int x = 0; x <= w; x++) {
+                boolean on = x < w && bodySkin[y * w + x];
+                if (on) { run++; continue; }
+                if (run >= minRun) {
+                    for (int k = x - run; k < x; k++) out[y * w + k] = true;
+                }
+                run = 0;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 181 피클 P0: fallback에서 armCross와 목 띠 bodySkin을 생성
+     * 마스크와 옷 마스크 양쪽에서 제외한다. 목 띠는 neckSkin
+     * 측정 구간(adxFace0.45~0.90, jaw~jaw+0.20)과 같은 구간이며
+     * 실제 옷 픽셀은 지킨다. 제외한 픽셀 수 반환.
+     */
+    public static long protectFallback181(boolean[] chosen,
+                                          boolean[] effectiveClothes,
+                                          boolean[] bodySkin,
+                                          boolean[] clothes,
+                                          int w, int h, float cx,
+                                          float faceWfrac, float jawY) {
+        if (chosen == null || bodySkin == null || chosen.length != w * h
+                || bodySkin.length != w * h || faceWfrac <= 0f) return 0;
+        boolean[] armCross = armCrossMask(bodySkin, w, h, faceWfrac);
+        long removed = 0;
+        for (int y = 0; y < h; y++) {
+            float ny = (y + 0.5f) / h;
+            for (int x = 0; x < w; x++) {
+                int i = y * w + x;
+                if (!bodySkin[i]) continue;
+                float adxFace = Math.abs((x + 0.5f) / w - cx) / faceWfrac;
+                boolean neckBand = ny >= jawY && ny <= jawY + 0.20f
+                        && adxFace >= 0.45f && adxFace <= 0.90f
+                        && (clothes == null || !clothes[i]);
+                if (!armCross[i] && !neckBand) continue;
+                if (chosen[i]) { chosen[i] = false; removed++; }
+                if (effectiveClothes != null
+                        && effectiveClothes.length == w * h) {
+                    effectiveClothes[i] = false;
+                }
+            }
+        }
+        return removed;
+    }
+
     /** 175: bottomY 아래로는 추정하지 않는다(하반신 생성 방지). */
     public static boolean[] estimate(int w, int h, float faceCx, float faceW,
                                      float jawY, float bottomY,
