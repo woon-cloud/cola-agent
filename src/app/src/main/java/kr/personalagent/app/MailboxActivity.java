@@ -109,7 +109,12 @@ public final class MailboxActivity extends Activity {
         }
     }
 
-    private static final Pattern LINE = Pattern.compile("^- \\[(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2})\\]\\s*(.*)$");
+    // 185: "[2026-12-17 00:26 KST]"처럼 KST가 붙은 항목도 별도 글로 끊는다.
+    // 예전 정규식은 KST 항목을 못 읽어 앞 글 말풍선에 그대로 합쳐졌다(184 실기기 캡처).
+    private static final Pattern LINE = Pattern.compile(
+            "^- \\[(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2})(?::\\d{2})?(?:\\s*KST)?\\]\\s*(.*)$");
+    private static final Pattern INLINE_ENTRY = Pattern.compile(
+            "(?<!^)(?<!\\n)\\s*(- \\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}(?::\\d{2})?(?:\\s*KST)?\\]\\s*(?:\\[[^\\]]+\\]|@))");
 
     /**
      * 125: 우편함 [읽음] 표기. 글 본문 맨 앞에만 오는 게 아니라 끝에 붙어 오기도 하고
@@ -616,7 +621,9 @@ public final class MailboxActivity extends Activity {
         // 이어붙인다. 예전에는 첫 줄만 읽어 뒷줄이 잘렸다.
         String stamp = null;
         StringBuilder raw = null;
-        for (String line : content.split("\n", -1)) {
+        // 185: 줄 중간에 붙은 "- [날짜 시간] [이름]" 항목도 새 줄로 끊어 별도 말풍선으로 만든다.
+        String normalized = INLINE_ENTRY.matcher(content).replaceAll("\n$1");
+        for (String line : normalized.split("\n", -1)) {
             String trimmed = line.trim();
             Matcher matcher = LINE.matcher(trimmed);
             if (matcher.matches()) {
@@ -744,7 +751,7 @@ public final class MailboxActivity extends Activity {
             // 승운님 지시(2026-12-17): 채팅마다 누가 쳤는지 보이게 프로필을 항상 붙인다.
             // 예전에는 같은 사람이 5분 안에 잇달아 쓰면 프로필·이름을 숨겨 누가 썼는지 사라졌다.
             row.addView(profileBadge(entry.sender),
-                    new LinearLayout.LayoutParams(dp(36), dp(36)));
+                    new LinearLayout.LayoutParams(dp(40), dp(40)));
             View gap = new View(this);
             row.addView(gap, new LinearLayout.LayoutParams(dp(8), 1));
         }
@@ -758,7 +765,8 @@ public final class MailboxActivity extends Activity {
         // 184: 이름·날짜·시간을 말풍선마다 항상 표시한다(묶음 숨김 제거).
         TextView name = new TextView(this);
         name.setText(senderLabel(entry) + " · " + dateTimeOf(entry.stamp));
-        name.setTextSize(12);
+        name.setTextSize(13);
+        name.setSingleLine(true);
         name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         name.setTextColor(senderColor(entry.sender));
         name.setPadding(dp(2), 0, dp(2), dp(4));
@@ -783,7 +791,7 @@ public final class MailboxActivity extends Activity {
             View gap = new View(this);
             row.addView(gap, new LinearLayout.LayoutParams(dp(8), 1));
             row.addView(profileBadge(entry.sender),
-                    new LinearLayout.LayoutParams(dp(36), dp(36)));
+                    new LinearLayout.LayoutParams(dp(40), dp(40)));
         }
 
         // 승운님 글의 보내는 중·못 보냈어요는 시각 옆이 아니라 말풍선 아래 줄에 둔다.
@@ -991,12 +999,34 @@ public final class MailboxActivity extends Activity {
         return BADGE_OWNER;
     }
 
-    /** 36dp 원형 글자 프로필(123). 앱 아이콘 대신 이름만 넣는다(승운님 지시). */
-    private TextView profileBadge(String sender) {
+    /**
+     * 185: 각자 프로필 아바타. 콜라는 콜라 캔, Muse·피클은 전용 아바타 이미지,
+     * 승운님은 이름 이니셜 원형으로 구분한다. 말풍선마다 항상 붙인다.
+     */
+    private View profileBadge(String sender) {
+        int res = 0;
+        if ("cola".equals(sender)) res = R.drawable.ic_cola_hero_idle;
+        else if ("Muse".equals(sender)) res = R.drawable.avatar_muse;
+        else if ("pickle".equals(sender)) res = R.drawable.avatar_pickle;
+        else if ("cue".equals(sender)) res = R.drawable.avatar_cue;
+        else if ("clicki".equals(sender)) res = R.drawable.avatar_clicki;
+        if (res != 0) {
+            ImageView avatar = new ImageView(this);
+            avatar.setImageResource(res);
+            avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            UiTheme.roundedClip(avatar, 99);
+            avatar.setContentDescription(badgeLabel(sender) + " 프로필");
+            return avatar;
+        }
+        return profileInitial(sender);
+    }
+
+    /** 40dp 원형 이니셜 프로필(승운님 등 이미지 없는 작성자). */
+    private TextView profileInitial(String sender) {
         TextView badge = new TextView(this);
-        badge.setText(badgeLabel(sender));
+        badge.setText("owner".equals(sender) ? "승" : badgeLabel(sender));
         // "Muse"처럼 네 글자도 36dp 원을 넘지 않게 10sp·좌우 여백 0으로 맞춘다.
-        badge.setTextSize(10);
+        badge.setTextSize(16);
         badge.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         badge.setTextColor(android.graphics.Color.WHITE);
         badge.setGravity(Gravity.CENTER);
