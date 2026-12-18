@@ -983,7 +983,7 @@ public final class RefRepaint {
                         "bare lower arms below short sleeves")
                 .replaceAll("(?i)bare arms\\b",
                         "bare lower arms below short sleeves")
-                .replaceAll(",\\s*,", ",").trim();
+                .replaceAll("(,\\s*)+", ", ").replaceAll("^,\\s*|,\\s*$", "").trim(); // 185 이중 쉼표 정리
     }
 
     /** 182: fallback 네거티브에 없는 팔짱 생성 차단을 앞세운다. */
@@ -1054,6 +1054,8 @@ public final class RefRepaint {
             // 183: 소매 연파랑 패치는 채도가 64를 넘어 후보에서
             // 빠져 얼룩으로 남았다(182). 옷 마스크 안 파랑 우세는
             // 채도 96까지 중화 후보에 넣는다(배경·컵은 마스크 밖).
+            // 185 피클: 청바지(chroma80) 탈색 방지 — 고채도 파랑은 상단 소매 구간만.
+            if (chromaOf(px[i]) >= 64 && ny >= jawY + 0.45f) return false;
             if (chromaOf(px[i]) >= 38
                     && !(blueDom && fClothes != null
                             && chromaOf(px[i]) < 96)) return false;
@@ -1114,8 +1116,8 @@ public final class RefRepaint {
             // 흰 얼룩 상한: 목표+9를 넘는 밝은 구간은 얼룩으로 보고
             // 눌러 흰색비율을 낮춘다(음영 하단은 그대로 둔다).
             // 180 피클: 하드 클램프 대신 소프트 니로 하이라이트 보존.
-            int cap = target; // 183: 흰 얼룩 상한 강화(182 흰색17.6%)
-            if (next > cap) next = cap + Math.round((next - cap) * 0.05f);
+            int cap = target + 5; // 185 피클: 하이라이트 평탄 방지 cap target+5
+            if (next > cap) next = cap + Math.round((next - cap) * 0.08f);
             next = Math.max(62, Math.min(158, next));
             float scale = lum <= 0 ? 1f : next / (float) lum;
             int r = Math.min(255, Math.round(((px[i] >> 16) & 0xFF) * scale));
@@ -1146,7 +1148,7 @@ public final class RefRepaint {
                     if (Math.abs(adx - half) <= 0.040f * faceW
                             || adx <= 0.035f * faceW) prot = true;
                 }
-                if (prot) edgeA *= 0.85f; // 183 흰 잔류 축소, 트림은 finish가 다시 그림
+                if (prot) edgeA *= 0.55f; // 185 피클: 보호 띠 과칠 완화
                 if (hairAlpha != null) {
                     edgeA *= 1f - hairAlpha[i] / 255f;
                 }
@@ -1341,37 +1343,52 @@ public final class RefRepaint {
             return lum >= lumLo && lum <= lumHi && chromaOf(px[i]) < 38;
         };
 
-        // 183: 목·가슴 위 피부에 회색 점 얼룩이 찍혔다(182).
-        // 피부로 둘러싸인 작은 저채도 회색 점은 주변 피부색으로
-        // 되돌린다. 옷·머리카락·큰 영역은 건드리지 않는다.
+        // 185 피클: 목 회색 점은 8이웃 조건이라 5px 이상 점 중심이 남았다.
+        // 저채도 회색 연결 영역(최대 300px)을 통째로 주변 피부 중앙값으로 채운다.
+        // 옷 마스크 안(단추·칼라)과 머리카락은 제외한다.
         {
             int ny0 = Math.max(1, Math.round((jawY + 0.02f * faceH) * h));
             int ny1 = Math.min(h - 2, Math.round(apexY * h));
             int nx0 = Math.max(1, Math.round((cx - 0.45f * faceW) * w));
             int nx1 = Math.min(w - 2, Math.round((cx + 0.45f * faceW) * w));
             int[] src = px.clone();
+            boolean[] seenDot = new boolean[w * h];
+            java.util.function.IntPredicate dotPx = i -> {
+                if (isSkinLikePixel(src[i])) return false;
+                if (fHair != null && maskOpen(fHair[i])) return false;
+                if (fClothes != null && maskOpen(fClothes[i])) return false;
+                if (chromaOf(src[i]) >= 30) return false;
+                int lum = lumOf(src[i]);
+                return lum >= 70 && lum <= 200;
+            };
             for (int y = ny0; y <= ny1; y++) {
                 for (int x = nx0; x <= nx1; x++) {
-                    int i = y * w + x;
-                    if (isSkinLikePixel(src[i])) continue;
-                    if (fHair != null && maskOpen(fHair[i])) continue;
-                    if (chromaOf(src[i]) >= 30) continue;
-                    int lum = lumOf(src[i]);
-                    if (lum < 70 || lum > 200) continue;
-                    int skinNb = 0; long sr = 0, sg = 0, sb = 0;
-                    int[] nb = {i - 1, i + 1, i - w, i + w,
-                            i - w - 1, i - w + 1, i + w - 1, i + w + 1};
-                    for (int n : nb) {
-                        if (!isSkinLikePixel(src[n])) continue;
-                        skinNb++;
-                        sr += (src[n] >> 16) & 0xFF;
-                        sg += (src[n] >> 8) & 0xFF;
-                        sb += src[n] & 0xFF;
+                    int startI = y * w + x;
+                    if (seenDot[startI] || !dotPx.test(startI)) continue;
+                    java.util.List<Integer> comp = new java.util.ArrayList<>();
+                    java.util.ArrayDeque<Integer> queue = new java.util.ArrayDeque<>();
+                    queue.add(startI); seenDot[startI] = true;
+                    long sr = 0, sg = 0, sb = 0; int skinNb = 0;
+                    while (!queue.isEmpty() && comp.size() <= 300) {
+                        int i = queue.poll(); comp.add(i);
+                        int ix = i % w, iy = i / w;
+                        int[] nb = {i - 1, i + 1, i - w, i + w};
+                        for (int n : nb) {
+                            if (n < 0 || n >= w * h) continue;
+                            if (isSkinLikePixel(src[n])) {
+                                skinNb++; sr += (src[n] >> 16) & 0xFF;
+                                sg += (src[n] >> 8) & 0xFF; sb += src[n] & 0xFF;
+                            } else if (!seenDot[n] && dotPx.test(n)
+                                    && ix >= nx0 && ix <= nx1 && iy >= ny0 && iy <= ny1) {
+                                seenDot[n] = true; queue.add(n);
+                            }
+                        }
                     }
-                    if (skinNb >= 5) {
-                        px[i] = rgb(Math.round(sr / (float) skinNb),
+                    if (comp.size() <= 300 && skinNb >= 4) {
+                        int fill = rgb(Math.round(sr / (float) skinNb),
                                 Math.round(sg / (float) skinNb),
                                 Math.round(sb / (float) skinNb));
+                        for (int i : comp) px[i] = fill;
                     }
                 }
             }
@@ -1852,11 +1869,9 @@ public final class RefRepaint {
                         int inside = edge - sgn * Math.max(2, w / 160);
                         if (edge < 0 || edge >= w || inside < 0
                                 || inside >= w) continue;
-                        boolean insideSkin = isSkinLikePixel(px[y * w + inside])
-                                || (lumOf(px[y * w + inside]) > clothLum + 25
-                                        && chromaOf(px[y * w + inside]) < 60
-                                        && (fHair == null
-                                                || !maskOpen(fHair[y * w + inside])));
+                        // 185 피클: 밝은 회색 옷을 피부로 오인해 목선 아닌 곳에
+                        // 레이스를 그리지 않게 피부 판정만 인정한다.
+                        boolean insideSkin = isSkinLikePixel(px[y * w + inside]);
                         if (insideSkin
                                 && paintable.test(y * w + edge)) {
                             edgePts.add(new int[]{edge, y, sgn});
