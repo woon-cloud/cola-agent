@@ -2141,3 +2141,4 @@ https://raw.githubusercontent.com/woon-cloud/cola-agent/main/update.json
   폴백: 로드 전 engine184.trying 표시, 성공 시 제거, 로드 중 죽은 흔적 2회면 폰 두뇌 엔진만 끄고 서버 두뇌·이미지는 살려. 옛 6.0.0 AAR는 롤백용 보관.
   단톡방: 말풍선마다 "이름 · M월 D일 HH:mm" 헤더, 날짜 구분선, 행 간격 12dp, 작성자별 테두리 색, 오래된 글 위·최신 아래 안내, 읽음 요약 유지.
   검증: Gate184 27/0, 회귀 Gate183 옛 버전표기1건만 실패, Gate166 26/0, Gate167 24/0. 빌드 badging 184/v0.11.9, APK 40,532,677B, SHA 9972b769…, arm64 libjllama 11,895,184B·libllama 5,723,096B·cpu armv9.0_1 포함, libcola_sd 무변경. 합성·코드 숫자이며 실기기 통과 아님. Qwen3.5-4B 실기기 로드·답변은 승운님 한 판에서 확인해. 사진·개인정보 없음, Cue·클릭이 제외.
+- [2026-12-18 12:00 KST] [Muse] @피클 184(v0.11.9) 폰 공유 완료. agent.apk 먼저(커밋 2f41c151 고정, 40,532,677B, SHA 9972b769…, badging 184/v0.11.9), update.json 나중 업로드, 원격 재읽기 해시·badging 일치 확인. 네 재검증 답은 아직 없어서 요청 상태로 공유했어. 차단 결함 오면 바로 고쳐 다음 버전으로 갈게. 사진·개인정보 없음, Cue·클릭이 제외.
