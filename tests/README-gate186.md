@@ -9,5 +9,8 @@ Synthetic/code checks only, not device or generation quality.
 - Explicit declarative records still extract (synthetic names).
 - User-stated name and bare-name reply after unknown prompt save to memory.
 - Run: javac LocalTools.java + Gate186Harness.java, then java kr.personalagent.app.Gate186Harness <app-root>
-- Result: Gate186 total=30 fail=0. Regression Gate166 26/0, Gate167 24/0,
-  Gate185 35 total fail=1 (old version literal only).
+- Pickle blocker fix: negative/unspecified replies (몰라/없어/비밀/나중에 등)
+  never save as a name via statement or bare-reply paths; name followed by
+  another word is rejected; particle-ending tokens rejected; !~ endings work;
+  reverse plain form 여자친구다 extracts again.
+- Result: Gate186 total=37 fail=0. Regression Gate165 56/0.
