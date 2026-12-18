@@ -2509,7 +2509,11 @@ public final class MainActivity extends Activity {
             }
             runNanoTask(text, prompt, workId);
         } catch (Throwable e) {
-            finishModelTask(workId, "두뇌가 잠시 막혔어요. 다시 한 번 말해주세요.", false);
+            if (isWorkCancelled(workId) || Thread.currentThread().isInterrupted()) {
+                Thread.currentThread().interrupt();
+            } else {
+                finishModelTask(workId, "두뇌가 잠시 막혔어요. 다시 한 번 말해주세요.", false);
+            }
         } finally {
             LocalBrain.endUserWait();
             LocalBrain.endUserTurn();
@@ -2521,12 +2525,16 @@ public final class MainActivity extends Activity {
             finishModelTask(workId, "아직 두뇌 준비 중이에요. 잠시 뒤 다시 말해주세요.", false);
             return;
         }
+        if (isWorkCancelled(workId)) return;
         nanoAgent.generate(prompt, new NanoAgent.Callback() {
             @Override
             public void onResult(String result) {
+                // 192: 비동기 콜백이 취소 뒤 도착해도 새 도구를 실행하지 않는다.
+                if (isWorkCancelled(workId)) return;
                 String[] tool = parseTool(result);
                 if (tool != null) {
                     agentExecutor.execute(() -> {
+                        if (isWorkCancelled(workId)) return;
                         String out = executeTool(tool[0], tool[1]);
                         finishModelTask(workId, cleanReply(out), true);
                     });
@@ -2537,6 +2545,7 @@ public final class MainActivity extends Activity {
 
             @Override
             public void onError(String message) {
+                if (isWorkCancelled(workId)) return;
                 String fallback = "아직 두뇌 준비 중이에요. 잠시 뒤 다시 말해주세요.";
                 finishModelTask(workId, fallback, false);
             }
@@ -2544,6 +2553,19 @@ public final class MainActivity extends Activity {
     }
 
     private void finishModelTask(long workId, String reply, boolean success) {
+        finishModelTask(workId, reply, success, null);
+    }
+
+    /**
+     * 192 GPT 차단 수정: Orchestrator.finish() 판정을 최종 응답·작업 카드에
+     * 실제 반영한다. 미실행·미검증(NEEDS_USER)은 확인 필요, 실패·차단·
+     * 중단(REPLAN/ABORT)은 실패로 마감하며 거짓 완료로 세지 않는다.
+     */
+    private void finishModelTask(long workId, String reply, boolean success,
+                                 Orchestrator.Decision planDecision) {
+        boolean planFailed = planDecision == Orchestrator.Decision.ABORT
+                || planDecision == Orchestrator.Decision.REPLAN;
+        if (planFailed) success = false;
         if (workId != 0) {
             synchronized (workStateLock) {
                 if (cancelledWorkIds.contains(workId)) return;
@@ -2564,9 +2586,14 @@ public final class MainActivity extends Activity {
         if (workId > 0) {
             boolean actualWork = WorkCards.hasActualWork(db, workId) || file != null;
             boolean unverified = success && !actualWork && WorkCards.hasUnverifiedAttempts(db, workId);
-            String status = !success ? "실패" : (actualWork ? "완료" : (unverified ? "확인 필요" : "답변 완료"));
-            String detail = !success ? "작업을 마치지 못했어요."
-                    : (actualWork ? "작업이 끝났어요." : (unverified ? "실행했지만 실제 결과 확인이 필요해요." : "대화 답변을 남겼어요."));
+            boolean needsUser = planDecision == Orchestrator.Decision.NEEDS_USER;
+            String status = planFailed ? "실패"
+                    : (needsUser ? "확인 필요"
+                    : (!success ? "실패" : (actualWork ? "완료" : (unverified ? "확인 필요" : "답변 완료"))));
+            String detail = planFailed ? "일부 단계가 완료 조건을 충족하지 못해 완료로 처리하지 않았어요."
+                    : (needsUser ? "승인·직접 조작 또는 결과 확인이 필요해 완료로 처리하지 않았어요."
+                    : (!success ? "작업을 마치지 못했어요."
+                    : (actualWork ? "작업이 끝났어요." : (unverified ? "실행했지만 실제 결과 확인이 필요해요." : "대화 답변을 남겼어요."))));
             String summary = success && actualWork ? "결과를 아래 답변에 남겼어요."
                     : (!success ? "자세한 내용은 아래 답변을 봐주세요." : "");
             WorkCards.update(db, workId, status, detail, summary, file);
@@ -2956,13 +2983,23 @@ public final class MainActivity extends Activity {
             String current = prompt;
             String finalReply = null;
             boolean alarmToolSucceeded = false;
+            // 192 B단계: 계획(Planner)과 실행 상태(Orchestrator)를 분리한다.
+            // 계획은 덮어쓰지 않고 버전으로 쌓이며, 실패하면 재계획 버전이 생긴다.
+            Plan plan192 = Planner.initial(workId, userText, "두뇌 제안·규칙 검증");
+            Orchestrator orchestrator192 = new Orchestrator(plan192);
+            if (workId > 0) WorkCards.recordPlan(db, workId, plan192);
             String lastToolSignature = "";
             int repeatedToolCount = 0;
+            // 192 GPT 차단 수정: 연속 반복만 세지 않고 작업 전체 도구 이력을
+            // 시그니처별로 추적한다(A-B-A 반복도 중복으로 잡힌다).
+            java.util.Map<String, Integer> signatureAttempts192 = new java.util.HashMap<>();
             try {
                 for (int step = 0; step < 16; step++) {
+                    if (isWorkCancelled(workId)) { finalReply = "취소했어요."; break; }
                     setWorkLabel(step == 0 ? "답변 만드는 중" : "다음 행동 정하는 중 (" + (step + 1) + "단계)");
                     String reply = generateRouted(current, userText, step > 0, workId,
                             step == 0 && isShortChat(userText));
+                    if (isWorkCancelled(workId)) { finalReply = "취소했어요."; break; }
                     if (parseTool(reply) != null) clearStreamingBubble();
                     String[] tool = parseTool(reply);
                     if (tool == null) {
@@ -2989,6 +3026,7 @@ public final class MainActivity extends Activity {
                                     + "보고서체·공문체와 '검토해 주세요', '감사하겠습니다', '알려 주세요' 같은 딱딱한 문장을 쓰지 말고, 밝고 친근한 존댓말로 핵심부터 짧게 말하라. 지시면 묻지 말고 바로 행동하고 결과를 짧게 보고하라.";
                             String retry = generateRouted(retryPrompt, userText, true, workId,
                                     isShortChat(userText));
+                            if (isWorkCancelled(workId)) { finalReply = "취소했어요."; break; }
                             if (parseTool(retry) == null && !isGenericReply(retry)) reply = retry;
                             else if (parseTool(retry) != null) {
                                 current = retryPrompt;
@@ -3003,24 +3041,68 @@ public final class MainActivity extends Activity {
                     // 슬림 프롬프트에서 도구가 나왔으면 다음 단계부터 전체 프롬프트로 승격한다.
                     if (isShortChat(userText)) basePrompt = buildFullPrompt(userText);
                     setWorkLabel(toolLabel(tool[0], tool[1]));
-                    if (workId > 0) {
-                        WorkCards.markToolAttempt(db, workId, tool[0]);
-                        WorkCards.setPlan(db, workId, "계획 → 도구 실행 → 실제 결과 검증 → 완료 보고");
-                        WorkCards.addEvent(db, workId, toolLabel(tool[0], tool[1]));
-                        runOnUiThread(this::refresh);
-                    }
                     String signature = ToolLoop187.signature(tool[0], tool[1]);
-                    int priorSame = signature.equals(lastToolSignature) ? repeatedToolCount + 1 : 0;
+                    int priorSame = signatureAttempts192.getOrDefault(signature, 0);
+                    signatureAttempts192.put(signature, priorSame + 1);
                     repeatedToolCount = priorSame;
                     lastToolSignature = signature;
                     long toolStarted = System.currentTimeMillis();
-                    boolean blocked187 = ToolLoop187.shouldBlock(tool[0], tool[1], priorSame);
-                    // 191 A단계: 경험 최소 식별자를 흐름에 싣고 Verifier가 판정한다.
-                    ExperienceIds experienceIds = ExperienceIds.forTool(
-                            workId, step, priorSame, tool[0], lastBrainLabel);
+                    // 192 B단계: 제안 도구를 완료조건 있는 단계로 편입한 새 계획 버전.
+                    plan192 = Planner.withStep(plan192, tool[0], tool[1]);
+                    Plan.Step step192 = plan192.lastStep();
+                    orchestrator192.adopt(plan192);
+                    Orchestrator.Decision begin192 = orchestrator192.begin(step192, priorSame);
+                    if (workId > 0) WorkCards.recordPlan(db, workId, plan192);
+                    // 192 GPT 차단 수정: ABORT/NEEDS_USER면 도구 실행 없이 즉시 중단.
+                    if (begin192 == Orchestrator.Decision.ABORT
+                            || begin192 == Orchestrator.Decision.NEEDS_USER) {
+                        finalReply = begin192 == Orchestrator.Decision.NEEDS_USER
+                                ? "승인이나 직접 조작이 필요해 후속 실행을 중단했어요, 승운님. 확인해 주시면 이어서 할게요."
+                                : "실행 한계에 닿아 작업을 중단했어요, 승운님. 완료로 처리하지 않았으니 이어서 계속해달라고 하면 새로 계획할게요.";
+                        break;
+                    }
+                    // 이미 검증된 변경·위험 작업 재제안: 실행·차단 기록 없이
+                    // 검증 완료로 표시하고 다음 판단만 받는다.
+                    if (begin192 == Orchestrator.Decision.SKIP_ALREADY_VERIFIED) {
+                        orchestrator192.markSkippedVerified(step192);
+                        if (step == 15) {
+                            orchestrator192.markGoalUnconfirmed();
+                            finalReply = "최대 실행 단계에 도달해 목표 달성을 확인하지 못했어요, 승운님. 완료로 처리하지 않았어요.";
+                            break;
+                        }
+                        current = basePrompt + "\n\n[계획 v" + plan192.version + "] "
+                                + tool[0] + " 작업은 이미 실제 결과까지 검증됐으니 다시 실행하지 마라. "
+                                + "목표가 달성됐으면 도구 없이 최종 답변만 하고, 아직이면 다른 다음 도구를 써라.";
+                        continue;
+                    }
+                    // 의존 단계 미검증(REPLAN): 실행하지 않고 재계획 버전으로 대안을 받는다.
+                    if (begin192 == Orchestrator.Decision.REPLAN) {
+                        plan192 = Planner.replan(plan192, step192.toolId + " 의존 단계 미검증");
+                        orchestrator192.adopt(plan192);
+                        if (workId > 0) WorkCards.recordPlan(db, workId, plan192);
+                        if (step == 15) {
+                            orchestrator192.markGoalUnconfirmed();
+                            finalReply = "최대 실행 단계에 도달했고 앞 단계 결과도 검증되지 않아 목표 달성을 확인하지 못했어요, 승운님. 완료로 처리하지 않았어요.";
+                            break;
+                        }
+                        current = basePrompt + "\n\n[계획 v" + plan192.version + "] 앞 단계가 검증되지 않아 "
+                                + tool[0] + "을(를) 실행하지 않았다. 완료라고 말하지 말고 대안을 계획하거나 확인이 필요하다고 보고하라.";
+                        continue;
+                    }
+                    boolean blocked187 = ToolLoop187.shouldBlock(tool[0], tool[1], priorSame)
+                            || begin192 == Orchestrator.Decision.BLOCKED_DUPLICATE;
+                    if (workId > 0) {
+                        WorkCards.markToolAttempt(db, workId, tool[0]);
+                        WorkCards.addEvent(db, workId, toolLabel(tool[0], tool[1]));
+                        runOnUiThread(this::refresh);
+                    }
+                    // 192 B단계: 경험 식별자는 실제 계획 버전·단계 ID를 싣는다.
+                    ExperienceIds experienceIds = ExperienceIds.forStep(
+                            plan192, step192, priorSame, lastBrainLabel);
                     // 191 GPT 검토 추가개선: 행동 전 화면을 찍어 두고, 행동 후
                     // 화면이 실제로 달라졌을 때만 관찰 근거로 쓴다. 옛 스냅샷을
                     // 행동 후 관찰로 오인해 VERIFIED가 되는 것을 막는다.
+                    if (isWorkCancelled(workId)) { finalReply = "취소했어요."; break; }
                     String preSnapshot = AgentAccessibilityService.isRunning()
                             ? AgentAccessibilityService.latestSnapshot() : "";
                     String result = blocked187
@@ -3041,7 +3123,10 @@ public final class MainActivity extends Activity {
                         runOnUiThread(this::refresh);
                     }
                     // observe: re-read screen after action
-                    try { Thread.sleep(1200); } catch (InterruptedException ignored) {}
+                    try { Thread.sleep(1200); } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    if (isWorkCancelled(workId)) { finalReply = "취소했어요."; break; }
                     String observed = "";
                     // 화면 관찰 연결 도구: 기존 4개 + 뒤로·홈·아이디클릭·좌표클릭·
                     // 롱프레스·스와이프·입력칸채우기·웹열기. 관찰이 없거나 화면이
@@ -3067,9 +3152,40 @@ public final class MainActivity extends Activity {
                     if (workId > 0) {
                         WorkCards.recordToolResult(db, workId, finalVerdict);
                     }
-                    if (step == 15) { finalReply = result + "\n\n아직 끝나지 않았으면 \"이어서 계속해줘\"라고 하면 이어서 할게요."; break; }
+                    // 192 B단계: 판정을 Orchestrator 상태에 반영하고, 실패·중단이면
+                    // 기존 계획을 덮어쓰지 않는 재계획 버전을 만든다.
+                    Orchestrator.Decision decision192 =
+                            orchestrator192.complete(step192, finalVerdict);
+                    // 192 GPT 차단 수정: NEEDS_USER면 승인·직접 조작 전까지
+                    // 후속 실행을 중단하고, ABORT면 즉시 루프를 끝낸다.
+                    if (decision192 == Orchestrator.Decision.NEEDS_USER) {
+                        finalReply = result + "\n\n승인이나 직접 조작이 필요해 후속 실행을 중단했어요, 승운님. 확인해 주시면 이어서 할게요.";
+                        break;
+                    }
+                    if (decision192 == Orchestrator.Decision.ABORT) {
+                        finalReply = result + "\n\n재계획 한계를 넘어 작업을 중단했어요, 승운님. 완료로 처리하지 않았으니 원인을 확인한 뒤 다시 말씀해 주세요.";
+                        break;
+                    }
+                    if (decision192 == Orchestrator.Decision.REPLAN) {
+                        plan192 = Planner.replan(plan192,
+                                step192.toolId + " " + finalVerdict.status
+                                        + "/" + finalVerdict.failure);
+                        orchestrator192.adopt(plan192);
+                        if (workId > 0) WorkCards.recordPlan(db, workId, plan192);
+                    }
+                    if (step == 15) {
+                        // 최대 단계 도달은 목표 달성 확인이 아니다. 도구 결과가
+                        // 검증됐어도 최종 확인 없이 완료로 세지 않는다.
+                        orchestrator192.markGoalUnconfirmed();
+                        finalReply = "최대 실행 단계에 도달해 목표 달성을 확인하지 못했어요, 승운님. 완료로 처리하지 않았으니 \"이어서 계속해줘\"라고 하면 새로 계획할게요.";
+                        break;
+                    }
                     String cappedResult = result.length() > 1200 ? result.substring(0, 1200) + "…" : result;
-                    current = basePrompt + "\n\n[도구 실행 결과: " + tool[0] + "]\n" + cappedResult + observed
+                    current = basePrompt + "\n\n[계획 v" + plan192.version + "] 성공조건: "
+                            + plan192.successCondition + " 중단조건: " + plan192.abortCondition
+                            + (plan192.replanReason.isEmpty() ? ""
+                                    : " 재계획 사유: " + plan192.replanReason + ". 같은 방법으로 반복하지 말고 대안을 계획하라.")
+                            + "\n\n[도구 실행 결과: " + tool[0] + "]\n" + cappedResult + observed
                             + "\n목표가 달성됐으면 도구 없이 최종 답변만 해라. 아직이면 다음 도구를 첫 줄에 [도구:이름:인자]로 써라. "
                             + (toolFailed ? (toolResult187.retryable
                                 ? "방금 읽기 전용 도구가 실패했으니 한 번만 다시 시도하거나 대안을 써라. "
@@ -3079,18 +3195,75 @@ public final class MainActivity extends Activity {
                             + (repeatedToolCount > 0 ? "같은 도구를 반복했으니 다른 방법을 써라. " : "")
                             + "민감한 버튼은 승인 없이 누르지 마라.";
                 }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                if (!plan192.steps.isEmpty()) orchestrator192.markGoalUnconfirmed();
+                finalReply = "취소했어요.";
             } catch (Throwable e) {
-                finalReply = "두뇌가 잠시 막혔어요. 다시 시도할게요. 한 번만 다시 말해주세요.";
+                if (isWorkCancelled(workId)) {
+                    finalReply = "취소했어요.";
+                } else {
+                    if (!plan192.steps.isEmpty()) orchestrator192.markGoalUnconfirmed();
+                    finalReply = "두뇌가 잠시 막혔어요. 다시 시도할게요. 한 번만 다시 말해주세요.";
+                }
             }
-            // 165 피클 처방: 성공한 예약 도구 없이 완료라고 말하면 실제 등록으로
-            // 교체하거나, 등록되지 않았다고 정직하게 바꾼다(거짓 완료 차단).
+            // 165 처방 + 192 GPT 재검토: 성공한 예약 도구 없이 완료라고 말하면
+            // 실제 등록으로 교체하거나 등록되지 않았다고 바꾼다. 단 자동 보정도
+            // Orchestrator를 우회하지 않는다. ABORT·NEEDS_USER·사용자 취소 뒤에는
+            // 어떤 추가 도구도 실행하지 않고, 정상 경우에만 계획 단계로 편입해
+            // begin/verify/complete와 작업 카드 기록까지 거친다.
             if (finalReply != null && !alarmToolSucceeded
                     && java.util.regex.Pattern.compile("(예약|알람|리마인더).{0,24}(했어요|했습니다|등록했|설정했|걸었|걸어뒀|맞췄|맞춰놨|완료)")
                             .matcher(finalReply).find()
                     && !finalReply.contains("못") && !finalReply.contains("안 됐")) {
-                finalReply = LocalTools.isAlarmRequest(userText, System.currentTimeMillis())
-                        ? executeTool("예약", userText + "|" + userText)
-                        : "예약이 등록되지 않았어요, 승운님. 시간을 다시 말씀해 주시면 바로 등록하고 목록으로 확인할게요.";
+                boolean cancelled192 = isWorkCancelled(workId);
+                Orchestrator.Decision terminal192 = orchestrator192.terminalDecision();
+                if (cancelled192 || terminal192 == Orchestrator.Decision.ABORT
+                        || terminal192 == Orchestrator.Decision.NEEDS_USER) {
+                    finalReply = "예약이 등록되지 않았어요, 승운님. 작업이 중단된 상태라 추가 실행은 하지 않았어요.";
+                } else if (!LocalTools.isAlarmRequest(userText, System.currentTimeMillis())) {
+                    finalReply = "예약이 등록되지 않았어요, 승운님. 시간을 다시 말씀해 주시면 바로 등록하고 목록으로 확인할게요.";
+                } else {
+                    String alarmArg192 = userText + "|" + userText;
+                    String alarmSignature192 = ToolLoop187.signature("예약", alarmArg192);
+                    int alarmPrior192 = signatureAttempts192.getOrDefault(alarmSignature192, 0);
+                    signatureAttempts192.put(alarmSignature192, alarmPrior192 + 1);
+                    plan192 = Planner.withStep(plan192, "예약", alarmArg192);
+                    Plan.Step alarmStep192 = plan192.lastStep();
+                    orchestrator192.adopt(plan192);
+                    Orchestrator.Decision alarmBegin192 =
+                            orchestrator192.begin(alarmStep192, alarmPrior192);
+                    if (workId > 0) WorkCards.recordPlan(db, workId, plan192);
+                    if (alarmBegin192 == Orchestrator.Decision.EXECUTE
+                            && isWorkCancelled(workId)) {
+                        finalReply = "예약이 등록되지 않았어요, 승운님. 취소된 작업이라 추가 실행은 하지 않았어요.";
+                    } else if (alarmBegin192 == Orchestrator.Decision.EXECUTE) {
+                        String alarmResult192 = executeTool("예약", alarmArg192);
+                        ExperienceIds alarmIds192 = ExperienceIds.forStep(
+                                plan192, alarmStep192, alarmPrior192, lastBrainLabel);
+                        Verifier.StepVerdict alarmVerdict192 = Verifier.verify(
+                                alarmIds192, "예약", alarmArg192, alarmResult192, "");
+                        if (workId > 0) WorkCards.recordToolResult(db, workId, alarmVerdict192);
+                        Orchestrator.Decision alarmDecision192 =
+                                orchestrator192.complete(alarmStep192, alarmVerdict192);
+                        if (alarmDecision192 == Orchestrator.Decision.REPLAN) {
+                            plan192 = Planner.replan(plan192,
+                                    "예약 자동 보정 " + alarmVerdict192.status
+                                            + "/" + alarmVerdict192.failure);
+                            orchestrator192.adopt(plan192);
+                            if (workId > 0) WorkCards.recordPlan(db, workId, plan192);
+                        }
+                        alarmToolSucceeded = alarmVerdict192.verified()
+                                && alarmResult192.contains("예약했어요");
+                        finalReply = alarmResult192;
+                    } else if (alarmBegin192 == Orchestrator.Decision.SKIP_ALREADY_VERIFIED) {
+                        orchestrator192.markSkippedVerified(alarmStep192);
+                        alarmToolSucceeded = true;
+                        finalReply = "이미 실제 등록까지 검증된 예약이라 다시 등록하지 않았어요, 승운님.";
+                    } else {
+                        finalReply = "예약이 등록되지 않았어요, 승운님. 중복 실행 방지나 중단 조건 때문에 추가 실행은 하지 않았어요.";
+                    }
+                }
             }
             finalReply = verifyMemoryAnswer(userText, finalReply);
             if (LocalBrain.consumeFallbackNotice() && finalReply != null
@@ -3164,7 +3337,27 @@ public final class MainActivity extends Activity {
                 reply = reply + String.format(java.util.Locale.KOREA,
                         "\n— %s · 전체 %.1f초 걸렸어요%s", brain, totalSec, gpu);
             }
-            finishModelTask(workId, reply, !reply.startsWith("두뇌가 잠시 막혔어요"));
+            // 192 GPT 재검토: 최종 답변은 모델의 성공 주장에 경고를 덧붙이지
+            // 않고 Orchestrator 판정 자체로 작성한다. 이미 중단·미완료를
+            // 정확히 말한 답변만 그대로 둔다.
+            Orchestrator.Decision finish192 = orchestrator192.finish();
+            if (finish192 != Orchestrator.Decision.DONE
+                    && !reply.contains("완료로 처리하지 않았")
+                    && !reply.contains("후속 실행을 중단했")
+                    && !reply.contains("목표 달성을 확인하지 못했")) {
+                String diagTail192 = "";
+                int diagAt192 = reply.indexOf("\n— ");
+                if (diagAt192 >= 0) diagTail192 = reply.substring(diagAt192);
+                reply = (finish192 == Orchestrator.Decision.NEEDS_USER
+                        ? "작업을 완료로 확인하지 못했어요, 승운님. 일부 단계의 실제 결과가 검증되지 않았거나 목표 달성을 확인하지 못해 확인이 필요해요."
+                        : finish192 == Orchestrator.Decision.ABORT
+                        ? "작업을 중단했어요, 승운님. 완료로 처리하지 않았으니 원인을 확인한 뒤 다시 말씀해 주세요."
+                        : "작업을 완료하지 못했어요, 승운님. 일부 단계가 실패했거나 완료 조건을 충족하지 못해 완료로 처리하지 않았어요.")
+                        + diagTail192;
+            }
+            finishModelTask(workId, reply,
+                    finish192 == Orchestrator.Decision.DONE
+                            && !reply.startsWith("두뇌가 잠시 막혔어요"), finish192);
         }
     }
 
@@ -3976,6 +4169,11 @@ public final class MainActivity extends Activity {
                     : "취소했어요.");
             refresh();
         });
+    }
+
+    /** 192 GPT 재검토: 양수 작업 카드와 음수 일반 대화 모두 취소 대상이다. */
+    private boolean isWorkCancelled(long workId) {
+        return workId != 0 && cancelledWorkIds.contains(workId);
     }
 
     private void runAsyncTool(String label, java.util.function.Supplier<String> job) {
