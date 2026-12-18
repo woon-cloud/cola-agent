@@ -168,7 +168,7 @@ public final class MailboxActivity extends Activity {
         root.addView(titleRow);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Muse·피클·콜라와 승운님이 나누는 대화예요. 사진은 폰 안에만 보관돼요.");
+        subtitle.setText("오래된 글은 위, 최신 글은 아래예요. 말풍선마다 누가 언제 보냈는지 적혀 있어요.");
         subtitle.setTextSize(13);
         subtitle.setTextColor(UiTheme.CHAT_MUTED);
         subtitle.setLineSpacing(0, 1.3f);
@@ -537,6 +537,10 @@ public final class MailboxActivity extends Activity {
             transcript.addView(more, moreParams);
         }
         for (int i = from; i < entries.size(); i++) {
+            // 184: 날짜가 바뀌면 구분선을 넣어 언제 온 글인지 끊어 보이게 한다.
+            if (i == from || !dayOf(entries.get(i).stamp).equals(dayOf(entries.get(i - 1).stamp))) {
+                addDateSeparator(entries.get(i).stamp);
+            }
             addBubble(entries.get(i), i > 0 ? entries.get(i - 1) : null,
                     i + 1 < entries.size() ? entries.get(i + 1) : null);
         }
@@ -734,7 +738,7 @@ public final class MailboxActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.TOP);
-        row.setPadding(0, grouped ? dp(1) : dp(9), 0, dp(2));
+        row.setPadding(0, dp(12), 0, dp(6)); // 184: 묶음이어도 메시지 경계를 끊는다
 
         if (!mine) {
             // 승운님 지시(2026-12-17): 채팅마다 누가 쳤는지 보이게 프로필을 항상 붙인다.
@@ -751,13 +755,13 @@ public final class MailboxActivity extends Activity {
         row.addView(column, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // 이름도 말풍선마다 항상 표시한다(묶음 숨김 제거).
+        // 184: 이름·날짜·시간을 말풍선마다 항상 표시한다(묶음 숨김 제거).
         TextView name = new TextView(this);
-        name.setText(senderLabel(entry));
-        name.setTextSize(11);
+        name.setText(senderLabel(entry) + " · " + dateTimeOf(entry.stamp));
+        name.setTextSize(12);
         name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         name.setTextColor(senderColor(entry.sender));
-        name.setPadding(dp(2), 0, 0, dp(3));
+        name.setPadding(dp(2), 0, dp(2), dp(4));
         column.addView(name);
 
         LinearLayout line = new LinearLayout(this);
@@ -918,6 +922,7 @@ public final class MailboxActivity extends Activity {
             bg.setStroke(dp(calledCola ? 2 : 1), calledCola ? UiTheme.CALLED_EDGE : UiTheme.CHAT_BORDER);
             bubble.setTextColor(UiTheme.CHAT_TEXT);
         }
+        bg.setStroke(dp(2), senderColor(entry.sender)); // 184: 작성자별 테두리 색
         bubble.setBackground(bg);
         if (entry.state == Entry.STATE_FAILED) {
             bubble.setOnClickListener(v -> retryEntry(entry));
@@ -1004,6 +1009,49 @@ public final class MailboxActivity extends Activity {
         badge.setBackground(bg);
         badge.setContentDescription(badgeLabel(sender) + " 프로필");
         return badge;
+    }
+
+    /** 184: "2026-12-18 11:48" -> "12월 18일 11:48". 형식이 다르면 원문. */
+    static String dateTimeOf(String stamp) {
+        if (stamp == null || stamp.length() < 16) return stamp == null ? "" : stamp;
+        try {
+            int month = Integer.parseInt(stamp.substring(5, 7));
+            int day = Integer.parseInt(stamp.substring(8, 10));
+            return month + "월 " + day + "일 " + stamp.substring(11, 16);
+        } catch (Exception e) {
+            return stamp;
+        }
+    }
+
+    static String dayOf(String stamp) {
+        return stamp == null || stamp.length() < 10 ? "" : stamp.substring(0, 10);
+    }
+
+    /** 184: 날짜 구분선(가운데 알약). */
+    private void addDateSeparator(String stamp) {
+        TextView sep = new TextView(this);
+        String day = dayOf(stamp);
+        sep.setText(day.isEmpty() ? "날짜 없음" : day);
+        if (day.length() == 10) {
+            sep.setText(day.substring(0, 4) + "년 " + Integer.parseInt(day.substring(5, 7))
+                    + "월 " + Integer.parseInt(day.substring(8, 10)) + "일");
+        }
+        sep.setTextSize(11);
+        sep.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        sep.setTextColor(UiTheme.CHAT_MUTED);
+        sep.setGravity(Gravity.CENTER);
+        sep.setPadding(dp(12), dp(4), dp(12), dp(4));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(12));
+        bg.setColor(UiTheme.CHAT_SURFACE);
+        bg.setStroke(dp(1), UiTheme.CHAT_BORDER);
+        sep.setBackground(bg);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.gravity = Gravity.CENTER_HORIZONTAL;
+        params.topMargin = dp(14);
+        params.bottomMargin = dp(2);
+        transcript.addView(sep, params);
     }
 
     /**
