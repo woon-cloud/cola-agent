@@ -10,6 +10,7 @@ REPOS = [
     'https://dl.google.com/dl/android/maven2',
     'https://repo.maven.apache.org/maven2',
     'https://plugins.gradle.org/m2',
+    'https://central.sonatype.com/repository/maven-snapshots',
 ]
 NS = {'m': 'http://maven.apache.org/POM/4.0.0'}
 
@@ -17,6 +18,21 @@ def artifact_path(group, artifact, version, filename):
     return f"{group.replace('.', '/')}/{artifact}/{version}/{filename}"
 
 def download(group, artifact, version, ext):
+    # 184: Sonatype 스냅샷은 타임스탬프 파일명이라 고정 빌드를 직접 가리킨다.
+    if version.endswith('-SNAPSHOT') or version.startswith('6.1.0-2026'):
+        filename = f"{artifact}-{version}.{ext}"
+        out = DEPS / filename
+        if out.exists() and out.stat().st_size > 0:
+            return out
+        fixed = version if version.startswith('6.1.0-2026') else '6.1.0-20261115.100815-3'
+        url = (f"https://central.sonatype.com/repository/maven-snapshots/"
+               f"{group.replace('.', '/')}/{artifact}/6.1.0-SNAPSHOT/{artifact}-{fixed}.{ext}")
+        result = subprocess.run(['curl', '-L', '--fail', '-sS', '-o', str(out), url])
+        if result.returncode == 0 and out.exists() and out.stat().st_size > 0:
+            return out
+        if out.exists():
+            out.unlink()
+        return None
     filename = f"{artifact}-{version}.{ext}"
     out = DEPS / filename
     if out.exists() and out.stat().st_size > 0:
@@ -78,7 +94,7 @@ initial = [
     ('androidx.core','core','1.16.0','aar'),
     ('com.google.guava','guava','33.4.8-android','jar'),
     ('com.google.mlkit','genai-prompt','1.0.0','aar'),
-    ('net.ladenthin','llama-android','6.0.0','aar'),
+    ('net.ladenthin','llama-android','6.1.0-20261115.100815-3','aar'),  # 185 스냅샷 고유빌드 고정 b12408
     ('com.google.ai.edge.litert','litert','1.4.2','aar'),
     ('com.google.ai.edge.litert','litert-api','1.4.2','aar'),
     ('com.fasterxml.jackson.core','jackson-databind','2.18.2','jar'),
