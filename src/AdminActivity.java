@@ -79,6 +79,8 @@ public final class AdminActivity extends Activity {
     private TextView updateChevron;
     private boolean updateCheckInFlight;
     private long lastUpdateButtonCheck;
+    // 199: 0=확인중/최신(눌러 강제 재확인) 1=새 버전(눌러 설치) 2=확인 실패(눌러 재확인)
+    private int updateRowState;
 
     private boolean advancedOpen;
     private boolean approvalOpen;
@@ -209,7 +211,7 @@ public final class AdminActivity extends Activity {
         updateTitle = (TextView) updateColumn.getChildAt(0);
         updateSub = (TextView) updateColumn.getChildAt(1);
         updateChevron = (TextView) updateRow.getChildAt(updateRow.getChildCount() - 1);
-        setUpdateButtonState(false, "지금 버전 " + appVersionName() + " · 확인 중…");
+        setUpdateButtonState(true, "지금 버전 " + appVersionName() + " · 확인 중…");
         checkUpdateButton(false);
         navRow(card, "음성 · 답변 읽어주기", "목소리 고르기 · 말로 답 듣기", null,
                 () -> startActivity(new Intent(this, VoiceSettingsActivity.class)));
@@ -233,9 +235,10 @@ public final class AdminActivity extends Activity {
     }
 
     private void onUpdateButtonClicked() {
-        // 확인 실패 상태에서는 다시 확인만 하고, 새 버전이 확인됐을 때만 설치 흐름으로 간다.
-        if (updateSub != null && updateSub.getText().toString().contains("확인 못 했어요")) {
-            setUpdateButtonState(false, "지금 버전 " + appVersionName() + " · 확인 중…");
+        // 199: 최신 판정이어도 행을 눌러 강제 재확인할 수 있어야 한다.
+        //      raw 캐시로 옛 매니페스트를 받아 '최신' 오판이 나면 빠져나올 길이 없었다.
+        if (updateRowState != 1) {
+            setUpdateButtonState(true, "지금 버전 " + appVersionName() + " · 확인 중…");
             checkUpdateButton(true);
             return;
         }
@@ -253,25 +256,30 @@ public final class AdminActivity extends Activity {
         String url = prefs.getString("update_manifest_url",
                 "https://raw.githubusercontent.com/woon-cloud/cola-agent/main/update.json").trim();
         if (url.isEmpty()) {
-            setUpdateButtonState(false, "지금 버전 " + appVersionName() + " · 최신 버전이에요");
+            updateRowState = 2;
+            setUpdateButtonState(true,
+                    "지금 버전 " + appVersionName() + " · 확인 못 했어요 · 눌러서 다시 확인");
             return;
         }
         updateCheckInFlight = true;
         new UpdateManager(this).check(url, new UpdateManager.Callback() {
             @Override public void onUpdate(UpdateManager.UpdateInfo info) {
                 updateCheckInFlight = false;
+                updateRowState = 1;
                 if (isFinishing() || isDestroyed()) return;
                 setUpdateButtonState(true,
                         "새 버전 " + info.versionName + " 있어요 · 눌러서 업데이트");
             }
             @Override public void onNoUpdate(String message) {
                 updateCheckInFlight = false;
+                updateRowState = 0;
                 if (isFinishing() || isDestroyed()) return;
-                setUpdateButtonState(false,
-                        "지금 버전 " + appVersionName() + " · 최신 버전이에요");
+                // 199: 원격 버전·확인 시각까지 보여주고, 눌러 강제 재확인 가능하게 둔다.
+                setUpdateButtonState(true, message);
             }
             @Override public void onError(String message) {
                 updateCheckInFlight = false;
+                updateRowState = 2;
                 if (isFinishing() || isDestroyed()) return;
                 // 최신인지 알 수 없을 때만 다시 확인용으로 열어 둔다.
                 setUpdateButtonState(true,
