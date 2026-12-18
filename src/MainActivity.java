@@ -3299,6 +3299,19 @@ public final class MainActivity extends Activity {
                     if (Alarm190.isWakeRequest(title) || Alarm190.isWakeRequest(arg)) {
                         body = body + " [삼성시계]";
                     }
+                    boolean wake190 = Alarm190.isWakeRequest(title) || Alarm190.isWakeRequest(arg);
+                    long duplicateId = Alarm190.findDuplicateTask(db.listTasks(), title, body,
+                            runAt, recurrence, wake190);
+                    if (duplicateId > 0) {
+                        boolean dupAlarmOk = Scheduler.scheduleTask(this, duplicateId, runAt);
+                        String dupWhen = new java.text.SimpleDateFormat("M월 d일 HH:mm", java.util.Locale.KOREA)
+                                .format(new java.util.Date(runAt));
+                        return dupAlarmOk
+                                ? "같은 예약이 이미 있어요, 승운님. '" + title + "' " + dupWhen
+                                        + " (" + duplicateId + "번)를 그대로 유지하고 새로 만들지 않았어요."
+                                        + (wake190 ? " 삼성 시계 기존 알람은 전부 조회할 수 없어 중복 등록을 피하려고 다시 요청하지 않았어요." : "")
+                                : "같은 예약(" + duplicateId + "번)이 있지만 알람 등록을 확인하지 못했어요, 승운님.";
+                    }
                     long id = db.addTask(title, body, runAt);
                     boolean alarmOk = id > 0 && Scheduler.scheduleTask(this, id, runAt);
                     // 165 질문지 거짓 완료 방지: DB 행·시각·목록·알람 등록을
@@ -3422,6 +3435,23 @@ public final class MainActivity extends Activity {
                     return sb.toString().trim();
                 }
                 case "예약취소": {
+                    // 190 GPT 검토: 전체 취소. 콜라 자체 예약과 삼성 시계 알람을 분리해 안내한다.
+                    if (Alarm190.isCancelAll(arg)) {
+                        java.util.List<String[]> all = db.listTasks();
+                        if (all.isEmpty()) return "취소할 예약이 없어요, 승운님. 예약 목록이 비어 있어요.";
+                        int samsungCount = 0;
+                        for (String[] t : all) {
+                            long tid = Long.parseLong(t[0]);
+                            if (t[2].contains("[삼성시계]")) samsungCount++;
+                            Scheduler.cancelTask(this, tid);
+                            db.deleteTask(tid);
+                        }
+                        boolean empty = db.listTasks().isEmpty();
+                        if (!empty) return "예약을 전부 취소하지 못했어요, 승운님. \"예약 목록 보여줘\"로 남은 예약을 확인해 주세요.";
+                        return "콜라 예약 " + all.size() + "건을 전부 취소했어요, 승운님."
+                                + (samsungCount > 0 ? " 그중 삼성 시계 연동이 " + samsungCount + "건 있었어요. "
+                                        + Alarm190.samsungCancelGuide() : "");
+                    }
                     // 165: 번호가 없으면 방금/최근 예약 맥락으로 가장 최근 예약을 찾는다.
                     long taskId = LocalTools.resolveCancelTaskId(arg, db.latestScheduledTaskId(),
                             db.listTasks(), System.currentTimeMillis());
@@ -3434,7 +3464,10 @@ public final class MainActivity extends Activity {
                     boolean gone = db.taskDetails(taskId) == null;
                     if (deleted && gone) {
                         String label = before == null ? "" : " '" + before[0] + "'";
-                        return taskId + "번 예약" + label + "을 취소했어요. 걸린 알람도 같이 지웠어요.";
+                        boolean wasSamsung = before != null && before.length > 1
+                                && before[1].contains("[삼성시계]");
+                        return taskId + "번 예약" + label + "을 취소했어요. 걸린 알람도 같이 지웠어요."
+                                + (wasSamsung ? " " + Alarm190.samsungCancelGuide() : "");
                     }
                     return taskId + "번 예약을 못 찾았어요. 혹시 남아 있던 알람은 지웠어요.";
                 }
@@ -3554,6 +3587,27 @@ public final class MainActivity extends Activity {
         if (intent.resolveActivity(getPackageManager()) == null) {
             return "삼성 시계 앱을 찾지 못해 콜라 자체 예약으로만 알려드릴게요.";
         }
+        // GPT 검토: 등록 직전 다음 알람을 저장해 등록 후와 비교한다.
+        long beforeTrigger = 0;
+        String beforePackage = "";
+        try {
+            android.app.AlarmManager beforeManager = getSystemService(android.app.AlarmManager.class);
+            android.app.AlarmManager.AlarmClockInfo beforeNext =
+                    beforeManager == null ? null : beforeManager.getNextAlarmClock();
+            if (beforeNext != null) {
+                beforeTrigger = beforeNext.getTriggerTime();
+                if (beforeNext.getShowIntent() != null) {
+                    beforePackage = beforeNext.getShowIntent().getCreatorPackage();
+                }
+            }
+        } catch (Throwable ignored) {}
+        if (Alarm190.sameClockAlarmAlready(beforeTrigger, beforePackage, runAt)) {
+            db.audit("samsung_clock_alarm_unverified", title + " / " + runAt + " / preexisting");
+            return "같은 시각의 시계 알람이 이미 있어요, 승운님. 중복 등록을 피하려고 새로 요청하지 않았고, "
+                    + "그 알람이 이번 예약인지는 확인하지 못했어요. 콜라 자체 예약은 그대로 유지돼요.";
+        }
+        final long beforeTriggerFinal = beforeTrigger;
+        final String beforePackageFinal = beforePackage;
         try {
             runOnUiThread(() -> {
                 try { startActivity(intent); } catch (Throwable ignored) {}
@@ -3574,7 +3628,7 @@ public final class MainActivity extends Activity {
                 if (next != null && next.getShowIntent() != null) {
                     pkg = next.getShowIntent().getCreatorPackage();
                 }
-                verify = Alarm190.verifyNextAlarm(trigger, pkg, runAt);
+                verify = Alarm190.verifyNextAlarm(beforeTriggerFinal, beforePackageFinal, trigger, pkg, runAt);
             } catch (Throwable e) {
                 verify = Alarm190.ClockVerify.UNVERIFIED;
             }
@@ -4166,14 +4220,14 @@ public final class MainActivity extends Activity {
             }
         }
 
-        if ((text.contains("예약") || text.contains("알람"))
-                && (text.contains("목록") || text.contains("뭐 있어") || text.contains("보여줘"))) {
-            return executeTool("예약목록", "");
-        }
         if ((text.contains("예약") || text.contains("알람") || text.contains("알림")
                 || text.contains("일정") || text.contains("리마인더"))
                 && (text.contains("취소") || text.contains("지워") || text.contains("삭제"))) {
             return executeTool("예약취소", text);
+        }
+        if ((text.contains("예약") || text.contains("알람"))
+                && (text.contains("목록") || text.contains("뭐 있어") || text.contains("보여줘"))) {
+            return executeTool("예약목록", "");
         }
         if (text.contains("예약") && (text.contains("수정") || text.contains("바꿔"))) {
             long taskId = parseTaskId(text);
