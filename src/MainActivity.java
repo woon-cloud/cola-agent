@@ -2789,14 +2789,7 @@ public final class MainActivity extends Activity {
         return t;
     }
 
-    private static final java.util.Set<String> KNOWN_TOOLS = new java.util.HashSet<>(
-            java.util.Arrays.asList("열기", "화면읽기", "클릭", "아이디클릭", "좌표클릭", "롱프레스",
-                    "스와이프", "스크롤", "뒤로", "홈", "입력", "입력칸채우기", "웹검색", "웹읽기",
-                    "웹열기", "기억", "기억찾기", "기억수정", "기억삭제", "건의", "알림읽기", "미니앱", "예약", "예약목록", "예약취소",
-                    "전화", "일정", "일정조회", "연락처", "파일", "파일만들기", "파일읽기", "계산",
-                    "다운로드", "메일"));
-
-    /** 도구 줄이 첫 줄이 아니어도 찾아서 실행한다. 아는 도구 이름일 때만 인정한다. */
+    /** 도구 줄이 첫 줄이 아니어도 찾아서 실행한다. ToolRegistry에 선언된 도구만 인정한다. */
     private String[] parseTool(String reply) {
         if (reply == null) return null;
         java.util.regex.Matcher m = java.util.regex.Pattern
@@ -2805,7 +2798,7 @@ public final class MainActivity extends Activity {
             String inner = m.group(1);
             int colon = inner.indexOf(':');
             String name = (colon < 0 ? inner : inner.substring(0, colon)).trim();
-            if (!KNOWN_TOOLS.contains(name)) continue;
+            if (!ToolRegistry.isKnown(name)) continue;
             String arg = colon < 0 ? "" : inner.substring(colon + 1).trim();
             return new String[]{name, arg};
         }
@@ -3022,16 +3015,25 @@ public final class MainActivity extends Activity {
                     lastToolSignature = signature;
                     long toolStarted = System.currentTimeMillis();
                     boolean blocked187 = ToolLoop187.shouldBlock(tool[0], tool[1], priorSame);
-                    String result = blocked187 ? ToolLoop187.blocked(tool[0], tool[1]).text
+                    // 191 A단계: 경험 최소 식별자를 흐름에 싣고 Verifier가 판정한다.
+                    ExperienceIds experienceIds = ExperienceIds.forTool(
+                            workId, step, priorSame, tool[0], lastBrainLabel);
+                    // 191 GPT 검토 추가개선: 행동 전 화면을 찍어 두고, 행동 후
+                    // 화면이 실제로 달라졌을 때만 관찰 근거로 쓴다. 옛 스냅샷을
+                    // 행동 후 관찰로 오인해 VERIFIED가 되는 것을 막는다.
+                    String preSnapshot = AgentAccessibilityService.isRunning()
+                            ? AgentAccessibilityService.latestSnapshot() : "";
+                    String result = blocked187
+                            ? Verifier.blocked(experienceIds, tool[0], tool[1]).text
                             : executeTool(tool[0], tool[1]);
                     if ("예약".equals(tool[0]) && result.contains("예약했어요")) {
                         alarmToolSucceeded = true;
                     }
                     lastToolCount++;
                     lastToolMs += System.currentTimeMillis() - toolStarted;
-                    ToolLoop187.Result toolResult187 = blocked187
-                            ? ToolLoop187.blocked(tool[0], tool[1])
-                            : ToolLoop187.evaluate(tool[0], tool[1], result, false);
+                    Verifier.StepVerdict toolResult187 = blocked187
+                            ? Verifier.blocked(experienceIds, tool[0], tool[1])
+                            : Verifier.verify(experienceIds, tool[0], tool[1], result, "");
                     boolean toolFailed = toolResult187.status == ToolLoop187.Status.FAILED
                             || toolResult187.status == ToolLoop187.Status.BLOCKED;
                     if (toolFailed && workId > 0) {
@@ -3041,10 +3043,17 @@ public final class MainActivity extends Activity {
                     // observe: re-read screen after action
                     try { Thread.sleep(1200); } catch (InterruptedException ignored) {}
                     String observed = "";
+                    // 화면 관찰 연결 도구: 기존 4개 + 뒤로·홈·아이디클릭·좌표클릭·
+                    // 롱프레스·스와이프·입력칸채우기·웹열기. 관찰이 없거나 화면이
+                    // 그대로면 observed가 비어 UNVERIFIED로 남는다.
                     if (AgentAccessibilityService.isRunning()
-                            && (tool[0].equals("열기") || tool[0].equals("클릭") || tool[0].equals("스크롤") || tool[0].equals("입력"))) {
+                            && (tool[0].equals("열기") || tool[0].equals("클릭") || tool[0].equals("스크롤") || tool[0].equals("입력")
+                            || tool[0].equals("뒤로") || tool[0].equals("홈") || tool[0].equals("아이디클릭") || tool[0].equals("좌표클릭")
+                            || tool[0].equals("롱프레스") || tool[0].equals("스와이프") || tool[0].equals("입력칸채우기") || tool[0].equals("웹열기"))) {
                         String snap = AgentAccessibilityService.latestSnapshot();
-                        if (snap != null && !snap.isEmpty()) {
+                        if (snap != null && !snap.isEmpty()
+                                && !snap.equals(preSnapshot)
+                                && !snap.contains("아직 읽은 화면이 없어요")) {
                             observed = "\n[행동 후 화면]\n" + snap.substring(0, Math.min(700, snap.length()));
                         if (workId > 0) {
                             WorkCards.addEvent(db, workId, "행동 후 화면을 확인했어요");
@@ -3052,9 +3061,11 @@ public final class MainActivity extends Activity {
                         }
                         }
                     }
+                    // 행동 후 화면 관찰 원문이 evidence가 되는 최종 판정.
+                    Verifier.StepVerdict finalVerdict = blocked187 ? toolResult187
+                            : Verifier.verify(experienceIds, tool[0], tool[1], result, observed);
                     if (workId > 0) {
-                        WorkCards.recordToolResult(db, workId, blocked187 ? toolResult187
-                                : ToolLoop187.evaluate(tool[0], tool[1], result, !observed.isEmpty()));
+                        WorkCards.recordToolResult(db, workId, finalVerdict);
                     }
                     if (step == 15) { finalReply = result + "\n\n아직 끝나지 않았으면 \"이어서 계속해줘\"라고 하면 이어서 할게요."; break; }
                     String cappedResult = result.length() > 1200 ? result.substring(0, 1200) + "…" : result;
@@ -3063,7 +3074,7 @@ public final class MainActivity extends Activity {
                             + (toolFailed ? (toolResult187.retryable
                                 ? "방금 읽기 전용 도구가 실패했으니 한 번만 다시 시도하거나 대안을 써라. "
                                 : "방금 도구가 실패했거나 반복이 막혔으니 같은 작업을 다시 실행하지 말고 원인과 대안을 보고하라. 결제·삭제·전송 등 위험 작업은 자동 재시도 금지다. ") : "")
-                            + (toolResult187.status == ToolLoop187.Status.UNVERIFIED
+                            + (finalVerdict.status == ToolLoop187.Status.UNVERIFIED
                                 ? "방금 작업은 실제 결과가 검증되지 않았으니 완료라고 말하지 말고 확인이 필요하다고 보고하라. " : "")
                             + (repeatedToolCount > 0 ? "같은 도구를 반복했으니 다른 방법을 써라. " : "")
                             + "민감한 버튼은 승인 없이 누르지 마라.";
@@ -3195,8 +3206,10 @@ public final class MainActivity extends Activity {
     }
 
     private String executeTool(String name, String arg) {
+        // 191 A단계: ToolRegistry에 선언되지 않은 도구는 실행하지 않는다.
+        if (!ToolRegistry.isKnown(name)) return "모르는 도구예요: " + name;
         try {
-            switch (name) {
+            switch (name.trim()) {
                 case "열기": return Tools.openAppByName(this, arg);
                 case "화면읽기": {
                     if (!AgentAccessibilityService.isRunning()) return "앱 제어가 꺼져 있어요.";
@@ -3261,11 +3274,21 @@ public final class MainActivity extends Activity {
                             : "기억 삭제에 실패했어요. 완료로 처리하지 않았어요.";
                 }
                 case "건의": {
+                    // 191 GPT 검토 필수수정 1: 저장 후 다시 읽어 확인한 뒤에만
+                    // 저장 완료라고 말한다. 확인 표지가 없으면 Verifier가
+                    // UNVERIFIED로 처리한다.
                     String old = prefs.getString("suggestions", "");
-                    prefs.edit().putString("suggestions", old.isEmpty() ? "- " + arg : old + "\n- " + arg).apply();
+                    String updated = old.isEmpty() ? "- " + arg : old + "\n- " + arg;
+                    boolean committed = prefs.edit().putString("suggestions", updated).commit();
+                    String reread = prefs.getString("suggestions", "");
+                    boolean saved = committed && reread.equals(updated)
+                            && reread.endsWith("- " + arg);
+                    if (!saved) return "건의 저장에 실패했어요. 완료로 처리하지 않았어요.";
                     db.audit("suggestion_added", arg);
                     deliverSuggestion(arg);
-                    return SuggestionSync.connected(this) ? "건의 기록했어요. 전달 중이에요." : "건의로 기록했어요. 설정에서 건의 연결을 하면 Muse에게 자동 전달돼요.";
+                    return SuggestionSync.connected(this)
+                            ? "건의 저장 확인했어요. 전달 중이에요."
+                            : "건의 저장 확인했어요. 설정에서 건의 연결을 하면 Muse에게 자동 전달돼요.";
                 }
                 case "로그확인": {
                     java.util.List<String> lines = db.recentAuditLines(30, arg);
@@ -3278,16 +3301,28 @@ public final class MainActivity extends Activity {
                     return "최근 알림 " + notes.size() + "개예요.\n- " + String.join("\n- ", notes);
                 }
                 case "미니앱": {
+                    // 191 GPT 검토 필수수정 1: 저장 후 DB를 다시 읽어 이름·설명·
+                    // html이 실제로 들어갔는지 확인한 뒤에만 완료라고 말한다.
                     String[] parts = arg.split("\\|", 2);
                     String appName = parts[0].trim();
                     String desc = parts.length > 1 ? parts[1].trim() : appName;
+                    String html = Tools.miniAppTemplate(appName, desc);
                     long existingId = db.findMiniAppByName(appName);
-                    if (existingId > 0) {
-                        db.updateMiniApp(existingId, desc, Tools.miniAppTemplate(appName, desc));
-                        return "미니앱 '" + appName + "'를 고쳤어요. 저장된 데이터는 그대로예요.";
+                    long savedId;
+                    boolean created = existingId <= 0;
+                    if (created) {
+                        savedId = db.addMiniApp(appName, desc, html);
+                    } else {
+                        db.updateMiniApp(existingId, desc, html);
+                        savedId = existingId;
                     }
-                    db.addMiniApp(appName, desc, Tools.miniAppTemplate(appName, desc));
-                    return "미니앱 '" + appName + "' 만들었어요. 미니앱 탭에서 열 수 있어요.";
+                    String[] saved = savedId > 0 ? db.getMiniApp(savedId) : null;
+                    boolean verified = saved != null && appName.equals(saved[0])
+                            && desc.equals(saved[1]) && html.equals(saved[2]);
+                    if (!verified) return "미니앱 저장에 실패했어요. 완료로 처리하지 않았어요.";
+                    return created
+                            ? "미니앱 '" + appName + "' 만들었어요. 미니앱 저장 확인했어요. 미니앱 탭에서 열 수 있어요."
+                            : "미니앱 '" + appName + "'를 고쳤어요. 미니앱 저장 확인했어요. 저장된 데이터는 그대로예요.";
                 }
                 case "예약": {
                     long runAt = parseSchedule(arg);
