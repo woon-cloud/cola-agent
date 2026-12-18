@@ -411,7 +411,7 @@ public final class RefRepaint {
         // 깊이 1.00→1.15×얼굴폭. 마스크 안쪽만 칠하므로 얼굴·머리
         // 보호는 마스크 쪽(168 hair 보호)이 맡는다.
         float vTop = jawY + 0.02f * faceH;
-        float vApex = jawY + (fallback181 ? 1.02f
+        float vApex = jawY + (fallback181 ? 0.85f
                 : vWide ? 1.30f : deepV ? 1.15f : 1.00f) * faceH;
         float vHalfTop = (fallback181 ? 0.26f
                 : vWide ? 0.38f : 0.34f) * faceW;
@@ -575,7 +575,7 @@ public final class RefRepaint {
                 || faceW <= 0.02f || faceW > 0.90f) return 0;
         float faceH = faceW * w / (float) h;
         float vTop = jawY + 0.02f * faceH;
-        float vApex = jawY + (fallback181 ? 1.02f
+        float vApex = jawY + (fallback181 ? 0.85f
                 : wide ? 1.30f : 1.15f) * faceH;
         float vHalfTop = (fallback181 ? 0.26f
                 : wide ? 0.38f : 0.34f) * faceW;
@@ -847,26 +847,45 @@ public final class RefRepaint {
                 if (adx > 1.25f * faceW) continue;
                 if (!maskOpen(maskPx[i])) continue;
                 if (clothesPx != null && !maskOpen(clothesPx[i])) continue;
-                if (hairAlpha != null && hairAlpha[i] > 0) continue;
+                if (!fallback181 && hairAlpha != null
+                        && hairAlpha[i] > 0) continue;
+                // 181: 실제 머리카락 픽셀은 fallback에서도 절대 칠하지
+                // 않고, 팽창 구간만 alpha 감산으로 부드럽게 한다.
+                if (fallback181 && hairPx != null
+                        && hairPx.length == w * h
+                        && maskOpen(hairPx[i])) continue;
                 if (isSkinLikePixel(px[i])) continue;
                 int lum = lumOf(px[i]);
                 if (lum >= 92 || chromaOf(px[i]) >= 48) continue;
                 // 가슴골 중심 그림자와 앞 트림선·단추 열은 남긴다.
-                if (ny <= apexY && adx <= 0.06f * faceW) continue;
-                if (ny >= apexY - 0.10f * faceH && adx <= 0.035f * faceW) continue;
+                // 181 피클: fallback에서는 하드 스킵 대신 가중치 0.35.
+                boolean prot181 = (ny <= apexY && adx <= 0.06f * faceW)
+                        || (ny >= apexY - 0.10f * faceH
+                                && adx <= 0.035f * faceW);
                 float trim1 = Math.abs(adx - 0.070f * faceW);
                 float trim2 = Math.abs(adx - 0.112f * faceW);
                 if (ny >= apexY - 0.10f * faceH
                         && (trim1 <= 0.018f * faceW
-                        || trim2 <= 0.018f * faceW)) continue;
+                        || trim2 <= 0.018f * faceW)) prot181 = true;
+                if (prot181 && !fallback181) continue;
                 float alpha = lum < 55 ? 0.94f : lum < 75 ? 0.88f : 0.78f;
                 if (fallback181) {
-                    alpha = Math.min(alpha, 0.52f);
+                    // 181 피클: alpha 0.55~0.70, 경계 페더, 머리 감산,
+                    // 보호 띠 0.35, zone 경계(adx1.25) 페더.
+                    alpha = lum < 55 ? 0.70f : lum < 75 ? 0.62f : 0.55f;
                     if (candAlpha181 != null) {
                         float edgeA = smoothstep(0.10f, 0.95f,
                                 candAlpha181[i] / 255f);
                         alpha *= 0.25f + 0.75f * edgeA;
                     }
+                    if (hairAlpha != null) {
+                        alpha *= 1f - hairAlpha[i] / 255f;
+                    }
+                    if (prot181) alpha *= 0.35f;
+                    float zoneEdge = (1.25f * faceW - adx)
+                            / Math.max(0.01f, 0.15f * faceW);
+                    alpha *= Math.max(0f, Math.min(1f, zoneEdge));
+                    if (alpha <= 0.01f) continue;
                 }
                 boolean sleeveSkin = shortSleeves && !fallback181
                         && adx > 0.78f * faceW
@@ -876,9 +895,17 @@ public final class RefRepaint {
                             tintCompressed(px[i], skinColor), alpha);
                     counts[1]++;
                 } else {
-                    px[i] = blend(px[i], fallback181
-                            ? tintPreservingLuminance(px[i], clothColor)
-                            : tintCompressed(px[i], clothColor), alpha);
+                    if (fallback181) {
+                        // 181 피클: 목표 휘도 145(colorGuard 통일)에
+                        // 원본 명암을 0.90배로 실어 음영 있는 천으로.
+                        int next = Math.max(100, Math.min(155,
+                                Math.round(145f + (lum - 92) * 0.90f)));
+                        px[i] = blend(px[i],
+                                rgb(next, next + 2, next + 4), alpha);
+                    } else {
+                        px[i] = blend(px[i],
+                                tintCompressed(px[i], clothColor), alpha);
+                    }
                     counts[0]++;
                 }
             }
@@ -1204,6 +1231,18 @@ public final class RefRepaint {
                                        float cx, float jawY, float faceW,
                                        boolean trim, boolean whiteButtons,
                                        boolean cuffStripes, boolean lace) {
+        return finishDetails(px, maskPx, clothesPx, hairPx, w, h, cx,
+                jawY, faceW, trim, whiteButtons, cuffStripes, lace, false);
+    }
+
+    /** 181 피클: fallback 레이스만 alpha0.50·darken0.55로 소폭 강화. */
+    public static long[] finishDetails(int[] px, int[] maskPx,
+                                       int[] clothesPx, int[] hairPx,
+                                       int w, int h,
+                                       float cx, float jawY, float faceW,
+                                       boolean trim, boolean whiteButtons,
+                                       boolean cuffStripes, boolean lace,
+                                       boolean fallback181) {
         long[] counts = new long[14];
         counts[11] = Math.round(FINISH180_TRIM_ALPHA * 100);
         counts[12] = Math.round(FINISH180_CUFF_ALPHA * 100);
@@ -1757,11 +1796,13 @@ public final class RefRepaint {
                         if (!laceOk) continue;
                         // 180 피클: 번갈기 제거, 같은 톤 연속선.
                         if (clothLum >= 110) {
-                            px[i] = blend(px[i],
-                                    darken(px[i], 0.62f), 0.42f);
+                            px[i] = blend(px[i], darken(px[i],
+                                    fallback181 ? 0.55f : 0.62f),
+                                    fallback181 ? 0.50f : 0.42f);
                         } else {
                             int v = Math.min(255, lumOf(px[i]) + 42);
-                            px[i] = blend(px[i], rgb(v, v, v), 0.42f);
+                            px[i] = blend(px[i], rgb(v, v, v),
+                                    fallback181 ? 0.50f : 0.42f);
                         }
                         counts[3]++;
                     }
