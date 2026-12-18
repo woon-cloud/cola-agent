@@ -255,8 +255,14 @@ public class LocalBrain {
     }
     public static boolean isLoaded() { return model != null; }
     private static boolean fallbackNotice = false;
+    /** 185: 폴백이 왜 떴는지 진단 숫자(가용/필요 메모리, 후보 순서, 오류 종류). */
+    public static volatile String lastFallbackReason = "";
     public static synchronized boolean consumeFallbackNotice() {
         boolean n = fallbackNotice; fallbackNotice = false; return n;
+    }
+    private static void noteFallback(String reason) {
+        fallbackNotice = true;
+        lastFallbackReason = reason;
     }
     private static long availMemBytes(Context c) {
         try {
@@ -474,6 +480,7 @@ public class LocalBrain {
     }
 
     private static String generateInternalLocked(Context c, String prompt, String userText, boolean toolStep, Stream stream, int maxTokens, String systemOverride, boolean yieldable) throws Exception {
+        lastFallbackReason = "";
         java.util.List<File> candidates = new java.util.ArrayList<>();
         // 166: 큰두뇌 삭제·4B 통합. 어려운 질문·도구 단계도 같은 4B가 맡고,
         // 실패하면 2B 폴백이 답한다. 이미지 프롬프트 변환(forceQwen4)은 Gemma 제외.
@@ -490,7 +497,8 @@ public class LocalBrain {
             long need = (isGemma(first) ? 5300L : isQwen4(first) ? 3400L : 1600L) * 1024 * 1024; // 165: Qwen4 첫 후보 약 3400MiB
             if (!loadedAlready && avail < need) {
                 candidates.remove(0);
-                fallbackNotice = true;
+                noteFallback("메모리 부족 가용" + (avail / 1048576L) + "MB<필요"
+                        + (need / 1048576L) + "MB, 후보" + candidates.size() + "개로 폴백");
             }
         }
         // 149: 짧은 말은 프롬프트·출력 상한을 더 줄여 27초대 답을 막는다.
@@ -535,14 +543,18 @@ public class LocalBrain {
                     if ((out == null || out.trim().isEmpty() || looksInstructionEcho(out))
                             && i + 1 < candidates.size()) {
                         lastError = new IllegalStateException("빈 답/복창으로 다음 두뇌");
-                        fallbackNotice = true;
+                        noteFallback("후보" + (i + 1) + " 빈 답/복창, 다음 후보로 폴백");
                         unload();
                         continue;
                     }
                     lastBrainUsed = isGemma(candidate) ? "gemma"
                             : isQwen4(candidate) ? "qwen4"
                             : (readySmall(c) ? "qwen2" : "qwen4legacy");
-                    if (i > 0) fallbackNotice = true;
+                    if (i > 0 && lastFallbackReason.isEmpty()) {
+                        noteFallback("후보" + (i + 1) + "번 두뇌로 답함");
+                    } else if (i > 0) {
+                        fallbackNotice = true;
+                    }
                     return out;
                 } catch (UserPriorityException yielded) {
                     lastGenerateMs = System.currentTimeMillis() - started;
@@ -553,7 +565,13 @@ public class LocalBrain {
                     if (isGemma(candidate)) clearGemmaTrying(c);
                     lastError = e;
                     unload();
-                    if (i + 1 < candidates.size()) fallbackNotice = true;
+                    if (i + 1 < candidates.size()) {
+                        noteFallback("후보" + (i + 1) + " 실패("
+                                + e.getClass().getSimpleName() + ": "
+                                + String.valueOf(e.getMessage()).substring(0,
+                                        Math.min(60, String.valueOf(e.getMessage()).length()))
+                                + "), 다음 후보로 폴백");
+                    }
                 }
             }
             if (lastError instanceof Exception) throw (Exception) lastError;
