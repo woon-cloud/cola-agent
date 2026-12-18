@@ -343,41 +343,109 @@ final class LocalTools {
     static boolean isGirlfriendNameQuestion(String text) {
         if (text == null) return false;
         String c = compact(text);
+        // 186: 공주·그녀는 이름 질문일 때만 잡는다(과포착 방지, 피클 프로브).
         boolean who = c.contains("여자친구") || c.contains("여친")
-                || c.contains("공주") || c.contains("그녀");
+                || ((c.contains("공주") || c.contains("그녀")) && c.contains("이름"));
         boolean asks = c.contains("이름") || c.contains("누구") || c.contains("기억");
         return who && asks;
+    }
+
+    /** 질문·요청 문장인지. 이런 문장 속 단어는 이름 근거가 아니다(186 오탐 가드). */
+    private static boolean isQuestionLike(String text) {
+        if (text == null) return true;
+        String c = compact(text);
+        String[] marks = {"알려줘", "알려주세요", "말해줘", "말해주세요", "뭐야", "뭐니",
+                "누구야", "누구니", "누구예요", "기억해줘", "기억나", "가르쳐줘",
+                "이름이뭐", "이름뭐", "뭐예요", "뭐에요"};
+        if (text.contains("?") || text.contains("？")) return true;
+        for (String mark : marks) if (c.contains(mark)) return true;
+        return false;
+    }
+
+    /** 이름 후보가 질문 동사·대명사·일반 명사가 아닌지 본다(186). */
+    private static boolean isPlausibleName(String name) {
+        if (name == null || name.length() < 2 || name.length() > 4) return false;
+        if (!name.matches("[가-힣]{2,4}")) return false;
+        java.util.Set<String> stop = new java.util.HashSet<>(java.util.Arrays.asList(
+                "이름", "누구", "기억", "콜라", "공주", "사랑", "사람", "친구",
+                "여자", "남자", "학생", "선생", "회사원", "우리", "저희", "그녀",
+                "항상", "매일", "아침", "운동", "예뻐", "오늘", "내일", "사랑하는",
+                "알려줘", "알려주", "말해줘", "뭐야", "뭐니", "누구야", "누구니",
+                "기억해", "기억나", "가르쳐", "뭐예요", "뭐에요", "알려", "말해"));
+        if (stop.contains(name)) return false;
+        String[] verbTails = {"하는", "해줘", "줘", "해", "니", "까", "세요", "예요", "이에요"};
+        for (String tail : verbTails) if (name.endsWith(tail)) return false;
+        return true;
     }
 
     /**
      * 기억 목록에서 여자친구 이름을 뽑는다. 폰 안 기억만 쓰고,
      * 못 찾으면 null(호출 쪽이 없다고 정직하게 답한다).
+     * 186: 명시적 서술형 기록만 근거로 삼는다. 질문 문장, 콜라가 한 말,
+     * "여자친구는 학생이에요" 같은 일반 서술은 이름으로 뽑지 않는다.
      */
     static String girlfriendNameFromMemories(List<String> memories) {
         if (memories == null) return null;
-        // 이름 신호가 있는 형태만 받는다. "여자친구는 항상 예뻐"의 항상/매일을
-        // 이름으로 오인하지 않고, "…테스트야"의 야를 이름에 붙이지 않는다(피클 프로브).
         Pattern[] patterns = {
-                Pattern.compile("여자친구(?:의?\\s*이름)(?:은|는|이|가)?\\s*[:：]?\\s*([가-힣]{2,4}?)(?:이야|야|이다|입니다|이에요|예요|님)?(?:\\.|,|\\s|$)"),
-                Pattern.compile("여친(?:의?\\s*이름)(?:은|는|이|가)?\\s*[:：]?\\s*([가-힣]{2,4}?)(?:이야|야|이다|입니다|이에요|예요|님)?(?:\\.|,|\\s|$)"),
-                Pattern.compile("([가-힣]{2,4}?)(?:은|는|이|가)\\s*(?:내\\s*)?여자친구"),
-                // 185: 문구 형태가 달라도 찾게 일반 패턴을 넓힌다(정보 주입 아님).
-                Pattern.compile("여자친구\\s*(?:이름)?\\s*[:：]\\s*([가-힣]{2,4})"),
-                Pattern.compile("([가-힣]{2,4})\\s*공주(?:님)?(?:에게|한테|의|를|가|는|$)"),
-                Pattern.compile("내\\s*공주\\s*(?:이름은|이름이)?\\s*([가-힣]{2,4})"),
-                Pattern.compile("여자친구(?:는|가)?\\s+([가-힣]{2,4})(?:이야|야|이다|입니다|이에요|예요)"),
+                Pattern.compile("(?:여자친구|여친)(?:의)?\\s*이름(?:은|는|이|가)\\s*([가-힣]{2,4}?)(?:이야|야|이다|입니다|이에요|예요|님)?(?:\\.|,|\\s|$)"),
+                Pattern.compile("(?:여자친구|여친)(?:의)?\\s*이름\\s*[:：]\\s*([가-힣]{2,4})"),
+                Pattern.compile("내\\s*공주\\s*이름(?:은|이)\\s*([가-힣]{2,4}?)(?:이야|야|이다|입니다|이에요|예요|님)?(?:\\.|,|\\s|$)"),
+                Pattern.compile("내\\s*공주\\s*이름\\s*[:：]\\s*([가-힣]{2,4})"),
+                Pattern.compile("([가-힣]{2,4}?)(?:은|는|이|가)\\s*(?:내\\s*)?여자친구(?:야|이야|이다|입니다|이에요|예요|임)(?:\\.|,|\\s|$)"),
         };
-        java.util.Set<String> stop = new java.util.HashSet<>(java.util.Arrays.asList(
-                "이름", "누구", "기억", "승운", "콜라", "공주", "사랑", "사람",
-                "항상", "매일", "아침", "운동", "예뻐", "오늘", "내일"));
         for (String memory : memories) {
             if (memory == null) continue;
+            String line = memory.trim();
+            // 콜라가 한 말은 근거가 아니다. 잘못 답한 문장이 다시 이름으로
+            // 잡히는 오염 경로를 끊는다(186).
+            if (line.startsWith("콜라:") || line.startsWith("agent:")) continue;
+            if (isQuestionLike(line)) continue;
             for (Pattern p : patterns) {
-                Matcher m = p.matcher(memory);
+                Matcher m = p.matcher(line);
                 if (m.find()) {
                     String name = m.group(1);
-                    if (name != null && !stop.contains(name)) return name;
+                    if (isPlausibleName(name)) return name;
                 }
+            }
+        }
+        return null;
+    }
+
+    /** 사용자가 직접 알려주는 서술형 문장에서 이름을 뽑는다. 질문이면 null(186). */
+    static String girlfriendNameStatement(String text) {
+        if (text == null || isQuestionLike(text)) return null;
+        return girlfriendNameFromMemories(java.util.Collections.singletonList(text));
+    }
+
+    /** 이름만 단독으로 답한 문장인지 본다. 맞으면 그 이름, 아니면 null(186). */
+    static String bareNameReply(String text) {
+        if (text == null) return null;
+        String t = text.trim().replaceAll("[.!~]+$", "");
+        return isPlausibleName(t) ? t : null;
+    }
+
+    /**
+     * 최근 대화에서 이름 근거를 찾는다. 콜라가 이름을 모른다고 묻고
+     * 사용자가 이름만 답한 흐름만 인정한다(186).
+     */
+    static String girlfriendNameFromRecentDialogue(List<String> messages) {
+        if (messages == null) return null;
+        boolean agentAskedUnknown = false;
+        for (String message : messages) {
+            if (message == null) continue;
+            String line = message.trim();
+            if (line.startsWith("콜라:") || line.startsWith("agent:")) {
+                agentAskedUnknown = line.contains("여자친구")
+                        && (line.contains("기억에 없어") || line.contains("못 찾았")
+                        || line.contains("모르겠"));
+                continue;
+            }
+            if (agentAskedUnknown) {
+                String body = line.startsWith("사용자:")
+                        ? line.substring("사용자:".length()).trim() : line;
+                String name = bareNameReply(body);
+                if (name != null) return name;
+                agentAskedUnknown = false;
             }
         }
         return null;
