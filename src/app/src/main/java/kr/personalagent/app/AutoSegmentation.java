@@ -76,6 +76,9 @@ public final class AutoSegmentation {
         public final float estimatedMaskPct;
         /** 175: 추정 몸통 하단(트림 좌표 비율). 폴백 아니면 1. */
         public final float estimatedBottomY;
+        /** 182: 원본 구도 표기(피부 좌/우/하단 분포). 사진 없이 판정 구분용. */
+        public final String pose182;
+        public final long fallbackProtect182Removed;
         public final String diagnostic;
 
         Result(Bitmap mask, float[] faceBox, float jawY, float maskTop,
@@ -89,7 +92,8 @@ public final class AutoSegmentation {
                float clothInMaskPct, float shlCutPct, float armCutPct,
                String armCls, float neckSkinPct, Bitmap hairMask, Bitmap clothesMask,
                boolean clothesFallback, float estimatedMaskPct,
-               float estimatedBottomY) {
+               float estimatedBottomY, String pose182,
+               long fallbackProtect182Removed) {
             this.mask = mask;
             this.faceBox = faceBox;
             this.jawY = jawY;
@@ -128,6 +132,8 @@ public final class AutoSegmentation {
             this.clothesFallback = clothesFallback;
             this.estimatedMaskPct = estimatedMaskPct;
             this.estimatedBottomY = estimatedBottomY;
+            this.pose182 = pose182 == null ? "" : pose182;
+            this.fallbackProtect182Removed = fallbackProtect182Removed;
             // 105: 핵심 숫자(chestW 등)를 앞줄에 둬 잘리지 않게 하고 2줄로 나눈다.
             // 111(피클): 못 받던 숫자를 1줄로. 잘림은 shortLine 400자였다.
             this.diagnostic = String.format(java.util.Locale.US,
@@ -137,7 +143,8 @@ public final class AutoSegmentation {
                             + "\narmProtect=on · shoulderProtect=on · faceSrc=분할 · trim[%d,%d,%d,%d]"
                             + " · segFace %.1f%% · segHair %.1f%% · segClothes %.1f%% · segMask %.1f%%"
                             + " · protectFace %dpx · protectHair %dpx · segMs %d"
-                            + " · clothesFallback174=%s · estMask%%=%.1f · estBottom175=%.2f",
+                            + " · clothesFallback174=%s · estMask%%=%.1f · estBottom175=%.2f"
+                            + " · pose182[%s] · fallbackProtect182=제거%dpx",
                     clothInMaskPct, armCls, shlCutPct, armCutPct, neckSkinPct,
                     chestWpx, chestWPct, faceWpx, chestRunWpx, skinWedgePct, wedgeSkinPct,
                     hairEatenPct, hairInMaskPct, clothesCoveragePct, chestMaskPct,
@@ -145,7 +152,8 @@ public final class AutoSegmentation {
                     facePct, hairPct, clothesPct, maskPct,
                     faceProtectPx, hairProtectPx, inferenceMs,
                     clothesFallback ? "on" : "off", estimatedMaskPct,
-                    estimatedBottomY);
+                    estimatedBottomY, this.pose182,
+                    fallbackProtect182Removed);
         }
 
         public boolean trimmedDimsPublic(int width, int height) {
@@ -579,12 +587,14 @@ public final class AutoSegmentation {
                 }
             }
         }
-        // 181 피클 P0: fallback 팔짱 전완·목 띠 보호. 추정 마스크와
-        // 쐐기가 중심 bodySkin을 삼켜 180이 붕괴했다.
+        // 182 정정: 원본은 팔짱이 아니다. fallback에서는 중앙 가슴
+        // 코어 밖 원본 피부(뻗은 팔·컵 든 손·목·어깨)를 전부
+        // 생성 마스크에서 빼 원본 자세를 그대로 둔다.
+        long fallbackProtect182Removed = 0;
         if (clothesFallback) {
-            ClothesFallback.protectFallback181(chosenMask,
-                    effectiveClothes, bodySkin, clothes, workW, workH,
-                    wedgeCx, trimmedFaceBox[2], trimmedJawY);
+            fallbackProtect182Removed = ClothesFallback.protectFallback182(
+                    chosenMask, effectiveClothes, bodySkin,
+                    workW, workH, wedgeCx, trimmedFaceBox[2], trimmedJawY);
         }
         // 가슴 밴드 지표. chestRun은 쐐기 구간(턱+2%h~+22%h)에서 얼굴 중심 x를
         // 포함하는 연속 마스크 구간의 폭 중앙값이다(107, 피클 측정 기준).
@@ -781,6 +791,23 @@ public final class AutoSegmentation {
         float jawY = (trimCrop[1] + trimmedJawY * trimCrop[3]) / source.getHeight();
         float maskTop = (trimCrop[1] + trimmedMaskTop * trimCrop[3])
                 / source.getHeight();
+        // 182 원본 구도 표기: 턱 아래 피부 좌/우/하단 분포.
+        long skinL = 0, skinR = 0, skinBottom = 0, skinAll = 0;
+        for (int y = 0; y < workH; y++) {
+            float ny = (y + 0.5f) / workH;
+            if (ny < trimmedJawY) continue;
+            for (int x = 0; x < workW; x++) {
+                if (!bodySkin[y * workW + x]) continue;
+                skinAll++;
+                if ((x + 0.5f) / workW < wedgeCx) skinL++; else skinR++;
+                if (ny > trimmedJawY + 0.30f) skinBottom++;
+            }
+        }
+        String pose182 = String.format(java.util.Locale.US,
+                "피부좌%.0f%%·우%.0f%%·하단%.0f%%",
+                skinAll == 0 ? 0 : skinL * 100.0 / skinAll,
+                skinAll == 0 ? 0 : skinR * 100.0 / skinAll,
+                skinAll == 0 ? 0 : skinBottom * 100.0 / skinAll);
         return new Result(mask, faceBox, jawY, maskTop,
                 trimmedFaceBox, trimmedJawY, trimmedMaskTop,
                 trimCrop, source.getWidth(), source.getHeight(),
@@ -789,7 +816,8 @@ public final class AutoSegmentation {
                 chestWpx, chestWPct, Math.round(trimmedFaceBox[2] * trimmed.getWidth()),
                 chestRunWpx, skinWedgePct, skinBodyPct, chestMaskPct, hairEatenPct, hairInMaskPct,
                 wedge, clothInMaskPct, shlCutPct, armCutPct, armCls, neckSkinPct, hairMask, clothesMask,
-                clothesFallback, estimatedMaskPct, estimatedBottomY);
+                clothesFallback, estimatedMaskPct, estimatedBottomY,
+                pose182, fallbackProtect182Removed);
     }
 
     /** 정사각 팽창을 가로·세로 분리 슬라이딩 윈도우로 계산한다. */
