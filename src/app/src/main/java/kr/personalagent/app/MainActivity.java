@@ -4153,7 +4153,7 @@ public final class MainActivity extends Activity {
         String roster = secretaryRosterAnswer(text);
         if (roster != null) return roster;
         if (needsBrainContext(text)) return null;
-        String owner = prefs.getString("owner_name", "박승운").trim(); if(owner.isEmpty() || owner.equals("주인") || owner.equals("주인님")) owner="박승운";
+        String owner = prefs.getString("owner_name", "").trim(); if(owner.isEmpty()) owner="주인";
         String shorty = text.trim().replaceAll("[?!.~\\s]+$", "").replace(" ", "");
         if (shorty.length() <= 2 && !shorty.isEmpty()) {
             return "네, 승운님. 듣고 있어요.";
@@ -4484,7 +4484,7 @@ public final class MainActivity extends Activity {
     }
 
     private String buildFullPrompt(String userText) {
-        String owner = prefs.getString("owner_name", "박승운").trim(); if(owner.isEmpty() || owner.equals("주인") || owner.equals("주인님")) owner="박승운";
+        String owner = prefs.getString("owner_name", "").trim(); if(owner.isEmpty()) owner="주인";
         String preference = prefs.getString("owner_preference", "");
         List<String> memories = memoriesFor(userText, 3);
         List<String> messages = db.recentMessages(6);
