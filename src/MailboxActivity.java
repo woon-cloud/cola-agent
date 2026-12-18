@@ -45,6 +45,8 @@ public final class MailboxActivity extends Activity {
     private DevCollabSync.Snapshot snapshot;
     private boolean refreshing;
     private boolean firstRender = true;
+    // 194: 작업 카드가 대화 영역을 가리지 않게 기본은 한 줄 요약으로 접어 둔다.
+    private boolean workExpanded;
     private int visibleLimit = PAGE;
     private String lastError = "";
 
@@ -86,7 +88,7 @@ public final class MailboxActivity extends Activity {
         root.setBackgroundColor(UiTheme.CHAT_BG);
         getWindow().setStatusBarColor(UiTheme.CHAT_BG);
         getWindow().setNavigationBarColor(UiTheme.CHAT_BG);
-        root.setPadding(dp(14), dp(12), dp(14), dp(12));
+        root.setPadding(dp(14), dp(8), dp(14), dp(8));
 
         LinearLayout titleRow = new LinearLayout(this);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -118,36 +120,42 @@ public final class MailboxActivity extends Activity {
         root.addView(titleRow);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("비공개 개발 저장소의 실제 대화예요. 이 화면에서는 30초마다 새 글을 확인해요.");
-        subtitle.setTextSize(13);
+        subtitle.setText("비공개 개발 저장소의 실제 대화 · 30초마다 새 글 확인");
+        subtitle.setTextSize(12);
+        subtitle.setSingleLine(true);
+        subtitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         subtitle.setTextColor(UiTheme.CHAT_MUTED);
-        subtitle.setLineSpacing(0, 1.3f);
-        subtitle.setPadding(0, dp(3), 0, dp(8));
+        subtitle.setPadding(0, dp(2), 0, dp(6));
         root.addView(subtitle);
 
         workStatusView = new TextView(this);
         workStatusView.setTextSize(13);
         workStatusView.setTextColor(UiTheme.CHAT_TEXT);
         workStatusView.setLineSpacing(0, 1.35f);
-        workStatusView.setPadding(dp(14), dp(11), dp(14), dp(11));
+        workStatusView.setPadding(dp(12), dp(8), dp(12), dp(8));
         workStatusView.setBackground(UiTheme.warmCard(this));
+        workStatusView.setContentDescription("작업 진행 요약. 눌러서 펼치거나 접기");
+        workStatusView.setOnClickListener(v -> {
+            workExpanded = !workExpanded;
+            updateWorkStatus();
+        });
         root.addView(workStatusView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout actionRow = new LinearLayout(this);
         actionRow.setOrientation(LinearLayout.HORIZONTAL);
-        actionRow.setPadding(0, dp(8), 0, 0);
+        actionRow.setPadding(0, dp(6), 0, 0);
         Button refresh = new Button(this);
         refresh.setText("지금 확인하기");
         UiTheme.warmSecondary(refresh);
         refresh.setOnClickListener(v -> refresh(true));
-        actionRow.addView(refresh, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        actionRow.addView(refresh, new LinearLayout.LayoutParams(0, dp(36), 1f));
         Button openGithub = new Button(this);
         openGithub.setText("GitHub에서 열기");
         UiTheme.warmSecondary(openGithub);
         openGithub.setOnClickListener(v -> openUrl(
                 "https://github.com/woon-cloud/cola-agent-dev/issues"));
-        LinearLayout.LayoutParams openParams = new LinearLayout.LayoutParams(0, dp(40), 1f);
+        LinearLayout.LayoutParams openParams = new LinearLayout.LayoutParams(0, dp(36), 1f);
         openParams.leftMargin = dp(8);
         actionRow.addView(openGithub, openParams);
         root.addView(actionRow);
@@ -168,13 +176,7 @@ public final class MailboxActivity extends Activity {
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        TextView warn = new TextView(this);
-        warn.setText("비공개 저장소예요. 그래도 토큰·키·개인정보는 넣지 마세요.");
-        warn.setTextSize(11);
-        warn.setTextColor(UiTheme.CHAT_FAINT);
-        warn.setPadding(0, dp(7), 0, 0);
-        root.addView(warn);
-
+        // 194: 경고 한 줄은 입력칸 위 공간을 차지해 뺐다. 민감정보는 전송 전에 차단한다.
         LinearLayout inputRow = new LinearLayout(this);
         inputRow.setOrientation(LinearLayout.HORIZONTAL);
         inputRow.setGravity(Gravity.BOTTOM);
@@ -267,6 +269,7 @@ public final class MailboxActivity extends Activity {
         transcript.removeAllViews();
         connectButton.setText(DevCollabSync.connected(this) ? "연결 바꾸기" : "연결하기");
         if (snapshot == null || snapshot.entries.isEmpty()) {
+            workStatusView.setMaxLines(Integer.MAX_VALUE);
             workStatusView.setText(DevCollabSync.connected(this)
                     ? "작업 상태를 불러오는 중이에요."
                     : "연결하면 GPT·Muse의 실제 대화와 작업·검토 상태를 여기서 볼 수 있어요.");
@@ -286,8 +289,7 @@ public final class MailboxActivity extends Activity {
             return;
         }
 
-        workStatusView.setText("작업 진행\n" + snapshot.statusLine()
-                + workListText());
+        updateWorkStatus();
         List<DevCollabSync.Entry> entries = new ArrayList<>(snapshot.entries);
         int from = Math.max(0, entries.size() - visibleLimit);
         if (from > 0) {
@@ -324,6 +326,20 @@ public final class MailboxActivity extends Activity {
         }
         DevCollabSync.markRead(this, snapshot);
         if (scrollDown) scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+    private void updateWorkStatus() {
+        if (snapshot == null || snapshot.entries.isEmpty()) return;
+        if (workExpanded) {
+            workStatusView.setMaxLines(Integer.MAX_VALUE);
+            workStatusView.setText("작업 진행 · 접기 ▴\n" + snapshot.statusLine()
+                    + workListText());
+        } else {
+            String firstLine = snapshot.statusLine().split("\n", 2)[0];
+            workStatusView.setMaxLines(2);
+            workStatusView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            workStatusView.setText("작업 진행 · " + firstLine + " · 자세히 ▾");
+        }
     }
 
     private String workListText() {
