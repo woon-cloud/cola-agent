@@ -274,7 +274,7 @@ public final class RefDeepVPass {
      * p1보다 0.60 넘게 벌어진 판은 채택하지 않고, 에스컬레이션
      * (더 강한 재시도)도 하지 않는다.
      */
-    public static final double VOPEN_CAP = 2.20;
+    public static final double VOPEN_CAP = 2.0;
     public static boolean vOpenOverOpened(double p1VOpen, double p2VOpen) {
         if (Double.isNaN(p2VOpen)) return false;
         if (p2VOpen <= VOPEN_CAP) return false;
@@ -286,6 +286,11 @@ public final class RefDeepVPass {
                                         double p2VSkin, double p2ChestDark,
                                         double p2CleavDip, double p2VOpen) {
         if (vOpenOverOpened(p1VOpen, p2VOpen)) return false;
+        // 181 피클: cleavDip 붕괴(<0.80)+과열림 경향(vOpen>1.8)
+        // 동시 판은 점수가 좋아도 채택하지 않는다(180 p2b
+        // cleav0.71·vOpen2.57). 179 p2(cleav0.87·vOpen1.09)는 통과.
+        if (!Double.isNaN(p2CleavDip) && !Double.isNaN(p2VOpen)
+                && p2CleavDip < 0.80 && p2VOpen > 1.8) return false;
         return pass2AdoptFull(p1VSkin, p1ChestDark, p1CleavDip,
                 p2VSkin, p2ChestDark, p2CleavDip);
     }
