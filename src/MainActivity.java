@@ -3236,7 +3236,10 @@ public final class MainActivity extends Activity {
                 }
                 case "웹검색": return Tools.webSearch(arg);
                 case "웹읽기": return Tools.webRead(arg);
-                case "기억": db.addMemory(arg, "tool"); return "네, 기억해둘게요.";
+                case "기억":
+                    return db.addMemoryVerified(arg, "tool")
+                            ? "네, 기억 저장 확인했어요."
+                            : "기억 저장에 실패했어요. 저장 완료로 처리하지 않았어요.";
                 case "기억찾기": {
                     java.util.List<String> found = db.searchMemories(arg, 10);
                     return found.isEmpty() ? "관련 기억을 못 찾았어요." : String.join("\n", found);
@@ -3244,11 +3247,15 @@ public final class MainActivity extends Activity {
                 case "기억수정": {
                     String[] parts = arg.split("\\|", 2);
                     return parts.length == 2 && db.updateMemoryBySearch(parts[0], parts[1])
-                            ? "기억을 고쳤어요. 최신 내용이 이전 기억을 대체해요." : "고칠 기억을 못 찾았어요.";
+                            && db.verifyMemorySaved(parts[1])
+                            ? "기억을 고치고 저장 확인했어요. 최신 내용이 이전 기억을 대체해요."
+                            : "기억 수정에 실패했어요. 완료로 처리하지 않았어요.";
                 }
                 case "기억삭제": {
                     int deleted = db.deleteMemoryBySearch(arg);
-                    return deleted > 0 ? "기억 " + deleted + "건을 지웠어요." : "지울 기억을 못 찾았어요.";
+                    return deleted > 0 && db.searchMemories(arg, 1).isEmpty()
+                            ? "기억 " + deleted + "건을 지우고 확인했어요."
+                            : "기억 삭제에 실패했어요. 완료로 처리하지 않았어요.";
                 }
                 case "건의": {
                     String old = prefs.getString("suggestions", "");
@@ -3926,24 +3933,50 @@ public final class MainActivity extends Activity {
         }
         // 186: 사용자가 직접 알려준 이름은 서술형일 때만 기억에 저장한다.
         // 질문 문장에서 뽑은 단어는 저장도 답도 하지 않는다.
+        // 187: 저장 완료는 DB 재읽기 검증 뒤에만 말한다.
         String statedName = LocalTools.girlfriendNameStatement(text);
         if (statedName != null) {
-            db.addMemory("여자친구 이름은 " + statedName, "owner_chat");
-            return "알겠어요, 승운님. 여자친구 이름은 " + statedName
-                    + "이라고 폰 안에만 기억해둘게요.";
+            return saveGirlfriendNameVerified(statedName)
+                    ? "알겠어요, 승운님. 여자친구 이름은 " + statedName
+                            + "이라고 폰 안에 저장하고 확인했어요."
+                    : "죄송해요, 승운님. 이름 저장을 확인하지 못했어요. "
+                            + "저장 완료라고 말하지 않을게요. 다시 알려주세요.";
         }
         String bareName = LocalTools.bareNameReply(text);
         if (bareName != null
-                && LocalTools.girlfriendNameFromRecentDialogue(db.recentMessages(6)) != null) {
-            db.addMemory("여자친구 이름은 " + bareName, "owner_chat");
-            return "알겠어요, 승운님. 여자친구 이름은 " + bareName
-                    + "이라고 폰 안에만 기억해둘게요.";
+                && bareName.equals(LocalTools.girlfriendNameFromRecentDialogue(
+                        db.recentMessages(12)))) {
+            return saveGirlfriendNameVerified(bareName)
+                    ? "알겠어요, 승운님. 여자친구 이름은 " + bareName
+                            + "이라고 폰 안에 저장하고 확인했어요."
+                    : "죄송해요, 승운님. 이름 저장을 확인하지 못했어요. "
+                            + "저장 완료라고 말하지 않을게요. 다시 알려주세요.";
+        }
+        // 187 실기기 사례: "기억장에 저장했다며"는 두뇌에 맡기지 않는다.
+        // 저장 기록과 최근 대화의 이름 정정을 확인하고, 찾으면 저장 검증
+        // 뒤에만 답하며, 못 찾으면 저장 주장이 잘못됐음을 정직하게 말한다.
+        if (LocalTools.isMemorySaveChallenge(text)) {
+            String name = findGirlfriendNameFromRecords();
+            if (name != null && saveGirlfriendNameVerified(name)) {
+                return "죄송해요, 승운님. 아까는 저장 확인 없이 말했어요. "
+                        + "지금 기록에서 찾아 여자친구 이름은 " + name
+                        + "이라고 저장하고 확인했어요.";
+            }
+            return "죄송해요, 승운님. 저장 기록을 확인하지 못했어요. "
+                    + "아까 저장 완료라고 말한 건 잘못이었어요. "
+                    + "이름을 다시 알려주시면 저장하고 확인까지 할게요.";
         }
         if (LocalTools.isGirlfriendNameQuestion(text)) {
             // 185 구조 개조(승운님 정정): 개인 정보를 코드에 넣지 않는다.
             // 주인 기억 -> 전체 기억(미니앱·인수인계 포함) -> 최근 대화 순으로
             // 실제로 검색해 찾은 이름만 답한다.
             String name = findGirlfriendNameFromRecords();
+            // 187: 최근 대화에서만 찾은 이름도 DB 저장 검증 뒤에만
+            // "기억해요"라고 답한다. 검증 실패면 완료로 말하지 않는다.
+            if (name != null && !saveGirlfriendNameVerified(name)) {
+                return "기록에서는 찾았지만 기억 저장 확인에 실패했어요, 승운님. "
+                        + "저장 완료라고 말하지 않을게요.";
+            }
             boolean asksMine = text.contains("내 이름") || text.contains("나의 이름")
                     || text.contains("내가 누구");
             String owner = prefs.getString("owner_name", "").trim();
@@ -4409,7 +4442,10 @@ public final class MainActivity extends Activity {
             return status.toString();
         }
         if (text.startsWith("기억해") && !text.trim().endsWith("?")) {
-            return "네, 기억해둘게요.";
+            String memory = text.replaceFirst("^기억해(줘|주세요)?[, :]*", "").trim();
+            return memory.length() >= 2 && db.verifyMemorySaved(memory)
+                    ? "네, 기억 저장 확인했어요."
+                    : "기억 저장 확인에 실패했어요. 저장 완료라고 말하지 않을게요.";
         }
         return null;
     }
