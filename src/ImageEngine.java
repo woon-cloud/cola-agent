@@ -2146,7 +2146,8 @@ public final class ImageEngine {
             }
             long[] counts = RefRepaint.finishDetails(px, maskPx,
                     clothesPx, hairPx, w, h,
-                    geom[0], geom[1], geom[2], trim, buttons, cuff, lace);
+                    geom[0], geom[1], geom[2], trim, buttons, cuff, lace,
+                    fallback181());
             lastFinishDiag = String.format(java.util.Locale.US,
                     " · finish173[트림%d·단추%d·소매줄%d·레이스%d"
                             + "·중심이동%dpx·건너뜀%d·옷휘도%d"
@@ -3189,14 +3190,16 @@ public final class ImageEngine {
             }
             float bandTop = jaw + (refDeepVPass ? RefDeepVPass.BAND_TOP_OFFSET : 0.02f);
             float bandBottom = Math.min(1f, jaw + (refDeepVPass
-                    ? RefDeepVPass.BAND_BOTTOM_OFFSET : 0.24f));
+                    ? (fallback181() ? 0.26f
+                            : RefDeepVPass.BAND_BOTTOM_OFFSET)
+                    : 0.24f));
             // 181: fallback 구도는 띠를 좁혀 컵·전완·어깨를 덜 연다.
             float halfTop = (refDeepVPass
-                    ? (fallback181() ? 0.32f
+                    ? (fallback181() ? 0.28f
                             : RefDeepVPass.BAND_HALF_TOP_FACEW)
                     : 0.42f) * fb[2];
             float halfBottom = (refDeepVPass
-                    ? (fallback181() ? 0.14f
+                    ? (fallback181() ? 0.12f
                             : RefDeepVPass.BAND_HALF_BOTTOM_FACEW)
                     : 0.36f) * fb[2]; // 162 띠 하단 확장
             // 피클 14:15 재검산: side·캔버스 모두 448 고정으로 진짜 1:1.
