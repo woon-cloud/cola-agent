@@ -80,27 +80,69 @@ public final class UpdateManager {
     public void check(String manifestUrl, Callback callback) {
         Executors.newSingleThreadExecutor().execute(() -> {
             try {
-                String json = httpGetText(manifestUrl);
-                JSONObject object = new JSONObject(json);
-                UpdateInfo info = new UpdateInfo();
-                info.versionCode = object.optLong("versionCode", 0);
-                info.versionName = object.optString("versionName", "");
-                info.apkUrl = object.optString("apkUrl", "");
-                info.sha256 = object.optString("sha256", "");
-                info.notes = object.optString("notes", "");
-                info.mandatory = object.optBoolean("mandatory", false);
-
-                if (info.versionCode > currentVersionCode() && !info.apkUrl.isEmpty()
-                        && info.sha256 != null && info.sha256.trim().length() == 64) {
-                    mainHandler.post(() -> callback.onUpdate(info));
+                UpdateInfo info = parseManifest(httpGetText(manifestUrl));
+                // 199: raw CDN이 옛 update.json을 캐시로 내주면 새 버전이 있어도
+                // '최신'으로 오판한다(198 실기기). 최신 판정일 때만 GitHub API
+                // contents(raw)로 교차 확인해 더 새 버전이면 그쪽을 쓴다.
+                if (info.versionCode <= currentVersionCode()) {
+                    String apiUrl = apiContentsUrl(manifestUrl);
+                    if (apiUrl != null) {
+                        try {
+                            UpdateInfo viaApi = parseManifest(httpGetText(apiUrl,
+                                    "application/vnd.github.raw+json"));
+                            if (viaApi.versionCode > info.versionCode) info = viaApi;
+                        } catch (Exception ignored) {
+                            // 교차 확인 실패는 raw 결과를 그대로 쓴다.
+                        }
+                    }
+                }
+                final UpdateInfo result = info;
+                String checkedAt = new java.text.SimpleDateFormat("HH:mm",
+                        java.util.Locale.KOREA).format(new java.util.Date());
+                if (result.versionCode > currentVersionCode()) {
+                    if (result.apkUrl.isEmpty() || result.sha256 == null
+                            || result.sha256.trim().length() != 64) {
+                        mainHandler.post(() -> callback.onError(
+                                "새 버전 정보가 올바르지 않아요. 다시 확인해 주세요."));
+                    } else {
+                        mainHandler.post(() -> callback.onUpdate(result));
+                    }
+                } else if (result.versionCode <= 0) {
+                    mainHandler.post(() -> callback.onError(
+                            "업데이트 정보를 읽지 못했어요. 다시 확인해 주세요."));
                 } else {
                     mainHandler.post(() -> callback.onNoUpdate(
-                            "현재 버전 " + currentVersionName() + "이 최신이에요."));
+                            "지금 버전 " + currentVersionName() + " · 최신 버전이에요"
+                                    + " · 원격 " + result.versionName + " · " + checkedAt + " 확인"
+                                    + " · 눌러서 다시 확인"));
                 }
             } catch (Exception e) {
                 mainHandler.post(() -> callback.onError("업데이트를 확인하지 못했어요. 연결을 확인해 주세요."));
             }
         });
+    }
+
+    private UpdateInfo parseManifest(String json) throws Exception {
+        JSONObject object = new JSONObject(json);
+        UpdateInfo info = new UpdateInfo();
+        info.versionCode = object.optLong("versionCode", 0);
+        info.versionName = object.optString("versionName", "");
+        info.apkUrl = object.optString("apkUrl", "");
+        info.sha256 = object.optString("sha256", "");
+        info.notes = object.optString("notes", "");
+        info.mandatory = object.optBoolean("mandatory", false);
+        return info;
+    }
+
+    /** raw.githubusercontent.com/<owner>/<repo>/<ref>/<path> → API contents 주소. 아니면 null. */
+    static String apiContentsUrl(String manifestUrl) {
+        if (manifestUrl == null) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "^https://raw\\.githubusercontent\\.com/([^/]+)/([^/]+)/([^/]+)/(.+?)(\\?.*)?$")
+                .matcher(manifestUrl.trim());
+        if (!m.matches()) return null;
+        return "https://api.github.com/repos/" + m.group(1) + "/" + m.group(2)
+                + "/contents/" + m.group(4) + "?ref=" + m.group(3);
     }
 
     public void downloadAndInstall(UpdateInfo info, InstallCallback callback) {
@@ -160,12 +202,19 @@ public final class UpdateManager {
     }
 
     private String httpGetText(String urlText) throws Exception {
+        return httpGetText(urlText, "application/json");
+    }
+
+    private String httpGetText(String urlText, String accept) throws Exception {
         String bust = urlText + (urlText.contains("?") ? "&" : "?") + "t=" + System.currentTimeMillis();
         HttpURLConnection connection = (HttpURLConnection) new URL(bust).openConnection();
         connection.setUseCaches(false);
         connection.setConnectTimeout(15000);
         connection.setReadTimeout(20000);
-        connection.setRequestProperty("Accept", "application/json");
+        connection.setRequestProperty("Accept", accept);
+        // 199: 중간 CDN 캐시가 옛 매니페스트를 내주지 않게 명시한다.
+        connection.setRequestProperty("Cache-Control", "no-cache");
+        connection.setRequestProperty("Pragma", "no-cache");
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(
                 connection.getInputStream(), StandardCharsets.UTF_8))) {
             StringBuilder builder = new StringBuilder();
