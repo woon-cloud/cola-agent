@@ -49,12 +49,16 @@ public final class ToolLoop187 {
 
     public static Failure failureOf(String text){
         String s=text==null?"":text;
-        if (s.contains("모르는 도구")) return Failure.UNKNOWN_TOOL;
-        if (s.contains("권한")||s.contains("꺼져 있어요")||s.contains("승인")) return Failure.PERMISSION;
-        if (s.contains("시간 초과")||s.contains("타임아웃")) return Failure.TIMEOUT;
-        if (s.contains("못 찾")||s.contains("없어요")&&s.contains("찾")) return Failure.NOT_FOUND;
-        if (containsAny(s,"실패","못 알아들","잘못됐","하지 못했","만들지 못했","등록하지 못했",
-                "다운로드하지 못했","읽은 화면이 없어요","스크롤할 화면이 없어요"))
+        // 189 피클 차단2: 실제 실패 문구를 놓쳐 VERIFIED가 되지 않게 한다.
+        // 성공 본문 속 단어 오판을 줄이려고 오류 판정은 앞부분만 본다.
+        String head=s.length()>200?s.substring(0,200):s;
+        if (head.contains("[핸드오프 필요]")) return Failure.APPROVAL;
+        if (head.contains("모르는 도구")) return Failure.UNKNOWN_TOOL;
+        if (head.contains("권한")||head.contains("꺼져 있어요")||head.contains("승인")) return Failure.PERMISSION;
+        if (head.contains("시간 초과")||head.contains("타임아웃")) return Failure.TIMEOUT;
+        if (head.contains("못 찾")||head.contains("없어요")&&head.contains("찾")) return Failure.NOT_FOUND;
+        if (containsAny(head,"실패","못 알아들","잘못됐","못했","열 수 없어요",
+                "읽은 화면이 없어요","스크롤할 화면이 없어요"))
             return Failure.OTHER;
         return Failure.NONE;
     }
@@ -67,7 +71,7 @@ public final class ToolLoop187 {
         Risk risk=riskOf(tool,arg);
         Failure failure=failureOf(text);
         String s=text==null?"":text;
-        if (s.contains("승인 요청")||s.contains("승인 없이")||s.contains("직접 눌러주세요")
+        if (s.contains("[핸드오프 필요]")||s.contains("승인 요청")||s.contains("승인 없이")||s.contains("직접 눌러주세요")
                 ||s.contains("직접 입력")||s.contains("준비 중이에요")){
             return new Result(tool,arg,text,risk,Status.UNVERIFIED,Failure.APPROVAL,false);
         }
