@@ -62,6 +62,31 @@ public class Gate190Harness {
   ck("manifest set alarm perm",manifest.contains("com.android.alarm.permission.SET_ALARM"));
   ck("manifest clock query",manifest.contains("com.sec.android.app.clockpackage"));
   ck("version190",gradle.contains("versionCode = 190")&&gradle.contains("0.11.15"));
+  // GPT review: before/after compare, duplicates, cancel-all, notification id
+  ck("verify preexisting unverified",Alarm190.verifyNextAlarm(runAt,"com.sec.android.app.clockpackage",runAt,"com.sec.android.app.clockpackage",runAt)==Alarm190.ClockVerify.UNVERIFIED);
+  ck("verify new after earlier verified",Alarm190.verifyNextAlarm(runAt-3600_000L,"com.sec.android.app.clockpackage",runAt,"com.sec.android.app.clockpackage",runAt)==Alarm190.ClockVerify.VERIFIED);
+  ck("verify none before none after failed",Alarm190.verifyNextAlarm(0,"",0,"",runAt)==Alarm190.ClockVerify.FAILED);
+  ck("same clock already",Alarm190.sameClockAlarmAlready(runAt,"com.sec.android.app.clockpackage",runAt));
+  java.util.List<String[]> tasks=List.of(
+    new String[]{"2","내일 아침 7시에 깨워줘","내일 아침 7시에 깨워줘 [삼성시계]","scheduled",String.valueOf(runAt)},
+    new String[]{"3","테스트라고 알려줘","테스트라고 알려줘","scheduled",String.valueOf(runAt)});
+  ck("dup wake found",Alarm190.findDuplicateTask(tasks,"내일 아침 7시에 깨워줘","내일 아침 7시에 깨워줘 [삼성시계]",runAt,"",true)==2);
+  ck("dup type differs",Alarm190.findDuplicateTask(tasks,"내일 아침 7시에 깨워줘","내일 아침 7시에 깨워줘",runAt,"",false)==-1);
+  ck("dup time differs",Alarm190.findDuplicateTask(tasks,"내일 아침 7시에 깨워줘","내일 아침 7시에 깨워줘 [삼성시계]",runAt+3600_000L,"",true)==-1);
+  ck("dup recurrence differs",Alarm190.findDuplicateTask(tasks,"내일 아침 7시에 깨워줘","[반복:매일] 내일 아침 7시에 깨워줘 [삼성시계]",runAt,"매일",true)==-1);
+  ck("cancel all",Alarm190.isCancelAll("예약 목록 다 취소해줘"));
+  ck("cancel all variant",Alarm190.isCancelAll("예약 전부 취소해줘"));
+  ck("cancel single not all",!Alarm190.isCancelAll("예약 2번 취소해줘"));
+  ck("notif id task based",Alarm190.notificationId(2)!=Alarm190.notificationId(3)&&Alarm190.notificationId(2)>2000);
+  ck("samsung cancel guide",Alarm190.samsungCancelGuide().contains("직접 꺼주세요"));
+  String notif=Files.readString(Path.of(root,"app/src/main/java/kr/personalagent/app/NotificationHelper.java"));
+  ck("wake channel",notif.contains("CHANNEL_WAKE")&&notif.contains("IMPORTANCE_HIGH"));
+  ck("notif id wired",notif.contains("Alarm190.notificationId(taskId)"));
+  ck("fgs task notif wired",fgs.contains("taskId, Alarm190.isWakeTask(title, body)"));
+  ck("main before snapshot",main.contains("beforeTriggerFinal")&&main.contains("sameClockAlarmAlready"));
+  ck("main dup reuse",main.contains("findDuplicateTask")&&main.contains("같은 예약이 이미 있어요"));
+  ck("main cancel all",main.contains("isCancelAll(arg)")&&main.contains("전부 취소했어요"));
+  ck("main samsung cancel guide",main.contains("samsungCancelGuide()"));
   System.out.println("Gate190 total="+total+" fail="+fail);
   if(fail>0)System.exit(1);
  }
