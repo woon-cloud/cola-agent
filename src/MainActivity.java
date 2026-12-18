@@ -3854,7 +3854,11 @@ public final class MainActivity extends Activity {
         records.addAll(db.searchAllMemories("", 300));
         name = LocalTools.girlfriendNameFromMemories(records);
         if (name != null) return name;
-        return LocalTools.girlfriendNameFromMemories(db.recentMessages(60));
+        // 186: 최근 대화는 사용자 서술과 이름만 답한 흐름만 근거로 삼는다.
+        java.util.List<String> recent = db.recentMessages(60);
+        name = LocalTools.girlfriendNameFromMemories(recent);
+        if (name != null) return name;
+        return LocalTools.girlfriendNameFromRecentDialogue(recent);
     }
 
     /**
@@ -3881,6 +3885,21 @@ public final class MainActivity extends Activity {
         if (calc != null) return calc;
         if (LocalTools.isRecallQuestion(text)) {
             return LocalTools.recallAnswer(db.recentMessages(8), text);
+        }
+        // 186: 사용자가 직접 알려준 이름은 서술형일 때만 기억에 저장한다.
+        // 질문 문장에서 뽑은 단어는 저장도 답도 하지 않는다.
+        String statedName = LocalTools.girlfriendNameStatement(text);
+        if (statedName != null) {
+            db.addMemory("여자친구 이름은 " + statedName, "owner_chat");
+            return "알겠어요, 승운님. 여자친구 이름은 " + statedName
+                    + "이라고 폰 안에만 기억해둘게요.";
+        }
+        String bareName = LocalTools.bareNameReply(text);
+        if (bareName != null
+                && LocalTools.girlfriendNameFromRecentDialogue(db.recentMessages(6)) != null) {
+            db.addMemory("여자친구 이름은 " + bareName, "owner_chat");
+            return "알겠어요, 승운님. 여자친구 이름은 " + bareName
+                    + "이라고 폰 안에만 기억해둘게요.";
         }
         if (LocalTools.isGirlfriendNameQuestion(text)) {
             // 185 구조 개조(승운님 정정): 개인 정보를 코드에 넣지 않는다.
