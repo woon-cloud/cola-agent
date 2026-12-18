@@ -168,10 +168,7 @@ public final class MainActivity extends Activity {
         try { nanoAgent = new NanoAgent(this); } catch (Throwable ignored) { nanoAgent = null; }
         updateManager = new UpdateManager(this);
         prefs = getSharedPreferences("owner", MODE_PRIVATE);
-        String savedOwner = prefs.getString("owner_name", "").trim();
-        if (savedOwner.isEmpty() || savedOwner.equals("주인") || savedOwner.equals("주인님")) {
-            prefs.edit().putString("owner_name", "박승운").apply();
-        }
+        // 185 구조 개조: 주인 이름을 코드에 박지 않는다. 저장된 프로필만 쓴다.
         NotificationHelper.ensureChannels(this);
         photoDoneReceiver = new android.content.BroadcastReceiver() {
             @Override public void onReceive(android.content.Context context, Intent intent) {
@@ -3066,9 +3063,12 @@ public final class MainActivity extends Activity {
                         ? executeTool("예약", userText + "|" + userText)
                         : "예약이 등록되지 않았어요, 승운님. 시간을 다시 말씀해 주시면 바로 등록하고 목록으로 확인할게요.";
             }
+            finalReply = verifyMemoryAnswer(userText, finalReply);
             if (LocalBrain.consumeFallbackNotice() && finalReply != null
                     && !finalReply.contains("다른 폰 두뇌로 답했어요")) {
-                finalReply = finalReply + "\n(선택한 두뇌가 막혀 다른 폰 두뇌로 답했어요.)";
+                String why = LocalBrain.lastFallbackReason;
+                finalReply = finalReply + "\n(선택한 두뇌가 막혀 다른 폰 두뇌로 답했어요."
+                        + (why == null || why.isEmpty() ? "" : " 이유: " + why) + ")";
             }
             // 137: 어떤 두뇌로 몇 초 걸렸는지 답 아래에 남긴다(첫 로드와 재사용 구분).
             if (finalReply != null && !finalReply.contains("초 걸렸어요")) {
@@ -3836,6 +3836,44 @@ public final class MainActivity extends Activity {
         return false;
     }
 
+    /**
+     * 185: 관계 이름은 기록에서 찾는다. 주인 기억을 먼저, 그다음 전체 기억
+     * (미니앱·인수인계 출처 포함), 마지막으로 최근 대화까지 훑는다.
+     */
+    private String findGirlfriendNameFromRecords() {
+        java.util.List<String> records = new java.util.ArrayList<>();
+        records.addAll(db.searchOwnerMemories("여자친구", 30));
+        records.addAll(db.searchOwnerMemories("여친", 30));
+        records.addAll(db.searchOwnerMemories("공주", 30));
+        String name = LocalTools.girlfriendNameFromMemories(records);
+        if (name != null) return name;
+        records.clear();
+        records.addAll(db.searchAllMemories("여자친구", 50));
+        records.addAll(db.searchAllMemories("여친", 50));
+        records.addAll(db.searchAllMemories("공주", 50));
+        records.addAll(db.searchAllMemories("", 300));
+        name = LocalTools.girlfriendNameFromMemories(records);
+        if (name != null) return name;
+        return LocalTools.girlfriendNameFromMemories(db.recentMessages(60));
+    }
+
+    /**
+     * 185 답 검증: 두뇌가 "기억에 없어요"라고 했는데 기록 검색으로 이름이
+     * 찾아지면, 그 답을 버리고 기록 기준 답으로 바꾼다.
+     */
+    private String verifyMemoryAnswer(String userText, String reply) {
+        if (reply == null) return reply;
+        if (LocalTools.isGirlfriendNameQuestion(userText)
+                && (reply.contains("기억에 없어") || reply.contains("모르겠")
+                        || reply.contains("알 수 없"))) {
+            String name = findGirlfriendNameFromRecords();
+            if (name != null) {
+                return "네, 기억해요, 승운님. 여자친구 이름은 " + name + "이에요.";
+            }
+        }
+        return reply;
+    }
+
     private String toolAction(String text) {
         // 165 질문지: 계산·순서 회상·여자친구 이름·알람 등록은 모델에 맡기지 않고
         // 앱이 직접 처리한다(오답·환각·거짓 완료 방지). 개인정보는 폰 안에서만 쓴다.
@@ -3845,11 +3883,20 @@ public final class MainActivity extends Activity {
             return LocalTools.recallAnswer(db.recentMessages(8), text);
         }
         if (LocalTools.isGirlfriendNameQuestion(text)) {
-            java.util.List<String> memories = new java.util.ArrayList<>();
-            memories.addAll(db.searchOwnerMemories("여자친구", 20));
-            memories.addAll(db.searchOwnerMemories("여친", 20));
-            memories.addAll(db.searchOwnerMemories("", 200));
-            String name = LocalTools.girlfriendNameFromMemories(memories);
+            // 185 구조 개조(승운님 정정): 개인 정보를 코드에 넣지 않는다.
+            // 주인 기억 -> 전체 기억(미니앱·인수인계 포함) -> 최근 대화 순으로
+            // 실제로 검색해 찾은 이름만 답한다.
+            String name = findGirlfriendNameFromRecords();
+            boolean asksMine = text.contains("내 이름") || text.contains("나의 이름")
+                    || text.contains("내가 누구");
+            String owner = prefs.getString("owner_name", "").trim();
+            if (asksMine) {
+                String mine = owner.isEmpty() ? "아직 저장된 이름이 없어요"
+                        : "승운님 이름은 " + owner + "이에요";
+                return name != null
+                        ? "네, 기억해요, 승운님. " + mine + ", 여자친구 이름은 " + name + "이에요."
+                        : mine + ". 여자친구 이름은 기억에서 못 찾았어요, 승운님.";
+            }
             return name != null
                     ? "네, 기억해요, 승운님. 여자친구 이름은 " + name + "이에요."
                     : "여자친구 이름이 제 기억에 없어요, 승운님. 알려주시면 폰 안에만 기억해둘게요.";
@@ -4313,12 +4360,16 @@ public final class MainActivity extends Activity {
     /** 165: 여자친구 질문은 관련 기억을 먼저 주입한다(기억이 있어도 못 답하던 문제). */
     private List<String> memoriesFor(String userText, int max) {
         List<String> result = new java.util.ArrayList<>();
-        if (userText != null && (userText.contains("여자친구") || userText.contains("여친"))) {
-            for (String m : db.searchOwnerMemories("여자친구", 3)) {
-                if (!result.contains(m)) result.add(m);
-            }
-            for (String m : db.searchOwnerMemories("여친", 3)) {
-                if (!result.contains(m)) result.add(m);
+        if (userText != null && (userText.contains("여자친구") || userText.contains("여친")
+                || userText.contains("공주") || userText.contains("이름"))) {
+            // 185: 동의어 확장 + 전체 출처까지 찾아 프롬프트에 넣는다.
+            for (String q : new String[]{"여자친구", "여친", "공주", "이름"}) {
+                for (String m : db.searchOwnerMemories(q, 3)) {
+                    if (!result.contains(m)) result.add(m);
+                }
+                for (String m : db.searchAllMemories(q, 3)) {
+                    if (!result.contains(m)) result.add(m);
+                }
             }
         }
         for (String m : relevant(db.searchOwnerMemories("", 500), userText, max, true)) {
