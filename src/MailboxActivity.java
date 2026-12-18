@@ -111,12 +111,10 @@ public final class MailboxActivity extends Activity {
 
         connectButton = new Button(this);
         connectButton.setText(DevCollabSync.connected(this) ? "연결 바꾸기" : "연결하기");
-        UiTheme.warmSecondary(connectButton);
-        connectButton.setTextSize(12);
-        connectButton.setSingleLine(true);
+        styleCollabButton(connectButton, 13);
         connectButton.setOnClickListener(v -> showConnectDialog());
         titleRow.addView(connectButton, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)));
         root.addView(titleRow);
 
         TextView subtitle = new TextView(this);
@@ -147,15 +145,15 @@ public final class MailboxActivity extends Activity {
         actionRow.setPadding(0, dp(6), 0, 0);
         Button refresh = new Button(this);
         refresh.setText("지금 확인하기");
-        UiTheme.warmSecondary(refresh);
+        styleCollabButton(refresh, 14);
         refresh.setOnClickListener(v -> refresh(true));
-        actionRow.addView(refresh, new LinearLayout.LayoutParams(0, dp(36), 1f));
+        actionRow.addView(refresh, new LinearLayout.LayoutParams(0, dp(48), 1f));
         Button openGithub = new Button(this);
         openGithub.setText("GitHub에서 열기");
-        UiTheme.warmSecondary(openGithub);
+        styleCollabButton(openGithub, 14);
         openGithub.setOnClickListener(v -> openUrl(
                 "https://github.com/woon-cloud/cola-agent-dev/issues"));
-        LinearLayout.LayoutParams openParams = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        LinearLayout.LayoutParams openParams = new LinearLayout.LayoutParams(0, dp(48), 1f);
         openParams.leftMargin = dp(8);
         actionRow.addView(openGithub, openParams);
         root.addView(actionRow);
@@ -198,15 +196,31 @@ public final class MailboxActivity extends Activity {
         ownerSend.setTextSize(14);
         ownerSend.setSingleLine(true);
         ownerSend.setAllCaps(false);
+        ownerSend.setGravity(Gravity.CENTER);
+        ownerSend.setIncludeFontPadding(false);
+        ownerSend.setPadding(dp(14), 0, dp(14), 0);
+        ownerSend.setMinHeight(dp(52));
         ownerSend.setOnClickListener(v -> sendOwnerMessage());
-        LinearLayout.LayoutParams sendParams = new LinearLayout.LayoutParams(dp(78),
-                ViewGroup.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams sendParams = new LinearLayout.LayoutParams(dp(78), dp(52));
         sendParams.leftMargin = dp(8);
         inputRow.addView(ownerSend, sendParams);
         root.addView(inputRow);
 
         UiInsets.apply(root, 18, 24, 18, 12);
         setContentView(root);
+    }
+
+    // 195: warmSecondary의 위아래 패딩(12dp씩)이 고정 높이 버튼에서 글자를 잘라
+    // 패딩을 없애고 높이를 48dp로 확보해 글자가 온전히 보이게 한다.
+    private void styleCollabButton(Button button, float textSp) {
+        UiTheme.warmSecondary(button);
+        button.setTextSize(textSp);
+        button.setSingleLine(true);
+        button.setAllCaps(false);
+        button.setGravity(Gravity.CENTER);
+        button.setIncludeFontPadding(false);
+        button.setPadding(dp(14), 0, dp(14), 0);
+        button.setMinHeight(dp(48));
     }
 
     private void showConnectDialog() {
@@ -295,13 +309,13 @@ public final class MailboxActivity extends Activity {
         if (from > 0) {
             Button more = new Button(this);
             more.setText("이전 대화 " + from + "개 더 보기");
-            UiTheme.warmSecondary(more);
+            styleCollabButton(more, 14);
             more.setOnClickListener(v -> {
                 visibleLimit += PAGE;
                 render(false);
             });
             LinearLayout.LayoutParams moreParams = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
             moreParams.bottomMargin = dp(6);
             transcript.addView(more, moreParams);
         }
