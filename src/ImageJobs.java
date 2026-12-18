@@ -186,7 +186,7 @@ public final class ImageJobs {
                 cardId = WorkCards.create(db, title, detail);
             }
             // 실제 엔진이 도는 작업이라는 표시(완료 뒤 카드에 결과 요약이 보인다).
-            WorkCards.markToolExecuted(db, cardId, "이미지 엔진");
+            WorkCards.markToolAttempt(db, cardId, "이미지 엔진");
         } catch (Throwable ignored) {
         } finally {
             if (db != null) { try { db.close(); } catch (Throwable ignored) {} }
