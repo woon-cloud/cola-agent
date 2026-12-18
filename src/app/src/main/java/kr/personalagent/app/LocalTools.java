@@ -439,30 +439,53 @@ final class LocalTools {
     }
 
     /**
-     * 최근 대화에서 이름 근거를 찾는다. 콜라가 이름을 모른다고 묻고
-     * 사용자가 이름만 답한 흐름만 인정한다(186).
+     * 최근 대화에서 이름 근거를 찾는다. 이름 질문 맥락에서 사용자가
+     * 이름만 답한 흐름만 인정한다.
+     * 187 실기기 사례: 콜라가 이름을 잘못 답한 뒤 사용자가 이름만
+     * 정정했는데, "모른다"는 답 뒤가 아니라는 이유로 근거에서 빠져
+     * 저장했다고 말하고도 다음 질문에 못 찾았다. 질문·오답·저장 주장
+     * 어느 쪽이든 여자친구 이름 맥락이면 이름만 답한 정정을 인정한다.
+     * 콜라가 한 말 자체는 여전히 이름 근거가 아니다.
      */
     static String girlfriendNameFromRecentDialogue(List<String> messages) {
         if (messages == null) return null;
-        boolean agentAskedUnknown = false;
+        boolean nameContext = false;
         for (String message : messages) {
             if (message == null) continue;
             String line = message.trim();
-            if (line.startsWith("콜라:") || line.startsWith("agent:")) {
-                agentAskedUnknown = line.contains("여자친구")
-                        && (line.contains("기억에 없어") || line.contains("못 찾았")
-                        || line.contains("모르겠"));
+            boolean agentLine = line.startsWith("콜라:") || line.startsWith("agent:");
+            String body = line.startsWith("사용자:")
+                    ? line.substring("사용자:".length()).trim()
+                    : agentLine ? line.substring(line.indexOf(':') + 1).trim() : line;
+            if (agentLine) {
+                if (body.contains("여자친구") && body.contains("이름")) nameContext = true;
                 continue;
             }
-            if (agentAskedUnknown) {
-                String body = line.startsWith("사용자:")
-                        ? line.substring("사용자:".length()).trim() : line;
+            if (isGirlfriendNameQuestion(body)) {
+                nameContext = true;
+                continue;
+            }
+            if (nameContext) {
+                // 이름 맥락 바로 다음 사용자 발화만 정정으로 인정한다.
                 String name = bareNameReply(body);
                 if (name != null) return name;
-                agentAskedUnknown = false;
+                nameContext = false;
             }
         }
         return null;
+    }
+
+    /** 187: "저장했다며"처럼 저장 완료 주장을 따지는 발화인지 본다. */
+    static boolean isMemorySaveChallenge(String text) {
+        if (text == null) return false;
+        String c = compact(text);
+        boolean saveClaim = c.contains("저장했다") || c.contains("저장했잖")
+                || c.contains("기억장에저장") || c.contains("기억했다며")
+                || c.contains("기억한다며") || c.contains("기억해뒀다며")
+                || c.contains("저장완료했다며");
+        boolean challenge = c.contains("며") || c.contains("잖아") || c.contains("왜")
+                || c.contains("했는데") || c.contains("했잖");
+        return saveClaim && challenge;
     }
 
     // ── 긴 답 ─────────────────────────────────────────────────────────
