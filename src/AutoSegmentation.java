@@ -579,6 +579,13 @@ public final class AutoSegmentation {
                 }
             }
         }
+        // 181 피클 P0: fallback 팔짱 전완·목 띠 보호. 추정 마스크와
+        // 쐐기가 중심 bodySkin을 삼켜 180이 붕괴했다.
+        if (clothesFallback) {
+            ClothesFallback.protectFallback181(chosenMask,
+                    effectiveClothes, bodySkin, clothes, workW, workH,
+                    wedgeCx, trimmedFaceBox[2], trimmedJawY);
+        }
         // 가슴 밴드 지표. chestRun은 쐐기 구간(턱+2%h~+22%h)에서 얼굴 중심 x를
         // 포함하는 연속 마스크 구간의 폭 중앙값이다(107, 피클 측정 기준).
         int bandY0 = Math.max(0, Math.round(wedgeTop * workH));
