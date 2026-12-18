@@ -144,8 +144,26 @@ public final class WorkCards {
         db.updateMessage(id, card.toString());
     }
 
-    /** 187: 구조화된 도구 결과 기록. 검증 성공만 actualWork가 된다. */
+    /**
+     * 구형 오버로드. evidence가 없으므로 검증 성공으로 집계하지 않고
+     * 시도 기록만 남긴다(191 GPT 검토 필수수정 2).
+     */
     public static void recordToolResult(AgentDb db, long id, ToolLoop187.Result r) {
+        recordToolResult(db, id, r, null, null);
+    }
+
+    /**
+     * 191 A단계: StepVerdict와 경험 식별자를 함께 기록한다.
+     * attempts JSON에 필드만 추가하므로 기존 카드와 호환된다(없는 필드는 기본값).
+     * evidence는 실제 실행 결과 근거만 들어가며, 근거 없는 VERIFIED는 세지 않는다.
+     */
+    public static void recordToolResult(AgentDb db, long id, Verifier.StepVerdict v) {
+        if (v == null) return;
+        recordToolResult(db, id, v.toResult(), v, v.ids);
+    }
+
+    private static void recordToolResult(AgentDb db, long id, ToolLoop187.Result r,
+                                         Verifier.StepVerdict v, ExperienceIds ids) {
         if (id <= 0 || r == null) return;
         JSONObject card = read(db, id);
         try {
@@ -153,25 +171,53 @@ public final class WorkCards {
             if (attempts == null) attempts = new JSONArray();
             JSONObject a = new JSONObject();
             a.put("tool", r.tool); a.put("signature", r.signature);
-            a.put("risk", r.risk.name()); a.put("status", r.status.name());
+            // 191 GPT 검토 필수수정 2: StepVerdict(evidence) 없는 구형 호출은
+            // r.verified()여도 검증 성공으로 기록·집계하지 않는다.
+            boolean countedVerified = v != null && v.verified();
+            a.put("risk", r.risk.name());
+            a.put("status", r.verified() && !countedVerified
+                    ? ToolLoop187.Status.UNVERIFIED.name() : r.status.name());
             a.put("failure", r.failure.name()); a.put("retryable", r.retryable);
             a.put("at", System.currentTimeMillis());
+            if (ids != null) {
+                a.put("taskId", ids.taskId);
+                a.put("planId", ids.planId);
+                a.put("planVersion", ids.planVersion);
+                a.put("stepId", ids.stepId);
+                a.put("attemptNo", ids.attemptNo);
+                a.put("toolVersion", ids.toolVersion);
+                a.put("modelId", ids.modelId);
+                a.put("modelVersion", ids.modelVersion);
+                a.put("idempotencyKey", ids.idempotencyKey(r.signature));
+            }
+            if (v != null) {
+                a.put("evidence", v.evidence);
+                a.put("verifyMethod", v.verifyMethod.name());
+                a.put("verifiedAt", v.verifiedAt);
+                a.put("sideEffects", v.sideEffects);
+            }
             attempts.put(a);
             while (attempts.length() > 32) attempts.remove(0);
             card.put("attempts", attempts);
             card.put("toolCount", card.optInt("toolCount", 0) + 1);
             if (r.verified()) {
-                card.put("actualWork", true);
-                card.put("verifiedCount", card.optInt("verifiedCount", 0) + 1);
+                // evidence 있는 StepVerdict로 확인된 경우에만 실제 작업으로 센다.
+                if (countedVerified) {
+                    card.put("actualWork", true);
+                    card.put("verifiedCount", card.optInt("verifiedCount", 0) + 1);
+                }
             }
             if (r.tool != null && !r.tool.trim().isEmpty()) card.put("lastTool", r.tool.trim());
         } catch (Exception ignored) {}
         db.updateMessage(id, card.toString());
     }
 
-    /** 옛 호출 호환: 검증된 실행으로만 취급한다. 진행 표시는 markToolAttempt를 쓴다. */
+    /**
+     * 옛 호출 호환. 191부터 실제 실행 결과 근거가 없으므로 검증 완료로
+     * 세지 않고 시도 기록만 남긴다. 진행 표시는 markToolAttempt를 쓴다.
+     */
     public static void markToolExecuted(AgentDb db, long id, String toolName) {
-        recordToolResult(db, id, ToolLoop187.evaluate(toolName, "", "완료", true));
+        recordToolResult(db, id, Verifier.verify(null, toolName, "", "", ""));
     }
 
     public static boolean hasActualWork(AgentDb db, long id) {
