@@ -55,6 +55,7 @@ public final class WorkCards {
     public static boolean isTerminal(String status) {
         return "완료".equals(status) || "실패".equals(status) || "답변 완료".equals(status)
                 || "취소".equals(status) || "취소됨".equals(status) || "중단됨".equals(status)
+                || "확인 필요".equals(status)
                 || "건의".equals(status);
     }
 
@@ -79,6 +80,8 @@ public final class WorkCards {
             card.put("plan", "");
             card.put("actualWork", false);
             card.put("toolCount", 0);
+            card.put("verifiedCount", 0);
+            card.put("attempts", new JSONArray());
         } catch (Exception ignored) {}
         long cardId = db.addMessage("work", card.toString());
         if (cardId > 0) LIVE.add(cardId);
@@ -131,26 +134,64 @@ public final class WorkCards {
         db.updateMessage(id, card.toString());
     }
 
-    /** 실제 도구 실행이 있었을 때만 작업 완료로 표시하기 위한 기록. */
-    public static void markToolExecuted(AgentDb db, long id, String toolName) {
+    /** 187: 진행 표시용 시도 기록. actualWork를 올리지 않는다. */
+    public static void markToolAttempt(AgentDb db, long id, String toolName) {
         if (id <= 0) return;
         JSONObject card = read(db, id);
         try {
-            card.put("actualWork", true);
-            card.put("toolCount", card.optInt("toolCount", 0) + 1);
-            if (toolName != null && !toolName.trim().isEmpty()) {
-                card.put("lastTool", toolName.trim());
-            }
+            if (toolName != null && !toolName.trim().isEmpty()) card.put("lastTool", toolName.trim());
         } catch (Exception ignored) {}
         db.updateMessage(id, card.toString());
+    }
+
+    /** 187: 구조화된 도구 결과 기록. 검증 성공만 actualWork가 된다. */
+    public static void recordToolResult(AgentDb db, long id, ToolLoop187.Result r) {
+        if (id <= 0 || r == null) return;
+        JSONObject card = read(db, id);
+        try {
+            JSONArray attempts = card.optJSONArray("attempts");
+            if (attempts == null) attempts = new JSONArray();
+            JSONObject a = new JSONObject();
+            a.put("tool", r.tool); a.put("signature", r.signature);
+            a.put("risk", r.risk.name()); a.put("status", r.status.name());
+            a.put("failure", r.failure.name()); a.put("retryable", r.retryable);
+            a.put("at", System.currentTimeMillis());
+            attempts.put(a);
+            while (attempts.length() > 32) attempts.remove(0);
+            card.put("attempts", attempts);
+            card.put("toolCount", card.optInt("toolCount", 0) + 1);
+            if (r.verified()) {
+                card.put("actualWork", true);
+                card.put("verifiedCount", card.optInt("verifiedCount", 0) + 1);
+            }
+            if (r.tool != null && !r.tool.trim().isEmpty()) card.put("lastTool", r.tool.trim());
+        } catch (Exception ignored) {}
+        db.updateMessage(id, card.toString());
+    }
+
+    /** 옛 호출 호환: 검증된 실행으로만 취급한다. 진행 표시는 markToolAttempt를 쓴다. */
+    public static void markToolExecuted(AgentDb db, long id, String toolName) {
+        recordToolResult(db, id, ToolLoop187.evaluate(toolName, "", "완료", true));
     }
 
     public static boolean hasActualWork(AgentDb db, long id) {
         if (id <= 0) return false;
         JSONObject card = read(db, id);
-        return card.optBoolean("actualWork", false)
-                || card.optInt("toolCount", 0) > 0
-                || !card.optString("filePath", "").isEmpty();
+        if (!card.optString("filePath", "").isEmpty()) return true;
+        JSONArray attempts = card.optJSONArray("attempts");
+        if (attempts != null && attempts.length() > 0) {
+            return card.optInt("verifiedCount", 0) > 0;
+        }
+        // 187 이전 카드 호환
+        return card.optBoolean("actualWork", false) || card.optInt("toolCount", 0) > 0;
+    }
+
+    public static boolean hasUnverifiedAttempts(AgentDb db, long id) {
+        if (id <= 0) return false;
+        JSONObject card = read(db, id);
+        JSONArray attempts = card.optJSONArray("attempts");
+        return attempts != null && attempts.length() > 0
+                && card.optInt("verifiedCount", 0) == 0;
     }
 
     public static void setBrain(AgentDb db, long id, String brain) {
