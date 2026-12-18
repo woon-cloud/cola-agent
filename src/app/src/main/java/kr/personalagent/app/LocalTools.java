@@ -343,7 +343,8 @@ final class LocalTools {
     static boolean isGirlfriendNameQuestion(String text) {
         if (text == null) return false;
         String c = compact(text);
-        boolean who = c.contains("여자친구") || c.contains("여친");
+        boolean who = c.contains("여자친구") || c.contains("여친")
+                || c.contains("공주") || c.contains("그녀");
         boolean asks = c.contains("이름") || c.contains("누구") || c.contains("기억");
         return who && asks;
     }
@@ -360,6 +361,11 @@ final class LocalTools {
                 Pattern.compile("여자친구(?:의?\\s*이름)(?:은|는|이|가)?\\s*[:：]?\\s*([가-힣]{2,4}?)(?:이야|야|이다|입니다|이에요|예요|님)?(?:\\.|,|\\s|$)"),
                 Pattern.compile("여친(?:의?\\s*이름)(?:은|는|이|가)?\\s*[:：]?\\s*([가-힣]{2,4}?)(?:이야|야|이다|입니다|이에요|예요|님)?(?:\\.|,|\\s|$)"),
                 Pattern.compile("([가-힣]{2,4}?)(?:은|는|이|가)\\s*(?:내\\s*)?여자친구"),
+                // 185: 문구 형태가 달라도 찾게 일반 패턴을 넓힌다(정보 주입 아님).
+                Pattern.compile("여자친구\\s*(?:이름)?\\s*[:：]\\s*([가-힣]{2,4})"),
+                Pattern.compile("([가-힣]{2,4})\\s*공주(?:님)?(?:에게|한테|의|를|가|는|$)"),
+                Pattern.compile("내\\s*공주\\s*(?:이름은|이름이)?\\s*([가-힣]{2,4})"),
+                Pattern.compile("여자친구(?:는|가)?\\s+([가-힣]{2,4})(?:이야|야|이다|입니다|이에요|예요)"),
         };
         java.util.Set<String> stop = new java.util.HashSet<>(java.util.Arrays.asList(
                 "이름", "누구", "기억", "승운", "콜라", "공주", "사랑", "사람",
