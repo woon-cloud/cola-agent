@@ -39,6 +39,7 @@ public final class MailboxActivity extends Activity {
     private ScrollView scroll;
     private TextView statusView;
     private TextView workStatusView;
+    private Button workToggleButton;
     private Button connectButton;
     private EditText ownerInput;
     private Button ownerSend;
@@ -126,18 +127,44 @@ public final class MailboxActivity extends Activity {
         subtitle.setPadding(0, dp(2), 0, dp(6));
         root.addView(subtitle);
 
+        // 196: '접기/자세히'가 글자만이라 버튼으로 안 보인다는 실기기 피드백.
+        // 작업 카드 헤더에 테두리·배경 있는 실제 Button을 따로 표기한다.
+        LinearLayout workCard = new LinearLayout(this);
+        workCard.setOrientation(LinearLayout.VERTICAL);
+        workCard.setPadding(dp(12), dp(8), dp(12), dp(8));
+        workCard.setBackground(UiTheme.warmCard(this));
+
+        LinearLayout workHeader = new LinearLayout(this);
+        workHeader.setOrientation(LinearLayout.HORIZONTAL);
+        workHeader.setGravity(Gravity.CENTER_VERTICAL);
+        TextView workTitle = new TextView(this);
+        workTitle.setText("작업 진행");
+        workTitle.setTextSize(13);
+        workTitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        workTitle.setTextColor(UiTheme.CHAT_TEXT);
+        workHeader.addView(workTitle, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        workToggleButton = new Button(this);
+        workToggleButton.setText("자세히 보기 ▾");
+        styleWorkToggleButton(workToggleButton);
+        workToggleButton.setContentDescription("작업 진행 자세히 보기");
+        workToggleButton.setOnClickListener(v -> {
+            workExpanded = !workExpanded;
+            updateWorkStatus();
+        });
+        workHeader.addView(workToggleButton, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)));
+        workCard.addView(workHeader);
+
         workStatusView = new TextView(this);
         workStatusView.setTextSize(13);
         workStatusView.setTextColor(UiTheme.CHAT_TEXT);
         workStatusView.setLineSpacing(0, 1.35f);
-        workStatusView.setPadding(dp(12), dp(8), dp(12), dp(8));
-        workStatusView.setBackground(UiTheme.warmCard(this));
-        workStatusView.setContentDescription("작업 진행 요약. 눌러서 펼치거나 접기");
-        workStatusView.setOnClickListener(v -> {
-            workExpanded = !workExpanded;
-            updateWorkStatus();
-        });
-        root.addView(workStatusView, new LinearLayout.LayoutParams(
+        workStatusView.setPadding(0, dp(4), 0, 0);
+        workCard.addView(workStatusView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(workCard, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout actionRow = new LinearLayout(this);
@@ -223,6 +250,20 @@ public final class MailboxActivity extends Activity {
         button.setMinHeight(dp(48));
     }
 
+    // 196: 카드 바탕과 구분되는 알약 버튼(진한 표면 + 강조 테두리·글자)으로 표기한다.
+    private void styleWorkToggleButton(Button button) {
+        styleCollabButton(button, 13);
+        button.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        button.setTextColor(UiTheme.CHAT_ACCENT);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(999));
+        bg.setColor(UiTheme.CHAT_SURFACE_2);
+        bg.setStroke(dp(1), UiTheme.CHAT_ACCENT);
+        button.setBackground(bg);
+        button.setMinWidth(dp(112));
+        button.setMinHeight(dp(44));
+    }
+
     private void showConnectDialog() {
         EditText input = new EditText(this);
         input.setHint("cola-agent-dev 전용 토큰 붙여넣기");
@@ -283,6 +324,7 @@ public final class MailboxActivity extends Activity {
         transcript.removeAllViews();
         connectButton.setText(DevCollabSync.connected(this) ? "연결 바꾸기" : "연결하기");
         if (snapshot == null || snapshot.entries.isEmpty()) {
+            workToggleButton.setVisibility(View.GONE);
             workStatusView.setMaxLines(Integer.MAX_VALUE);
             workStatusView.setText(DevCollabSync.connected(this)
                     ? "작업 상태를 불러오는 중이에요."
@@ -344,15 +386,19 @@ public final class MailboxActivity extends Activity {
 
     private void updateWorkStatus() {
         if (snapshot == null || snapshot.entries.isEmpty()) return;
+        // 196: 접기/자세히는 본문 글자가 아니라 헤더의 실제 버튼에만 표기한다.
+        workToggleButton.setVisibility(View.VISIBLE);
+        workToggleButton.setText(workExpanded ? "접기 ▴" : "자세히 보기 ▾");
+        workToggleButton.setContentDescription(
+                workExpanded ? "작업 진행 접기" : "작업 진행 자세히 보기");
         if (workExpanded) {
             workStatusView.setMaxLines(Integer.MAX_VALUE);
-            workStatusView.setText("작업 진행 · 접기 ▴\n" + snapshot.statusLine()
-                    + workListText());
+            workStatusView.setText(snapshot.statusLine() + workListText());
         } else {
             String firstLine = snapshot.statusLine().split("\n", 2)[0];
             workStatusView.setMaxLines(2);
             workStatusView.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            workStatusView.setText("작업 진행 · " + firstLine + " · 자세히 ▾");
+            workStatusView.setText(firstLine);
         }
     }
 
