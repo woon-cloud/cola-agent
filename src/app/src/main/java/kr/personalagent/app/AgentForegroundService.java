@@ -411,7 +411,7 @@ public final class AgentForegroundService extends Service {
             boolean keepResume = false;
             try {
                 if (workId > 0) {
-                    WorkCards.markToolExecuted(db, workId, "사진 수정 중");
+                    WorkCards.markToolAttempt(db, workId, "사진 수정 중");
                     // 125: 중단됐던 카드를 다시 돌리면 경과 시간을 그대로 두지 않고 새로 잡는다.
                     if ("중단됨".equals(WorkCards.read(db, workId).optString("status", ""))) {
                         WorkCards.restart(db, workId, "중단된 사진 수정을 처음부터 다시 돌려요.");
