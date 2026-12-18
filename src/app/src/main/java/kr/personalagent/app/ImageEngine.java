@@ -566,6 +566,11 @@ public final class ImageEngine {
     /** 175: 하단피부 임계 초과 시 원본 복원 진단. */
     private static volatile String lastLowerGuardDiag = "";
     private static volatile String lastUpperGuardDiag = "";
+    private static volatile String lastPropGuardDiag = "";
+    /** 181: 옷 세그가 작아 몸통을 추정한 fallback 구도인지. */
+    private static boolean fallback181() {
+        return lastSegmentation != null && lastSegmentation.clothesFallback;
+    }
     /** 177: 흰 셔츠를 밝은 회색으로 되돌린 색 가드 진단. */
     private static volatile String lastColorGuardDiag = "";
     /** 163: 재시도 때만 CFG를 덮는다. 0이면 기본 규칙. */
@@ -1778,8 +1783,9 @@ public final class ImageEngine {
                         lower.contains("lace bra") || lower.contains("lace trim")
                                 || lower.contains("lace edge")
                                 || lower.contains("lace neckline"),
-                        clothesPx, pass2 && lastPass2Wide,
-                        lower.contains("three black stripes"));
+                        clothesPx, pass2 && lastPass2Wide && !fallback181(),
+                        lower.contains("three black stripes"),
+                        fallback181());
                 // 전부 피부라 바꾼 픽셀이 0이어도 스캐폴드는 성공이다.
                 if (counts[0] == 0 && (counts.length < 5 || counts[4] == 0)) {
                     counts = null;
@@ -1943,10 +1949,11 @@ public final class ImageEngine {
             long[] counts = RefRepaint.repaintUpperDark(px, maskPx,
                     clothesPx, hairPx, w, h, geom[0], geom[1], geom[2],
                     RefRepaint.fillColorFor(prompt), skin[0],
-                    RefDeepVPass.isShortSleeves(lower));
+                    RefDeepVPass.isShortSleeves(lower), fallback181());
             lastUpperGuardDiag = String.format(java.util.Locale.US,
-                    " · upperGuard176[회색%d·피부%d·검은비율%.1f%%]",
-                    counts[0], counts[1], counts[2] / 10.0);
+                    " · upperGuard176[회색%d·피부%d·검은비율%.1f%%%s]",
+                    counts[0], counts[1], counts[2] / 10.0,
+                    fallback181() ? "·fallback181약하게" : "");
             if (counts[0] + counts[1] == 0) return composited;
             Bitmap out = Bitmap.createBitmap(px, w, h,
                     Bitmap.Config.ARGB_8888);
@@ -2028,6 +2035,66 @@ public final class ImageEngine {
         }
     }
 
+    /** 181: finish 건너뜀 비트를 사람이 읽는 사유로 푼다. */
+    private static String skipReason181(long skip) {
+        if (skip == 0) return "";
+        StringBuilder b = new StringBuilder("·건너뜀사유:");
+        boolean first = true;
+        if ((skip & 1) != 0) { b.append("옷색표본부족"); first = false; }
+        if ((skip & 2) != 0) { if (!first) b.append('+'); b.append("중심폴백"); first = false; }
+        if ((skip & 4) != 0) { if (!first) b.append('+'); b.append("트림연속성부족"); first = false; }
+        if ((skip & 8) != 0) { if (!first) b.append('+'); b.append("소매밴드미탐지"); first = false; }
+        if ((skip & 16) != 0) { if (!first) b.append('+'); b.append("레이스행부족"); }
+        return b.toString();
+    }
+
+    /**
+     * 181: fallback 구도 소품·손·전완 원본 복원 적용. 마감 뒤
+     * 마지막에 걸어 finish가 컵·손 위에 칠한 것도 되돌린다.
+     * 회색 옷 참고 모드에서만(고채도 원본=소품 판정 전제).
+     */
+    private static Bitmap applyPropGuard181(Bitmap composited, Bitmap src,
+                                            Bitmap mask, String prompt) {
+        lastPropGuardDiag = "";
+        try {
+            if (!lastReferenceAsIs || !fallback181()
+                    || composited == null || src == null || mask == null
+                    || composited.getWidth() != src.getWidth()
+                    || composited.getHeight() != src.getHeight()
+                    || composited.getWidth() != mask.getWidth()
+                    || composited.getHeight() != mask.getHeight()) {
+                return composited;
+            }
+            String lower = prompt == null ? ""
+                    : prompt.toLowerCase(java.util.Locale.ROOT);
+            String color = RefDeepVPass.garmentColor(lower);
+            if (!color.contains("gray") && !color.contains("grey")
+                    && !color.contains("charcoal")) {
+                return composited;
+            }
+            float[] geom = scaffoldGeometry(src);
+            if (geom == null) return composited;
+            int w = composited.getWidth(), h = composited.getHeight();
+            int[] srcPx = new int[w * h];
+            int[] outPx = new int[w * h];
+            int[] maskPx = new int[w * h];
+            src.getPixels(srcPx, 0, w, 0, 0, w, h);
+            composited.getPixels(outPx, 0, w, 0, 0, w, h);
+            mask.getPixels(maskPx, 0, w, 0, 0, w, h);
+            long restored = RefRepaint.restoreProps181(srcPx, outPx,
+                    maskPx, w, h, geom[0], geom[1], geom[2]);
+            lastPropGuardDiag = String.format(java.util.Locale.US,
+                    " · propGuard181[복원%dpx]", restored);
+            if (restored == 0) return composited;
+            Bitmap out = Bitmap.createBitmap(outPx, w, h,
+                    Bitmap.Config.ARGB_8888);
+            recycleIfOther(composited, out);
+            return out;
+        } catch (Throwable e) {
+            return composited;
+        }
+    }
+
     /**
      * 172: 참고 모드 디테일 마감 적용. 프롬프트에 실제로 있는 디테일만
      * 입히고, 기하를 못 구하면 원본 그대로 돌려준다.
@@ -2094,7 +2161,8 @@ public final class ImageEngine {
                     counts.length > 10 ? counts[10] : -1,
                     counts.length > 11 ? counts[11] : -1,
                     counts.length > 12 ? counts[12] : -1,
-                    counts.length > 13 ? counts[13] : -1);
+                    counts.length > 13 ? counts[13] : -1)
+                    + skipReason181(counts.length > 5 ? counts[5] : 0);
             if (counts[0] + counts[1] + counts[2] + counts[3] == 0) {
                 return composited;
             }
@@ -2210,9 +2278,11 @@ public final class ImageEngine {
         // 168델타 P1④: 채택 판정은 V피부%·chestDark% 기준이다.
         double p2VSkin = metricDouble(p2Diag, "V피부%=");
         double p2ChestDark = metricDouble(p2Diag, "chestDark%=");
-        boolean adopt = RefDeepVPass.pass2AdoptFull(lastP1VSkin,
-                lastP1ChestDark, lastP1CleavDip, p2VSkin, p2ChestDark,
-                metricDouble(p2Diag, "cleavDip="));
+        boolean adopt = RefDeepVPass.pass2Adopt181(lastP1VSkin,
+                lastP1ChestDark, lastP1CleavDip, lastP1VOpen,
+                p2VSkin, p2ChestDark,
+                metricDouble(p2Diag, "cleavDip="),
+                metricDouble(p2Diag, "vOpen="));
         String label;
         if (Double.isNaN(lastP1VSkin) || Double.isNaN(p2VSkin)) {
             label = "·p2채택(지표비교불가)";
@@ -2269,6 +2339,10 @@ public final class ImageEngine {
         double p2VSkin = metricDouble(p2Diag, "V피부%=");
         double p2ChestDark = metricDouble(p2Diag, "chestDark%=");
         if (!refDeepV || Double.isNaN(p2VSkin) || Double.isNaN(p2ChestDark)
+                // 181: 이미 과열림(vOpen9.50)이면 더 강한 재시도는
+                // 붕괴를 키운다. p1/p2 채택 판정으로 바로 간다.
+                || RefDeepVPass.vOpenOverOpened(lastP1VOpen,
+                        metricDouble(p2Diag, "vOpen="))
                 || RefDeepVPass.metricsMeetFull(p2VSkin, p2ChestDark,
                         metricDouble(p2Diag, "cleavDip="))) {
             Bitmap chosen = choosePass2Result(p1, pass2, p1Diag, p2Diag);
@@ -2290,21 +2364,23 @@ public final class ImageEngine {
         String p2bDiag = stageDiag("p2b", src, pass2b);
         double p2bVSkin = metricDouble(p2bDiag, "V피부%=");
         double p2bChestDark = metricDouble(p2bDiag, "chestDark%=");
-        double score2 = RefDeepVPass.vSkinScore(p2VSkin, p2ChestDark);
-        double score2b = RefDeepVPass.vSkinScore(p2bVSkin, p2bChestDark);
-        // 171: 후보 비교에 cleavDip를 크게 반영(골 없는 판이 V피부만으로 이기지 않게).
         double cleav2 = metricDouble(p2Diag, "cleavDip=");
         double cleav2b = metricDouble(p2bDiag, "cleavDip=");
-        if (!Double.isNaN(cleav2)) score2 += cleav2 * 30.0;
-        if (!Double.isNaN(cleav2b)) score2b += cleav2b * 30.0;
+        // 171 cleav 반영 + 181 vOpen 과열림 벌점.
+        double score2 = RefDeepVPass.candidateScore181(p2VSkin,
+                p2ChestDark, cleav2, metricDouble(p2Diag, "vOpen="));
+        double score2b = RefDeepVPass.candidateScore181(p2bVSkin,
+                p2bChestDark, cleav2b, metricDouble(p2bDiag, "vOpen="));
         boolean bBetter = !Double.isNaN(score2b)
                 && (Double.isNaN(score2) || score2b > score2);
         Bitmap best = bBetter ? pass2b : pass2;
         double bestVSkin = bBetter ? p2bVSkin : p2VSkin;
         double bestChestDark = bBetter ? p2bChestDark : p2ChestDark;
-        boolean adopt = RefDeepVPass.pass2AdoptFull(lastP1VSkin,
-                lastP1ChestDark, lastP1CleavDip, bestVSkin, bestChestDark,
-                bBetter ? cleav2b : cleav2);
+        boolean adopt = RefDeepVPass.pass2Adopt181(lastP1VSkin,
+                lastP1ChestDark, lastP1CleavDip, lastP1VOpen,
+                bestVSkin, bestChestDark,
+                bBetter ? cleav2b : cleav2,
+                metricDouble(bBetter ? p2bDiag : p2Diag, "vOpen="));
         String label = (Double.isNaN(lastP1VSkin) || Double.isNaN(bestVSkin))
                 ? "·p2채택(지표비교불가)"
                 : String.format(java.util.Locale.US,
@@ -2603,6 +2679,8 @@ public final class ImageEngine {
                         composited = finishReferenceDetails(composited, src,
                                 useMask, prompt);
                     }
+                    composited = applyPropGuard181(composited, src,
+                            useMask, prompt);
                     // 완주 표기: 폴러 지연과 무관하게 스텝 완료를 확정한다
                     // (safeLevel 하향·스텝평균 기록의 완주 판정용).
                     if (lastProgressTotal > 0) lastProgressStep = lastProgressTotal;
@@ -2613,7 +2691,7 @@ public final class ImageEngine {
                     }
                     diagnosticContext = diagnosticContext + tokenDiag(prompt, negativePrompt)
                             + lastPass2Diag + lastLowerGuardDiag + lastUpperGuardDiag
-                            + lastColorGuardDiag + lastFinishDiag
+                            + lastColorGuardDiag + lastFinishDiag + lastPropGuardDiag
                             + genDeltaHair(src, composited);
                     lastDiagnostic = runDiagnostic();
                     return composited;
@@ -2738,11 +2816,13 @@ public final class ImageEngine {
                 composited2 = finishReferenceDetails(composited2, src,
                         useMask, prompt);
             }
+            composited2 = applyPropGuard181(composited2, src,
+                    useMask, prompt);
             if (lastProgressTotal > 0) lastProgressStep = lastProgressTotal;
             composited2 = trimBlackBorders(composited2);
             diagnosticContext = diagnosticContext + tokenDiag(prompt, negativePrompt)
                     + lastPass2Diag + lastLowerGuardDiag + lastUpperGuardDiag
-                    + lastColorGuardDiag + lastFinishDiag
+                    + lastColorGuardDiag + lastFinishDiag + lastPropGuardDiag
                     + genDeltaHair(src, composited2);
             lastDiagnostic = runDiagnostic();
             return composited2;
@@ -3110,8 +3190,15 @@ public final class ImageEngine {
             float bandTop = jaw + (refDeepVPass ? RefDeepVPass.BAND_TOP_OFFSET : 0.02f);
             float bandBottom = Math.min(1f, jaw + (refDeepVPass
                     ? RefDeepVPass.BAND_BOTTOM_OFFSET : 0.24f));
-            float halfTop = (refDeepVPass ? RefDeepVPass.BAND_HALF_TOP_FACEW : 0.42f) * fb[2];
-            float halfBottom = (refDeepVPass ? RefDeepVPass.BAND_HALF_BOTTOM_FACEW : 0.36f) * fb[2]; // 162 띠 하단 확장
+            // 181: fallback 구도는 띠를 좁혀 컵·전완·어깨를 덜 연다.
+            float halfTop = (refDeepVPass
+                    ? (fallback181() ? 0.32f
+                            : RefDeepVPass.BAND_HALF_TOP_FACEW)
+                    : 0.42f) * fb[2];
+            float halfBottom = (refDeepVPass
+                    ? (fallback181() ? 0.14f
+                            : RefDeepVPass.BAND_HALF_BOTTOM_FACEW)
+                    : 0.36f) * fb[2]; // 162 띠 하단 확장
             // 피클 14:15 재검산: side·캔버스 모두 448 고정으로 진짜 1:1.
             // 사진 자체가 448보다 작으면 side를 사진 크기로 줄이고
             // 캔버스도 side에 맞춰 확대·축소 없는 1:1을 유지한다.
@@ -3161,8 +3248,7 @@ public final class ImageEngine {
             int pass2Steps = refDeepVPass ? RefDeepVPass.PASS2_STEPS : 16;
             // 168: 재시도(attempt>=1)는 강도를 올려 같은 조건 반복을 피한다.
             float pass2Strength = refDeepVPass
-                    ? (attempt >= 1 ? RefDeepVPass.PASS2_ESCALATE_STRENGTH
-                            : RefDeepVPass.PASS2_STRENGTH)
+                    ? RefDeepVPass.pass2Strength181(fallback181(), attempt)
                     : 0.78f;
             // 진행 표시: 1패스 스텝 뒤에 이어 붙인다(실제 스텝은 강도만큼).
             progressStepOffset = firstSteps;
