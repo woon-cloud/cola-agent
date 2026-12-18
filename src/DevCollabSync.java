@@ -96,7 +96,8 @@ public final class DevCollabSync {
             if (!latestActivityAt.isEmpty()) {
                 out.append(" · 최근 활동 ").append(formatKst(latestActivityAt));
             }
-            if (!actionsSummary.isEmpty()) out.append("\n자동 검토: ").append(actionsSummary);
+            // GitHub Actions 실행 상태이며 GPT 예약 검토와 다른 시스템이다.
+            if (!actionsSummary.isEmpty()) out.append("\nGitHub Actions: ").append(actionsSummary);
             WorkItem latestPr = null;
             for (WorkItem item : workItems) {
                 if (item.pullRequest && (latestPr == null
@@ -261,8 +262,10 @@ public final class DevCollabSync {
                 if (prRes.ok() && item != null) {
                     JSONObject pr = new JSONObject(prRes.body);
                     item.draft = pr.optBoolean("draft", false);
-                    item.merged = pr.optBoolean("merged", false)
-                            || !pr.optString("merged_at", "").isEmpty();
+                    // merged_at이 JSON null이면 optString이 "null" 문자열을 돌려주므로
+                    // isNull로 먼저 가려 열린 PR이 병합으로 오판되지 않게 한다(194).
+                    item.merged = PrState.isMerged(pr.optBoolean("merged", false),
+                            pr.isNull("merged_at") ? null : pr.optString("merged_at", ""));
                     item.state = pr.optString("state", item.state);
                     JSONObject head = pr.optJSONObject("head");
                     String sha = head == null ? "" : head.optString("sha", "");
@@ -519,10 +522,7 @@ public final class DevCollabSync {
 
     public static String workStateLabel(WorkItem item) {
         if (item == null) return "";
-        if (item.merged) return "병합 완료";
-        if ("closed".equals(item.state)) return item.pullRequest ? "닫힘(미병합)" : "닫힘";
-        if (item.draft) return "초안 · 검토 전";
-        return item.pullRequest ? "열림 · 검토 중" : "진행 중";
+        return PrState.label(item.pullRequest, item.state, item.merged, item.draft);
     }
 
     public static String reviewLabel(String state) {
@@ -702,6 +702,8 @@ public final class DevCollabSync {
                 w.draft = item.optBoolean("draft", false);
                 w.merged = item.optBoolean("merged", false);
                 w.title = item.optString("title", ""); w.state = item.optString("state", "");
+                // 193 캐시에 잘못 저장된 열린 PR의 merged=true를 정리한다(194).
+                if ("open".equals(w.state)) w.merged = false;
                 w.updatedAt = item.optString("updatedAt", "");
                 w.url = item.optString("url", "");
                 w.reviewSummary = item.optString("reviewSummary", "");
