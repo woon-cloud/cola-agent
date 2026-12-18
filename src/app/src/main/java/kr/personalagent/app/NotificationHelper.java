@@ -12,6 +12,7 @@ public final class NotificationHelper {
     public static final String CHANNEL_AGENT = "agent";
     public static final String CHANNEL_SILENT = "agent_silent";
     public static final String CHANNEL_APPROVAL = "approval";
+    public static final String CHANNEL_WAKE = "wake_alarm";
     public static final int NOTIFICATION_SERVICE = 1001;
     /** 이미지 작업 전용 진행 알림. 일반 작업 알림(2001)과 분리해 채팅 작업이 끝나도 지워지지 않는다. */
     public static final int NOTIFICATION_IMAGE_PROGRESS = 2003;
@@ -34,6 +35,12 @@ public final class NotificationHelper {
                 CHANNEL_APPROVAL, "승인 요청", NotificationManager.IMPORTANCE_HIGH);
         approval.setDescription("중요한 행동을 실행하기 전에 주인의 승인을 요청합니다.");
         manager.createNotificationChannel(approval);
+        // 190 GPT 검토: 기상 예약 전용 채널. 생성 뒤 중요도·소리는 사용자가 바꾼 설정을 존중한다
+        // (createNotificationChannel 재호출은 기존 채널 설정을 덮지 않는다).
+        NotificationChannel wake = new NotificationChannel(
+                CHANNEL_WAKE, "기상·예약 알림", NotificationManager.IMPORTANCE_HIGH);
+        wake.setDescription("깨워달라는 예약과 시간 알림. 소리·진동은 여기서 바꿀 수 있어요.");
+        manager.createNotificationChannel(wake);
     }
 
     public static Notification serviceNotification(Context context, String text) {
@@ -52,11 +59,18 @@ public final class NotificationHelper {
     }
 
     public static void showResult(Context context, String title, String body) {
+        showResult(context, title, body, -1L, false);
+    }
+
+    /** 190: 예약 알림은 taskId 기반 ID로 서로 덮지 않고, 기상은 별도 채널을 쓴다. */
+    public static void showResult(Context context, String title, String body, long taskId, boolean wake) {
         ensureChannels(context);
         PendingIntent open = PendingIntent.getActivity(
-                context, 1, new Intent(context, MainActivity.class),
+                context, taskId > 0 ? Alarm190.notificationId(taskId) : 1,
+                new Intent(context, MainActivity.class),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        Notification notification = new Notification.Builder(context, CHANNEL_AGENT)
+        Notification notification = new Notification.Builder(context,
+                wake ? CHANNEL_WAKE : CHANNEL_AGENT)
                 .setSmallIcon(R.drawable.ic_launcher)
                 .setContentTitle(title)
                 .setContentText(body)
@@ -65,7 +79,7 @@ public final class NotificationHelper {
                 .setAutoCancel(true)
                 .build();
         NotificationManager manager = context.getSystemService(NotificationManager.class);
-        if (manager != null) manager.notify(2000, notification);
+        if (manager != null) manager.notify(taskId > 0 ? Alarm190.notificationId(taskId) : 2000, notification);
     }
 
     public static void showWork(Context context, String title, String body, long startMs) {
