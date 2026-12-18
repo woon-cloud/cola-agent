@@ -454,7 +454,10 @@ public final class RefRepaint {
                 boolean skinOrig = isSkinLikePixel(initPx[i]);
                 // 목·얼굴 쪽 피부만 보존한다. 몸통 중앙 아래 피부는
                 // 셔츠 밑단 자리라 옷으로 칠한다(크롭 씨앗 방지).
-                if (skinOrig && !inV && ny < jawY + 0.35f * faceH) {
+                // 182: fallback에서는 원본 피부(뻗은 팔·컵 든 손·목)를
+                // 스캐폴드가 덮지 않는다. 180 팔짱은 생성 붕괴였다.
+                if (skinOrig && !inV
+                        && (fallback181 || ny < jawY + 0.35f * faceH)) {
                     counts[4]++; continue;
                 }
                 int paint = tintCompressed(initPx[i], clothColor);
@@ -463,7 +466,8 @@ public final class RefRepaint {
                 // 허리·배까지 피부로 칠해 크롭탑을 씨앗으로 만들었다
                 // (169 베이지 크롭·배 노출). 전완은 소매 아래 구간만,
                 // 몸통 중앙(adx<=0.88얼굴폭)은 끝까지 옷으로 둔다.
-                if (shortSleeves && ny > forearmTop
+                // 182: fallback에서는 전완 피부존을 칠하지 않는다.
+                if (!fallback181 && shortSleeves && ny > forearmTop
                         && ny < jawY + 1.95f * faceH) {
                     float t = Math.min(1f, (ny - forearmTop) / (0.60f * faceH));
                     float outer = faceW * Math.max(0.88f, 1.05f - 0.17f * t);
@@ -774,7 +778,7 @@ public final class RefRepaint {
     /**
      * 181: fallback 구도 상단 가드. 180은 추정 옷 마스크 위에서
      * alpha0.78~0.94 평면 회색을 한 번에 덮어 네모 패치가 됐고
-     * (회색16275), 소매 아래 피부 칠(3244)이 팔짱 전완·컵 자리까지
+     * (회색16275), 소매 아래 피부 칠(3244)이 원본 팔·컵 자리까지
      * 닿았다. fallback에서는 alpha를 0.52로 제한하고 휘도 보존
      * tint(0.82~1.18)로 음영을 살리며, 후보 경계를 페더링하고,
      * 소매 아래 피부 칠은 하지 않는다(전완·컵 원본 유지 우선).
@@ -915,7 +919,7 @@ public final class RefRepaint {
 
     /**
      * 181: fallback 구도 소품·손·전완 원본 복원. 추정 사다리꼴은
-     * 컵·손·팔짱 전완까지 옷으로 포함해, 180에서 컵이 흰 덩어리로
+     * 컵·손·원본 팔까지 옷으로 포함해, 180에서 컵이 흰 덩어리로
      * 바뀌었다. 마스크 안쪽 옆 구역(adx>=0.28얼굴폭, 턱+0.45얼굴높이
      * 아래)에서 원본이 피부이거나 고채도(커피·배경색)인 픽셀은
      * 소품·팔로 보고 페더링해 원본으로 되돌린다. 회색 옷·검은
@@ -960,6 +964,24 @@ public final class RefRepaint {
             if (alpha >= 0.5f) restored++;
         }
         return restored;
+    }
+
+    /** 182: fallback 프롬프트에서 맨팔 유도 문구를 뺀다. */
+    public static String prompt182(String prompt, boolean fallback) {
+        if (!fallback || prompt == null) return prompt;
+        return prompt.replaceAll("(?i),?\\s*bare forearms\\b", "")
+                .replaceAll("(?i),?\\s*bare arms\\b", "")
+                .replaceAll(",\\s*,", ",").trim();
+    }
+
+    /** 182: fallback 네거티브에 없는 팔짱 생성 차단을 앞세운다. */
+    public static String negative182(String negative, boolean fallback) {
+        if (!fallback) return negative;
+        String add = "crossed arms, folded arms, arms crossed over chest";
+        if (negative == null || negative.trim().isEmpty()) return add;
+        if (negative.toLowerCase(java.util.Locale.ROOT)
+                .contains("crossed arms")) return negative;
+        return add + ", " + negative;
     }
 
     /** 177 밝은 회색 셔츠 목표 중앙휘도. 흰색으로 보이지 않되
