@@ -288,6 +288,52 @@ public class LocalBrain {
     // GPU 층 오프로드를 시도하고, 실패하면 CPU로 폴백한다. 네이티브 크래시가
     // 반복되면 표시 파일 카운터로 GPU를 끈다(Gemma 가드와 같은 방식).
     public static volatile String lastBackend = "";
+    // 184 엔진 업데이트: llama-android 6.1.0-SNAPSHOT(2026-11-15 고정 빌드,
+    // llama.cpp b12408). 정식 6.0.0(b11887)보다 새 엔진이지만 스냅샷임을
+    // 진단에 분명히 남긴다. 업스트림 v1.2.0(b13368)은 래퍼 정식/스냅샷에
+    // 아직 없어 포함되지 않았다.
+    public static final String ENGINE184_LABEL =
+            "llama-android 6.1.0-SNAPSHOT (llama.cpp b12408, 스냅샷)";
+    private static File engine184Marker(Context c) {
+        return new File(c.getFilesDir(), "engine184.trying");
+    }
+    public static boolean engine184Disabled(Context c) {
+        return c.getSharedPreferences("owner", Context.MODE_PRIVATE)
+                .getBoolean("engine184_disabled", false);
+    }
+    private static boolean engine184CrashChecked = false;
+    private static synchronized void checkEngine184Crash(Context c) {
+        if (engine184CrashChecked) return;
+        engine184CrashChecked = true;
+        try {
+            File marker = engine184Marker(c);
+            if (!marker.exists()) return;
+            marker.delete();
+            android.content.SharedPreferences prefs =
+                    c.getSharedPreferences("owner", Context.MODE_PRIVATE);
+            int count = prefs.getInt("engine184_crash_count", 0) + 1;
+            android.content.SharedPreferences.Editor e = prefs.edit()
+                    .putInt("engine184_crash_count", count);
+            // 로드 중 앱이 죽은 흔적이 2회면 폰 두뇌 엔진을 끄고
+            // 서버 두뇌·이미지 경로는 그대로 살린다(앱이 안 열리는 사태 방지).
+            if (count >= 2) e.putBoolean("engine184_disabled", true);
+            e.apply();
+        } catch (Throwable ignored) {}
+    }
+    private static void markEngine184Trying(Context c) {
+        engine184CrashChecked = true;
+        try {
+            File marker = engine184Marker(c);
+            if (!marker.exists()) {
+                try (FileOutputStream out = new FileOutputStream(marker)) {
+                    out.write(1);
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+    private static void clearEngine184Trying(Context c) {
+        try { engine184Marker(c).delete(); } catch (Throwable ignored) {}
+    }
     private static File gpuMarker(Context c) { return new File(c.getFilesDir(), "brain_gpu.trying"); }
     private static boolean gpuDisabled(Context c) {
         // 146: GPU(OpenCL) 시험은 기본 끔. 145 느림의 한 축일 수 있어 CPU 복원을 먼저 확인한다.
@@ -309,6 +355,12 @@ public class LocalBrain {
     }
     private static boolean gpuCrashChecked = false;
     private static void loadModel(Context c, File f) {
+        checkEngine184Crash(c);
+        if (engine184Disabled(c)) {
+            throw new IllegalStateException(
+                    "새 엔진 로드가 반복 실패해 폰 두뇌를 껐어요. 서버 두뇌로 답할게요.");
+        }
+        markEngine184Trying(c);
         // 140: 두뇌를 올리기 전에 놀고 있는 이미지 엔진을 내려 동시 상주를 막는다.
         ImageEngine.releaseNativeIfIdle();
         if (model != null && !f.getAbsolutePath().equals(loadedPath)) unload();
@@ -351,6 +403,8 @@ public class LocalBrain {
             lastBackend = "CPU";
             if (isGemma(f)) lastGemmaBackend = lastBackend;
         }
+        clearEngine184Trying(c);
+        lastBackend = lastBackend + " · 엔진184 " + ENGINE184_LABEL;
         loadedPath = f.getAbsolutePath();
         lastLoadMs = System.currentTimeMillis() - started;
     }
