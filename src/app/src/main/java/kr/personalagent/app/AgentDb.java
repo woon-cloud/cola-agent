@@ -327,6 +327,16 @@ public final class AgentDb extends SQLiteOpenHelper {
         return result;
     }
 
+    /**
+     * 185 구조 개조: 사실 질문용 전체 기억 검색. searchOwnerMemories는
+     * 우편함·인수인계·미니앱 출처를 빼서, 그쪽에만 적힌 사실(이름 등)을
+     * 영원히 못 찾았다. 사실 질문은 출처를 가리지 않고 찾되, 호출 쪽이
+     * 주인 기억을 먼저 본다.
+     */
+    public List<String> searchAllMemories(String query, int limit) {
+        return searchMemories(query, limit);
+    }
+
     /** 기억 수정: oldText를 포함하는 가장 최근 기억을 newText로 바꾼다. */
     public boolean updateMemoryBySearch(String oldText, String newText) {
         if (oldText == null || oldText.trim().isEmpty()
