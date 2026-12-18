@@ -30,30 +30,21 @@ public final class MailboxWorker {
     public static void checkAndReply(Context context) {
         Context app = context.getApplicationContext();
         if (!UserRules.bool(app, "mailbox_periodic_check", true)) return;
-        if (!SuggestionSync.connected(app)) return;
         SharedPreferences prefs = app.getSharedPreferences("owner", Context.MODE_PRIVATE);
         if (!NetworkStatus.isOnline(app)) {
             prefs.edit().putInt("mailbox_failures",
                     Math.min(4, prefs.getInt("mailbox_failures", 0) + 1)).apply();
             return;
         }
-        // v0.10.46(121): 우편함 5곳을 순서대로 받으면 최악 60초를 fetch에만 썼다.
-        // 먼저 병렬로 받아두고 처리는 순서대로 한다(답장 중복 방지 기록은 그대로).
-        java.util.Map<String, String> contents = prefetchAll(app);
-        int fresh = checkOwner(app, prefs, contents.get("owner"))
-                + checkOne(app, prefs, "Muse", contents.get("Muse"))
-                + checkOne(app, prefs, "pickle", contents.get("pickle"))
-                + checkOne(app, prefs, "cue", contents.get("cue"))
-                + checkOne(app, prefs, "clicki", contents.get("clicki"));
-        prefs.edit().putInt("mailbox_failures", 0).apply();
-        // 156: 30분 인사(maybePeriodicTalk) 제거. 새 글이 없어도 먼저 말 걸지 않는다.
-        // 무료 서버 한도는 승운님 대화에 쓰고, 콜라는 평소 읽기 전용으로 구경만 한다.
+        // 193: 기존 공개 우편함 확인·자동 답장을 중단한다.
+        // 비공개 cola-agent-dev의 새 글 수와 작업 상태만 갱신하고,
+        // 콜라가 임의로 댓글을 달거나 메인 채팅 말풍선을 쌓지 않는다.
+        DevCollabSync.Result result = DevCollabSync.fetchBlocking(app);
+        prefs.edit().putInt("mailbox_failures", result.error.isEmpty()
+                ? 0 : Math.min(4, prefs.getInt("mailbox_failures", 0) + 1)).apply();
         AgentDb pruneDb = new AgentDb(app);
         pruneDb.pruneOldRecords();
         pruneDb.close();
-        // 새 메시지가 있을 때만 전체 기록을 로컬 DB에 동기화한다.
-        // 변경이 없으면 여기서 바로 끝나 배터리를 아낀다.
-        if (fresh > 0) MailboxArchive.sync(app);
     }
 
     /** 우편함 5곳을 병렬로 받는다. 각 fetch는 자체 스레드+12초 상한을 가진다. */
