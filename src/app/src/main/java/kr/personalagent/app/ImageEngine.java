@@ -573,6 +573,14 @@ public final class ImageEngine {
     }
     /** 177: 흰 셔츠를 밝은 회색으로 되돌린 색 가드 진단. */
     private static volatile String lastColorGuardDiag = "";
+    /** 198: 후처리 단계별 진단(scaffold→upper→color→finish) 숫자만. */
+    private static volatile String lastPostDiag198 = "";
+    private static volatile long postMs198 = 0L;
+    /** 198: 패스별 샘플링 호출 횟수·실측 시간(펩시 제안). */
+    private static volatile int pass1Calls198 = 0;
+    private static volatile int pass2Calls198 = 0;
+    private static volatile long pass1Ms198 = 0L;
+    private static volatile long pass2Ms198 = 0L;
     /** 163: 재시도 때만 CFG를 덮는다. 0이면 기본 규칙. */
     private static volatile float cfgOverride = 0f;
     /** 전용 이미지 JNI 컨텍스트 핸들. 0이면 없음. */
@@ -958,6 +966,12 @@ public final class ImageEngine {
         lastRefMaskShrinkPct = -1f;
         lastStepSecDiag = "";
         lastPass2ScaffoldDiag = "";
+        lastPostDiag198 = "";
+        postMs198 = 0L;
+        pass1Calls198 = 0;
+        pass2Calls198 = 0;
+        pass1Ms198 = 0L;
+        pass2Ms198 = 0L;
         cfgOverride = 0f;
         long token = generationToken.incrementAndGet();
         generating = true;
@@ -1752,6 +1766,9 @@ public final class ImageEngine {
             int[] maskPx = new int[w * h];
             init.getPixels(initPx, 0, w, 0, 0, w, h);
             mask.getPixels(maskPx, 0, w, 0, 0, w, h);
+            // 198: scaffold 단계 전후 계측용 스냅샷(기기 내부 비교만).
+            int[] beforePx198 = initPx.clone();
+            long scaffoldT0198 = System.currentTimeMillis();
             int[] clothesPx = null;
             if (clothes != null && clothes.getWidth() == w
                     && clothes.getHeight() == h) {
@@ -1835,10 +1852,86 @@ public final class ImageEngine {
                         fill & 0xFFFFFF,
                         changed * 100.0 / Math.max(1, w * h)) + lastRepaintDiag;
             }
+            try {
+                lastPostDiag198 = lastPostDiag198 + " · post198:"
+                        + PostDiag198.format(
+                                pass2 ? "scaffoldFillP2" : "scaffoldFill",
+                                PostDiag198.compare(beforePx198, initPx,
+                                        maskPx, w, h),
+                                Math.max(0L, System.currentTimeMillis()
+                                        - scaffoldT0198));
+            } catch (Throwable ignored) {}
             return Bitmap.createBitmap(initPx, w, h, Bitmap.Config.ARGB_8888);
         } catch (Throwable e) {
             return init;
         }
+    }
+
+    /** 198: 단계 전후 픽셀을 기기 내부에서만 비교해 숫자만 남긴다. */
+    private static Bitmap diagStage198(String stage, Bitmap before,
+                                       Bitmap mask, boolean post,
+                                       java.util.function.Supplier<Bitmap> run) {
+        int[] beforePx = null;
+        int[] maskPx = null;
+        int w = 0, h = 0;
+        try {
+            if (before != null && mask != null
+                    && before.getWidth() == mask.getWidth()
+                    && before.getHeight() == mask.getHeight()) {
+                w = before.getWidth(); h = before.getHeight();
+                beforePx = new int[w * h];
+                maskPx = new int[w * h];
+                before.getPixels(beforePx, 0, w, 0, 0, w, h);
+                mask.getPixels(maskPx, 0, w, 0, 0, w, h);
+            }
+        } catch (Throwable ignored) { beforePx = null; }
+        long t0 = System.currentTimeMillis();
+        Bitmap out = run.get();
+        long ms = Math.max(0L, System.currentTimeMillis() - t0);
+        if (post) postMs198 += ms;
+        try {
+            PostDiag198.Metrics m = null;
+            if (beforePx != null && out != null
+                    && out.getWidth() == w && out.getHeight() == h) {
+                int[] afterPx = new int[w * h];
+                out.getPixels(afterPx, 0, w, 0, 0, w, h);
+                m = PostDiag198.compare(beforePx, afterPx, maskPx, w, h);
+            }
+            lastPostDiag198 = lastPostDiag198 + " · post198:"
+                    + PostDiag198.format(stage, m, ms);
+        } catch (Throwable ignored) {}
+        return out;
+    }
+
+    /** 198: 후처리 순서·동작은 그대로, 단계별 계측만 감싼다. */
+    private static Bitmap applyPost198(Bitmap composited, Bitmap src,
+                                       Bitmap mask, String prompt) {
+        final Bitmap b0 = composited;
+        composited = diagStage198("lowerGuard175", b0, mask, true,
+                () -> applyLowerSkinGuard(b0, src));
+        final Bitmap b1 = composited;
+        composited = diagStage198("upperGuard176", b1, mask, true,
+                () -> applyUpperDarkGuard(b1, src, mask, prompt));
+        final Bitmap b2 = composited;
+        composited = diagStage198("colorGuard177", b2, mask, true,
+                () -> applyColorGuard(b2, src, mask, prompt));
+        if (lastReferenceAsIs) {
+            final Bitmap b3 = composited;
+            composited = diagStage198("finish173", b3, mask, true,
+                    () -> finishReferenceDetails(b3, src, mask, prompt));
+        }
+        final Bitmap b4 = composited;
+        composited = diagStage198("propGuard181", b4, mask, true,
+                () -> applyPropGuard181(b4, src, mask, prompt));
+        return composited;
+    }
+
+    /** 198: 패스별 호출·시간 + 후처리 총시간 한 줄. */
+    private static String passDiag198() {
+        return String.format(java.util.Locale.US,
+                " · pass198[p1호출%d·%.1f초·p2호출%d·%.1f초·후처리%dms]",
+                pass1Calls198, pass1Ms198 / 1000.0,
+                pass2Calls198, pass2Ms198 / 1000.0, postMs198);
     }
 
     /**
@@ -2677,16 +2770,7 @@ public final class ImageEngine {
                     // 172: 참고 모드 디테일 마감. 토큰·씨앗으로 안 살아난
                     // 이중트림·흰 단추·소매 3줄·레이스를 마스크 안 옷
                     // 픽셀에만 입힌다(RefRepaint.finishDetails).
-                    composited = applyLowerSkinGuard(composited, src);
-                    composited = applyUpperDarkGuard(composited, src,
-                            useMask, prompt);
-                    composited = applyColorGuard(composited, src,
-                            useMask, prompt);
-                    if (lastReferenceAsIs) {
-                        composited = finishReferenceDetails(composited, src,
-                                useMask, prompt);
-                    }
-                    composited = applyPropGuard181(composited, src,
+                    composited = applyPost198(composited, src,
                             useMask, prompt);
                     // 완주 표기: 폴러 지연과 무관하게 스텝 완료를 확정한다
                     // (safeLevel 하향·스텝평균 기록의 완주 판정용).
@@ -2699,6 +2783,7 @@ public final class ImageEngine {
                     diagnosticContext = diagnosticContext + tokenDiag(prompt, negativePrompt)
                             + lastPass2Diag + lastLowerGuardDiag + lastUpperGuardDiag
                             + lastColorGuardDiag + lastFinishDiag + lastPropGuardDiag
+                            + lastPostDiag198 + passDiag198()
                             + genDeltaHair(src, composited);
                     lastDiagnostic = runDiagnostic();
                     return composited;
@@ -2757,6 +2842,7 @@ public final class ImageEngine {
                 final String enginePrompt = prompt;
                 final String engineNegative = negativePrompt;
                 nativeStartMs = System.currentTimeMillis();
+                pass1Calls198++;
                 out = AdultOutfitIntent.runEngineIfAllowed(enginePrompt,
                         () -> NativeSd.nativeInpaint(handle, enginePrompt,
                                 engineNegative == null ? "" : engineNegative, rgb, maskGray,
@@ -2768,6 +2854,8 @@ public final class ImageEngine {
                 if (generationToken.get() != token) throw e;
                 inpaintError = e.getMessage() == null ? "" : e.getMessage();
             }
+            pass1Ms198 += Math.max(0L,
+                    System.currentTimeMillis() - nativeStartMs);
             checkToken(token);
             if (out == null || out.length != size * size * 3) {
                 // 인페인팅 모델이 안 열리거나 실패하면 파란 블러 같은 결과를
@@ -2815,22 +2903,14 @@ public final class ImageEngine {
             composited2 = runPass2WithEscalation(context, composited2,
                     src, useMask, prompt, negativePrompt, token,
                     cropSize, steps, keepFace, detailPass);
-            composited2 = applyLowerSkinGuard(composited2, src);
-            composited2 = applyUpperDarkGuard(composited2, src,
-                    useMask, prompt);
-            composited2 = applyColorGuard(composited2, src,
-                    useMask, prompt);
-            if (lastReferenceAsIs) {
-                composited2 = finishReferenceDetails(composited2, src,
-                        useMask, prompt);
-            }
-            composited2 = applyPropGuard181(composited2, src,
+            composited2 = applyPost198(composited2, src,
                     useMask, prompt);
             if (lastProgressTotal > 0) lastProgressStep = lastProgressTotal;
             composited2 = trimBlackBorders(composited2);
             diagnosticContext = diagnosticContext + tokenDiag(prompt, negativePrompt)
                     + lastPass2Diag + lastLowerGuardDiag + lastUpperGuardDiag
                     + lastColorGuardDiag + lastFinishDiag + lastPropGuardDiag
+                    + lastPostDiag198 + passDiag198()
                     + genDeltaHair(src, composited2);
             lastDiagnostic = runDiagnostic();
             return composited2;
@@ -3032,6 +3112,7 @@ public final class ImageEngine {
                 markSamplingStart(token);
             }
             long nativeStartMs = System.currentTimeMillis();
+            if (secondPass) pass2Calls198++; else pass1Calls198++;
             byte[] out = AdultOutfitIntent.runEngineIfAllowed(prompt,
                     () -> NativeSd.nativeInpaint(handle, prompt,
                             negativePrompt == null ? "" : negativePrompt, rgb, maskGray,
@@ -3039,6 +3120,13 @@ public final class ImageEngine {
                             steps, cfgOverride > 0f ? cfgOverride
                                     : lastReferenceAsIs ? RefDeepVPass.REF_CFG : 8.5f,
                             nextSeed(secondPass)));
+            if (secondPass) {
+                pass2Ms198 += Math.max(0L,
+                        System.currentTimeMillis() - nativeStartMs);
+            } else {
+                pass1Ms198 += Math.max(0L,
+                        System.currentTimeMillis() - nativeStartMs);
+            }
             checkToken(token);
             if (out == null || out.length != cropSize * cropSize * 3) {
                 return null;
