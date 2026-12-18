@@ -204,6 +204,59 @@ public final class RefRepaint {
     }
 
     /**
+     * 200: scaffold 옷 영역 전용 질감 tint. 198 실기기에서 scaffoldFill
+     * 평탄 비율이 18.7→79.9%로 뛰어 압축 tint(0.94~1.06)가 init을
+     * 거의 단색으로 만드는 것이 평면 패치의 주범으로 좁혀졌다.
+     * 원본 절대 휘도를 옮기면 검은 원본 옷 자리가 다시 어두워지므로,
+     * 국소 고역통과(픽셀 휘도-주변 평균 휘도)만 목표색에 얹는다.
+     * 큰 색 영역은 평균에 흡수돼 사라지고 주름·명암 질감만 남는다.
+     * 배율은 ±25%로 상한을 둔다.
+     */
+    public static int tintWithLocalTexture(int targetColor, int highPass) {
+        int hp = Math.max(-72, Math.min(72, highPass));
+        float factor = 1.0f + hp / 288.0f;
+        int r = Math.min(255, Math.round(((targetColor >> 16) & 0xFF) * factor));
+        int g = Math.min(255, Math.round(((targetColor >> 8) & 0xFF) * factor));
+        int b = Math.min(255, Math.round((targetColor & 0xFF) * factor));
+        return rgb(r, g, b);
+    }
+
+    private static int lum200(int pixel) {
+        return ((((pixel >> 16) & 0xFF) * 77
+                + ((pixel >> 8) & 0xFF) * 151
+                + (pixel & 0xFF) * 28) >> 8);
+    }
+
+    /** 200: 휘도 고역통과 맵(적분영상 박스 블러 차감). 실패하면 null. */
+    public static int[] highPassLuminance(int[] px, int w, int h) {
+        if (px == null || w <= 0 || h <= 0 || px.length != w * h) return null;
+        int radius = Math.max(4, Math.min(12, w / 56));
+        long[] integral = new long[(w + 1) * (h + 1)];
+        for (int y = 0; y < h; y++) {
+            long rowSum = 0;
+            for (int x = 0; x < w; x++) {
+                rowSum += lum200(px[y * w + x]);
+                integral[(y + 1) * (w + 1) + x + 1] =
+                        integral[y * (w + 1) + x + 1] + rowSum;
+            }
+        }
+        int[] hp = new int[w * h];
+        for (int y = 0; y < h; y++) {
+            int y0 = Math.max(0, y - radius), y1 = Math.min(h, y + radius + 1);
+            for (int x = 0; x < w; x++) {
+                int x0 = Math.max(0, x - radius), x1 = Math.min(w, x + radius + 1);
+                long sum = integral[y1 * (w + 1) + x1]
+                        - integral[y0 * (w + 1) + x1]
+                        - integral[y1 * (w + 1) + x0]
+                        + integral[y0 * (w + 1) + x0];
+                int mean = (int) (sum / Math.max(1, (x1 - x0) * (y1 - y0)));
+                hp[y * w + x] = lum200(px[y * w + x]) - mean;
+            }
+        }
+        return hp;
+    }
+
+    /**
      * 168: V 피부 음영. 평평한 피부색 삼각형만 칠하면 모델이 가슴골
      * 그림자를 발명해야 해서 167 cleavDip=0.36(중심이 양옆보다 밝음)이
      * 됐다. 중심선에 좁고 부드러운 그림자 골을 미리 칠하고 양옆을
@@ -444,6 +497,8 @@ public final class RefRepaint {
         float buttonRPx = Math.max(3.0f, w * 0.013f);
         int buttonColor = rgb(238, 238, 235);
         int laceColor = rgb(205, 200, 205); // 169: 참고 레이스는 밝은색
+        // 200: 옷 영역 질감용 고역통과 맵(칠하기 전 원본 기준).
+        int[] highPass200 = highPassLuminance(initPx, w, h);
         for (int y = 0; y < h; y++) {
             float ny = (y + 0.5f) / h;
             for (int x = 0; x < w; x++) {
@@ -468,7 +523,9 @@ public final class RefRepaint {
                         && (fallback181 || ny < jawY + 0.35f * faceH)) {
                     counts[4]++; continue;
                 }
-                int paint = tintCompressed(initPx[i], clothColor);
+                int paint = highPass200 != null
+                        ? tintWithLocalTexture(clothColor, highPass200[i])
+                        : tintCompressed(initPx[i], clothColor);
                 int zone = 0;
                 // 170: 전완 피부존이 아래로 갈수록 안쪽으로 좁아져
                 // 허리·배까지 피부로 칠해 크롭탑을 씨앗으로 만들었다
@@ -544,7 +601,12 @@ public final class RefRepaint {
                         float band = rel * 3f;
                         float frac = band - (float) Math.floor(band);
                         if (frac < 0.30f) { paint = trimColor; zone = 3; }
-                        else { paint = tintCompressed(initPx[i], clothColor); }
+                        else {
+                            paint = highPass200 != null
+                                    ? tintWithLocalTexture(clothColor,
+                                            highPass200[i])
+                                    : tintCompressed(initPx[i], clothColor);
+                        }
                     }
                 }
                 if (skinOrig && zone == 0 && adx > 0.95f * faceW
