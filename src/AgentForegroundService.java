@@ -573,7 +573,8 @@ public final class AgentForegroundService extends Service {
             // 190: '콜라 작업 완료'만 뜨지 않게 실제 예약 제목·시각을 표시한다.
             NotificationHelper.showResult(this,
                     Alarm190.notificationTitle(title, body, success),
-                    Alarm190.notificationBody(title, body, runAt, result, success));
+                    Alarm190.notificationBody(title, body, runAt, result, success),
+                    taskId, Alarm190.isWakeTask(title, body));
             finishJob(startId);
         }).start();
     }
