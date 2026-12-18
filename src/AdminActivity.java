@@ -67,6 +67,7 @@ public final class AdminActivity extends Activity {
     private TextView chainValue;
     private TextView roleValue;
     private TextView suggestionValue;
+    private TextView devCollabValue;
     private TextView batteryValue;
     private TextView installValue;
     private TextView exactAlarmValue;
@@ -311,7 +312,7 @@ public final class AdminActivity extends Activity {
         // (c) 자동 스위치 — 138: 실제로 동작하지 않던 껍데기 토글 2개는 뺐다.
         groupCaption(card, "자동");
         switchRow(card, "아침 브리핑 먼저 챙기기", null, "rule_morning_briefing", true, null);
-        switchRow(card, "비서 단톡방 주기 확인 (5분마다)", null, "mailbox_periodic_check", true,
+        switchRow(card, "GPT·Muse 협업 주기 확인 (5분마다)", null, "mailbox_periodic_check", true,
                 (button, on) -> {
                     if (on) Scheduler.scheduleMailboxCheck(this);
                     else Scheduler.cancelMailboxCheck(this);
@@ -420,6 +421,7 @@ public final class AdminActivity extends Activity {
 
         groupCaption(advancedBody, "연결 · 권한");
         suggestionValue = navRowValue(advancedBody, "건의 연결", this::showTokenDialog);
+        devCollabValue = navRowValue(advancedBody, "GPT·Muse 협업 연결", this::showDevTokenDialog);
         batteryValue = navRowValue(advancedBody, "항상 깨어 있기", () -> {
             try {
                 Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
@@ -557,6 +559,9 @@ public final class AdminActivity extends Activity {
         if (roleValue != null) roleValue.setText(ServerBrain.roleSummary(this));
         if (suggestionValue != null) {
             suggestionValue.setText(SuggestionSync.connected(this) ? "연결됨" : "연결하기");
+        }
+        if (devCollabValue != null) {
+            devCollabValue.setText(DevCollabSync.connected(this) ? "연결됨" : "연결하기");
         }
         PowerManager power = getSystemService(PowerManager.class);
         AlarmManager alarm = getSystemService(AlarmManager.class);
@@ -1059,6 +1064,31 @@ public final class AdminActivity extends Activity {
                     if (value.isEmpty()) return;
                     SuggestionSync.saveToken(this, value);
                     Toast.makeText(this, "건의 연결됐어요.", Toast.LENGTH_SHORT).show();
+                    refresh();
+                })
+                .setNegativeButton("취소", null)
+                .show();
+    }
+
+    private void showDevTokenDialog() {
+        EditText input = new EditText(this);
+        input.setHint("cola-agent-dev 전용 토큰 붙여넣기");
+        input.setSingleLine(true);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        noAutofill(input);
+        UiTheme.warmInput(input);
+        new AlertDialog.Builder(this)
+                .setTitle("GPT·Muse 협업 연결하기")
+                .setMessage("cola-agent-dev 저장소만 선택한 전용 토큰을 넣어주세요. "
+                        + "Issues·Pull requests 읽기/쓰기, Actions 읽기 권한이면 돼요. "
+                        + "기존 건의 연결은 바꾸지 않고, 토큰은 이 휴대폰 안에만 저장돼요.")
+                .setView(input)
+                .setPositiveButton("연결", (dialog, which) -> {
+                    String value = input.getText().toString().trim();
+                    if (value.isEmpty()) return;
+                    DevCollabSync.saveToken(this, value);
+                    Toast.makeText(this, "GPT·Muse 협업 연결을 저장했어요.", Toast.LENGTH_SHORT).show();
                     refresh();
                 })
                 .setNegativeButton("취소", null)
