@@ -270,8 +270,31 @@ public final class AgentDb extends SQLiteOpenHelper {
         values.put("source", source);
         values.put("created_at", System.currentTimeMillis());
         long id = getWritableDatabase().insert("memories", null, values);
-        audit("memory_saved", body);
+        if (id > 0) audit("memory_saved", body);
         return id;
+    }
+
+    /**
+     * 187 거짓 완료 차단: 저장했다고 말하기 전에 같은 기억 행을 DB에서
+     * 다시 읽어 확인한다. insert 반환값만으로 완료를 말하지 않는다.
+     */
+    public boolean verifyMemorySaved(String body) {
+        if (body == null || body.trim().isEmpty()) return false;
+        String normalized = body.replaceAll("\\s+", "");
+        try (Cursor cursor = getReadableDatabase().query(
+                "memories", new String[]{"body"}, null, null, null, null, "id DESC", "500")) {
+            while (cursor.moveToNext()) {
+                String existing = cursor.getString(0);
+                if (existing != null
+                        && existing.replaceAll("\\s+", "").equals(normalized)) return true;
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    /** 187: 저장 + 재읽기 검증까지 끝난 경우에만 true. */
+    public boolean addMemoryVerified(String body, String source) {
+        return addMemory(body, source) > 0 && verifyMemorySaved(body);
     }
 
     public List<String> recentMemories(int limit) {
