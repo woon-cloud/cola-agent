@@ -378,6 +378,23 @@ public final class RefRepaint {
                                   boolean whiteButtons, boolean laceBra,
                                   int[] clothesPx, boolean vWide,
                                   boolean cuffStripes) {
+        return scaffold(initPx, maskPx, w, h, clothColor, skinColor,
+                cx, jawY, faceW, shortSleeves, deepV, buttonShirt,
+                stripeTrim, whiteButtons, laceBra, clothesPx, vWide,
+                cuffStripes, false);
+    }
+
+    /** 181: fallback 구도에서는 V 쐐기를 좁고 얕게 심는다.
+     *  180은 scaffoldFill64%인 추정 구도에서 넓은 V 씨앗+강한
+     *  pass2가 가슴 과노출·과열림(vOpen2.57)으로 이어졌다. */
+    public static long[] scaffold(int[] initPx, int[] maskPx, int w, int h,
+                                  int clothColor, int skinColor,
+                                  float cx, float jawY, float faceW,
+                                  boolean shortSleeves, boolean deepV,
+                                  boolean buttonShirt, boolean stripeTrim,
+                                  boolean whiteButtons, boolean laceBra,
+                                  int[] clothesPx, boolean vWide,
+                                  boolean cuffStripes, boolean fallback181) {
         long[] counts = new long[7];
         if (initPx == null || maskPx == null || w <= 0 || h <= 0
                 || initPx.length != w * h || maskPx.length != w * h
@@ -394,8 +411,10 @@ public final class RefRepaint {
         // 깊이 1.00→1.15×얼굴폭. 마스크 안쪽만 칠하므로 얼굴·머리
         // 보호는 마스크 쪽(168 hair 보호)이 맡는다.
         float vTop = jawY + 0.02f * faceH;
-        float vApex = jawY + (vWide ? 1.30f : deepV ? 1.15f : 1.00f) * faceH;
-        float vHalfTop = (vWide ? 0.38f : 0.34f) * faceW;
+        float vApex = jawY + (fallback181 ? 1.02f
+                : vWide ? 1.30f : deepV ? 1.15f : 1.00f) * faceH;
+        float vHalfTop = (fallback181 ? 0.26f
+                : vWide ? 0.38f : 0.34f) * faceW;
         boolean hasClothes = clothesPx != null && clothesPx.length == w * h;
         // 176: 전완 피부존이 jaw+0.55×얼굴높이부터 시작해 상완까지
         // 피부로 칠했고, 그 위 소매 캡은 마스크 밖이라 검은 레이스
@@ -543,12 +562,23 @@ public final class RefRepaint {
     public static long seedCleavageV(int[] initPx, int w, int h, int skinColor,
                                      float cx, float jawY, float faceW,
                                      boolean wide, boolean laceBra) {
+        return seedCleavageV(initPx, w, h, skinColor, cx, jawY, faceW,
+                wide, laceBra, false);
+    }
+
+    /** 181: fallback에서는 pass2 V 씨앗도 좁고 얕게. */
+    public static long seedCleavageV(int[] initPx, int w, int h, int skinColor,
+                                     float cx, float jawY, float faceW,
+                                     boolean wide, boolean laceBra,
+                                     boolean fallback181) {
         if (initPx == null || w <= 0 || h <= 0 || initPx.length != w * h
                 || faceW <= 0.02f || faceW > 0.90f) return 0;
         float faceH = faceW * w / (float) h;
         float vTop = jawY + 0.02f * faceH;
-        float vApex = jawY + (wide ? 1.30f : 1.15f) * faceH;
-        float vHalfTop = (wide ? 0.38f : 0.34f) * faceW;
+        float vApex = jawY + (fallback181 ? 1.02f
+                : wide ? 1.30f : 1.15f) * faceH;
+        float vHalfTop = (fallback181 ? 0.26f
+                : wide ? 0.38f : 0.34f) * faceW;
         int laceColor = rgb(205, 200, 205); // 169: 참고 레이스는 밝은색
         long painted = 0;
         for (int y = 0; y < h; y++) {
@@ -737,6 +767,24 @@ public final class RefRepaint {
                                           int w, int h, float cx, float jawY,
                                           float faceW, int clothColor,
                                           int skinColor, boolean shortSleeves) {
+        return repaintUpperDark(px, maskPx, clothesPx, hairPx, w, h, cx,
+                jawY, faceW, clothColor, skinColor, shortSleeves, false);
+    }
+
+    /**
+     * 181: fallback 구도 상단 가드. 180은 추정 옷 마스크 위에서
+     * alpha0.78~0.94 평면 회색을 한 번에 덮어 네모 패치가 됐고
+     * (회색16275), 소매 아래 피부 칠(3244)이 팔짱 전완·컵 자리까지
+     * 닿았다. fallback에서는 alpha를 0.52로 제한하고 휘도 보존
+     * tint(0.82~1.18)로 음영을 살리며, 후보 경계를 페더링하고,
+     * 소매 아래 피부 칠은 하지 않는다(전완·컵 원본 유지 우선).
+     */
+    public static long[] repaintUpperDark(int[] px, int[] maskPx,
+                                          int[] clothesPx, int[] hairPx,
+                                          int w, int h, float cx, float jawY,
+                                          float faceW, int clothColor,
+                                          int skinColor, boolean shortSleeves,
+                                          boolean fallback181) {
         long[] counts = new long[4];
         if (px == null || maskPx == null || w <= 0 || h <= 0
                 || px.length != w * h || maskPx.length != w * h
@@ -766,6 +814,30 @@ public final class RefRepaint {
         counts[3] = zone;
         counts[2] = zone == 0 ? 0 : Math.round(dark * 1000.0 / zone);
         if (zone == 0 || dark * 100 < zone * 18) return counts;
+        // 181: fallback 경계 페더용 후보 알파(정상 구도는 기존 그대로).
+        int[] candAlpha181 = null;
+        if (fallback181) {
+            int[] candMask = new int[w * h];
+            for (int y = 0; y < h; y++) {
+                float ny = (y + 0.5f) / h;
+                if (ny < jawY + 0.05f * faceH
+                        || ny > jawY + 2.30f * faceH) continue;
+                for (int x = 0; x < w; x++) {
+                    int i = y * w + x;
+                    float adx = Math.abs((x + 0.5f) / w - cx);
+                    if (adx > 1.25f * faceW) continue;
+                    if (!maskOpen(maskPx[i])) continue;
+                    if (clothesPx != null && !maskOpen(clothesPx[i])) continue;
+                    if (hairAlpha != null && hairAlpha[i] > 0) continue;
+                    if (isSkinLikePixel(px[i])) continue;
+                    if (lumOf(px[i]) < 92 && chromaOf(px[i]) < 48) {
+                        candMask[i] = 0xFFFFFFFF;
+                    }
+                }
+            }
+            candAlpha181 = boxBlurAlphaValues(candMask, w, h,
+                    Math.max(8, Math.round(w / 64f)));
+        }
         for (int y = 0; y < h; y++) {
             float ny = (y + 0.5f) / h;
             if (ny < jawY + 0.05f * faceH || ny > jawY + 2.30f * faceH) continue;
@@ -788,20 +860,79 @@ public final class RefRepaint {
                         && (trim1 <= 0.018f * faceW
                         || trim2 <= 0.018f * faceW)) continue;
                 float alpha = lum < 55 ? 0.94f : lum < 75 ? 0.88f : 0.78f;
-                boolean sleeveSkin = shortSleeves && adx > 0.78f * faceW
+                if (fallback181) {
+                    alpha = Math.min(alpha, 0.52f);
+                    if (candAlpha181 != null) {
+                        float edgeA = smoothstep(0.10f, 0.95f,
+                                candAlpha181[i] / 255f);
+                        alpha *= 0.25f + 0.75f * edgeA;
+                    }
+                }
+                boolean sleeveSkin = shortSleeves && !fallback181
+                        && adx > 0.78f * faceW
                         && ny > jawY + 1.05f * faceH;
                 if (sleeveSkin) {
                     px[i] = blend(px[i],
                             tintCompressed(px[i], skinColor), alpha);
                     counts[1]++;
                 } else {
-                    px[i] = blend(px[i],
-                            tintCompressed(px[i], clothColor), alpha);
+                    px[i] = blend(px[i], fallback181
+                            ? tintPreservingLuminance(px[i], clothColor)
+                            : tintCompressed(px[i], clothColor), alpha);
                     counts[0]++;
                 }
             }
         }
         return counts;
+    }
+
+    /**
+     * 181: fallback 구도 소품·손·전완 원본 복원. 추정 사다리꼴은
+     * 컵·손·팔짱 전완까지 옷으로 포함해, 180에서 컵이 흰 덩어리로
+     * 바뀌었다. 마스크 안쪽 옆 구역(adx>=0.28얼굴폭, 턱+0.45얼굴높이
+     * 아래)에서 원본이 피부이거나 고채도(커피·배경색)인 픽셀은
+     * 소품·팔로 보고 페더링해 원본으로 되돌린다. 회색 옷·검은
+     * 레이스(저채도)는 건드리지 않는다. 복원 픽셀 수 반환.
+     */
+    public static long restoreProps181(int[] srcPx, int[] outPx,
+                                       int[] maskPx, int w, int h,
+                                       float cx, float jawY, float faceW) {
+        if (srcPx == null || outPx == null || maskPx == null
+                || w <= 0 || h <= 0 || srcPx.length != w * h
+                || outPx.length != w * h || maskPx.length != w * h
+                || faceW <= 0.02f || faceW > 0.80f) return 0;
+        float faceH = faceW * w / (float) h;
+        int[] candMask = new int[w * h];
+        long cand = 0;
+        for (int y = 0; y < h; y++) {
+            float ny = (y + 0.5f) / h;
+            if (ny < jawY + 0.45f * faceH) continue;
+            for (int x = 0; x < w; x++) {
+                int i = y * w + x;
+                float adx = Math.abs((x + 0.5f) / w - cx);
+                if (adx < 0.28f * faceW || adx > 1.45f * faceW) continue;
+                if (!maskOpen(maskPx[i])) continue;
+                int p = srcPx[i];
+                boolean prop = isSkinLikePixel(p)
+                        || (chromaOf(p) >= 42 && lumOf(p) < 175);
+                if (!prop) continue;
+                candMask[i] = 0xFFFFFFFF;
+                cand++;
+            }
+        }
+        if (cand == 0) return 0;
+        int[] candAlpha = boxBlurAlphaValues(candMask, w, h,
+                Math.max(4, Math.round(w / 128f)));
+        long restored = 0;
+        for (int i = 0; i < w * h; i++) {
+            if (candMask[i] == 0) continue;
+            float alpha = 0.35f + 0.65f
+                    * smoothstep(0f, 0.80f, candAlpha[i] / 255f);
+            if (outPx[i] == srcPx[i]) continue;
+            outPx[i] = blend(outPx[i], srcPx[i], alpha);
+            if (alpha >= 0.5f) restored++;
+        }
+        return restored;
     }
 
     /** 177 밝은 회색 셔츠 목표 중앙휘도. 흰색으로 보이지 않되
