@@ -1,0 +1,718 @@
+package kr.personalagent.app;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.TimeZone;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * 193: GPT·Muse가 실제로 주고받는 비공개 개발 저장소(cola-agent-dev)의
+ * 이슈·PR·댓글·리뷰를 콜라 화면에서 거의 실시간으로 보기 위한 동기화.
+ *
+ * 보안 경계:
+ * - 개발 저장소 전용 토큰만 따로 받는다(기존 cola-agent 건의 토큰과 분리).
+ * - 토큰은 기기 내부 secrets에만 두고 APK·로그·화면·백업에 넣지 않는다.
+ * - 인증 요청은 api.github.com 고정 주소로만 보내고 리다이렉트를 따르지 않는다.
+ * - 본문은 화면 표시 전에 토큰·연락처 형태를 가린다.
+ */
+public final class DevCollabSync {
+    public static final String REPO = "woon-cloud/cola-agent-dev";
+    private static final String API = "https://api.github.com/repos/" + REPO;
+    private static final String PREFS = "secrets";
+    private static final String KEY = "github_dev_token";
+    private static final String OWNER_PREFS = "owner";
+    private static final String CACHE_KEY = "dev_collab_cache_v1";
+    private static final String LAST_READ_KEY = "dev_collab_last_read_at";
+    private static final String UNREAD_KEY = "dev_collab_unread";
+    private static final String LAST_ERROR_KEY = "dev_collab_last_error";
+
+    private DevCollabSync() {}
+
+    public interface Callback { void onDone(Snapshot snapshot, String error); }
+    public interface PostCallback { void onDone(boolean ok, String reason, int issueNumber); }
+
+    public static final class Entry {
+        public long id;
+        public int number;
+        public String kind = "";       // issue | pr | comment | review
+        public String author = "";     // gpt | Muse | owner | cola | github
+        public String authorLabel = "";
+        public String title = "";
+        public String body = "";
+        public String createdAt = "";  // GitHub ISO UTC
+        public String updatedAt = "";
+        public String url = "";
+        public String state = "";
+    }
+
+    public static final class WorkItem {
+        public int number;
+        public boolean pullRequest;
+        public boolean draft;
+        public boolean merged;
+        public String title = "";
+        public String state = "";
+        public String updatedAt = "";
+        public String url = "";
+        public String reviewSummary = "";
+        public String checksSummary = "";
+    }
+
+    public static final class Snapshot {
+        public final List<Entry> entries = new ArrayList<>();
+        public final List<WorkItem> workItems = new ArrayList<>();
+        public String fetchedAt = "";
+        public String latestActivityAt = "";
+        public String actionsSummary = "";
+        public int openIssues;
+        public int openPullRequests;
+        public int targetIssueNumber;
+        public boolean fromCache;
+
+        public String statusLine() {
+            StringBuilder out = new StringBuilder();
+            out.append("열린 이슈 ").append(openIssues)
+                    .append(" · 열린 PR ").append(openPullRequests);
+            if (!latestActivityAt.isEmpty()) {
+                out.append(" · 최근 활동 ").append(formatKst(latestActivityAt));
+            }
+            if (!actionsSummary.isEmpty()) out.append("\n자동 검토: ").append(actionsSummary);
+            WorkItem latestPr = null;
+            for (WorkItem item : workItems) {
+                if (item.pullRequest && (latestPr == null
+                        || item.updatedAt.compareTo(latestPr.updatedAt) > 0)) latestPr = item;
+            }
+            if (latestPr != null) {
+                out.append("\n최근 PR #").append(latestPr.number).append(' ')
+                        .append(workStateLabel(latestPr));
+                if (!latestPr.reviewSummary.isEmpty()) {
+                    out.append(" · 리뷰 ").append(latestPr.reviewSummary);
+                }
+                if (!latestPr.checksSummary.isEmpty()) {
+                    out.append(" · 검사 ").append(latestPr.checksSummary);
+                }
+            }
+            return out.toString();
+        }
+    }
+
+    public static boolean connected(Context context) {
+        return !token(context).isEmpty();
+    }
+
+    public static void saveToken(Context context, String value) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putString(KEY, value == null ? "" : value.trim()).apply();
+        // 토큰을 바꾸면 옛 ETag 본문이 새 권한 결과처럼 보이지 않게 비운다.
+        ETAG_CACHE.clear();
+    }
+
+    private static String token(Context context) {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(KEY, "").trim();
+    }
+
+    public static int unread(Context context) {
+        return context.getSharedPreferences(OWNER_PREFS, Context.MODE_PRIVATE)
+                .getInt(UNREAD_KEY, 0);
+    }
+
+    public static String lastError(Context context) {
+        return context.getSharedPreferences(OWNER_PREFS, Context.MODE_PRIVATE)
+                .getString(LAST_ERROR_KEY, "");
+    }
+
+    public static void markRead(Context context, Snapshot snapshot) {
+        if (snapshot == null) return;
+        String latest = snapshot.latestActivityAt;
+        SharedPreferences prefs = context.getSharedPreferences(OWNER_PREFS, Context.MODE_PRIVATE);
+        String previous = prefs.getString(LAST_READ_KEY, "");
+        if (latest != null && latest.compareTo(previous) > 0) {
+            prefs.edit().putString(LAST_READ_KEY, latest).putInt(UNREAD_KEY, 0).apply();
+        } else {
+            prefs.edit().putInt(UNREAD_KEY, 0).apply();
+        }
+    }
+
+    public static void fetch(Context context, Callback callback) {
+        Context app = context.getApplicationContext();
+        new Thread(() -> {
+            Result result = fetchBlocking(app);
+            if (callback != null) callback.onDone(result.snapshot, result.error);
+        }, "cola-dev-collab-fetch").start();
+    }
+
+    public static final class Result {
+        public final Snapshot snapshot;
+        public final String error;
+        Result(Snapshot snapshot, String error) {
+            this.snapshot = snapshot;
+            this.error = error == null ? "" : error;
+        }
+    }
+
+    /** 백그라운드 확인에서도 쓰는 동기 조회. 실패하면 마지막 캐시를 함께 돌려준다. */
+    public static Result fetchBlocking(Context context) {
+        Context app = context.getApplicationContext();
+        Snapshot cached = loadCached(app);
+        String token = token(app);
+        if (token.isEmpty()) {
+            String error = "개발 협업 연결이 필요해요. cola-agent-dev 전용 토큰을 한 번만 넣어주세요.";
+            saveError(app, error);
+            return new Result(cached, error);
+        }
+        try {
+            Response issuesRes = get(token, API + "/issues?state=all&per_page=30&sort=updated&direction=desc");
+            if (!issuesRes.ok()) return failure(app, cached, issuesRes.code);
+            Response commentsRes = get(token, API + "/issues/comments?per_page=100&sort=updated&direction=desc");
+            if (!commentsRes.ok()) return failure(app, cached, commentsRes.code);
+
+            Snapshot snapshot = new Snapshot();
+            snapshot.fetchedAt = isoNow();
+            JSONArray issues = new JSONArray(issuesRes.body);
+            Map<Integer, WorkItem> byNumber = new HashMap<>();
+            List<Integer> pullNumbers = new ArrayList<>();
+            for (int i = 0; i < issues.length(); i++) {
+                JSONObject issue = issues.optJSONObject(i);
+                if (issue == null) continue;
+                int number = issue.optInt("number", 0);
+                boolean pr = issue.has("pull_request") && !issue.isNull("pull_request");
+                String title = scrub(issue.optString("title", ""));
+                String body = scrub(issue.optString("body", ""));
+                String created = issue.optString("created_at", "");
+                String updated = issue.optString("updated_at", created);
+                String state = issue.optString("state", "");
+                WorkItem item = new WorkItem();
+                item.number = number;
+                item.pullRequest = pr;
+                item.title = title;
+                item.state = state;
+                item.updatedAt = updated;
+                item.url = issue.optString("html_url", "");
+                snapshot.workItems.add(item);
+                byNumber.put(number, item);
+                if ("open".equals(state) && pr) snapshot.openPullRequests++;
+                if ("open".equals(state) && !pr) snapshot.openIssues++;
+                if (pr && pullNumbers.size() < 10) pullNumbers.add(number);
+                if (!pr && "open".equals(state)
+                        && (snapshot.targetIssueNumber == 0
+                        || updated.compareTo(targetUpdated(snapshot, byNumber)) > 0)) {
+                    snapshot.targetIssueNumber = number;
+                }
+
+                Entry entry = new Entry();
+                entry.id = issue.optLong("id", number);
+                entry.number = number;
+                entry.kind = pr ? "pr" : "issue";
+                entry.title = title;
+                entry.body = body.isEmpty() ? title : title + "\n\n" + body;
+                entry.createdAt = created;
+                entry.updatedAt = updated;
+                entry.url = item.url;
+                entry.state = state;
+                applyAuthor(entry, login(issue), body.isEmpty() ? title : body);
+                snapshot.entries.add(entry);
+            }
+
+            JSONArray comments = new JSONArray(commentsRes.body);
+            for (int i = 0; i < comments.length(); i++) {
+                JSONObject comment = comments.optJSONObject(i);
+                if (comment == null) continue;
+                String body = scrub(comment.optString("body", ""));
+                if (body.trim().isEmpty()) continue;
+                Entry entry = new Entry();
+                entry.id = comment.optLong("id", 0);
+                entry.number = numberFromUrl(comment.optString("issue_url", ""));
+                WorkItem item = byNumber.get(entry.number);
+                entry.kind = "comment";
+                entry.title = item == null ? "" : item.title;
+                entry.body = body;
+                entry.createdAt = comment.optString("created_at", "");
+                entry.updatedAt = comment.optString("updated_at", entry.createdAt);
+                entry.url = comment.optString("html_url", "");
+                applyAuthor(entry, login(comment), body);
+                snapshot.entries.add(entry);
+            }
+
+            // PR 상세·리뷰는 검토 결과를 상태 카드와 대화에 함께 보여준다.
+            for (int number : pullNumbers) {
+                WorkItem item = byNumber.get(number);
+                Response prRes = get(token, API + "/pulls/" + number);
+                if (prRes.ok() && item != null) {
+                    JSONObject pr = new JSONObject(prRes.body);
+                    item.draft = pr.optBoolean("draft", false);
+                    item.merged = pr.optBoolean("merged", false)
+                            || !pr.optString("merged_at", "").isEmpty();
+                    item.state = pr.optString("state", item.state);
+                    JSONObject head = pr.optJSONObject("head");
+                    String sha = head == null ? "" : head.optString("sha", "");
+                    if (!sha.isEmpty()) {
+                        Response checks = get(token, API + "/commits/" + sha + "/check-runs?per_page=30");
+                        if (checks.ok()) item.checksSummary = checksSummary(checks.body);
+                    }
+                }
+                Response reviewsRes = get(token, API + "/pulls/" + number + "/reviews?per_page=50");
+                if (!reviewsRes.ok()) continue;
+                JSONArray reviews = new JSONArray(reviewsRes.body);
+                int approved = 0, changes = 0, commented = 0;
+                for (int i = 0; i < reviews.length(); i++) {
+                    JSONObject review = reviews.optJSONObject(i);
+                    if (review == null) continue;
+                    String state = review.optString("state", "");
+                    if ("APPROVED".equals(state)) approved++;
+                    else if ("CHANGES_REQUESTED".equals(state)) changes++;
+                    else if ("COMMENTED".equals(state)) commented++;
+                    String body = scrub(review.optString("body", ""));
+                    Entry entry = new Entry();
+                    entry.id = review.optLong("id", 0);
+                    entry.number = number;
+                    entry.kind = "review";
+                    entry.title = item == null ? "" : item.title;
+                    entry.state = state;
+                    entry.body = reviewLabel(state) + (body.trim().isEmpty() ? "" : "\n\n" + body);
+                    entry.createdAt = review.optString("submitted_at", "");
+                    entry.updatedAt = entry.createdAt;
+                    entry.url = review.optString("html_url", "");
+                    applyAuthor(entry, login(review), body);
+                    if (!entry.createdAt.isEmpty()) snapshot.entries.add(entry);
+                }
+                if (item != null && approved + changes + commented > 0) {
+                    item.reviewSummary = "승인 " + approved + " · 변경요청 " + changes
+                            + " · 댓글 " + commented;
+                } else if (item != null) {
+                    item.reviewSummary = "아직 없음";
+                }
+            }
+
+            Response actions = get(token, API + "/actions/runs?per_page=10");
+            if (actions.ok()) snapshot.actionsSummary = actionsSummary(actions.body);
+
+            snapshot.entries.sort(Comparator.comparing((Entry e) -> e.createdAt)
+                    .thenComparingLong(e -> e.id));
+            if (snapshot.entries.size() > 160) {
+                snapshot.entries.subList(0, snapshot.entries.size() - 160).clear();
+            }
+            snapshot.workItems.sort((a, b) -> b.updatedAt.compareTo(a.updatedAt));
+            for (Entry entry : snapshot.entries) {
+                if (entry.createdAt.compareTo(snapshot.latestActivityAt) > 0) {
+                    snapshot.latestActivityAt = entry.createdAt;
+                }
+            }
+            saveCached(app, snapshot);
+            updateUnread(app, snapshot);
+            saveError(app, "");
+            return new Result(snapshot, "");
+        } catch (Exception e) {
+            String error = "GitHub 협업 대화를 확인하지 못했어요. 네트워크를 확인해주세요.";
+            saveError(app, error);
+            return new Result(cached, error);
+        }
+    }
+
+    private static String targetUpdated(Snapshot snapshot, Map<Integer, WorkItem> byNumber) {
+        WorkItem item = byNumber.get(snapshot.targetIssueNumber);
+        return item == null ? "" : item.updatedAt;
+    }
+
+    private static Result failure(Context app, Snapshot cached, int code) {
+        String error;
+        if (code == 401 || code == 403) {
+            error = "개발 협업 토큰이 만료됐거나 권한이 부족해요. cola-agent-dev 전용 토큰을 다시 연결해주세요.";
+        } else if (code == 404) {
+            error = "비공개 저장소를 찾지 못했어요. 토큰의 저장소가 cola-agent-dev인지 확인해주세요.";
+        } else if (code == 429) {
+            error = "GitHub 확인 한도에 닿았어요. 잠시 뒤 자동으로 다시 확인할게요.";
+        } else {
+            error = "GitHub 협업 대화를 확인하지 못했어요. (HTTP " + code + ")";
+        }
+        saveError(app, error);
+        return new Result(cached, error);
+    }
+
+    public static void postOwnerComment(Context context, int issueNumber, String text,
+                                        PostCallback callback) {
+        postComment(context, issueNumber, "[승운님]\n" + text, callback);
+    }
+
+    public static void postColaComment(Context context, int issueNumber, String text,
+                                       PostCallback callback) {
+        postComment(context, issueNumber, "[콜라]\n" + text, callback);
+    }
+
+    private static void postComment(Context context, int issueNumber, String text,
+                                    PostCallback callback) {
+        Context app = context.getApplicationContext();
+        String clean = text == null ? "" : text.trim();
+        String blocked = SuggestionSync.sensitiveBlockReason(clean);
+        if (blocked != null) {
+            if (callback != null) callback.onDone(false,
+                    blocked + " 형태가 있어 올리지 않았어요. 빼고 다시 보내주세요.", issueNumber);
+            return;
+        }
+        if (clean.isEmpty() || clean.length() > 4000) {
+            if (callback != null) callback.onDone(false,
+                    "1자 이상 4000자 이하로 적어주세요.", issueNumber);
+            return;
+        }
+        new Thread(() -> {
+            boolean ok = false;
+            String reason = "올리지 못했어요. 연결을 확인하고 다시 눌러주세요.";
+            int target = issueNumber;
+            try {
+                if (target <= 0) {
+                    Result result = fetchBlocking(app);
+                    if (result.snapshot != null) target = result.snapshot.targetIssueNumber;
+                }
+                if (target <= 0) {
+                    reason = "댓글을 남길 열린 이슈가 없어요.";
+                } else {
+                    JSONObject body = new JSONObject();
+                    body.put("body", clean);
+                    Response response = request(token(app), "POST",
+                            API + "/issues/" + target + "/comments", body.toString(), false);
+                    ok = response.code == 201;
+                    if (!ok && (response.code == 401 || response.code == 403 || response.code == 404)) {
+                        reason = "개발 협업 토큰 권한을 확인해주세요. 이슈 읽기·쓰기 권한이 필요해요.";
+                    }
+                }
+            } catch (Exception ignored) {
+                ok = false;
+            }
+            if (callback != null) callback.onDone(ok, ok ? "" : reason, target);
+        }, "cola-dev-collab-post").start();
+    }
+
+    private static void updateUnread(Context app, Snapshot snapshot) {
+        SharedPreferences prefs = app.getSharedPreferences(OWNER_PREFS, Context.MODE_PRIVATE);
+        String lastRead = prefs.getString(LAST_READ_KEY, "");
+        if (lastRead.isEmpty()) {
+            // 처음 연결했을 때 옛 대화 전체를 새 글로 세지 않는다.
+            prefs.edit().putString(LAST_READ_KEY, snapshot.latestActivityAt)
+                    .putInt(UNREAD_KEY, 0).apply();
+            return;
+        }
+        int count = 0;
+        for (Entry entry : snapshot.entries) {
+            if (!"owner".equals(entry.author) && entry.createdAt.compareTo(lastRead) > 0) count++;
+        }
+        prefs.edit().putInt(UNREAD_KEY, count).apply();
+    }
+
+    private static void saveError(Context app, String error) {
+        app.getSharedPreferences(OWNER_PREFS, Context.MODE_PRIVATE)
+                .edit().putString(LAST_ERROR_KEY, error == null ? "" : error).apply();
+    }
+
+    private static final Map<String, String[]> ETAG_CACHE = new ConcurrentHashMap<>();
+
+    private static final class Response {
+        final int code;
+        final String body;
+        Response(int code, String body) { this.code = code; this.body = body == null ? "" : body; }
+        boolean ok() { return code == 200; }
+    }
+
+    private static Response get(String token, String url) throws Exception {
+        return request(token, "GET", url, null, true);
+    }
+
+    private static Response request(String token, String method, String url,
+                                    String jsonBody, boolean useEtag) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setInstanceFollowRedirects(false);
+        conn.setRequestMethod(method);
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(12000);
+        conn.setRequestProperty("Authorization", "Bearer " + token);
+        conn.setRequestProperty("Accept", "application/vnd.github+json");
+        conn.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
+        conn.setRequestProperty("User-Agent", "cola-agent-dev-viewer");
+        String[] cached = useEtag ? ETAG_CACHE.get(url) : null;
+        if (cached != null && !cached[0].isEmpty()) {
+            conn.setRequestProperty("If-None-Match", cached[0]);
+        }
+        if (jsonBody != null) {
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            try (OutputStream out = conn.getOutputStream()) {
+                out.write(jsonBody.getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        int code = conn.getResponseCode();
+        if (code == 304 && cached != null) return new Response(200, cached[1]);
+        InputStream input = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+        String body = input == null ? "" : read(input);
+        if (useEtag && code == 200) {
+            String etag = conn.getHeaderField("ETag");
+            ETAG_CACHE.put(url, new String[]{etag == null ? "" : etag, body});
+        }
+        return new Response(code, body);
+    }
+
+    private static String read(InputStream input) throws Exception {
+        StringBuilder out = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(input, StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) out.append(line).append('\n');
+        }
+        return out.toString();
+    }
+
+    private static String login(JSONObject object) {
+        JSONObject user = object == null ? null : object.optJSONObject("user");
+        return user == null ? "" : user.optString("login", "");
+    }
+
+    private static void applyAuthor(Entry entry, String login, String body) {
+        entry.author = classifyAuthor(login, body);
+        entry.authorLabel = authorLabel(entry.author, login);
+    }
+
+    /** 같은 GitHub 계정으로 올라온 글도 본문 앞 표기로 GPT·Muse·승운님을 구분한다. */
+    public static String classifyAuthor(String login, String body) {
+        String text = body == null ? "" : body.trim();
+        String head = text.length() > 240 ? text.substring(0, 240) : text;
+        String compact = head.replace("*", "").replace("#", "").trim();
+        if (compact.startsWith("[승운님]") || compact.startsWith("승운님 직접")
+                || compact.startsWith("관리자 요청")) return "owner";
+        if (compact.startsWith("[콜라]") || compact.startsWith("콜라입니다")) return "cola";
+        if (compact.startsWith("GPT") || compact.startsWith("GPT →")
+                || compact.startsWith("GPT->")) return "gpt";
+        if (compact.startsWith("[Muse]") || compact.startsWith("Muse 접근")
+                || compact.startsWith("Muse 응답") || compact.startsWith("@GPT Muse")
+                || compact.startsWith("@GPT 안녕하세요, Muse")
+                || compact.startsWith("Muse입니다")) return "Muse";
+        if (head.contains("GPT → Muse") && head.indexOf("GPT → Muse") < 40) return "gpt";
+        if (login != null && login.toLowerCase(Locale.ROOT).contains("gpt")) return "gpt";
+        if (login != null && login.toLowerCase(Locale.ROOT).contains("Muse")) return "Muse";
+        return "github";
+    }
+
+    public static String authorLabel(String author, String login) {
+        if ("gpt".equals(author)) return "GPT";
+        if ("Muse".equals(author)) return "Muse";
+        if ("owner".equals(author)) return "승운님";
+        if ("cola".equals(author)) return "콜라";
+        return login == null || login.isEmpty() ? "GitHub" : login;
+    }
+
+    public static String workStateLabel(WorkItem item) {
+        if (item == null) return "";
+        if (item.merged) return "병합 완료";
+        if ("closed".equals(item.state)) return item.pullRequest ? "닫힘(미병합)" : "닫힘";
+        if (item.draft) return "초안 · 검토 전";
+        return item.pullRequest ? "열림 · 검토 중" : "진행 중";
+    }
+
+    public static String reviewLabel(String state) {
+        if ("APPROVED".equals(state)) return "리뷰 승인";
+        if ("CHANGES_REQUESTED".equals(state)) return "리뷰 변경 요청";
+        if ("COMMENTED".equals(state)) return "리뷰 댓글";
+        if ("DISMISSED".equals(state)) return "리뷰 취소";
+        return "리뷰 " + (state == null ? "" : state);
+    }
+
+    static String checksSummary(String json) {
+        try {
+            JSONArray runs = new JSONObject(json).optJSONArray("check_runs");
+            if (runs == null || runs.length() == 0) return "아직 없음";
+            int success = 0, failure = 0, running = 0;
+            for (int i = 0; i < runs.length(); i++) {
+                JSONObject run = runs.optJSONObject(i);
+                if (run == null) continue;
+                String conclusion = run.optString("conclusion", "");
+                String status = run.optString("status", "");
+                if ("success".equals(conclusion)) success++;
+                else if (!conclusion.isEmpty()) failure++;
+                else if (!"completed".equals(status)) running++;
+            }
+            return "성공 " + success + " · 실패 " + failure + " · 진행 " + running;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    static String actionsSummary(String json) {
+        try {
+            JSONArray runs = new JSONObject(json).optJSONArray("workflow_runs");
+            if (runs == null || runs.length() == 0) return "실행 기록 없음";
+            JSONObject latest = runs.optJSONObject(0);
+            if (latest == null) return "";
+            String name = scrub(latest.optString("name", "작업"));
+            String status = latest.optString("status", "");
+            String conclusion = latest.optString("conclusion", "");
+            String state = !conclusion.isEmpty() ? conclusion : status;
+            if ("success".equals(state)) state = "성공";
+            else if ("failure".equals(state)) state = "실패";
+            else if ("in_progress".equals(state)) state = "진행 중";
+            else if ("queued".equals(state)) state = "대기 중";
+            return name + " · " + state + " · "
+                    + formatKst(latest.optString("updated_at", ""));
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    public static String scrub(String text) {
+        if (text == null) return "";
+        String out = text
+                .replaceAll("(?i)(ghp|gho|ghu|ghs|ghr|github_pat|sk|gsk|AIza|xox[baprs])[_\\-]?[A-Za-z0-9_\\-]{8,}", "[지움]")
+                .replaceAll("(?i)Bearer\\s+[A-Za-z0-9._\\-]{8,}", "Bearer [지움]")
+                .replaceAll("[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}", "[지움]")
+                .replaceAll("01[016789][\\- ]?\\d{3,4}[\\- ]?\\d{4}", "[지움]")
+                .replaceAll("\\d{6}[\\- ]?[1-4]\\d{6}", "[지움]");
+        return out.length() > 12000 ? out.substring(0, 12000) + "\n…(길어서 줄였어요)" : out;
+    }
+
+    static int numberFromUrl(String url) {
+        if (url == null) return 0;
+        int slash = url.lastIndexOf('/');
+        if (slash < 0 || slash == url.length() - 1) return 0;
+        try { return Integer.parseInt(url.substring(slash + 1)); }
+        catch (Exception e) { return 0; }
+    }
+
+    public static String formatKst(String iso) {
+        if (iso == null || iso.isEmpty()) return "";
+        try {
+            SimpleDateFormat in = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+            in.setTimeZone(TimeZone.getTimeZone("UTC"));
+            Date date = in.parse(iso);
+            SimpleDateFormat out = new SimpleDateFormat("M월 d일 HH:mm", Locale.KOREA);
+            out.setTimeZone(TimeZone.getTimeZone("Asia/Seoul"));
+            return out.format(date);
+        } catch (Exception e) {
+            return iso;
+        }
+    }
+
+    public static String dayKst(String iso) {
+        if (iso == null || iso.isEmpty()) return "";
+        try {
+            SimpleDateFormat in = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+            in.setTimeZone(TimeZone.getTimeZone("UTC"));
+            Date date = in.parse(iso);
+            SimpleDateFormat out = new SimpleDateFormat("yyyy년 M월 d일", Locale.KOREA);
+            out.setTimeZone(TimeZone.getTimeZone("Asia/Seoul"));
+            return out.format(date);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static String isoNow() {
+        SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+        format.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return format.format(new Date());
+    }
+
+    private static void saveCached(Context app, Snapshot snapshot) {
+        try {
+            JSONObject root = new JSONObject();
+            root.put("fetchedAt", snapshot.fetchedAt);
+            root.put("latestActivityAt", snapshot.latestActivityAt);
+            root.put("actionsSummary", snapshot.actionsSummary);
+            root.put("openIssues", snapshot.openIssues);
+            root.put("openPullRequests", snapshot.openPullRequests);
+            root.put("targetIssueNumber", snapshot.targetIssueNumber);
+            JSONArray entries = new JSONArray();
+            for (Entry e : snapshot.entries) {
+                JSONObject item = new JSONObject();
+                item.put("id", e.id); item.put("number", e.number); item.put("kind", e.kind);
+                item.put("author", e.author); item.put("authorLabel", e.authorLabel);
+                item.put("title", e.title); item.put("body", e.body);
+                item.put("createdAt", e.createdAt); item.put("updatedAt", e.updatedAt);
+                item.put("url", e.url); item.put("state", e.state);
+                entries.put(item);
+            }
+            root.put("entries", entries);
+            JSONArray works = new JSONArray();
+            for (WorkItem w : snapshot.workItems) {
+                JSONObject item = new JSONObject();
+                item.put("number", w.number); item.put("pullRequest", w.pullRequest);
+                item.put("draft", w.draft); item.put("merged", w.merged);
+                item.put("title", w.title); item.put("state", w.state);
+                item.put("updatedAt", w.updatedAt); item.put("url", w.url);
+                item.put("reviewSummary", w.reviewSummary);
+                item.put("checksSummary", w.checksSummary);
+                works.put(item);
+            }
+            root.put("workItems", works);
+            app.getSharedPreferences(OWNER_PREFS, Context.MODE_PRIVATE)
+                    .edit().putString(CACHE_KEY, root.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    public static Snapshot loadCached(Context context) {
+        try {
+            String raw = context.getSharedPreferences(OWNER_PREFS, Context.MODE_PRIVATE)
+                    .getString(CACHE_KEY, "");
+            if (raw.isEmpty()) return null;
+            JSONObject root = new JSONObject(raw);
+            Snapshot snapshot = new Snapshot();
+            snapshot.fromCache = true;
+            snapshot.fetchedAt = root.optString("fetchedAt", "");
+            snapshot.latestActivityAt = root.optString("latestActivityAt", "");
+            snapshot.actionsSummary = root.optString("actionsSummary", "");
+            snapshot.openIssues = root.optInt("openIssues", 0);
+            snapshot.openPullRequests = root.optInt("openPullRequests", 0);
+            snapshot.targetIssueNumber = root.optInt("targetIssueNumber", 0);
+            JSONArray entries = root.optJSONArray("entries");
+            if (entries != null) for (int i = 0; i < entries.length(); i++) {
+                JSONObject item = entries.optJSONObject(i);
+                if (item == null) continue;
+                Entry e = new Entry();
+                e.id = item.optLong("id", 0); e.number = item.optInt("number", 0);
+                e.kind = item.optString("kind", ""); e.author = item.optString("author", "");
+                e.authorLabel = item.optString("authorLabel", "");
+                e.title = item.optString("title", ""); e.body = item.optString("body", "");
+                e.createdAt = item.optString("createdAt", "");
+                e.updatedAt = item.optString("updatedAt", "");
+                e.url = item.optString("url", ""); e.state = item.optString("state", "");
+                snapshot.entries.add(e);
+            }
+            JSONArray works = root.optJSONArray("workItems");
+            if (works != null) for (int i = 0; i < works.length(); i++) {
+                JSONObject item = works.optJSONObject(i);
+                if (item == null) continue;
+                WorkItem w = new WorkItem();
+                w.number = item.optInt("number", 0);
+                w.pullRequest = item.optBoolean("pullRequest", false);
+                w.draft = item.optBoolean("draft", false);
+                w.merged = item.optBoolean("merged", false);
+                w.title = item.optString("title", ""); w.state = item.optString("state", "");
+                w.updatedAt = item.optString("updatedAt", "");
+                w.url = item.optString("url", "");
+                w.reviewSummary = item.optString("reviewSummary", "");
+                w.checksSummary = item.optString("checksSummary", "");
+                snapshot.workItems.add(w);
+            }
+            Collections.sort(snapshot.entries,
+                    Comparator.comparing((Entry e) -> e.createdAt).thenComparingLong(e -> e.id));
+            return snapshot;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+}
