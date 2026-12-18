@@ -524,7 +524,7 @@ public final class MainActivity extends Activity {
         GradientDrawable bannerBg = UiTheme.rounded(this, UiTheme.CHAT_SURFACE, 999);
         bannerBg.setStroke(dp(1), UiTheme.CHAT_BORDER);
         mailboxBanner.setBackground(bannerBg);
-        mailboxBanner.setContentDescription("비서 단톡방 열기");
+        mailboxBanner.setContentDescription("GPT·Muse 협업 열기");
         mailboxBanner.setOnClickListener(v ->
                 startActivity(new Intent(this, MailboxActivity.class)));
         ImageView bannerIcon = new ImageView(this);
@@ -772,7 +772,7 @@ public final class MainActivity extends Activity {
         String[][] items = {
                 {"✚", "새 대화"},
                 {"💬", "기본 채팅"},
-                {"•", "비서 단톡방"},
+                {"•", "GPT·Muse 협업"},
                 {"⚙", "설정"},
                 {"⏻", "콜라 종료"}
         };
@@ -1634,13 +1634,12 @@ public final class MainActivity extends Activity {
     }
 
     private void handleMailboxRequest(String text) {
-        if (!SuggestionSync.connected(this)) {
-            db.addMessage("agent", "Muse와 이야기하려면 먼저 설정에서 건의 연결을 해주세요. 연결하면 우편함으로 바로 보낼게요.");
+        if (!DevCollabSync.connected(this)) {
+            db.addMessage("agent", "GPT·Muse 협업 연결이 아직 안 돼 있어요. 위 협업 배너를 눌러 cola-agent-dev 전용 토큰을 한 번만 연결해주세요.");
             return;
         }
         String question;
         if (isExplicitMailboxRelay(text)) {
-            // 명시적 전달 내용은 콜론 뒤를 그대로 보낸다.
             question = text.substring(text.indexOf(':') >= 0
                     ? text.indexOf(':') + 1 : text.indexOf('：') + 1).trim();
         } else {
@@ -1650,18 +1649,19 @@ public final class MainActivity extends Activity {
                 .replaceAll("^[,\\s:：]+", "").replaceAll("\\s+", " ").trim();
         }
         if (question.isEmpty()) {
-            db.addMessage("agent", "Muse에게 무엇을 물어볼까요? 질문을 같이 적어주세요.");
+            db.addMessage("agent", "무엇을 물어볼까요? 질문을 같이 적어주세요.");
             return;
         }
-        db.addMessage("agent", "Muse에게 우편함으로 보내는 중이에요…");
+        db.addMessage("agent", "GPT·Muse 협업 이슈에 올리는 중이에요…");
         refresh();
-        SuggestionSync.sendMailbox(this, question, ok -> runOnUiThread(() -> {
-            db.addMessage("agent", ok
-                    ? "Muse에게 보냈어요. 답이 오면 여기서 알려줄게요."
-                    : "Muse에게 보내지 못했어요. 연결을 확인하고 다시 말해주세요.");
-            refresh();
-            if (ok) checkMailboxReplies();
-        }));
+        DevCollabSync.postOwnerComment(this, 0, question, (ok, reason, issueNumber) ->
+                runOnUiThread(() -> {
+                    db.addMessage("agent", ok
+                            ? "협업 이슈 #" + issueNumber + "에 올렸어요. 답이 오면 위 배너와 협업 화면에서 바로 볼 수 있어요."
+                            : "올리지 못했어요. " + reason);
+                    refresh();
+                    if (ok) checkMailboxReplies();
+                }));
     }
 
     private long lastMailboxCheckMs = 0L;
@@ -1734,69 +1734,30 @@ public final class MainActivity extends Activity {
         long now = System.currentTimeMillis();
         if (!replyToLatestIfUnreplied && now - lastMailboxCheckMs < 30000L) return;
         lastMailboxCheckMs = now;
-        // 비서 대화 전체를 로컬 DB에 보관한다(두뇌가 바뀌어도 이어지게). 스로틀 뒤에만.
-        new Thread(() -> MailboxArchive.sync(this)).start();
-        checkPickleMailbox();
-        checkClickiMailbox();
-        SuggestionSync.fetchReplies(this, content -> {
-            if (content == null || content.trim().isEmpty()) {
-                if (replyToLatestIfUnreplied) {
-                    runOnUiThread(() -> {
-                        db.addMessage("agent", "아직 Muse 메시지를 못 찾았어요. 건의 연결이 켜져 있는지 확인하고, Muse가 메시지를 보낸 뒤 \"Muse한테 답장해\"라고 말해주세요.");
-                        refresh();
-                    });
-                }
-                return;
-            }
-            java.util.Set<String> seen = new java.util.HashSet<>(
-                    prefs.getStringSet("mailbox_seen", new java.util.HashSet<>()));
-            java.util.List<String> fresh = new java.util.ArrayList<>();
-            String latest = "";
-            for (String line : content.split("\\n")) {
-                String item = line.trim();
-                if (!item.startsWith("- ")) continue;
-                String body = item.substring(2).trim();
-                if (body.isEmpty()) continue;
-                // 157: 타임스탬프 없는 불릿 줄은 새 글로 세지 않는다(공지 본문 오인 방지).
-                if (!body.matches("^\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}\\]\\s*.*")) continue;
-                String text = body.replaceFirst("^\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}\\]\\s*", "");
-                MailboxSender.Result result = MailboxSender.classify(text, "Muse");
-                if (!"Muse".equals(result.sender)) continue;
-                latest = result.body;
-                saveMailboxToMemory(body);
-                String key = String.valueOf(body.hashCode());
-                if (seen.add(key)) fresh.add(result.body);
-            }
-            if (!latest.isEmpty()) {
-                prefs.edit().putString("mailbox_latest", latest).apply();
-            }
-            prefs.edit().putStringSet("mailbox_seen", seen).apply();
-            if (fresh.isEmpty()) {
-                // 새 메시지는 없지만 사용자가 답장을 지시한 경우 최신 메시지에 답한다.
-                if (replyToLatestIfUnreplied && !latest.isEmpty()) {
-                    final String target = latest;
-                    runOnUiThread(() -> { queueMailboxReply(target, true, "Muse"); refresh(); });
-                }
-                return;
-            }
-            final String latestFinal = latest;
+        // 193: 기존 공개 우편함 자동 확인·자동 답장을 중단하고,
+        // 비공개 cola-agent-dev의 실제 GPT·Muse 대화만 확인해 배너에 알린다.
+        // 콜라는 협업 화면에서 구경만 하며 임의로 댓글을 달지 않는다.
+        new Thread(() -> {
+            DevCollabSync.Result result = DevCollabSync.fetchBlocking(this);
             runOnUiThread(() -> {
-                // 전체 내용은 전용 화면에 두고, 메인 채팅에는 짧은 알림만 남긴다.
-                prefs.edit().putInt("mailbox_unread",
-                        prefs.getInt("mailbox_unread", 0) + fresh.size()).apply();
-                // 새 메시지는 메인 채팅 말풍선 없이 배너 배지로만 알린다.
-                if (!inForeground) {
-                    NotificationHelper.showResult(this, "Muse 메시지 도착",
-                            fresh.get(fresh.size() - 1));
-                }
-                refresh();
-                // 새 Muse 메시지마다 콜라가 스스로 답장한다(해시별 1회).
-                for (String reply : fresh) queueMailboxReply(reply, false, "Muse");
-                if (replyToLatestIfUnreplied && !fresh.contains(latestFinal)) {
-                    queueMailboxReply(latestFinal, true, "Muse");
+                refreshMailboxBanner();
+                if (replyToLatestIfUnreplied) {
+                    if (result.snapshot != null && !result.snapshot.entries.isEmpty()) {
+                        DevCollabSync.Entry latest = result.snapshot.entries.get(
+                                result.snapshot.entries.size() - 1);
+                        db.addMessage("agent", "GPT·Muse 협업 화면에서 최신 글을 확인했어요. "
+                                + latest.authorLabel + " · "
+                                + DevCollabSync.formatKst(latest.createdAt)
+                                + " 글이 마지막이에요. 위 배너를 눌러 전체 대화와 작업 상태를 볼 수 있어요.");
+                    } else {
+                        db.addMessage("agent", result.error.isEmpty()
+                                ? "아직 표시할 GPT·Muse 협업 대화가 없어요."
+                                : result.error);
+                    }
+                    refresh();
                 }
             });
-        });
+        }, "cola-dev-collab-main-check").start();
     }
 
     /**
@@ -5652,10 +5613,11 @@ public final class MainActivity extends Activity {
     /** 비서끼리의 대화 배너: 콜라 원형 아이콘 + "비서끼리의 대화 · 새 메시지 N ›" 한 줄. */
     private void refreshMailboxBanner() {
         if (mailboxBannerLabel == null || prefs == null) return;
-        int unread = prefs.getInt("mailbox_unread", 0);
-        mailboxBannerLabel.setText(unread > 0
-                ? "비서 단톡방 · 새 메시지 " + unread
-                : "비서 단톡방");
+        int unread = DevCollabSync.unread(this);
+        mailboxBannerLabel.setText(!DevCollabSync.connected(this)
+                ? "GPT·Muse 협업 · 연결 필요"
+                : unread > 0 ? "GPT·Muse 협업 · 새 글 " + unread
+                : "GPT·Muse 협업");
         // 헤더 고정 높이를 지키기 위해 높이는 바꾸지 않고 강조만 바꾼다.
         mailboxBannerLabel.setTextColor(unread > 0 ? UiTheme.CHAT_ACCENT : UiTheme.CHAT_MUTED);
         mailboxBannerLabel.setTypeface(unread > 0
