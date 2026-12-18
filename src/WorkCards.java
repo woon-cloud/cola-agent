@@ -19,6 +19,52 @@ public final class WorkCards {
     private static boolean recoveryDone = false;
 
     /**
+     * 모든 카드 read-modify-write를 직렬화한다. 조회 실패를 빈 카드로
+     * 취급해 기존 attempts·plans·events를 덮는 경로를 막기 위한 잠금이다.
+     */
+    private static final Object CARD_LOCK = new Object();
+
+    private interface CardMutation {
+        /** true면 조립된 카드를 저장하고, false면 기존 기록을 그대로 둔다. */
+        boolean apply(JSONObject card) throws Exception;
+    }
+
+    /** 기존 카드를 찾지 못했거나 JSON이 깨졌으면 null. 빈 카드로 대체하지 않는다. */
+    private static JSONObject readExisting(AgentDb db, long id) {
+        if (db == null || id <= 0) return null;
+        for (String[] item : db.workMessages()) {
+            try {
+                if (Long.parseLong(item[0]) != id) continue;
+                JSONObject card = new JSONObject(item[1]);
+                return card.length() == 0 ? null : card;
+            } catch (Exception ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 카드 갱신 단일 경로. 잠금 안에서 최신 카드를 다시 읽고, 조립이
+     * 끝난 경우에만 저장한다. 조회 실패·조립 예외·동시 갱신으로 기존
+     * 기록이 부분 JSON에 덮이지 않는다.
+     */
+    private static boolean mutate(AgentDb db, long id, CardMutation mutation) {
+        if (db == null || id <= 0 || mutation == null) return false;
+        synchronized (CARD_LOCK) {
+            JSONObject card = readExisting(db, id);
+            if (card == null) return false;
+            try {
+                if (!mutation.apply(card)) return false;
+            } catch (Exception ignored) {
+                return false;
+            }
+            db.updateMessage(id, card.toString());
+            return true;
+        }
+    }
+
+    /**
      * 이 프로세스에서 만든 카드. 다른 스레드가 서비스를 띄울 때 도는
      * recoverInterrupted가 실제로 돌고 있는 작업을 중단됨으로 마감하지 않게 한다.
      */
@@ -30,26 +76,28 @@ public final class WorkCards {
      * 경과 시간만 늘어나게 두지 않고 중단됨으로 마감한다.
      * 같은 프로세스 안에서는 한 번만 실행해 실제로 도는 작업을 건드리지 않는다.
      */
-    public static synchronized int recoverInterrupted(AgentDb db) {
-        if (recoveryDone || db == null) return 0;
-        recoveryDone = true;
-        int recovered = 0;
-        for (String[] item : db.workMessages()) {
-            try {
-                JSONObject card = new JSONObject(item[1]);
-                String status = card.optString("status", "");
-                if (!"진행 중".equals(status) && !"대기 중".equals(status)) continue;
-                long id = Long.parseLong(item[0]);
-                if (LIVE.contains(id)) continue;
-                card.put("status", "중단됨");
-                card.put("detail", "앱이 꺼져 중단됐어요.");
-                card.put("summary", "답이 나가지 않았어요. 다시 말해 주시면 새로 시작할게요.");
-                card.put("endedAt", System.currentTimeMillis());
-                db.updateMessage(id, card.toString());
-                recovered++;
-            } catch (Exception ignored) {}
+    public static int recoverInterrupted(AgentDb db) {
+        synchronized (CARD_LOCK) {
+            if (recoveryDone || db == null) return 0;
+            recoveryDone = true;
+            int recovered = 0;
+            for (String[] item : db.workMessages()) {
+                try {
+                    JSONObject card = new JSONObject(item[1]);
+                    String status = card.optString("status", "");
+                    if (!"진행 중".equals(status) && !"대기 중".equals(status)) continue;
+                    long id = Long.parseLong(item[0]);
+                    if (LIVE.contains(id)) continue;
+                    card.put("status", "중단됨");
+                    card.put("detail", "앱이 꺼져 중단됐어요.");
+                    card.put("summary", "답이 나가지 않았어요. 다시 말해 주시면 새로 시작할게요.");
+                    card.put("endedAt", System.currentTimeMillis());
+                    db.updateMessage(id, card.toString());
+                    recovered++;
+                } catch (Exception ignored) {}
+            }
+            return recovered;
         }
-        return recovered;
     }
 
     public static boolean isTerminal(String status) {
@@ -89,12 +137,10 @@ public final class WorkCards {
     }
 
     public static JSONObject read(AgentDb db, long id) {
-        for (String[] item : db.recentChatItems(500)) {
-            if (Long.parseLong(item[0]) == id && "work".equals(item[1])) {
-                try { return new JSONObject(item[2]); } catch (Exception ignored) {}
-            }
+        synchronized (CARD_LOCK) {
+            JSONObject card = readExisting(db, id);
+            return card == null ? new JSONObject() : card;
         }
-        return new JSONObject();
     }
 
     /**
@@ -102,23 +148,20 @@ public final class WorkCards {
      * startedAt을 새로 잡아 "30분 지남"처럼 보이지 않게 하고, summary·endedAt을 비운다.
      */
     public static void restart(AgentDb db, long id, String detail) {
-        if (db == null || id <= 0) return;
-        JSONObject card = read(db, id);
-        try {
+        boolean saved = mutate(db, id, card -> {
             card.put("status", "진행 중");
             card.put("detail", detail == null ? "다시 시작했어요." : detail);
             card.put("summary", "");
             card.put("startedAt", System.currentTimeMillis());
             card.put("endedAt", 0);
-        } catch (Exception ignored) {}
-        LIVE.add(id);
-        db.updateMessage(id, card.toString());
+            return true;
+        });
+        if (saved) LIVE.add(id);
     }
 
     public static void update(AgentDb db, long id, String status, String detail,
                               String summary, File file) {
-        JSONObject card = read(db, id);
-        try {
+        boolean saved = mutate(db, id, card -> {
             if (status != null) card.put("status", status);
             if (detail != null) card.put("detail", detail);
             if (summary != null) card.put("summary", summary);
@@ -129,19 +172,18 @@ public final class WorkCards {
             if (isTerminal(status)) {
                 card.put("endedAt", System.currentTimeMillis());
             }
-        } catch (Exception ignored) {}
-        if (isTerminal(status)) LIVE.remove(id);
-        db.updateMessage(id, card.toString());
+            return true;
+        });
+        if (saved && isTerminal(status)) LIVE.remove(id);
     }
 
     /** 187: 진행 표시용 시도 기록. actualWork를 올리지 않는다. */
     public static void markToolAttempt(AgentDb db, long id, String toolName) {
-        if (id <= 0) return;
-        JSONObject card = read(db, id);
-        try {
-            if (toolName != null && !toolName.trim().isEmpty()) card.put("lastTool", toolName.trim());
-        } catch (Exception ignored) {}
-        db.updateMessage(id, card.toString());
+        mutate(db, id, card -> {
+            if (toolName == null || toolName.trim().isEmpty()) return false;
+            card.put("lastTool", toolName.trim());
+            return true;
+        });
     }
 
     /**
@@ -165,8 +207,7 @@ public final class WorkCards {
     private static void recordToolResult(AgentDb db, long id, ToolLoop187.Result r,
                                          Verifier.StepVerdict v, ExperienceIds ids) {
         if (id <= 0 || r == null) return;
-        JSONObject card = read(db, id);
-        try {
+        mutate(db, id, card -> {
             JSONArray attempts = card.optJSONArray("attempts");
             if (attempts == null) attempts = new JSONArray();
             JSONObject a = new JSONObject();
@@ -208,8 +249,8 @@ public final class WorkCards {
                 }
             }
             if (r.tool != null && !r.tool.trim().isEmpty()) card.put("lastTool", r.tool.trim());
-        } catch (Exception ignored) {}
-        db.updateMessage(id, card.toString());
+            return true;
+        });
     }
 
     /**
@@ -241,35 +282,95 @@ public final class WorkCards {
     }
 
     public static void setBrain(AgentDb db, long id, String brain) {
-        if (id <= 0 || brain == null || brain.trim().isEmpty()) return;
-        JSONObject card = read(db, id);
-        if (brain.equals(card.optString("brain", ""))) return;
-        try { card.put("brain", brain); } catch (Exception ignored) {}
-        db.updateMessage(id, card.toString());
+        if (brain == null || brain.trim().isEmpty()) return;
+        mutate(db, id, card -> {
+            if (brain.equals(card.optString("brain", ""))) return false;
+            card.put("brain", brain);
+            return true;
+        });
     }
 
     public static void setPlan(AgentDb db, long id, String plan) {
-        if (id <= 0 || plan == null || plan.trim().isEmpty()) return;
-        JSONObject card = read(db, id);
-        try { card.put("plan", plan.trim()); } catch (Exception ignored) {}
-        db.updateMessage(id, card.toString());
+        if (plan == null || plan.trim().isEmpty()) return;
+        mutate(db, id, card -> {
+            card.put("plan", plan.trim());
+            return true;
+        });
+    }
+
+    /**
+     * 192 B단계: 계획 버전을 카드에 누적 기록한다.
+     * plans[]·planId·planVersion 필드만 추가하므로 기존 카드와 호환되고,
+     * 기존 plan 요약 문자열(UI 표시)도 함께 갱신한다. AgentDb 스키마 변경 없음.
+     */
+    public static void recordPlan(AgentDb db, long id, Plan plan) {
+        if (id <= 0 || plan == null) return;
+        // 카드를 찾지 못하면 빈 JSON으로 기존 카드 데이터를 덮지 않는다.
+        mutate(db, id, card -> {
+            JSONArray plans = card.optJSONArray("plans");
+            if (plans == null) plans = new JSONArray();
+            // 같은 버전 재기록은 덮어쓰지 않고 건너뛴다(계획 이력 보존).
+            for (int i = 0; i < plans.length(); i++) {
+                JSONObject old = plans.optJSONObject(i);
+                if (old != null && plan.planId.equals(old.optString("planId", ""))) return false;
+            }
+            JSONObject p = new JSONObject();
+            p.put("planId", plan.planId);
+            p.put("planVersion", plan.version);
+            p.put("parentPlanId", plan.parentPlanId);
+            p.put("taskId", plan.taskId);
+            p.put("createdAt", plan.createdAt);
+            p.put("goal", plan.goal.length() > 200 ? plan.goal.substring(0, 200) : plan.goal);
+            p.put("successCondition", plan.successCondition);
+            p.put("abortCondition", plan.abortCondition);
+            p.put("createdBy", plan.createdBy);
+            p.put("modelVersion", plan.modelVersion);
+            p.put("replanReason", plan.replanReason);
+            JSONArray steps = new JSONArray();
+            for (Plan.Step s : plan.steps) {
+                JSONObject st = new JSONObject();
+                st.put("stepId", s.stepId);
+                st.put("toolId", s.toolId);
+                st.put("args", s.args.length() > 200 ? s.args.substring(0, 200) : s.args);
+                st.put("precondition", s.precondition);
+                st.put("completionCondition", s.completionCondition);
+                st.put("risk", s.risk.name());
+                st.put("maxAttempts", s.retryPolicy.maxAttempts);
+                st.put("autoRetry", s.retryPolicy.autoRetry);
+                st.put("backoffMs", s.retryPolicy.backoffMs);
+                st.put("timeoutMs", s.timeoutMs);
+                st.put("idempotencyKey", s.idempotencyKey);
+                JSONArray deps = new JSONArray();
+                for (String dep : s.dependsOn) deps.put(dep);
+                st.put("dependsOn", deps);
+                steps.put(st);
+            }
+            p.put("steps", steps);
+            plans.put(p);
+            while (plans.length() > 20) plans.remove(0);
+            card.put("plans", plans);
+            card.put("planId", plan.planId);
+            card.put("planVersion", plan.version);
+            card.put("plan", plan.summary());
+            // 조립 실패 시 부분 기록으로 기존 카드를 덮지 않는다(mutate가 보장).
+            return true;
+        });
     }
 
     public static void addEvent(AgentDb db, long id, String event) {
-        if (id <= 0 || event == null || event.trim().isEmpty()) return;
-        JSONObject card = read(db, id);
-        try {
+        if (event == null || event.trim().isEmpty()) return;
+        mutate(db, id, card -> {
             JSONArray events = card.optJSONArray("events");
             if (events == null) events = new JSONArray();
             for (int i = 0; i < events.length(); i++) {
-                if (event.equals(events.optString(i))) return;
+                if (event.equals(events.optString(i))) return false;
             }
             events.put(event);
             while (events.length() > 8) events.remove(0);
             card.put("events", events);
             card.put("detail", event);
-        } catch (Exception ignored) {}
-        db.updateMessage(id, card.toString());
+            return true;
+        });
     }
 
     public static File saveResultFile(Context context, String title, String content) {
