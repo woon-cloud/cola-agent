@@ -34,6 +34,24 @@ public class Gate187Harness {
   ck("legacy compat",cards.contains("187 이전 카드 호환"));
   ck("unverified status",main.contains("\"확인 필요\"")&&cards.contains("\"확인 필요\""));
   ck("version187",gradle.contains("versionCode = 187")&&gradle.contains("0.11.12"));
+  // 신규: 187 실기기 거짓 저장 완료 사례(합성 이름만 사용)
+  String dbSrc=Files.readString(Path.of(root,"app/src/main/java/kr/personalagent/app/AgentDb.java"));
+  ck("memory claim unverified",ToolLoop187.evaluate("기억","x","네, 기억해둘게요.",false).status==ToolLoop187.Status.UNVERIFIED);
+  ck("memory verified marker",ToolLoop187.evaluate("기억","x","네, 기억 저장 확인했어요.",false).verified());
+  ck("memory fail not verified",!ToolLoop187.evaluate("기억","x","기억 저장에 실패했어요.",false).verified());
+  ck("bare name after wrong answer","가나다".equals(LocalTools.girlfriendNameFromRecentDialogue(java.util.List.of(
+      "사용자: 내 이름이랑 여자친구 이름 알려줘","콜라: 여자친구 이름은 알려줘예요.","사용자: 가나다"))));
+  ck("bare name no context",LocalTools.girlfriendNameFromRecentDialogue(java.util.List.of(
+      "사용자: 오늘 날씨 어때","콜라: 맑아요.","사용자: 가나다"))==null);
+  ck("agent claim not evidence",LocalTools.girlfriendNameFromMemories(java.util.List.of(
+      "콜라: 여자친구 이름은 가나다라고 기억장에 저장했습니다."))==null);
+  ck("save challenge",LocalTools.isMemorySaveChallenge("기억장에 저장했다며"));
+  ck("save challenge wired",main.contains("isMemorySaveChallenge(text)"));
+  ck("db verify reread",dbSrc.contains("verifyMemorySaved")&&dbSrc.contains("addMemoryVerified"));
+  ck("name save verified only",main.contains("saveGirlfriendNameVerified(statedName)")
+      &&main.contains("saveGirlfriendNameVerified(bareName)"));
+  ck("no unchecked name save",!main.contains("db.addMemory(\"여자친구 이름은 \""));
+  ck("tool memory verified",main.contains("db.addMemoryVerified(arg, \"tool\")"));
   System.out.println("Gate187 total="+total+" fail="+fail);
   if(fail>0)System.exit(1);
  }
