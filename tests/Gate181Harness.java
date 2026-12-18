@@ -132,6 +132,27 @@ public class Gate181Harness {
         System.out.println("scaffold V normal="+scN[1]+" fallback="+scF[1]);
         check("fallback scaffold V narrower",scF[1]>0&&scF[1]<scN[1]*0.85);
 
+        // armCross + neck band protection (pickle P0)
+        {
+            boolean[] body=new boolean[W*H],chosen=new boolean[W*H],
+                eff=new boolean[W*H],clothesB=new boolean[W*H];
+            for(int i=0;i<W*H;i++){chosen[i]=true;eff[i]=true;}
+            // crossed forearm horizontal skin run across center
+            for(int y=600;y<650;y++)for(int x=120;x<400;x++)body[y*W+x]=true;
+            // neck band skin right side
+            for(int y=340;y<430;y++)for(int x=330;x<380;x++)body[y*W+x]=true;
+            // short skin run (not armCross) center chest
+            for(int y=500;y<520;y++)for(int x=240;x<275;x++)body[y*W+x]=true;
+            long removed=ClothesFallback.protectFallback181(chosen,eff,body,clothesB,W,H,cx,fw,jaw);
+            System.out.println("protect removed="+removed);
+            check("armCross removed from mask",!chosen[625*W+256]&&!eff[625*W+256]);
+            check("neck band removed",!chosen[380*W+355]);
+            check("short skin run kept",chosen[510*W+256]);
+            check("non-skin kept",chosen[450*W+256]);
+        }
+        check("adopt rejects cleav collapse overopen",
+            !RefDeepVPass.pass2Adopt181(14.5,60.1,0.66,2.57,43.4,44.9,0.71,2.57));
+
         // engine wiring + regressions
         String eng=Files.readString(src.resolve("ImageEngine.java"));
         check("fallback181 wired",eng.contains("fallback181()")&&eng.contains("propGuard181"));
