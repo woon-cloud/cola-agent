@@ -78,7 +78,11 @@ public final class ToolLoop187 {
         boolean verified;
         String t=tool==null?"":tool.trim();
         if (risk==Risk.READ_ONLY) verified=true;
-        else if (containsAny(t,"예약","기억","기억수정","기억삭제","건의","미니앱","파일","파일만들기","다운로드","예약취소"))
+        else if (t.equals("기억"))
+            // 187 실기기 사례: 저장 성공 문구만으로 검증 완료로 세지 않는다.
+            // DB 재읽기 확인 표지가 있을 때만 VERIFIED다.
+            verified=s.contains("기억 저장 확인");
+        else if (containsAny(t,"예약","기억수정","기억삭제","건의","미니앱","파일","파일만들기","다운로드","예약취소"))
             verified=true; // 도구 내부에서 DB/파일 상태를 확인하고 성공 문구를 낸다
         else if (containsAny(t,"열기","클릭","스크롤","뒤로","홈","입력","아이디클릭","좌표클릭","롱프레스","스와이프","입력칸채우기","웹열기","전화","일정"))
             verified=observed;
