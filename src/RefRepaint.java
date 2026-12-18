@@ -761,6 +761,49 @@ public final class RefRepaint {
         return restored;
     }
 
+
+    /** 186: 휘도 배열 박스 블러(국소 평균). 질감 보존 재색칠용. */
+    static int[] blurLuminance(int[] px, int w, int h, int radius) {
+        int[] lum = new int[w * h];
+        for (int i = 0; i < px.length; i++) lum[i] = lumOf(px[i]);
+        if (radius <= 0) return lum;
+        int[] tmp = new int[w * h];
+        for (int y = 0; y < h; y++) {
+            int row = y * w; long sum = 0;
+            for (int x = -radius; x <= radius; x++)
+                sum += lum[row + Math.max(0, Math.min(w - 1, x))];
+            for (int x = 0; x < w; x++) {
+                tmp[row + x] = (int) (sum / (radius * 2 + 1));
+                sum += lum[row + Math.max(0, Math.min(w - 1, x + radius + 1))]
+                        - lum[row + Math.max(0, Math.min(w - 1, x - radius))];
+            }
+        }
+        int[] out = new int[w * h];
+        for (int x = 0; x < w; x++) {
+            long sum = 0;
+            for (int y = -radius; y <= radius; y++)
+                sum += tmp[Math.max(0, Math.min(h - 1, y)) * w + x];
+            for (int y = 0; y < h; y++) {
+                out[y * w + x] = (int) (sum / (radius * 2 + 1));
+                sum += tmp[Math.max(0, Math.min(h - 1, y + radius + 1)) * w + x]
+                        - tmp[Math.max(0, Math.min(h - 1, y - radius)) * w + x];
+            }
+        }
+        return out;
+    }
+
+    /** 186 질감 보존 목표 휘도: 국소 평균은 목표 쪽으로 압축하고
+     *  고주파 질감(휘도-국소평균)은 1.15배로 그대로 실어 주름·천
+     *  질감이 평면 패치로 지워지지 않게 한다. */
+    public static int texturePreservingLum186(int lum, int localMean,
+                                              int target) {
+        float detail = Math.max(-42f, Math.min(42f,
+                (lum - localMean) * 1.15f));
+        float base = target + Math.max(-14f, Math.min(14f,
+                (localMean - 72) * 0.18f));
+        return Math.max(58, Math.min(196, Math.round(base + detail)));
+    }
+
     /**
      * 176 상단 검은 영역 강제 회색화. 175는 프롬프트·neg에 회색
      * 셔츠·불투명·시스루 차단이 다 있었는데도 상단이 검은 브라형+
@@ -843,7 +886,7 @@ public final class RefRepaint {
                     if (clothesPx != null && !maskOpen(clothesPx[i])) continue;
                     if (hairAlpha != null && hairAlpha[i] > 0) continue;
                     if (isSkinLikePixel(px[i])) continue;
-                    if (lumOf(px[i]) < 92 && chromaOf(px[i]) < 48) {
+                    if (lumOf(px[i]) < 118 && chromaOf(px[i]) < 56) {
                         candMask[i] = 0xFFFFFFFF;
                     }
                 }
@@ -851,6 +894,9 @@ public final class RefRepaint {
             candAlpha181 = boxBlurAlphaValues(candMask, w, h,
                     Math.max(8, Math.round(w / 64f)));
         }
+        // 186: 국소 평균 휘도(질감 보존 재색칠 기준).
+        int[] localMean186 = blurLuminance(px, w, h,
+                Math.max(6, Math.round(w / 96f)));
         for (int y = 0; y < h; y++) {
             float ny = (y + 0.5f) / h;
             if (ny < jawY + 0.05f * faceH || ny > jawY + 2.30f * faceH) continue;
@@ -869,7 +915,7 @@ public final class RefRepaint {
                         && maskOpen(hairPx[i])) continue;
                 if (isSkinLikePixel(px[i])) continue;
                 int lum = lumOf(px[i]);
-                if (lum >= 92 || chromaOf(px[i]) >= 48) continue;
+                if (lum >= 118 || chromaOf(px[i]) >= 56) continue;
                 // 가슴골 중심 그림자와 앞 트림선·단추 열은 남긴다.
                 // 181 피클: fallback에서는 하드 스킵 대신 가중치 0.35.
                 boolean prot181 = (ny <= apexY && adx <= 0.06f * faceW)
@@ -881,15 +927,15 @@ public final class RefRepaint {
                         && (trim1 <= 0.018f * faceW
                         || trim2 <= 0.018f * faceW)) prot181 = true;
                 // 185: 보호 띠도 하드 스킵 대신 가중치로 부드럽게
-                float alpha = lum < 55 ? 0.62f : lum < 75 ? 0.55f : 0.48f;
+                // 186: 하드 후보 경계 대신 휘도 연속 가중치.
+                // 검을수록 강하게, 118에 가까울수록 0으로 사라져
+                // 네모 경계 단차가 생기지 않는다.
+                float alpha = 0.97f * (1f - smoothstep(72f, 118f, lum));
                 if (true) {
-                    // 181 피클: alpha 0.55~0.70, 경계 페더, 머리 감산,
-                    // 보호 띠 0.35, zone 경계(adx1.25) 페더.
-                    alpha = lum < 55 ? 0.62f : lum < 75 ? 0.55f : 0.48f;
                     if (candAlpha181 != null) {
                         float edgeA = smoothstep(0.10f, 0.95f,
                                 candAlpha181[i] / 255f);
-                        alpha *= 0.25f + 0.75f * edgeA;
+                        alpha *= 0.35f + 0.65f * edgeA;
                     }
                     if (hairAlpha != null) {
                         alpha *= 1f - hairAlpha[i] / 255f;
@@ -904,15 +950,19 @@ public final class RefRepaint {
                         && adx > 0.78f * faceW
                         && ny > jawY + 1.05f * faceH;
                 if (sleeveSkin) {
-                    px[i] = blend(px[i],
-                            tintCompressed(px[i], skinColor), alpha);
+                    int skinLum = texturePreservingLum186(lum,
+                            localMean186[i], lumOf(skinColor));
+                    float sk = skinLum / (float) Math.max(1, lumOf(skinColor));
+                    px[i] = blend(px[i], rgb(
+                            Math.min(255, Math.round(((skinColor >> 16) & 0xFF) * sk)),
+                            Math.min(255, Math.round(((skinColor >> 8) & 0xFF) * sk)),
+                            Math.min(255, Math.round((skinColor & 0xFF) * sk))), alpha);
                     counts[1]++;
                 } else {
                     if (true) {
-                        // 185: 목표 휘도 145(colorGuard 통일)에
-                        // 원본 명암을 0.90배로 실어 음영 있는 천으로.
-                        int next = Math.max(100, Math.min(155,
-                                Math.round(145f + (lum - 92) * 0.90f)));
+                        // 186: 평면 목표 칠 대신 질감 보존 재색칠.
+                        int next = texturePreservingLum186(lum,
+                                localMean186[i], 152);
                         px[i] = blend(px[i],
                                 rgb(next, next + 2, next + 4), alpha);
                     } else {
@@ -1106,6 +1156,8 @@ public final class RefRepaint {
         for (int i : candIdx) candMask[i] = 0xFFFFFFFF;
         int featherR = Math.max(5, Math.round(w / 128f)); // 183 경계 흰 잔류 축소
         int[] candAlpha = boxBlurAlphaValues(candMask, w, h, featherR);
+        int[] localMean186 = blurLuminance(px, w, h,
+                Math.max(6, Math.round(w / 96f)));
         int[] afterHist = new int[256];
         long afterWhite = 0;
         long afterBlue = 0;
@@ -1120,14 +1172,18 @@ public final class RefRepaint {
             // 179: 밝은 얼룩 구간은 강하게 압축해 흰색비율을
             // 20% 안팎까지 내리고, 어두운 음영은 완만하게 둔다.
             float dev = lum - median;
-            int next = Math.round(target
-                    + dev * (dev > 0 ? 0.42f : 0.82f));
+            // 186: upperGuard 뒤 재평탄화 방지 — 고주파 질감은
+            // 그대로 싣고 저주파 밝기만 목표 쪽으로 압축한다.
+            float detail186 = Math.max(-40f, Math.min(40f,
+                    (lum - localMean186[i]) * 1.10f));
+            int next = Math.round(target + detail186
+                    + dev * (dev > 0 ? 0.22f : 0.45f));
             // 흰 얼룩 상한: 목표+9를 넘는 밝은 구간은 얼룩으로 보고
             // 눌러 흰색비율을 낮춘다(음영 하단은 그대로 둔다).
             // 180 피클: 하드 클램프 대신 소프트 니로 하이라이트 보존.
-            int cap = target + 5; // 185 피클: 하이라이트 평탄 방지 cap target+5
+            int cap = target + 16; // 186 질감 하이라이트 보존
             if (next > cap) next = cap + Math.round((next - cap) * 0.08f);
-            next = Math.max(62, Math.min(158, next));
+            next = Math.max(58, Math.min(178, next));
             float scale = lum <= 0 ? 1f : next / (float) lum;
             int r = Math.min(255, Math.round(((px[i] >> 16) & 0xFF) * scale));
             int g = Math.min(255, Math.round(((px[i] >> 8) & 0xFF) * scale));
@@ -1334,7 +1390,7 @@ public final class RefRepaint {
             if (acc >= sample / 2) { clothLum = lum; break; }
         }
         counts[6] = clothLum;
-        final int lumLo = Math.max(62, clothLum - 55);
+        final int lumLo = Math.max(48, clothLum - 72); // 186 어두운 잔류에서도 트림 연속성 확보
         final int lumHi = Math.min(216, clothLum + 55);
         final int[] fClothes = clothesPx;
         final int[] fHair = hairPx;
