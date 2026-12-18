@@ -43,6 +43,29 @@ public class Gate186Harness {
             "사용자: 가나다"))));
         check("dialogue no context null",LocalTools.girlfriendNameFromRecentDialogue(Arrays.asList(
             "사용자: 가나다"))==null);
+        // Pickle blocker 1: negative/unspecified replies must never be saved as a name
+        String[] badStatements={"여자친구 이름은 몰라","여자친구 이름은 아직 몰라",
+            "여자친구 이름은 없어","여자친구 이름은 몰라요","여자친구 이름은 없어요",
+            "여자친구 이름은 생각 안 나","여자친구 이름은 나중에 알려줄게",
+            "여자친구 이름은 비밀이야","여자친구 이름은 아직 정하지 않았어",
+            "여자친구 이름은 그냥 비밀이야","여자친구 이름은 자주 바꿔",
+            "여자친구 이름은 작년에 알았어"};
+        boolean badStmtNull=true;
+        for(String s:badStatements) if(LocalTools.girlfriendNameStatement(s)!=null) badStmtNull=false;
+        check("negative statements not saved",badStmtNull);
+        String[] badBare={"몰라","몰라요","모르겠어","없어","없어요","아니야","글쎄",
+            "글쎄요","비밀","비밀이야","생각","나중에","패스","노코멘트"};
+        boolean badBareNull=true;
+        for(String s:badBare) if(LocalTools.bareNameReply(s)!=null) badBareNull=false;
+        check("negative bare replies not saved",badBareNull);
+        check("dialogue negative bare null",LocalTools.girlfriendNameFromRecentDialogue(Arrays.asList(
+            "콜라: 여자친구 이름이 제 기억에 없어요. 알려주시면 폰 안에만 기억해둘게요.",
+            "사용자: 몰라"))==null);
+        // Pickle blocker 2 + ending punctuation
+        check("reverse plain da","테스트".equals(from("테스트는 내 여자친구다")));
+        check("ending bang","가나다".equals(from("여자친구 이름은 가나다야!")));
+        check("ending tilde","가나다".equals(from("여자친구 이름은 가나다예요~")));
+        check("ending bare bang","가나다".equals(from("여자친구 이름은 가나다!")));
         // question detection narrowed for princess/her
         check("gf question",LocalTools.isGirlfriendNameQuestion("여자친구 이름 알려줘"));
         check("princess name question",LocalTools.isGirlfriendNameQuestion("공주 이름이 뭐야"));
