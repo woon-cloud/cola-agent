@@ -19,10 +19,10 @@ import java.util.Locale;
 public final class RefRepaint {
     // 180: 179 finish 과칠(트림6524·단추2510·소매줄5330) 바코드화.
     // 보이되 옷에 인쇄된 것처럼 자연스럽게 강도·두께를 낮춘다.
-    public static final float FINISH180_TRIM_ALPHA = 0.42f;
+    public static final float FINISH180_TRIM_ALPHA = 0.30f;
     public static final float FINISH180_CUFF_ALPHA = 0.42f;
     public static final float FINISH180_CUFF_GEOM_ALPHA = 0.28f;
-    public static final float FINISH180_BUTTON_ALPHA = 0.55f;
+    public static final float FINISH180_BUTTON_ALPHA = 0.65f;
     public static final int FINISH180_LACE_WIDTH = 2;
 
     private RefRepaint() {
@@ -182,7 +182,7 @@ public final class RefRepaint {
     public static float vHalf183(float vHalfTop, float t) {
         float tt = Math.max(0f, Math.min(1f, t));
         float ellipse = (float) Math.sqrt(Math.max(0f, 1f - tt * tt));
-        return vHalfTop * 0.5f * ((1f - tt) + ellipse);
+        return vHalfTop * (0.35f * (1f - tt) + 0.65f * ellipse); // 185 V 끝 더 둥글게
     }
 
     /**
@@ -826,9 +826,10 @@ public final class RefRepaint {
         counts[3] = zone;
         counts[2] = zone == 0 ? 0 : Math.round(dark * 1000.0 / zone);
         if (zone == 0 || dark * 100 < zone * 18) return counts;
-        // 181: fallback 경계 페더용 후보 알파(정상 구도는 기존 그대로).
+        // 185: 184 정상 구도에서도 페더 없이 alpha0.78~0.94 평면
+        // 회색 75815px가 옷 질감을 덮었다. 전 구도 경계 페더.
         int[] candAlpha181 = null;
-        if (fallback181) {
+        if (true) {
             int[] candMask = new int[w * h];
             for (int y = 0; y < h; y++) {
                 float ny = (y + 0.5f) / h;
@@ -859,8 +860,8 @@ public final class RefRepaint {
                 if (adx > 1.25f * faceW) continue;
                 if (!maskOpen(maskPx[i])) continue;
                 if (clothesPx != null && !maskOpen(clothesPx[i])) continue;
-                if (!fallback181 && hairAlpha != null
-                        && hairAlpha[i] > 0) continue;
+                if (hairPx != null && hairPx.length == w * h
+                        && maskOpen(hairPx[i])) continue;
                 // 181: 실제 머리카락 픽셀은 fallback에서도 절대 칠하지
                 // 않고, 팽창 구간만 alpha 감산으로 부드럽게 한다.
                 if (fallback181 && hairPx != null
@@ -879,12 +880,12 @@ public final class RefRepaint {
                 if (ny >= apexY - 0.10f * faceH
                         && (trim1 <= 0.018f * faceW
                         || trim2 <= 0.018f * faceW)) prot181 = true;
-                if (prot181 && !fallback181) continue;
-                float alpha = lum < 55 ? 0.94f : lum < 75 ? 0.88f : 0.78f;
-                if (fallback181) {
+                // 185: 보호 띠도 하드 스킵 대신 가중치로 부드럽게
+                float alpha = lum < 55 ? 0.62f : lum < 75 ? 0.55f : 0.48f;
+                if (true) {
                     // 181 피클: alpha 0.55~0.70, 경계 페더, 머리 감산,
                     // 보호 띠 0.35, zone 경계(adx1.25) 페더.
-                    alpha = lum < 55 ? 0.70f : lum < 75 ? 0.62f : 0.55f;
+                    alpha = lum < 55 ? 0.62f : lum < 75 ? 0.55f : 0.48f;
                     if (candAlpha181 != null) {
                         float edgeA = smoothstep(0.10f, 0.95f,
                                 candAlpha181[i] / 255f);
@@ -907,8 +908,8 @@ public final class RefRepaint {
                             tintCompressed(px[i], skinColor), alpha);
                     counts[1]++;
                 } else {
-                    if (fallback181) {
-                        // 181 피클: 목표 휘도 145(colorGuard 통일)에
+                    if (true) {
+                        // 185: 목표 휘도 145(colorGuard 통일)에
                         // 원본 명암을 0.90배로 실어 음영 있는 천으로.
                         int next = Math.max(100, Math.min(155,
                                 Math.round(145f + (lum - 92) * 0.90f)));
@@ -1093,8 +1094,11 @@ public final class RefRepaint {
         // 중화 대상이다. 정상 회색(중앙 138~150·파랑 낮음)은 그대로.
         boolean whiteShirt = median >= 155 && white * 100 >= cand * 35;
         boolean blueShirt = blue * 100 >= cand * 20 && median >= 118;
-        if (!whiteShirt && !blueShirt) return counts;
-        int target = whiteShirt ? LIGHT_GRAY_TARGET_LUM
+        // 185: 184는 중앙117·흰23.5%라 미발동해 흰 소매 커프가 남았다.
+        // 흰 패치가 15% 이상이면 밝은 픽셀만 음영보존 회색화한다.
+        boolean whitePatch185 = white * 100 >= cand * 15 && median >= 105;
+        if (!whiteShirt && !blueShirt && !whitePatch185) return counts;
+        int target = (whiteShirt || whitePatch185) ? LIGHT_GRAY_TARGET_LUM
                 : Math.max(140, Math.min(148, median));
         // 180: 후보 마스크 경계 알파 램프. 후보/비후보 경계에서
         // 회색이 네모 패치로 딱 잘려 보이던 것을 페더링한다.
@@ -1108,6 +1112,11 @@ public final class RefRepaint {
         long painted = 0;
         for (int i : candIdx) {
             int lum = lumOf(px[i]);
+            if (whitePatch185 && !whiteShirt && !blueShirt && lum < 160) {
+                int al = lumOf(px[i]); afterHist[al]++;
+                if (al >= 158) afterWhite++;
+                continue;
+            }
             // 179: 밝은 얼룩 구간은 강하게 압축해 흰색비율을
             // 20% 안팎까지 내리고, 어두운 음영은 완만하게 둔다.
             float dev = lum - median;
@@ -1602,7 +1611,7 @@ public final class RefRepaint {
                                             ? FINISH180_TRIM_ALPHA
                                             : d <= half + 1f ? 0.20f : 0.08f;
                                     px[i] = blend(px[i],
-                                            darken(px[i], 0.45f), alpha);
+                                            darken(px[i], 0.62f), alpha); // 185 트림 막대 방지
                                     counts[0]++;
                                 }
                             }
