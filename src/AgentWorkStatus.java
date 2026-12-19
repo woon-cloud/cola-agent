@@ -226,6 +226,9 @@ public final class AgentWorkStatus {
     public static int parseStatusRecord(String body) {
         if (isReceiptHeader(body)) return -1;
         String line = firstLine(body);
+        // 204: 승운님이 협업 화면 "업무 시작" 버튼으로 남긴 요청 기록.
+        // 담당자가 시작 기록을 남기기 전까지는 거짓 진행이 아니라 대기다.
+        if (line.startsWith("[승운님] [업무시작요청]")) return WAITING;
         java.util.regex.Matcher stateFirst = STATUS_RECORD_STATE_FIRST.matcher(line);
         java.util.regex.Matcher m = STATUS_RECORD.matcher(line);
         String raw;
@@ -279,12 +282,97 @@ public final class AgentWorkStatus {
         public final int state;
         public final long atMs;
         public final long id;
+        public final String agent;
         public ItemEvidence(int number, int state, long atMs, long id) {
+            this(number, state, atMs, id, "");
+        }
+        public ItemEvidence(int number, int state, long atMs, long id, String agent) {
             this.number = number;
             this.state = state;
             this.atMs = atMs;
             this.id = id;
+            this.agent = agent == null ? "" : agent;
         }
+    }
+
+    // 204: 건수·담당자 상태·최근 작업 라벨의 단일 원천은 열린 항목별
+    // 최신 명시 기록이다. 203 실기기에서 건수(진행 0)와 담당자(GPT 진행 중)와
+    // 최근 작업(이슈 #2 진행 중)이 서로 다른 기준이라 현황이 어긋났다.
+    public static final int CAT_RUNNING = 0;
+    public static final int CAT_WAITING = 1;
+    public static final int CAT_PLANNED = 2;
+
+    /** 열린 항목별 최신 기록만 남긴다. 닫힌 항목 기록은 버린다. */
+    public static Map<Integer, ItemEvidence> latestByItem(
+            Collection<Integer> openNumbers, List<ItemEvidence> evidence) {
+        Map<Integer, ItemEvidence> latest = new HashMap<>();
+        if (openNumbers == null) return latest;
+        Set<Integer> open = new HashSet<>(openNumbers);
+        if (evidence != null) {
+            for (ItemEvidence e : evidence) {
+                if (e == null || e.atMs <= 0 || !open.contains(e.number)) continue;
+                ItemEvidence prev = latest.get(e.number);
+                if (prev == null || e.atMs > prev.atMs
+                        || (e.atMs == prev.atMs && e.id > prev.id)) {
+                    latest.put(e.number, e);
+                }
+            }
+        }
+        return latest;
+    }
+
+    /** 항목 분류: 진행(신선한 진행중) / 대기(대기 기록·오래된 진행중) / 예정(그 외). */
+    public static int categoryOf(ItemEvidence e, long nowMs) {
+        if (e == null) return CAT_PLANNED;
+        if (e.state == RUNNING
+                && nowMs - e.atMs <= ACTIVE_FRESH_MS
+                && nowMs - e.atMs >= -FUTURE_SKEW_MS) return CAT_RUNNING;
+        if (e.state == WAITING || e.state == RUNNING) return CAT_WAITING;
+        return CAT_PLANNED;
+    }
+
+    public static String categoryLabel(int category) {
+        if (category == CAT_RUNNING) return "진행";
+        if (category == CAT_WAITING) return "대기";
+        return "예정";
+    }
+
+    /**
+     * 담당자 상태도 항목별 최신 기록에서만 도출한다. 항목 최신 기록에
+     * 덮인 옛 담당자 기록은 쓰지 않으므로, 진행 건수가 0이면 어떤
+     * 담당자도 진행 중으로 보이지 않는다. 여러 항목에 걸치면
+     * 진행 > 대기 > 완료/오류/오프라인 순으로, 같은 순위에서는 최신 기록을 택한다.
+     */
+    public static List<Result> agentStatusesFromItems(
+            Collection<Integer> openNumbers, List<ItemEvidence> evidence, long nowMs) {
+        Map<Integer, ItemEvidence> latest = latestByItem(openNumbers, evidence);
+        List<Result> out = new java.util.ArrayList<>();
+        for (String agent : AGENTS) {
+            ItemEvidence best = null;
+            int bestRank = Integer.MAX_VALUE;
+            int bestState = UNKNOWN;
+            for (ItemEvidence e : latest.values()) {
+                if (!agent.equals(e.agent)) continue;
+                int category = categoryOf(e, nowMs);
+                int rank;
+                int state;
+                if (category == CAT_RUNNING) { rank = 0; state = RUNNING; }
+                else if (category == CAT_WAITING) { rank = 1; state = WAITING; }
+                else if (nowMs - e.atMs <= RESULT_FRESH_MS
+                        && nowMs - e.atMs >= -FUTURE_SKEW_MS) {
+                    rank = 2; state = e.state;
+                } else continue;
+                if (rank < bestRank || (rank == bestRank && best != null
+                        && (e.atMs > best.atMs
+                        || (e.atMs == best.atMs && e.id > best.id)))) {
+                    best = e; bestRank = rank; bestState = state;
+                }
+            }
+            out.add(best == null
+                    ? new Result(agent, UNKNOWN, 0)
+                    : new Result(agent, bestState, best.atMs));
+        }
+        return out;
     }
 
     /**
@@ -302,30 +390,9 @@ public final class AgentWorkStatus {
         int[] counts = new int[3];
         if (openNumbers == null) return counts;
         Set<Integer> open = new HashSet<>(openNumbers);
-        Map<Integer, ItemEvidence> latest = new HashMap<>();
-        if (evidence != null) {
-            for (ItemEvidence e : evidence) {
-                if (e == null || e.atMs <= 0 || !open.contains(e.number)) continue;
-                ItemEvidence prev = latest.get(e.number);
-                if (prev == null || e.atMs > prev.atMs
-                        || (e.atMs == prev.atMs && e.id > prev.id)) {
-                    latest.put(e.number, e);
-                }
-            }
-        }
+        Map<Integer, ItemEvidence> latest = latestByItem(open, evidence);
         for (Integer number : open) {
-            ItemEvidence e = latest.get(number);
-            if (e == null) {
-                counts[2]++;
-            } else if (e.state == RUNNING
-                    && nowMs - e.atMs <= ACTIVE_FRESH_MS
-                    && nowMs - e.atMs >= -FUTURE_SKEW_MS) {
-                counts[0]++;
-            } else if (e.state == WAITING || e.state == RUNNING) {
-                counts[1]++;
-            } else {
-                counts[2]++;
-            }
+            counts[categoryOf(latest.get(number), nowMs)]++;
         }
         return counts;
     }
