@@ -268,7 +268,8 @@ public final class DevCollabSync {
             out.append(workCountsLine(nowMs))
                     .append("\n항목 건수는 열린 항목 기준, 담당자 작업 수는 담당자별 최신 기록 기준이라 다를 수 있어요")
                     .append("\n요청대기는 GPT·Muse 모두 그 요청 ID를 명시한 기록을 남길 때 풀려요")
-                    .append("\n알림 경로: Muse 최대 약 5분(밀리면 더), GPT 최대 약 1시간 · 즉시 착수 아님");
+                    .append("\n알림 경로: Muse 최대 약 5분(밀리면 더), GPT 최대 약 1시간 · 즉시 착수 아님")
+                    .append("\n상태는 최근 댓글 300개 기준이며 그 밖의 요청·기록은 미확인일 수 있어요");
             int[] tasks = agentTaskCounts(nowMs);
             if (tasks[1] > 0) {
                 out.append("\n오래된 진행 ").append(tasks[1])
@@ -386,8 +387,24 @@ public final class DevCollabSync {
         try {
             Response issuesRes = get(token, API + "/issues?state=all&per_page=30&sort=updated&direction=desc");
             if (!issuesRes.ok()) return failure(app, cached, issuesRes.code);
-            Response commentsRes = get(token, API + "/issues/comments?per_page=100&sort=updated&direction=desc");
-            if (!commentsRes.ok()) return failure(app, cached, commentsRes.code);
+            // 206: 요청·ack가 최신 100개 밖으로 밀려 상태 원장에서 사라지지
+            // 않게 최근 댓글 300개까지 읽는다. 그 밖은 미확인일 수 있다.
+            java.util.List<JSONObject> commentObjects = new ArrayList<>();
+            for (int page = 1; page <= 3; page++) {
+                Response commentsRes = get(token, API
+                        + "/issues/comments?per_page=100&sort=updated&direction=desc&page="
+                        + page);
+                if (!commentsRes.ok()) {
+                    if (page == 1) return failure(app, cached, commentsRes.code);
+                    break;
+                }
+                JSONArray pageComments = new JSONArray(commentsRes.body);
+                for (int i = 0; i < pageComments.length(); i++) {
+                    JSONObject comment = pageComments.optJSONObject(i);
+                    if (comment != null) commentObjects.add(comment);
+                }
+                if (pageComments.length() < 100) break;
+            }
 
             Snapshot snapshot = new Snapshot();
             snapshot.fetchedAt = isoNow();
@@ -436,10 +453,7 @@ public final class DevCollabSync {
                 snapshot.entries.add(entry);
             }
 
-            JSONArray comments = new JSONArray(commentsRes.body);
-            for (int i = 0; i < comments.length(); i++) {
-                JSONObject comment = comments.optJSONObject(i);
-                if (comment == null) continue;
+            for (JSONObject comment : commentObjects) {
                 String body = scrub(comment.optString("body", ""));
                 if (body.trim().isEmpty()) continue;
                 Entry entry = new Entry();
@@ -513,8 +527,8 @@ public final class DevCollabSync {
 
             snapshot.entries.sort(Comparator.comparing((Entry e) -> e.createdAt)
                     .thenComparingLong(e -> e.id));
-            if (snapshot.entries.size() > 160) {
-                snapshot.entries.subList(0, snapshot.entries.size() - 160).clear();
+            if (snapshot.entries.size() > 400) {
+                snapshot.entries.subList(0, snapshot.entries.size() - 400).clear();
             }
             snapshot.workItems.sort((a, b) -> b.updatedAt.compareTo(a.updatedAt));
             for (Entry entry : snapshot.entries) {
@@ -614,18 +628,22 @@ public final class DevCollabSync {
             long commentId = 0;
             String reason = "올리지 못했어요. 연결을 확인하고 다시 눌러주세요.";
             int target = issueNumber;
+            boolean dedupe = dedupeKey != null && !dedupeKey.isEmpty();
             try {
-                if (target <= 0) {
+                if (target <= 0 && !dedupe) {
                     Result result = fetchBlocking(app);
                     if (result.snapshot != null) target = result.snapshot.targetIssueNumber;
                 }
                 if (target <= 0) {
-                    reason = "댓글을 남길 열린 이슈가 없어요.";
+                    // 206: 업무 시작 요청은 대상 이슈를 확정한 뒤에만 보낸다.
+                    // 응답 유실 후 대상이 바뀌어 다른 이슈로 재전송되는 것을 막는다.
+                    reason = dedupe
+                            ? "요청을 남길 이슈를 먼저 확정해주세요. 지금 확인하기를 눌러 불러온 뒤 다시 눌러주세요."
+                            : "댓글을 남길 열린 이슈가 없어요.";
                 } else {
                     // 206: 응답 유실 후 같은 요청키로 재시도하면 이미 올라간
                     // 요청을 찾아 그 ID를 돌려주고 다시 게시하지 않는다.
                     // 확인 자체가 실패하면 미발견으로 보지 않고 전송을 보류한다.
-                    boolean dedupe = dedupeKey != null && !dedupeKey.isEmpty();
                     if (dedupe) {
                         commentId = findCommentByRequestKey(app, target, dedupeKey);
                     }
@@ -635,31 +653,42 @@ public final class DevCollabSync {
                     } else if (commentId > 0) {
                         ok = true;
                     } else {
-                        JSONObject body = new JSONObject();
-                        body.put("body", clean);
-                        Response response = request(token(app), "POST",
-                                API + "/issues/" + target + "/comments",
-                                body.toString(), false);
-                        ok = response.code == 201;
-                        if (ok) {
-                            // 206: 응답 ID를 버리지 않는다.
-                            try {
-                                commentId = new JSONObject(response.body)
-                                        .optLong("id", 0);
-                            } catch (Exception ignored) {}
-                        } else if (response.code == 401 || response.code == 403
-                                || response.code == 404) {
-                            reason = "개발 협업 토큰 권한을 확인해주세요."
-                                    + " 이슈 읽기·쓰기 권한이 필요해요.";
+                        try {
+                            JSONObject body = new JSONObject();
+                            body.put("body", clean);
+                            Response response = request(token(app), "POST",
+                                    API + "/issues/" + target + "/comments",
+                                    body.toString(), false);
+                            ok = response.code == 201;
+                            if (ok) {
+                                // 206: 응답 ID를 버리지 않는다.
+                                try {
+                                    commentId = new JSONObject(response.body)
+                                            .optLong("id", 0);
+                                } catch (Exception ignored) {}
+                            } else if (response.code == 401 || response.code == 403
+                                    || response.code == 404) {
+                                reason = "개발 협업 토큰 권한을 확인해주세요."
+                                        + " 이슈 읽기·쓰기 권한이 필요해요.";
+                            }
+                        } catch (Exception postError) {
+                            // 서버 저장 후 응답만 유실됐을 수 있어 아래 재확인으로 합친다.
+                            ok = false;
                         }
-                        // 206: 응답 유실·ID 누락이면 요청키로 재확인한다.
-                        // 실제로 올라갔으면 그 ID로 성공 처리해 중복을 막는다.
+                        // 206: POST 예외·응답 유실·ID 누락이면 요청키로 재확인한다.
                         if (dedupe && (!ok || commentId <= 0)) {
                             long found = findCommentByRequestKey(
                                     app, target, dedupeKey);
                             if (found > 0) {
                                 ok = true;
                                 commentId = found;
+                            } else {
+                                // 양수 ID가 확인되지 않으면 성공이 아니다.
+                                // 미확정으로 남겨 키를 유지하고 재시도하게 한다.
+                                ok = false;
+                                commentId = 0;
+                                reason = "요청이 올라갔는지 확인되지 않았어요."
+                                        + " 중복 방지를 위해 같은 내용으로 다시 눌러 확인해주세요.";
                             }
                         }
                     }
@@ -680,7 +709,6 @@ public final class DevCollabSync {
      * 있어 대상 이슈를 끝까지 읽는다(GPT 7859721397).
      */
     private static long findCommentByRequestKey(Context app, int target, String key) {
-        String marker = "[요청키:" + key + "]";
         try {
             for (int page = 1; page <= 30; page++) {
                 Response response = get(token(app), API + "/issues/" + target
@@ -692,8 +720,9 @@ public final class DevCollabSync {
                     if (comment == null) continue;
                     String body = comment.optString("body", "");
                     if (body.startsWith("[승운님] [업무시작요청]")
-                            && body.contains(marker)) {
-                        return comment.optLong("id", 0);
+                            && key.equals(AgentWorkStatus.requestKeyOf(body))) {
+                        long id = comment.optLong("id", 0);
+                        return id > 0 ? id : -1; // ID 없는 일치는 불확실이다.
                     }
                 }
                 if (comments.length() < 100) return 0;
