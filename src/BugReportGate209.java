@@ -48,6 +48,37 @@ final class BugReportGate209 {
         return classify(text) == AMBIGUOUS;
     }
 
+    /**
+     * 211: 버그에 대한 질문("왜 반복돼?", "이거 버그야?")은 두뇌로 넘기지 않는다.
+     * 실기기 210에서 두뇌가 무관한 기억과 거짓 수정완료를 섞어 답했다.
+     * 수정 지시·업데이트 문의는 여기서 가로채지 않는다.
+     */
+    static boolean isBugQuestion(String text) {
+        String t = text == null ? "" : text.trim();
+        if (t.isEmpty() || t.contains("업데이트")) return false;
+        boolean hasKeyword = false;
+        for (String k : KEYWORDS) if (t.contains(k)) { hasKeyword = true; break; }
+        if (!hasKeyword) return false;
+        if (t.contains("고쳐") || t.contains("수정해") || t.contains("확인해줘")) return false;
+        String[] q = {"왜", "반복", "이거", "뭐야", "뭔데", "원인", "점검", "진단", "?", "？"};
+        for (String w : q) if (t.contains(w)) return true;
+        return false;
+    }
+
+    /** 질문 응답: 원인 단정·수정 완료 주장 없이 증상·화면·재현을 확인한다. */
+    static String bugQuestionReply() {
+        return "승운님, 아직 원인을 확정하지 못했어요. 고쳤다고 말할 단계도 아니에요. "
+                + "어떤 화면에서, 어떤 증상이, 언제부터 반복되는지 알려주시면 "
+                + "그 순서대로 원인을 좁혀볼게요.";
+    }
+
+    /** 211: 신고 응답은 옛 고정 문구 대신 원인 분석 방향으로 답한다. */
+    static String reportReply() {
+        return "승운님, 문제 신고로 기록했어요. 원인을 좁히려면 세 가지만 알려주세요. "
+                + "어느 화면에서 생겼는지, 증상이 정확히 어떤지, 다시 하면 또 생기는지요. "
+                + "확인 전에는 고쳤다고 하지 않을게요.";
+    }
+
     static String normalize(String text) {
         return text == null ? "" : text.trim().replaceAll("\\s+", " ");
     }
