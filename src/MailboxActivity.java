@@ -434,9 +434,9 @@ public final class MailboxActivity extends Activity {
             }
             return;
         }
-        // 한 줄 요약: 열린 이슈·PR 수만. 담당자 상태와 안내문은 펼쳤을 때만 보인다.
-        workTitle.setText("작업 진행 · 이슈 " + snapshot.openIssues
-                + " · PR " + snapshot.openPullRequests);
+        // 203: 한 줄 요약에 진행·대기·예정 건수를 보인다. 담당자 상태와
+        // 안내문은 펼쳤을 때만 보이고, 접힌 카드는 한 줄을 유지해 톡을 가리지 않는다.
+        workTitle.setText("업무 " + snapshot.workCountsLine(System.currentTimeMillis()));
         if (workExpanded) {
             renderAgentStatuses();
             // 펼친 카드가 대화 영역을 다 먹지 않게 작업 목록 상한을 둔다.
