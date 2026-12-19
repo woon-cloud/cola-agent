@@ -223,12 +223,18 @@ public final class AgentWorkStatus {
         return OFFICIAL_RECEIPT_MARKER.matcher(line).matches();
     }
 
+    /** 205: 승운님 업무 시작 요청 기록인가. 인용·설명 글은 아니다. */
+    public static boolean isWorkStartRequest(String body) {
+        return !isReceiptHeader(body)
+                && firstLine(body).startsWith("[승운님] [업무시작요청]");
+    }
+
     public static int parseStatusRecord(String body) {
         if (isReceiptHeader(body)) return -1;
         String line = firstLine(body);
         // 204: 승운님이 협업 화면 "업무 시작" 버튼으로 남긴 요청 기록.
         // 담당자가 시작 기록을 남기기 전까지는 거짓 진행이 아니라 대기다.
-        if (line.startsWith("[승운님] [업무시작요청]")) return WAITING;
+        if (isWorkStartRequest(body)) return WAITING;
         java.util.regex.Matcher stateFirst = STATUS_RECORD_STATE_FIRST.matcher(line);
         java.util.regex.Matcher m = STATUS_RECORD.matcher(line);
         String raw;
@@ -283,15 +289,21 @@ public final class AgentWorkStatus {
         public final long atMs;
         public final long id;
         public final String agent;
+        public final boolean workStartRequest;
         public ItemEvidence(int number, int state, long atMs, long id) {
             this(number, state, atMs, id, "");
         }
         public ItemEvidence(int number, int state, long atMs, long id, String agent) {
+            this(number, state, atMs, id, agent, false);
+        }
+        public ItemEvidence(int number, int state, long atMs, long id, String agent,
+                            boolean workStartRequest) {
             this.number = number;
             this.state = state;
             this.atMs = atMs;
             this.id = id;
             this.agent = agent == null ? "" : agent;
+            this.workStartRequest = workStartRequest;
         }
     }
 
@@ -395,6 +407,31 @@ public final class AgentWorkStatus {
             counts[categoryOf(latest.get(number), nowMs)]++;
         }
         return counts;
+    }
+
+    /**
+     * 205: 아직 담당자 후속 기록이 없는 업무 시작 요청 수.
+     * 항목별 최신 기록이 요청일 때만 세므로 같은 이슈 중복 요청은 1건으로
+     * 묶이고, 담당자가 진행·대기·완료 기록을 남기면 즉시 빠진다.
+     * 이 수는 대기 건수의 부분집합이며 전체 합계에 따로 더하지 않는다.
+     */
+    public static int pendingWorkStartRequests(
+            Collection<Integer> openNumbers, List<ItemEvidence> evidence) {
+        int pending = 0;
+        for (ItemEvidence e : latestByItem(openNumbers, evidence).values()) {
+            if (e.workStartRequest) pending++;
+        }
+        return pending;
+    }
+
+    /** 요청 대기 중 가장 최근 접수 시각(ms). 없으면 0. */
+    public static long latestPendingWorkStartAt(
+            Collection<Integer> openNumbers, List<ItemEvidence> evidence) {
+        long latest = 0;
+        for (ItemEvidence e : latestByItem(openNumbers, evidence).values()) {
+            if (e.workStartRequest && e.atMs > latest) latest = e.atMs;
+        }
+        return latest;
     }
 
     /** 해당 담당자의 가장 최근 증거로 현재 상태를 판정한다. */
