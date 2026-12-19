@@ -106,40 +106,22 @@ public final class DevCollabSync {
          * 예약·열린 PR·최근 댓글만으로 진행 중으로 판정하지 않는다.
          * 본문 서명은 공유 계정의 협업 표기이지 별도 인증이 아니다.
          */
-        public java.util.List<AgentWorkStatus.Result> agentStatuses(long nowMs) {
-            java.util.List<AgentWorkStatus.Evidence> evidence = new ArrayList<>();
-            for (Entry entry : entries) {
-                if (!"comment".equals(entry.kind)) continue;
-                int state = AgentWorkStatus.parseStatusRecord(entry.body);
-                if (state < 0) continue;
-                String named = AgentWorkStatus.statusRecordAgent(entry.body);
-                if (!named.isEmpty() && !named.equals(entry.author)) continue;
-                // 상태 증거 시각은 작성 시각만 쓴다. updated_at은 본문 오타 정정만으로도
-                // 바뀌어 오래된 진행 중 댓글이 이후 완료를 덮을 수 있기 때문이다.
-                // 상태 전환은 기존 댓글 수정이 아니라 새 상태 헤더 댓글로 남긴다.
-                long atMs = parseIsoMs(entry.createdAt);
-                // 같은 created_at 초 tie-break용으로 댓글 id를 함께 넘긴다.
-                if (atMs > 0) evidence.add(
-                        new AgentWorkStatus.Evidence(entry.author, state, atMs, entry.id));
-            }
-            java.util.List<AgentWorkStatus.Result> out = new ArrayList<>();
-            for (String agent : AgentWorkStatus.AGENTS) {
-                out.add(AgentWorkStatus.evaluate(agent, evidence, nowMs));
-            }
-            return out;
-        }
-
-        /**
-         * 203: 진행·대기·예정 건수 {진행, 대기, 예정}. 열린 이슈·PR만 세고,
-         * 항목별 최신 명시 업무상태 기록으로 분류한다(AgentWorkStatus.workCounts).
-         * 상태 기록 헤더를 단 댓글만 증거이며, 서명과 작성자 분류가 어긋난
-         * 글과 영수증·인용·설명 글은 증거가 아니다.
-         */
-        public int[] workCounts(long nowMs) {
+        /** 열린 이슈·PR 번호 목록. */
+        public java.util.List<Integer> openNumbers() {
             java.util.List<Integer> open = new ArrayList<>();
             for (WorkItem item : workItems) {
                 if ("open".equals(item.state) && !item.merged) open.add(item.number);
             }
+            return open;
+        }
+
+        /**
+         * 204: 건수·담당자 상태·최근 작업 라벨의 단일 원천 증거.
+         * 상태 기록 헤더를 단 댓글만 증거이며, 서명과 작성자 분류가
+         * 어긋난 글과 영수증·인용·설명 글은 증거가 아니다.
+         * 승운님 업무 시작 요청 기록은 대기 증거다.
+         */
+        public java.util.List<AgentWorkStatus.ItemEvidence> itemEvidence() {
             java.util.List<AgentWorkStatus.ItemEvidence> evidence = new ArrayList<>();
             for (Entry entry : entries) {
                 if (!"comment".equals(entry.kind) || entry.number <= 0) continue;
@@ -149,9 +131,24 @@ public final class DevCollabSync {
                 if (!named.isEmpty() && !named.equals(entry.author)) continue;
                 long atMs = parseIsoMs(entry.createdAt);
                 if (atMs > 0) evidence.add(new AgentWorkStatus.ItemEvidence(
-                        entry.number, state, atMs, entry.id));
+                        entry.number, state, atMs, entry.id, entry.author));
             }
-            return AgentWorkStatus.workCounts(open, evidence, nowMs);
+            return evidence;
+        }
+
+        /**
+         * GPT·Muse·Pepsi 업무 상태. 204부터 항목별 최신 기록에서만
+         * 도출해 건수와 같은 기준을 쓴다. 항목 최신 기록에 덮인 옛
+         * 담당자 기록으로는 진행 중으로 보이지 않는다.
+         */
+        public java.util.List<AgentWorkStatus.Result> agentStatuses(long nowMs) {
+            return AgentWorkStatus.agentStatusesFromItems(
+                    openNumbers(), itemEvidence(), nowMs);
+        }
+
+        /** 204: 진행·대기·예정 건수 {진행, 대기, 예정}. 담당자 상태와 같은 원천이다. */
+        public int[] workCounts(long nowMs) {
+            return AgentWorkStatus.workCounts(openNumbers(), itemEvidence(), nowMs);
         }
 
         /** 접힌 한 줄·펼친 상태 공통 건수 표기. */
@@ -159,6 +156,16 @@ public final class DevCollabSync {
             int[] counts = workCounts(nowMs);
             return "진행 " + counts[0] + "건 · 대기 " + counts[1]
                     + "건 · 예정 " + counts[2] + "건";
+        }
+
+        /** 최근 작업 라벨도 건수와 같은 항목 분류를 쓴다. 열린 사실만으로 진행이라 하지 않는다. */
+        public String itemCategoryLabel(WorkItem item, long nowMs) {
+            if (item == null) return "";
+            if (!"open".equals(item.state) || item.merged) return workStateLabel(item);
+            java.util.Map<Integer, AgentWorkStatus.ItemEvidence> latest =
+                    AgentWorkStatus.latestByItem(openNumbers(), itemEvidence());
+            return AgentWorkStatus.categoryLabel(
+                    AgentWorkStatus.categoryOf(latest.get(item.number), nowMs));
         }
 
         /** 담당자별 마지막 글 시각(ISO). 상태 판정과는 별개의 사실 표기다. */
@@ -176,7 +183,7 @@ public final class DevCollabSync {
             StringBuilder out = new StringBuilder();
             // 203: 펼친 상태에도 건수와 분류 기준을 함께 보인다.
             out.append(workCountsLine(System.currentTimeMillis()))
-                    .append("\n열린 이슈·PR 항목별 최신 업무상태 기록 기준")
+                    .append("\n열린 항목별 최신 기록 기준 · 완료·기록 없는 열린 항목은 예정")
                     .append("\n열린 이슈 ").append(openIssues)
                     .append(" · 열린 PR ").append(openPullRequests);
             if (!latestActivityAt.isEmpty()) {
@@ -191,7 +198,7 @@ public final class DevCollabSync {
             }
             if (latestPr != null) {
                 out.append("\n최근 PR #").append(latestPr.number).append(' ')
-                        .append(workStateLabel(latestPr));
+                        .append(itemCategoryLabel(latestPr, System.currentTimeMillis()));
                 if (!latestPr.reviewSummary.isEmpty()) {
                     out.append(" · 리뷰 ").append(latestPr.reviewSummary);
                 }
@@ -446,6 +453,25 @@ public final class DevCollabSync {
     public static void postColaComment(Context context, int issueNumber, String text,
                                        PostCallback callback) {
         postComment(context, issueNumber, "[콜라]\n" + text, callback);
+    }
+
+    /**
+     * 204: 협업 화면 "업무 시작" 버튼. 실제 요청을 이슈에 전송·기록한다.
+     * 첫 줄 업무시작요청 기록은 대기 증거이며, 담당자가 진행중 기록을
+     * 남기기 전에는 진행으로 표시되지 않는다.
+     */
+    public static void postWorkStartComment(Context context, int issueNumber,
+                                            String request, String countsLine,
+                                            PostCallback callback) {
+        String clean = request == null ? "" : request.trim();
+        if (clean.length() > 3200) clean = clean.substring(0, 3200);
+        String body = "[승운님] [업무시작요청] 업무 시작해줘\n\n"
+                + (clean.isEmpty()
+                        ? "예정·대기 중인 업무 중 우선순위가 높은 것부터 시작해줘."
+                        : clean)
+                + "\n\n요청 시점 현황: " + (countsLine == null ? "" : countsLine)
+                + "\n담당자는 시작하면 같은 이슈에 [업무상태:진행중] 기록을 남겨주세요.";
+        postComment(context, issueNumber, body, callback);
     }
 
     private static void postComment(Context context, int issueNumber, String text,
