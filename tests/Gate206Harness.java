@@ -132,6 +132,11 @@ public class Gate206Harness {
     "Muse | [업무상태:진행중] 착수\n요청 7859381782 인용").isEmpty());
   ck("plain number not ack id",AgentWorkStatus.referencedRequestIds(
     "Muse | [업무상태:진행중] 7859381782 참조").isEmpty());
+  ck("reference note not ack",AgentWorkStatus.referencedRequestIds(
+    "GPT | [업무상태:진행중] 참고: 요청 7859381782은 미접수").isEmpty());
+  ck("quoted marker ignored for key",AgentWorkStatus.requestKeyOf(
+    "[승운님] [업무시작요청] 업무 시작해줘\n인용 [요청키:cola206-quoted]\n[요청키:cola206-real]")
+    .equals("cola206-real"));
   ck("hash digits not id",AgentWorkStatus.referencedRequestIds(
     "commit abc7859381782def").isEmpty());
   ck("receipt no ids",AgentWorkStatus.referencedRequestIds(
@@ -194,6 +199,13 @@ public class Gate206Harness {
     &&m.contains("SHA-256")&&!m.contains("text.hashCode()"));
   ck("sync save checked",m.contains(".commit()")
     &&m.contains("if (!saveLocalWorkRequest())"));
+  ck("post exception rechecks",d.contains("catch (Exception postError)")
+    &&d.contains("양수 ID가 확인되지 않으면 성공이 아니다"));
+  ck("marker id zero uncertain",d.contains("return id > 0 ? id : -1;"));
+  ck("unconfirmed not pending",m.contains("localWorkRequestId <= 0 || localWorkRequestAt <= 0"));
+  ck("target confirmed before send",m.contains("요청을 남길 이슈를 먼저 불러올게요"));
+  ck("save rollback",m.contains("pendingWorkRequestKey = prevKey;"));
+  ck("ledger window noted",d.contains("최근 댓글 300개 기준"));
   ck("ack instruction in request body",d.contains("요청 <이 댓글 ID>")
     &&d.contains("요청 ID를 명시한 기록으로만 요청대기가 풀립니다"));
   ck("one line separate counts",d.contains("\"|담당자진행\"")
