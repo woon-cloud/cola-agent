@@ -55,8 +55,19 @@ public final class DevCollabSync {
         public long id;
         public int number;
         public String kind = "";       // issue | pr | comment | review
-        public String author = "";     // gpt | Muse | owner | cola | github
+        public String author = "";     // gpt | Muse | pepsi | owner | cola | github
         public String authorLabel = "";
+        // GitHub raw login. 서명 분류(author/authorLabel)와 분리해 보존한다.
+        // 캐시 복원 때 공식 영수증 boolean을 이 값과 본문으로 다시 분류하는
+        // 근거이며, 옛 캐시에 없으면 빈 문자열이라 공식으로 증명되지 않는다.
+        public String login = "";
+        // 공식 bot 영수증 여부(별도 receipt boolean). author="github"는 공식
+        // 영수증과 영수증 접두사 일반 글을 모두 포함하므로 이 값 없이는
+        // 구별하지 못한다. 참이어도 표시/상태 인증이나 인증된 모델 신원이 아니다.
+        // 캐시에 저장된 값은 오프라인 표시용 과거 분류값일 뿐 새 공식 확인이
+        // 아니며, raw login 및 마지막 동기화 시각(Snapshot.fetchedAt)과 함께
+        // 다뤄야 한다.
+        public boolean officialBotReceipt;
         public String title = "";
         public String body = "";
         public String createdAt = "";  // GitHub ISO UTC
@@ -89,14 +100,90 @@ public final class DevCollabSync {
         public int targetIssueNumber;
         public boolean fromCache;
 
+        /**
+         * GPT·Muse·Pepsi 업무 상태. 상태 기록 헤더를 단 댓글만 증거로 쓰며,
+         * 이슈·PR 본문과 리뷰, 표기법 설명·인용 글은 증거가 아니다.
+         * 예약·열린 PR·최근 댓글만으로 진행 중으로 판정하지 않는다.
+         * 본문 서명은 공유 계정의 협업 표기이지 별도 인증이 아니다.
+         */
+        public java.util.List<AgentWorkStatus.Result> agentStatuses(long nowMs) {
+            java.util.List<AgentWorkStatus.Evidence> evidence = new ArrayList<>();
+            for (Entry entry : entries) {
+                if (!"comment".equals(entry.kind)) continue;
+                int state = AgentWorkStatus.parseStatusRecord(entry.body);
+                if (state < 0) continue;
+                String named = AgentWorkStatus.statusRecordAgent(entry.body);
+                if (!named.isEmpty() && !named.equals(entry.author)) continue;
+                // 상태 증거 시각은 작성 시각만 쓴다. updated_at은 본문 오타 정정만으로도
+                // 바뀌어 오래된 진행 중 댓글이 이후 완료를 덮을 수 있기 때문이다.
+                // 상태 전환은 기존 댓글 수정이 아니라 새 상태 헤더 댓글로 남긴다.
+                long atMs = parseIsoMs(entry.createdAt);
+                // 같은 created_at 초 tie-break용으로 댓글 id를 함께 넘긴다.
+                if (atMs > 0) evidence.add(
+                        new AgentWorkStatus.Evidence(entry.author, state, atMs, entry.id));
+            }
+            java.util.List<AgentWorkStatus.Result> out = new ArrayList<>();
+            for (String agent : AgentWorkStatus.AGENTS) {
+                out.add(AgentWorkStatus.evaluate(agent, evidence, nowMs));
+            }
+            return out;
+        }
+
+        /**
+         * 203: 진행·대기·예정 건수 {진행, 대기, 예정}. 열린 이슈·PR만 세고,
+         * 항목별 최신 명시 업무상태 기록으로 분류한다(AgentWorkStatus.workCounts).
+         * 상태 기록 헤더를 단 댓글만 증거이며, 서명과 작성자 분류가 어긋난
+         * 글과 영수증·인용·설명 글은 증거가 아니다.
+         */
+        public int[] workCounts(long nowMs) {
+            java.util.List<Integer> open = new ArrayList<>();
+            for (WorkItem item : workItems) {
+                if ("open".equals(item.state) && !item.merged) open.add(item.number);
+            }
+            java.util.List<AgentWorkStatus.ItemEvidence> evidence = new ArrayList<>();
+            for (Entry entry : entries) {
+                if (!"comment".equals(entry.kind) || entry.number <= 0) continue;
+                int state = AgentWorkStatus.parseStatusRecord(entry.body);
+                if (state < 0) continue;
+                String named = AgentWorkStatus.statusRecordAgent(entry.body);
+                if (!named.isEmpty() && !named.equals(entry.author)) continue;
+                long atMs = parseIsoMs(entry.createdAt);
+                if (atMs > 0) evidence.add(new AgentWorkStatus.ItemEvidence(
+                        entry.number, state, atMs, entry.id));
+            }
+            return AgentWorkStatus.workCounts(open, evidence, nowMs);
+        }
+
+        /** 접힌 한 줄·펼친 상태 공통 건수 표기. */
+        public String workCountsLine(long nowMs) {
+            int[] counts = workCounts(nowMs);
+            return "진행 " + counts[0] + "건 · 대기 " + counts[1]
+                    + "건 · 예정 " + counts[2] + "건";
+        }
+
+        /** 담당자별 마지막 글 시각(ISO). 상태 판정과는 별개의 사실 표기다. */
+        public String lastEntryAt(String agent) {
+            String latest = "";
+            for (Entry entry : entries) {
+                if (agent.equals(entry.author) && entry.createdAt.compareTo(latest) > 0) {
+                    latest = entry.createdAt;
+                }
+            }
+            return latest;
+        }
+
         public String statusLine() {
             StringBuilder out = new StringBuilder();
-            out.append("열린 이슈 ").append(openIssues)
+            // 203: 펼친 상태에도 건수와 분류 기준을 함께 보인다.
+            out.append(workCountsLine(System.currentTimeMillis()))
+                    .append("\n열린 이슈·PR 항목별 최신 업무상태 기록 기준")
+                    .append("\n열린 이슈 ").append(openIssues)
                     .append(" · 열린 PR ").append(openPullRequests);
             if (!latestActivityAt.isEmpty()) {
                 out.append(" · 최근 활동 ").append(formatKst(latestActivityAt));
             }
-            if (!actionsSummary.isEmpty()) out.append("\n자동 검토: ").append(actionsSummary);
+            // GitHub Actions 실행 상태이며 GPT 예약 검토와 다른 시스템이다.
+            if (!actionsSummary.isEmpty()) out.append("\nGitHub Actions: ").append(actionsSummary);
             WorkItem latestPr = null;
             for (WorkItem item : workItems) {
                 if (item.pullRequest && (latestPr == null
@@ -261,8 +348,10 @@ public final class DevCollabSync {
                 if (prRes.ok() && item != null) {
                     JSONObject pr = new JSONObject(prRes.body);
                     item.draft = pr.optBoolean("draft", false);
-                    item.merged = pr.optBoolean("merged", false)
-                            || !pr.optString("merged_at", "").isEmpty();
+                    // merged_at이 JSON null이면 optString이 "null" 문자열을 돌려주므로
+                    // isNull로 먼저 가려 열린 PR이 병합으로 오판되지 않게 한다(194).
+                    item.merged = PrState.isMerged(pr.optBoolean("merged", false),
+                            pr.isNull("merged_at") ? null : pr.optString("merged_at", ""));
                     item.state = pr.optString("state", item.state);
                     JSONObject head = pr.optJSONObject("head");
                     String sha = head == null ? "" : head.optString("sha", "");
@@ -485,11 +574,22 @@ public final class DevCollabSync {
     }
 
     private static void applyAuthor(Entry entry, String login, String body) {
+        entry.login = login == null ? "" : login;
         entry.author = classifyAuthor(login, body);
         entry.authorLabel = authorLabel(entry.author, login);
+        entry.officialBotReceipt = AgentWorkStatus.isOfficialBotReceipt(login, body);
     }
 
-    /** 같은 GitHub 계정으로 올라온 글도 본문 앞 표기로 GPT·Muse·승운님을 구분한다. */
+    /** 같은 GitHub 계정으로 올라온 글도 본문 앞 서명으로 GPT·Muse·펩시·승운님을 구분한다.
+     *  공통 서명 규격은 [이름] 또는 이름 | 이며, 이는 협업 표기이지 별도 인증이 아니다.
+     *  개발자 공유 계정 서명은 인증된 모델 신원이 아니다.
+     *
+     *  <p>주의: 공식 bot 영수증과 영수증 접두사로 시작하는 일반 글은 모두
+     *  "github"를 돌려주므로, 이 분류값만으로는 공식 영수증 여부를 구별하지
+     *  못한다. 구분이 필요한 UI·downstream은 별도 receipt boolean인
+     *  {@link AgentWorkStatus#isOfficialBotReceipt(String, String)}
+     *  (Entry.officialBotReceipt)를 함께 써야 하며, authorLabel 표기만 쓰는
+     *  경우 공식 판정이 표시/상태 인증을 뜻하지 않는다. */
     public static String classifyAuthor(String login, String body) {
         String text = body == null ? "" : body.trim();
         String head = text.length() > 240 ? text.substring(0, 240) : text;
@@ -497,32 +597,69 @@ public final class DevCollabSync {
         if (compact.startsWith("[승운님]") || compact.startsWith("승운님 직접")
                 || compact.startsWith("관리자 요청")) return "owner";
         if (compact.startsWith("[콜라]") || compact.startsWith("콜라입니다")) return "cola";
-        if (compact.startsWith("GPT") || compact.startsWith("GPT →")
-                || compact.startsWith("GPT->")) return "gpt";
-        if (compact.startsWith("[Muse]") || compact.startsWith("Muse 접근")
-                || compact.startsWith("Muse 응답") || compact.startsWith("@GPT Muse")
+        // 공식 bot 영수증은 실제 login=github-actions[bot]와 정확한 marker
+        // 형태를 함께 확인할 때만 GitHub 자동화로 분류한다. GPT-API·
+        // COLA-FREE·COLA-WATCHDOG(-ERROR)·COLA-SUP-FREE·
+        // COLA-OPS-RESERVED/HALT/MONTH-CAP·COLA-CHAT-HEARTBEAT 접두사로
+        // 시작하는 일반 사람 글도 아래에서 같은
+        // "github"가 되므로, 공식 여부는 이 반환값이 아니라 별도 receipt
+        // boolean(Entry.officialBotReceipt)으로만 구별한다. 일반 사람 글은
+        // GPT로도 bot으로도 덮지 않고 원래 작성자/공유 계정 표기(github +
+        // 실제 login)를 유지한다. 상태 증거 제외는
+        // AgentWorkStatus.isReceiptHeader가 따로 맡는다.
+        if (AgentWorkStatus.isOfficialBotReceipt(login, body)) return "github";
+        if (AgentWorkStatus.isReceiptHeader(body)) return "github";
+        // 상태 기록 헤더 서명이 정확히 맞는 글은 그 담당자로 분류한다.
+        // "[업무상태:진행 중] Muse | 제목"(댓글 7840295364)처럼 상태가
+        // 앞에 오는 최초 실제 기록도 여기서 Muse로 이어진다. 인용·설명
+        // 글은 statusRecordAgent가 빈 값을 돌려주므로 분류되지 않는다.
+        String named = AgentWorkStatus.statusRecordAgent(body);
+        if (!named.isEmpty()) return named;
+        // 영문 서명은 상태 기록 헤더와 같은 규칙으로 대소문자를 구분하지 않는다.
+        String lower = compact.toLowerCase(Locale.ROOT);
+        // 이름 언급만으로 작성자로 오인하지 않게 [이름] 또는 이름 | 서명 경계를 요구한다.
+        if (compact.startsWith("[펩시]") || lower.startsWith("[pepsi]")
+                || compact.startsWith("펩시 |") || compact.startsWith("펩시|")
+                || compact.startsWith("[펩시 |") || compact.startsWith("[펩시|")
+                || lower.startsWith("[pepsi |") || lower.startsWith("[pepsi|")
+                || lower.startsWith("pepsi |") || lower.startsWith("pepsi|")) return "pepsi";
+        // 일반 "GPT ..." 접두사만으로는 GPT 작성자로 보지 않는다.
+        // 승운님·Muse가 GPT를 언급하며 시작하는 일반 글과 영수증 접두사
+        // 글을 GPT로 오인하지 않도록, 명시 서명 경계만 인정한다.
+        // "[GPT·Sol → Muse]"(댓글 7840328160)는 명시 상태가 없는 실제
+        // 서명이라 작성자 표시만 GPT로 호환하고 상태는 미확인으로 남는다.
+        if (lower.startsWith("[gpt]") || lower.startsWith("[gpt |") || lower.startsWith("[gpt|")
+                || lower.startsWith("[gpt·sol → muse]")
+                || lower.startsWith("gpt |") || lower.startsWith("gpt|")
+                || lower.startsWith("gpt →") || lower.startsWith("[gpt → muse]")
+                || lower.startsWith("gpt->")) return "gpt";
+        if (lower.startsWith("[muse]") || lower.startsWith("[muse |") || lower.startsWith("[muse|")
+                || lower.startsWith("muse |") || lower.startsWith("muse|")
+                || compact.startsWith("[뮤즈]") || compact.startsWith("뮤즈 |") || compact.startsWith("뮤즈|")
+                || lower.startsWith("muse 접근")
+                || lower.startsWith("muse 응답") || compact.startsWith("@GPT Muse")
                 || compact.startsWith("@GPT 안녕하세요, Muse")
-                || compact.startsWith("Muse입니다")) return "Muse";
-        if (head.contains("GPT → Muse") && head.indexOf("GPT → Muse") < 40) return "gpt";
+                || lower.startsWith("muse입니다")) return "Muse";
         if (login != null && login.toLowerCase(Locale.ROOT).contains("gpt")) return "gpt";
         if (login != null && login.toLowerCase(Locale.ROOT).contains("Muse")) return "Muse";
         return "github";
     }
 
+    /** 화면 표기용 이름. 이 표기만으로는 공식 bot 영수증 여부를 구별하지
+     *  못하고, 공식 판정이 표시/상태 인증을 뜻하지도 않는다. 공유 계정
+     *  서명에서 온 GPT·Muse 표기도 인증된 모델 신원이 아니다. */
     public static String authorLabel(String author, String login) {
         if ("gpt".equals(author)) return "GPT";
         if ("Muse".equals(author)) return "Muse";
         if ("owner".equals(author)) return "승운님";
         if ("cola".equals(author)) return "콜라";
+        if ("pepsi".equals(author)) return "Pepsi";
         return login == null || login.isEmpty() ? "GitHub" : login;
     }
 
     public static String workStateLabel(WorkItem item) {
         if (item == null) return "";
-        if (item.merged) return "병합 완료";
-        if ("closed".equals(item.state)) return item.pullRequest ? "닫힘(미병합)" : "닫힘";
-        if (item.draft) return "초안 · 검토 전";
-        return item.pullRequest ? "열림 · 검토 중" : "진행 중";
+        return PrState.label(item.pullRequest, item.state, item.merged, item.draft);
     }
 
     public static String reviewLabel(String state) {
@@ -593,6 +730,17 @@ public final class DevCollabSync {
         catch (Exception e) { return 0; }
     }
 
+    public static long parseIsoMs(String iso) {
+        if (iso == null || iso.isEmpty()) return 0;
+        try {
+            SimpleDateFormat in = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+            in.setTimeZone(TimeZone.getTimeZone("UTC"));
+            return in.parse(iso).getTime();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
     public static String formatKst(String iso) {
         if (iso == null || iso.isEmpty()) return "";
         try {
@@ -641,6 +789,8 @@ public final class DevCollabSync {
                 JSONObject item = new JSONObject();
                 item.put("id", e.id); item.put("number", e.number); item.put("kind", e.kind);
                 item.put("author", e.author); item.put("authorLabel", e.authorLabel);
+                item.put("login", e.login);
+                item.put("officialBotReceipt", e.officialBotReceipt);
                 item.put("title", e.title); item.put("body", e.body);
                 item.put("createdAt", e.createdAt); item.put("updatedAt", e.updatedAt);
                 item.put("url", e.url); item.put("state", e.state);
@@ -686,7 +836,14 @@ public final class DevCollabSync {
                 e.id = item.optLong("id", 0); e.number = item.optInt("number", 0);
                 e.kind = item.optString("kind", ""); e.author = item.optString("author", "");
                 e.authorLabel = item.optString("authorLabel", "");
+                e.login = item.optString("login", "");
                 e.title = item.optString("title", ""); e.body = item.optString("body", "");
+                // 캐시 boolean은 과거 분류값일 뿐 새 공식 확인이 아니므로
+                // 그대로 믿지 않는다. raw login과 저장된 본문으로 현재 원장
+                // 문법 기준 다시 분류하고, login이 없는 옛 캐시는 false다.
+                // 동기화 시각은 snapshot.fetchedAt이 그대로 보존한다.
+                e.officialBotReceipt =
+                        AgentWorkStatus.isOfficialBotReceipt(e.login, e.body);
                 e.createdAt = item.optString("createdAt", "");
                 e.updatedAt = item.optString("updatedAt", "");
                 e.url = item.optString("url", ""); e.state = item.optString("state", "");
@@ -702,6 +859,8 @@ public final class DevCollabSync {
                 w.draft = item.optBoolean("draft", false);
                 w.merged = item.optBoolean("merged", false);
                 w.title = item.optString("title", ""); w.state = item.optString("state", "");
+                // 193 캐시에 잘못 저장된 열린 PR의 merged=true를 정리한다(194).
+                if ("open".equals(w.state)) w.merged = false;
                 w.updatedAt = item.optString("updatedAt", "");
                 w.url = item.optString("url", "");
                 w.reviewSummary = item.optString("reviewSummary", "");
