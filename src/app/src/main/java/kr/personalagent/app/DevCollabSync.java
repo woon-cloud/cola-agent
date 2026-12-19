@@ -131,7 +131,8 @@ public final class DevCollabSync {
                 if (!named.isEmpty() && !named.equals(entry.author)) continue;
                 long atMs = parseIsoMs(entry.createdAt);
                 if (atMs > 0) evidence.add(new AgentWorkStatus.ItemEvidence(
-                        entry.number, state, atMs, entry.id, entry.author));
+                        entry.number, state, atMs, entry.id, entry.author,
+                        AgentWorkStatus.isWorkStartRequest(entry.body)));
             }
             return evidence;
         }
@@ -151,11 +152,27 @@ public final class DevCollabSync {
             return AgentWorkStatus.workCounts(openNumbers(), itemEvidence(), nowMs);
         }
 
+        /** 205: 담당자 후속 기록이 없는 업무 시작 요청 수(대기의 부분집합). */
+        public int pendingWorkStartRequests() {
+            return AgentWorkStatus.pendingWorkStartRequests(
+                    openNumbers(), itemEvidence());
+        }
+
+        public long latestPendingWorkStartAt() {
+            return AgentWorkStatus.latestPendingWorkStartAt(
+                    openNumbers(), itemEvidence());
+        }
+
         /** 접힌 한 줄·펼친 상태 공통 건수 표기. */
         public String workCountsLine(long nowMs) {
             int[] counts = workCounts(nowMs);
-            return "진행 " + counts[0] + "건 · 대기 " + counts[1]
+            String line = "진행 " + counts[0] + "건 · 대기 " + counts[1]
                     + "건 · 예정 " + counts[2] + "건";
+            int pending = pendingWorkStartRequests();
+            // 205: 요청이 이미 대기 분류인 항목에 달려 건수가 안 변해도
+            // 접수 사실이 한 줄에 바로 보이게 요청대기를 따로 표기한다.
+            if (pending > 0) line += " · 요청대기 " + pending + "건";
+            return line;
         }
 
         /** 최근 작업 라벨도 건수와 같은 항목 분류를 쓴다. 열린 사실만으로 진행이라 하지 않는다. */
@@ -184,6 +201,9 @@ public final class DevCollabSync {
             // 203: 펼친 상태에도 건수와 분류 기준을 함께 보인다.
             out.append(workCountsLine(System.currentTimeMillis()))
                     .append("\n열린 항목별 최신 기록 기준 · 완료·기록 없는 열린 항목은 예정")
+                    .append(pendingWorkStartRequests() > 0
+                            ? "\n요청대기는 대기 중 업무 시작 요청이 접수돼 담당자 기록을 기다리는 건수"
+                            : "")
                     .append("\n열린 이슈 ").append(openIssues)
                     .append(" · 열린 PR ").append(openPullRequests);
             if (!latestActivityAt.isEmpty()) {
