@@ -49,7 +49,10 @@ public final class DevCollabSync {
     private DevCollabSync() {}
 
     public interface Callback { void onDone(Snapshot snapshot, String error); }
-    public interface PostCallback { void onDone(boolean ok, String reason, int issueNumber); }
+    /** 206: commentId는 실제 게시된 댓글 ID다. 실패하면 0. */
+    public interface PostCallback {
+        void onDone(boolean ok, String reason, int issueNumber, long commentId);
+    }
 
     public static final class Entry {
         public long id;
@@ -132,29 +135,51 @@ public final class DevCollabSync {
                 long atMs = parseIsoMs(entry.createdAt);
                 if (atMs > 0) evidence.add(new AgentWorkStatus.ItemEvidence(
                         entry.number, state, atMs, entry.id, entry.author,
-                        AgentWorkStatus.isWorkStartRequest(entry.body)));
+                        AgentWorkStatus.isWorkStartRequest(entry.body),
+                        // 206: 요청 해제는 이 기록이 명시한 요청 ID로만 한다.
+                        AgentWorkStatus.referencedRequestIds(entry.body)));
             }
             return evidence;
         }
 
         /**
-         * GPT·Muse·Pepsi 업무 상태. 204부터 항목별 최신 기록에서만
-         * 도출해 건수와 같은 기준을 쓴다. 항목 최신 기록에 덮인 옛
-         * 담당자 기록으로는 진행 중으로 보이지 않는다.
+         * 206: GPT·Muse·Pepsi 업무 상태는 담당자×항목별 최신 기록에서
+         * 도출한다. 같은 항목에서 다른 담당자의 나중 기록이 먼저 시작한
+         * 담당자의 진행을 덮지 않는다.
          */
         public java.util.List<AgentWorkStatus.Result> agentStatuses(long nowMs) {
             return AgentWorkStatus.agentStatusesFromItems(
                     openNumbers(), itemEvidence(), nowMs);
         }
 
-        /** 204: 진행·대기·예정 건수 {진행, 대기, 예정}. 담당자 상태와 같은 원천이다. */
+        /** 206: 항목 건수 {진행, 대기, 예정}. 열린 항목 기준이다. */
         public int[] workCounts(long nowMs) {
             return AgentWorkStatus.workCounts(openNumbers(), itemEvidence(), nowMs);
         }
 
-        /** 205: 담당자 후속 기록이 없는 업무 시작 요청 수(대기의 부분집합). */
+        /** 206: 담당자 작업 수 {진행 합계, 그중 오래된 진행, 대기}. 항목 건수와 별도다. */
+        public int[] agentTaskCounts(long nowMs) {
+            return AgentWorkStatus.agentTaskCounts(openNumbers(), itemEvidence(), nowMs);
+        }
+
+        public int[] agentTaskCountsFor(String agent, long nowMs) {
+            return AgentWorkStatus.agentTaskCountsFor(
+                    agent, openNumbers(), itemEvidence(), nowMs);
+        }
+
+        /** 206: 업무 시작 요청 묶음(담당자별·요청 ID별 상태 포함). */
+        public java.util.List<AgentWorkStatus.RequestGroup> requestGroups() {
+            return AgentWorkStatus.requestGroups(openNumbers(), itemEvidence());
+        }
+
+        /** 206: GPT·Muse 중 한 명이라도 요청 ID 명시 기록이 없는 요청 수. */
         public int pendingWorkStartRequests() {
             return AgentWorkStatus.pendingWorkStartRequests(
+                    openNumbers(), itemEvidence());
+        }
+
+        public long oldestPendingWorkStartAt() {
+            return AgentWorkStatus.oldestPendingWorkStartAt(
                     openNumbers(), itemEvidence());
         }
 
@@ -163,26 +188,63 @@ public final class DevCollabSync {
                     openNumbers(), itemEvidence());
         }
 
-        /** 접힌 한 줄·펼친 상태 공통 건수 표기. */
+        /** 206: 보관한 요청 ID가 속한 묶음. 스냅샷에 없으면 null(캐시가 옛것일 수 있다). */
+        public AgentWorkStatus.RequestGroup requestGroupForId(long requestId) {
+            if (requestId <= 0) return null;
+            for (AgentWorkStatus.RequestGroup group : requestGroups()) {
+                if (group.ids.contains(requestId)) return group;
+            }
+            return null;
+        }
+
+        /**
+         * 206 접힌 한 줄 요약. 톡을 가리지 않게 한 줄을 유지하면서 항목
+         * 건수와 담당자 작업 수를 별도로 보이고, 요청대기는 60초 이후
+         * 경과까지 붙인다.
+         */
         public String workCountsLine(long nowMs) {
             int[] counts = workCounts(nowMs);
-            String line = "진행 " + counts[0] + "건 · 대기 " + counts[1]
-                    + "건 · 예정 " + counts[2] + "건";
+            int[] tasks = agentTaskCounts(nowMs);
+            String line = "진행" + counts[0] + "·대기" + counts[1]
+                    + "·예정" + counts[2]
+                    + " | 담당자 진행" + tasks[0]
+                    + (tasks[1] > 0 ? "(오래된" + tasks[1] + ")" : "")
+                    + "·대기" + tasks[2];
             int pending = pendingWorkStartRequests();
-            // 205: 요청이 이미 대기 분류인 항목에 달려 건수가 안 변해도
-            // 접수 사실이 한 줄에 바로 보이게 요청대기를 따로 표기한다.
-            if (pending > 0) line += " · 요청대기 " + pending + "건";
+            if (pending > 0) {
+                line += " | 요청대기" + pending;
+                long oldest = oldestPendingWorkStartAt();
+                String elapsed = oldest > 0
+                        ? AgentWorkStatus.elapsedLabel(nowMs - oldest) : "";
+                if (!elapsed.isEmpty()) line += "·" + elapsed;
+            }
             return line;
         }
 
-        /** 최근 작업 라벨도 건수와 같은 항목 분류를 쓴다. 열린 사실만으로 진행이라 하지 않는다. */
+        /** 206: 최근 작업 라벨도 항목 건수와 같은 분류를 쓴다. */
         public String itemCategoryLabel(WorkItem item, long nowMs) {
             if (item == null) return "";
             if (!"open".equals(item.state) || item.merged) return workStateLabel(item);
-            java.util.Map<Integer, AgentWorkStatus.ItemEvidence> latest =
-                    AgentWorkStatus.latestByItem(openNumbers(), itemEvidence());
-            return AgentWorkStatus.categoryLabel(
-                    AgentWorkStatus.categoryOf(latest.get(item.number), nowMs));
+            boolean waiting = false;
+            boolean stale = false;
+            for (AgentWorkStatus.ItemEvidence e
+                    : AgentWorkStatus.latestByAgentItem(
+                            openNumbers(), itemEvidence()).values()) {
+                if (e.number != item.number) continue;
+                if (e.state == AgentWorkStatus.RUNNING
+                        && nowMs - e.atMs >= -5L * 60L * 1000L) {
+                    stale = stale || AgentWorkStatus.isStaleRunning(e, nowMs);
+                    if (!AgentWorkStatus.isStaleRunning(e, nowMs)) return "진행";
+                } else if (e.state == AgentWorkStatus.WAITING
+                        || e.state == AgentWorkStatus.RUNNING) {
+                    waiting = true;
+                }
+            }
+            if (stale) return "오래된 진행";
+            for (AgentWorkStatus.RequestGroup group : requestGroups()) {
+                if (group.number == item.number && group.pending()) waiting = true;
+            }
+            return waiting ? "대기" : "예정";
         }
 
         /** 담당자별 마지막 글 시각(ISO). 상태 판정과는 별개의 사실 표기다. */
@@ -197,14 +259,36 @@ public final class DevCollabSync {
         }
 
         public String statusLine() {
+            long nowMs = System.currentTimeMillis();
             StringBuilder out = new StringBuilder();
-            // 203: 펼친 상태에도 건수와 분류 기준을 함께 보인다.
-            out.append(workCountsLine(System.currentTimeMillis()))
-                    .append("\n열린 항목별 최신 기록 기준 · 완료·기록 없는 열린 항목은 예정")
-                    .append(pendingWorkStartRequests() > 0
-                            ? "\n요청대기는 대기 중 업무 시작 요청이 접수돼 담당자 기록을 기다리는 건수"
-                            : "")
-                    .append("\n열린 이슈 ").append(openIssues)
+            out.append(workCountsLine(nowMs))
+                    .append("\n항목 건수는 열린 항목 기준, 담당자 작업 수는 담당자별 최신 기록 기준이라 다를 수 있어요")
+                    .append("\n요청대기는 GPT·Muse 모두 그 요청 ID를 명시한 기록을 남길 때 풀려요")
+                    .append("\n알림 경로: Muse 최대 약 5분(밀리면 더), GPT 최대 약 1시간 · 즉시 착수 아님");
+            int[] tasks = agentTaskCounts(nowMs);
+            if (tasks[1] > 0) {
+                out.append("\n오래된 진행 ").append(tasks[1])
+                        .append("건은 30분 넘긴 진행 기록이며 후속 기록이 없어요");
+            }
+            // 206: 최근 요청 묶음의 담당자별 상태를 ID와 함께 보인다.
+            java.util.List<AgentWorkStatus.RequestGroup> groups = requestGroups();
+            int shown = 0;
+            for (int i = groups.size() - 1; i >= 0 && shown < 2; i--, shown++) {
+                AgentWorkStatus.RequestGroup group = groups.get(i);
+                out.append("\n요청 ").append(group.id);
+                for (String agent : AgentWorkStatus.REQUEST_AGENTS) {
+                    AgentWorkStatus.ItemEvidence e = group.agentEvidence.get(agent);
+                    out.append(" · ").append(AgentWorkStatus.agentLabel(agent)).append(' ');
+                    if (e == null) out.append("요청대기");
+                    else out.append(AgentWorkStatus.label(
+                            e.state, AgentWorkStatus.isStaleRunning(e, nowMs)));
+                }
+                String elapsed = AgentWorkStatus.elapsedLabel(nowMs - group.atMs);
+                if (group.pending() && !elapsed.isEmpty()) {
+                    out.append(" · ").append(elapsed);
+                }
+            }
+            out.append("\n열린 이슈 ").append(openIssues)
                     .append(" · 열린 PR ").append(openPullRequests);
             if (!latestActivityAt.isEmpty()) {
                 out.append(" · 최근 활동 ").append(formatKst(latestActivityAt));
@@ -218,7 +302,7 @@ public final class DevCollabSync {
             }
             if (latestPr != null) {
                 out.append("\n최근 PR #").append(latestPr.number).append(' ')
-                        .append(itemCategoryLabel(latestPr, System.currentTimeMillis()));
+                        .append(itemCategoryLabel(latestPr, nowMs));
                 if (!latestPr.reviewSummary.isEmpty()) {
                     out.append(" · 리뷰 ").append(latestPr.reviewSummary);
                 }
@@ -476,41 +560,54 @@ public final class DevCollabSync {
     }
 
     /**
-     * 204: 협업 화면 "업무 시작" 버튼. 실제 요청을 이슈에 전송·기록한다.
-     * 첫 줄 업무시작요청 기록은 대기 증거이며, 담당자가 진행중 기록을
-     * 남기기 전에는 진행으로 표시되지 않는다.
+     * 206: 협업 화면 "업무 시작" 버튼. 실제 요청을 이슈에 전송·기록하고
+     * 응답 댓글 ID를 콜백으로 돌려줘 앱이 보관하게 한다. requestKey는
+     * 응답 유실 후 재시도에서 같은 요청을 찾아 중복 게시를 막는 키다.
+     * 담당자 진행 기록 전에는 진행으로 표시되지 않는다.
      */
     public static void postWorkStartComment(Context context, int issueNumber,
                                             String request, String countsLine,
+                                            String requestKey,
                                             PostCallback callback) {
         String clean = request == null ? "" : request.trim();
         if (clean.length() > 3200) clean = clean.substring(0, 3200);
+        String key = requestKey == null ? "" : requestKey.trim();
         String body = "[승운님] [업무시작요청] 업무 시작해줘\n\n"
                 + (clean.isEmpty()
                         ? "예정·대기 중인 업무 중 우선순위가 높은 것부터 시작해줘."
                         : clean)
                 + "\n\n요청 시점 현황: " + (countsLine == null ? "" : countsLine)
-                + "\n담당자는 시작하면 같은 이슈에 [업무상태:진행중] 기록을 남겨주세요.";
-        postComment(context, issueNumber, body, callback);
+                + (key.isEmpty() ? "" : "\n[요청키:" + key + "]")
+                + "\nGPT·Muse 각각, 시작하면 같은 이슈에 첫 줄을"
+                + " \"이름 | [업무상태:진행중] 요청 <이 댓글 ID>\" 형식으로 남겨주세요."
+                + " 요청 ID를 명시한 기록으로만 요청대기가 풀립니다.";
+        postComment(context, issueNumber, body, callback, key);
     }
 
     private static void postComment(Context context, int issueNumber, String text,
                                     PostCallback callback) {
+        postComment(context, issueNumber, text, callback, "");
+    }
+
+    private static void postComment(Context context, int issueNumber, String text,
+                                    PostCallback callback, String dedupeKey) {
         Context app = context.getApplicationContext();
         String clean = text == null ? "" : text.trim();
         String blocked = SuggestionSync.sensitiveBlockReason(clean);
         if (blocked != null) {
             if (callback != null) callback.onDone(false,
-                    blocked + " 형태가 있어 올리지 않았어요. 빼고 다시 보내주세요.", issueNumber);
+                    blocked + " 형태가 있어 올리지 않았어요. 빼고 다시 보내주세요.",
+                    issueNumber, 0);
             return;
         }
         if (clean.isEmpty() || clean.length() > 4000) {
             if (callback != null) callback.onDone(false,
-                    "1자 이상 4000자 이하로 적어주세요.", issueNumber);
+                    "1자 이상 4000자 이하로 적어주세요.", issueNumber, 0);
             return;
         }
         new Thread(() -> {
             boolean ok = false;
+            long commentId = 0;
             String reason = "올리지 못했어요. 연결을 확인하고 다시 눌러주세요.";
             int target = issueNumber;
             try {
@@ -521,20 +618,60 @@ public final class DevCollabSync {
                 if (target <= 0) {
                     reason = "댓글을 남길 열린 이슈가 없어요.";
                 } else {
-                    JSONObject body = new JSONObject();
-                    body.put("body", clean);
-                    Response response = request(token(app), "POST",
-                            API + "/issues/" + target + "/comments", body.toString(), false);
-                    ok = response.code == 201;
-                    if (!ok && (response.code == 401 || response.code == 403 || response.code == 404)) {
-                        reason = "개발 협업 토큰 권한을 확인해주세요. 이슈 읽기·쓰기 권한이 필요해요.";
+                    // 206: 응답 유실 후 같은 요청키로 재시도하면 이미 올라간
+                    // 요청을 찾아 그 ID를 돌려주고 다시 게시하지 않는다.
+                    if (dedupeKey != null && !dedupeKey.isEmpty()) {
+                        commentId = findCommentByRequestKey(app, target, dedupeKey);
+                    }
+                    if (commentId > 0) {
+                        ok = true;
+                    } else {
+                        JSONObject body = new JSONObject();
+                        body.put("body", clean);
+                        Response response = request(token(app), "POST",
+                                API + "/issues/" + target + "/comments",
+                                body.toString(), false);
+                        ok = response.code == 201;
+                        if (ok) {
+                            // 206: 응답 ID를 버리지 않는다.
+                            try {
+                                commentId = new JSONObject(response.body)
+                                        .optLong("id", 0);
+                            } catch (Exception ignored) {}
+                        } else if (response.code == 401 || response.code == 403
+                                || response.code == 404) {
+                            reason = "개발 협업 토큰 권한을 확인해주세요."
+                                    + " 이슈 읽기·쓰기 권한이 필요해요.";
+                        }
                     }
                 }
             } catch (Exception ignored) {
                 ok = false;
             }
-            if (callback != null) callback.onDone(ok, ok ? "" : reason, target);
+            if (callback != null) {
+                callback.onDone(ok, ok ? "" : reason, target, commentId);
+            }
         }, "cola-dev-collab-post").start();
+    }
+
+    /** 206: 최근 댓글에서 같은 요청키의 업무 시작 요청 ID를 찾는다. 없으면 0. */
+    private static long findCommentByRequestKey(Context app, int target, String key) {
+        try {
+            Response response = get(token(app),
+                    API + "/issues/comments?per_page=100&sort=updated&direction=desc");
+            if (!response.ok()) return 0;
+            JSONArray comments = new JSONArray(response.body);
+            String marker = "[요청키:" + key + "]";
+            for (int i = 0; i < comments.length(); i++) {
+                JSONObject comment = comments.optJSONObject(i);
+                if (comment == null) continue;
+                if (numberFromUrl(comment.optString("issue_url", "")) != target) continue;
+                if (comment.optString("body", "").contains(marker)) {
+                    return comment.optLong("id", 0);
+                }
+            }
+        } catch (Exception ignored) {}
+        return 0;
     }
 
     private static void updateUnread(Context app, Snapshot snapshot) {
