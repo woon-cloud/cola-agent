@@ -247,21 +247,58 @@ public final class AgentWorkStatus {
                 && firstLine(body).startsWith("[승운님] [업무시작요청]");
     }
 
-    // 206: 본문에 명시된 긴 숫자 ID 후보. 해시 속 숫자 조각은 앞뒤가
-    // 영숫자라 제외되고, 실제 요청 ID와 정확히 일치할 때만 해제에 쓰인다.
-    private static final java.util.regex.Pattern LONG_ID =
-            java.util.regex.Pattern.compile("(?<![0-9A-Za-z])(\\d{7,})(?![0-9A-Za-z])");
+    // 206 재검토 반영: ack 해제는 첫 줄의 명시적 요청 ID 문법만 인정한다.
+    // 본문 전체 숫자 수집은 인용·참조 ID로 잘못 해제할 수 있어 버렸다.
+    private static final java.util.regex.Pattern REQUEST_ID_IN_FIRST_LINE =
+            java.util.regex.Pattern.compile(
+                    "요청\\s*(?:ID|아이디)?\\s*[:#]?\\s*(\\d{7,})(?![0-9A-Za-z])");
 
-    /** 206: 본문이 명시한 ID 후보 집합. 요청 해제는 이 집합과 실제 요청 ID의 교집합으로만 한다. */
+    /** 206: 첫 줄에 "요청 <ID>" 문법으로 명시한 요청 ID 집합. */
     public static java.util.Set<Long> referencedRequestIds(String body) {
         java.util.Set<Long> out = new HashSet<>();
         if (body == null || isReceiptHeader(body)) return out;
-        java.util.regex.Matcher m = LONG_ID.matcher(body);
+        java.util.regex.Matcher m = REQUEST_ID_IN_FIRST_LINE.matcher(firstLine(body));
         while (m.find()) {
             try { out.add(Long.parseLong(m.group(1))); }
             catch (NumberFormatException ignored) {}
         }
         return out;
+    }
+
+    /** 206: 업무 시작 요청 본문의 요청키. 없으면 빈 문자열. */
+    public static String requestKeyOf(String body) {
+        if (body == null) return "";
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("\\[요청키:([A-Za-z0-9\\-]{4,64})\\]").matcher(body);
+        return m.find() ? m.group(1) : "";
+    }
+
+    /**
+     * 206: 요청 내용 키. 현황·요청키·담당자 안내 줄을 뺀 본문의 SHA-256이라
+     * 키 없는 옛 중복 요청은 내용까지 같을 때만 같은 요청으로 묶인다.
+     */
+    public static String requestContentKey(String body) {
+        if (body == null) return "";
+        StringBuilder kept = new StringBuilder();
+        for (String line : body.split("\\R", -1)) {
+            String trimmed = line.trim();
+            if (trimmed.startsWith("요청 시점 현황:")
+                    || trimmed.startsWith("[요청키:")
+                    || trimmed.startsWith("GPT·Muse 각각")
+                    || trimmed.startsWith("담당자는 시작하면")
+                    || trimmed.startsWith("요청 ID를 명시한")) continue;
+            kept.append(trimmed).append('\n');
+        }
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(kept.toString().trim()
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder();
+            for (byte b : digest) hex.append(String.format("%02x", b));
+            return hex.toString();
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     public static int parseStatusRecord(String body) {
@@ -325,8 +362,11 @@ public final class AgentWorkStatus {
         public final long id;
         public final String agent;
         public final boolean workStartRequest;
-        /** 206: 이 기록이 본문에 명시한 요청 ID 후보. */
+        /** 206: 이 기록이 첫 줄에 명시한 요청 ID. */
         public final java.util.Set<Long> referencedIds;
+        /** 206: 업무 시작 요청의 요청키와 내용 키. 요청이 아니면 빈 문자열. */
+        public final String requestKey;
+        public final String contentKey;
         public ItemEvidence(int number, int state, long atMs, long id) {
             this(number, state, atMs, id, "");
         }
@@ -340,6 +380,13 @@ public final class AgentWorkStatus {
         public ItemEvidence(int number, int state, long atMs, long id, String agent,
                             boolean workStartRequest,
                             java.util.Collection<Long> referencedIds) {
+            this(number, state, atMs, id, agent, workStartRequest,
+                    referencedIds, "", "");
+        }
+        public ItemEvidence(int number, int state, long atMs, long id, String agent,
+                            boolean workStartRequest,
+                            java.util.Collection<Long> referencedIds,
+                            String requestKey, String contentKey) {
             this.number = number;
             this.state = state;
             this.atMs = atMs;
@@ -349,6 +396,8 @@ public final class AgentWorkStatus {
             this.referencedIds = referencedIds == null
                     ? java.util.Collections.emptySet()
                     : java.util.Collections.unmodifiableSet(new HashSet<>(referencedIds));
+            this.requestKey = requestKey == null ? "" : requestKey;
+            this.contentKey = contentKey == null ? "" : contentKey;
         }
     }
 
@@ -501,21 +550,42 @@ public final class AgentWorkStatus {
     }
 
     /**
-     * 206: 업무 시작 요청 묶음. 같은 항목에서 10분 안에 겹친 요청(중복 탭·
-     * 응답 유실 재시도·두 기기 동시 요청)은 가장 이른 ID 하나로 묶는다.
-     * 담당자별 상태는 그 요청 ID를 명시한 그 담당자의 최신 상태 기록이며,
-     * 명시 기록이 없는 담당자는 요청대기다.
+     * 206: 업무 시작 요청 묶음. 같은 요청키 재전송만 합치고, 키 없는 옛
+     * 요청은 내용까지 같고 10분 안에 겹칠 때만 중복으로 묶는다. 내용이나
+     * 요청키가 다른 새 요청은 시간 창 안이어도 별도 요청이라, 옛 요청의
+     * 응답으로 해제되지 않는다(펩시 7859714914).
+     * 담당자별 상태는 그 요청 ID를 첫 줄에 명시한 그 담당자의 최신 상태
+     * 기록이며, 명시 기록이 없는 담당자는 요청대기다.
      */
     public static final class RequestGroup {
         public final long id;        // 묶음 대표(가장 이른) 요청 댓글 ID
         public final int number;     // 이슈·PR 번호
         public final long atMs;      // 가장 이른 접수 시각
         public final List<Long> ids = new java.util.ArrayList<>();
+        /** 원본 요청 ID별 접수 시각. ack가 실제 요청 이후인지 검증한다. */
+        public final Map<Long, Long> idAtMs = new HashMap<>();
+        public final String requestKey;
+        public final String contentKey;
         /** 담당자별, 이 요청 ID를 명시한 최신 상태 기록. 없으면 요청대기. */
         public final Map<String, ItemEvidence> agentEvidence = new HashMap<>();
-        RequestGroup(long id, int number, long atMs) {
-            this.id = id; this.number = number; this.atMs = atMs;
-            this.ids.add(id);
+        RequestGroup(ItemEvidence first) {
+            this.id = first.id; this.number = first.number; this.atMs = first.atMs;
+            this.requestKey = first.requestKey;
+            this.contentKey = first.contentKey;
+            add(first);
+        }
+        void add(ItemEvidence e) {
+            if (!ids.contains(e.id)) ids.add(e.id);
+            idAtMs.put(e.id, e.atMs);
+        }
+        boolean sameRequest(ItemEvidence e) {
+            if (e.number != number) return false;
+            if (!requestKey.isEmpty() || !e.requestKey.isEmpty()) {
+                return !requestKey.isEmpty() && requestKey.equals(e.requestKey);
+            }
+            // 키 없는 옛 요청: 내용까지 같고 10분 안에 겹칠 때만 중복이다.
+            return !contentKey.isEmpty() && contentKey.equals(e.contentKey)
+                    && e.atMs - atMs <= REQUEST_GROUP_WINDOW_MS;
         }
         /** 아직 자기 몫 요청 ID 명시 기록이 없는 담당자(GPT·Muse). */
         public List<String> pendingAgents() {
@@ -544,26 +614,31 @@ public final class AgentWorkStatus {
         for (ItemEvidence e : requests) {
             RequestGroup group = null;
             for (RequestGroup g : groups) {
-                if (g.number == e.number
-                        && e.atMs - g.atMs <= REQUEST_GROUP_WINDOW_MS) group = g;
+                if (g.sameRequest(e)) { group = g; break; }
             }
             if (group == null) {
-                group = new RequestGroup(e.id, e.number, e.atMs);
+                group = new RequestGroup(e);
                 groups.add(group);
-            } else if (!group.ids.contains(e.id)) {
-                group.ids.add(e.id);
+            } else {
+                group.add(e);
             }
         }
-        // 해제는 요청 ID를 명시한 담당자 상태 기록으로만 한다. 무관한
-        // 댓글·다른 업무 기록·영수증은 referencedIds에 이 ID가 없어 못 푼다.
+        // 해제는 같은 이슈에서, 첫 줄에 요청 ID를 명시하고, 실제 요청 댓글
+        // 이후에 남긴 담당자 상태 기록으로만 한다(GPT 7859721397).
         for (ItemEvidence e : evidence) {
             if (e == null || e.workStartRequest || !isAgent(e.agent)
                     || e.state < 0 || e.referencedIds.isEmpty()) continue;
             for (RequestGroup g : groups) {
-                if (e.id <= g.id || e.atMs < g.atMs) continue;
+                if (e.number != g.number) continue;
                 boolean mentions = false;
                 for (Long requestId : g.ids) {
-                    if (e.referencedIds.contains(requestId)) { mentions = true; break; }
+                    Long requestAt = g.idAtMs.get(requestId);
+                    if (e.referencedIds.contains(requestId)
+                            && e.id > requestId
+                            && requestAt != null && e.atMs >= requestAt) {
+                        mentions = true;
+                        break;
+                    }
                 }
                 if (mentions && newer(e, g.agentEvidence.get(e.agent))) {
                     g.agentEvidence.put(e.agent, e);
