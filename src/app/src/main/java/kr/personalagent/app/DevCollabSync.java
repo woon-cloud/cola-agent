@@ -136,8 +136,12 @@ public final class DevCollabSync {
                 if (atMs > 0) evidence.add(new AgentWorkStatus.ItemEvidence(
                         entry.number, state, atMs, entry.id, entry.author,
                         AgentWorkStatus.isWorkStartRequest(entry.body),
-                        // 206: 요청 해제는 이 기록이 명시한 요청 ID로만 한다.
-                        AgentWorkStatus.referencedRequestIds(entry.body)));
+                        // 206: 요청 해제는 첫 줄에 명시한 요청 ID로만 한다.
+                        AgentWorkStatus.referencedRequestIds(entry.body),
+                        AgentWorkStatus.isWorkStartRequest(entry.body)
+                                ? AgentWorkStatus.requestKeyOf(entry.body) : "",
+                        AgentWorkStatus.isWorkStartRequest(entry.body)
+                                ? AgentWorkStatus.requestContentKey(entry.body) : ""));
             }
             return evidence;
         }
@@ -620,10 +624,15 @@ public final class DevCollabSync {
                 } else {
                     // 206: 응답 유실 후 같은 요청키로 재시도하면 이미 올라간
                     // 요청을 찾아 그 ID를 돌려주고 다시 게시하지 않는다.
-                    if (dedupeKey != null && !dedupeKey.isEmpty()) {
+                    // 확인 자체가 실패하면 미발견으로 보지 않고 전송을 보류한다.
+                    boolean dedupe = dedupeKey != null && !dedupeKey.isEmpty();
+                    if (dedupe) {
                         commentId = findCommentByRequestKey(app, target, dedupeKey);
                     }
-                    if (commentId > 0) {
+                    if (commentId < 0) {
+                        reason = "이미 올린 요청인지 확인하지 못해 중복 방지를 위해"
+                                + " 전송을 보류했어요. 연결을 확인하고 다시 눌러주세요.";
+                    } else if (commentId > 0) {
                         ok = true;
                     } else {
                         JSONObject body = new JSONObject();
@@ -643,6 +652,16 @@ public final class DevCollabSync {
                             reason = "개발 협업 토큰 권한을 확인해주세요."
                                     + " 이슈 읽기·쓰기 권한이 필요해요.";
                         }
+                        // 206: 응답 유실·ID 누락이면 요청키로 재확인한다.
+                        // 실제로 올라갔으면 그 ID로 성공 처리해 중복을 막는다.
+                        if (dedupe && (!ok || commentId <= 0)) {
+                            long found = findCommentByRequestKey(
+                                    app, target, dedupeKey);
+                            if (found > 0) {
+                                ok = true;
+                                commentId = found;
+                            }
+                        }
                     }
                 }
             } catch (Exception ignored) {
@@ -654,24 +673,35 @@ public final class DevCollabSync {
         }, "cola-dev-collab-post").start();
     }
 
-    /** 206: 최근 댓글에서 같은 요청키의 업무 시작 요청 ID를 찾는다. 없으면 0. */
+    /**
+     * 206: 대상 이슈의 모든 댓글 페이지에서 같은 요청키의 업무 시작 요청
+     * ID를 찾는다. 없으면 0, 확인 자체가 실패하면 -1(전송 보류 신호)이다.
+     * 전체 저장소 최신 100개만 보면 페이지 밖 요청을 놓쳐 중복 게시할 수
+     * 있어 대상 이슈를 끝까지 읽는다(GPT 7859721397).
+     */
     private static long findCommentByRequestKey(Context app, int target, String key) {
+        String marker = "[요청키:" + key + "]";
         try {
-            Response response = get(token(app),
-                    API + "/issues/comments?per_page=100&sort=updated&direction=desc");
-            if (!response.ok()) return 0;
-            JSONArray comments = new JSONArray(response.body);
-            String marker = "[요청키:" + key + "]";
-            for (int i = 0; i < comments.length(); i++) {
-                JSONObject comment = comments.optJSONObject(i);
-                if (comment == null) continue;
-                if (numberFromUrl(comment.optString("issue_url", "")) != target) continue;
-                if (comment.optString("body", "").contains(marker)) {
-                    return comment.optLong("id", 0);
+            for (int page = 1; page <= 30; page++) {
+                Response response = get(token(app), API + "/issues/" + target
+                        + "/comments?per_page=100&page=" + page);
+                if (!response.ok()) return -1;
+                JSONArray comments = new JSONArray(response.body);
+                for (int i = 0; i < comments.length(); i++) {
+                    JSONObject comment = comments.optJSONObject(i);
+                    if (comment == null) continue;
+                    String body = comment.optString("body", "");
+                    if (body.startsWith("[승운님] [업무시작요청]")
+                            && body.contains(marker)) {
+                        return comment.optLong("id", 0);
+                    }
                 }
+                if (comments.length() < 100) return 0;
             }
-        } catch (Exception ignored) {}
-        return 0;
+            return -1; // 너무 많아 끝까지 확인 못 하면 보류한다.
+        } catch (Exception e) {
+            return -1;
+        }
     }
 
     private static void updateUnread(Context app, Snapshot snapshot) {
