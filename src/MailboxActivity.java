@@ -38,7 +38,9 @@ public final class MailboxActivity extends Activity {
     private LinearLayout transcript;
     private ScrollView scroll;
     private TextView statusView;
+    private TextView workTitle;
     private TextView workStatusView;
+    private LinearLayout agentStatusBox;
     private Button workToggleButton;
     private Button connectButton;
     private EditText ownerInput;
@@ -46,7 +48,8 @@ public final class MailboxActivity extends Activity {
     private DevCollabSync.Snapshot snapshot;
     private boolean refreshing;
     private boolean firstRender = true;
-    // 194: 작업 카드가 대화 영역을 가리지 않게 기본은 한 줄 요약으로 접어 둔다.
+    // 202: 기본 접힘은 한 줄 요약+버튼만. 상태·안내문·작업 목록은 펼칠 때만 보인다.
+    // 201 실기기에서 접힌 상태에도 상태 3줄과 안내문이 남아 톡이 가려졌다.
     private boolean workExpanded;
     private int visibleLimit = PAGE;
     private String lastError = "";
@@ -131,17 +134,23 @@ public final class MailboxActivity extends Activity {
         // 작업 카드 헤더에 테두리·배경 있는 실제 Button을 따로 표기한다.
         LinearLayout workCard = new LinearLayout(this);
         workCard.setOrientation(LinearLayout.VERTICAL);
-        workCard.setPadding(dp(12), dp(8), dp(12), dp(8));
+        workCard.setPadding(dp(12), dp(6), dp(12), dp(6));
         workCard.setBackground(UiTheme.warmCard(this));
 
         LinearLayout workHeader = new LinearLayout(this);
         workHeader.setOrientation(LinearLayout.HORIZONTAL);
         workHeader.setGravity(Gravity.CENTER_VERTICAL);
-        TextView workTitle = new TextView(this);
+        workTitle = new TextView(this);
         workTitle.setText("작업 진행");
         workTitle.setTextSize(13);
         workTitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         workTitle.setTextColor(UiTheme.CHAT_TEXT);
+        workTitle.setSingleLine(true);
+        workTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        workTitle.setIncludeFontPadding(false);
+        // 202: 큰 글꼴에서도 한 줄 요약이 버튼을 밀어내거나 잘리지 않게 자동 축소한다.
+        workTitle.setAutoSizeTextTypeUniformWithConfiguration(
+                10, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         workHeader.addView(workTitle, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -157,11 +166,21 @@ public final class MailboxActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)));
         workCard.addView(workHeader);
 
+        // GPT·Muse·Pepsi 업무 상태: 색상만으로 구분하지 않게 아이콘+한글 상태명을
+        // 함께 표시한다. 증거가 없으면 상태 미확인으로 정직하게 보인다.
+        agentStatusBox = new LinearLayout(this);
+        agentStatusBox.setOrientation(LinearLayout.VERTICAL);
+        agentStatusBox.setPadding(0, dp(6), 0, dp(2));
+        agentStatusBox.setVisibility(View.GONE);
+        workCard.addView(agentStatusBox, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         workStatusView = new TextView(this);
         workStatusView.setTextSize(13);
         workStatusView.setTextColor(UiTheme.CHAT_TEXT);
         workStatusView.setLineSpacing(0, 1.35f);
         workStatusView.setPadding(0, dp(4), 0, 0);
+        workStatusView.setVisibility(View.GONE);
         workCard.addView(workStatusView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(workCard, new LinearLayout.LayoutParams(
@@ -190,6 +209,8 @@ public final class MailboxActivity extends Activity {
         statusView.setTextSize(12);
         statusView.setLineSpacing(0, 1.3f);
         statusView.setPadding(0, dp(5), 0, dp(2));
+        statusView.setSingleLine(true);
+        statusView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         root.addView(statusView);
 
         scroll = new ScrollView(this);
@@ -225,10 +246,15 @@ public final class MailboxActivity extends Activity {
         ownerSend.setAllCaps(false);
         ownerSend.setGravity(Gravity.CENTER);
         ownerSend.setIncludeFontPadding(false);
-        ownerSend.setPadding(dp(14), 0, dp(14), 0);
+        ownerSend.setPadding(dp(10), 0, dp(10), 0);
+        ownerSend.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        ownerSend.setAutoSizeTextTypeUniformWithConfiguration(
+                9, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         ownerSend.setMinHeight(dp(52));
         ownerSend.setOnClickListener(v -> sendOwnerMessage());
-        LinearLayout.LayoutParams sendParams = new LinearLayout.LayoutParams(dp(78), dp(52));
+        ownerSend.setMinWidth(dp(78));
+        LinearLayout.LayoutParams sendParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(52));
         sendParams.leftMargin = dp(8);
         inputRow.addView(ownerSend, sendParams);
         root.addView(inputRow);
@@ -246,7 +272,11 @@ public final class MailboxActivity extends Activity {
         button.setAllCaps(false);
         button.setGravity(Gravity.CENTER);
         button.setIncludeFontPadding(false);
-        button.setPadding(dp(14), 0, dp(14), 0);
+        button.setPadding(dp(10), 0, dp(10), 0);
+        button.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        // 197: 큰 글꼴·좁은 화면에서 글자가 잘리지 않게 자동 축소(최소 9sp, 그래도 넘치면 말줄임).
+        button.setAutoSizeTextTypeUniformWithConfiguration(
+                9, (int) textSp, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         button.setMinHeight(dp(48));
     }
 
@@ -324,11 +354,7 @@ public final class MailboxActivity extends Activity {
         transcript.removeAllViews();
         connectButton.setText(DevCollabSync.connected(this) ? "연결 바꾸기" : "연결하기");
         if (snapshot == null || snapshot.entries.isEmpty()) {
-            workToggleButton.setVisibility(View.GONE);
-            workStatusView.setMaxLines(Integer.MAX_VALUE);
-            workStatusView.setText(DevCollabSync.connected(this)
-                    ? "작업 상태를 불러오는 중이에요."
-                    : "연결하면 GPT·Muse의 실제 대화와 작업·검토 상태를 여기서 볼 수 있어요.");
+            updateWorkStatus();
             TextView empty = new TextView(this);
             empty.setText(DevCollabSync.connected(this)
                     ? "아직 표시할 협업 대화가 없어요.\n새 글이 올라오면 자동으로 여기에 나타나요."
@@ -385,21 +411,136 @@ public final class MailboxActivity extends Activity {
     }
 
     private void updateWorkStatus() {
-        if (snapshot == null || snapshot.entries.isEmpty()) return;
-        // 196: 접기/자세히는 본문 글자가 아니라 헤더의 실제 버튼에만 표기한다.
         workToggleButton.setVisibility(View.VISIBLE);
         workToggleButton.setText(workExpanded ? "접기 ▴" : "자세히 보기 ▾");
         workToggleButton.setContentDescription(
                 workExpanded ? "작업 진행 접기" : "작업 진행 자세히 보기");
+        // 202: 접힌 상태에서는 상세 영역을 레이아웃에서 완전히 빼 대화 영역을 확보한다.
+        agentStatusBox.setVisibility(workExpanded ? View.VISIBLE : View.GONE);
+        workStatusView.setVisibility(workExpanded ? View.VISIBLE : View.GONE);
+        if (snapshot == null || snapshot.entries.isEmpty()) {
+            workTitle.setText(DevCollabSync.connected(this)
+                    ? "작업 진행 · 불러오는 중"
+                    : "작업 진행 · 연결 필요");
+            if (workExpanded) {
+                renderAgentStatuses();
+                workStatusView.setMaxLines(9);
+                workStatusView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                workStatusView.setText(DevCollabSync.connected(this)
+                        ? "작업 상태를 불러오는 중이에요."
+                        : "연결하면 GPT·Muse의 실제 대화와 작업·검토 상태를 여기서 볼 수 있어요.");
+            } else {
+                workStatusView.setText("");
+            }
+            return;
+        }
+        // 한 줄 요약: 열린 이슈·PR 수만. 담당자 상태와 안내문은 펼쳤을 때만 보인다.
+        workTitle.setText("작업 진행 · 이슈 " + snapshot.openIssues
+                + " · PR " + snapshot.openPullRequests);
         if (workExpanded) {
-            workStatusView.setMaxLines(Integer.MAX_VALUE);
+            renderAgentStatuses();
+            // 펼친 카드가 대화 영역을 다 먹지 않게 작업 목록 상한을 둔다.
+            workStatusView.setMaxLines(9);
+            workStatusView.setEllipsize(android.text.TextUtils.TruncateAt.END);
             workStatusView.setText(snapshot.statusLine() + workListText());
         } else {
-            String firstLine = snapshot.statusLine().split("\n", 2)[0];
-            workStatusView.setMaxLines(2);
-            workStatusView.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            workStatusView.setText(firstLine);
+            workStatusView.setText("");
         }
+    }
+
+    /**
+     * 담당자별 업무 상태 행. 알약 배경·글자색은 다크/라이트 카드 모두에서
+     * 대비가 유지되는 고정 쌍을 쓰고, 큰 글씨에서는 이름·상세가 줄바꿈된다.
+     * TalkBack은 행 전체를 한 문장으로 읽는다.
+     */
+    private void renderAgentStatuses() {
+        if (agentStatusBox == null) return;
+        agentStatusBox.removeAllViews();
+        long nowMs = System.currentTimeMillis();
+        List<AgentWorkStatus.Result> results = snapshot == null
+                ? unknownAgentStatuses(nowMs) : snapshot.agentStatuses(nowMs);
+        String checked = snapshot == null || snapshot.fetchedAt.isEmpty()
+                ? "마지막 확인 기록 없음"
+                : "마지막 확인 " + DevCollabSync.formatKst(snapshot.fetchedAt)
+                        + (snapshot.fromCache ? " (저장된 대화 기준)" : "");
+        for (AgentWorkStatus.Result result : results) {
+            String name = AgentWorkStatus.agentLabel(result.agent);
+            String stateLabel = AgentWorkStatus.label(result.state);
+            String lastEntry = snapshot == null ? "" : snapshot.lastEntryAt(result.agent);
+            String detail = checked + (lastEntry.isEmpty()
+                    ? " · 마지막 글 없음"
+                    : " · 마지막 글 " + DevCollabSync.formatKst(lastEntry));
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(0, dp(3), 0, dp(3));
+            row.setContentDescription(name + " " + stateLabel + ". " + detail);
+            row.setFocusable(true);
+
+            LinearLayout line = new LinearLayout(this);
+            line.setOrientation(LinearLayout.HORIZONTAL);
+            line.setGravity(Gravity.CENTER_VERTICAL);
+            TextView nameView = new TextView(this);
+            nameView.setText(name);
+            nameView.setTextSize(13);
+            nameView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            nameView.setTextColor(UiTheme.CHAT_TEXT);
+            nameView.setMaxLines(2);
+            nameView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            line.addView(nameView, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView pill = new TextView(this);
+            pill.setText(AgentWorkStatus.icon(result.state) + " " + stateLabel);
+            pill.setTextSize(12);
+            pill.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            pill.setTextColor(AgentWorkStatus.pillText(result.state));
+            pill.setGravity(Gravity.CENTER);
+            pill.setIncludeFontPadding(false);
+            pill.setPadding(dp(10), dp(4), dp(10), dp(4));
+            pill.setMaxLines(2);
+            pill.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            GradientDrawable pillBg = new GradientDrawable();
+            pillBg.setCornerRadius(dp(999));
+            pillBg.setColor(AgentWorkStatus.pillBackground(result.state));
+            pill.setBackground(pillBg);
+            line.addView(pill, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            row.addView(line);
+
+            TextView detailView = new TextView(this);
+            detailView.setText(detail);
+            detailView.setTextSize(11);
+            detailView.setTextColor(UiTheme.CHAT_MUTED);
+            detailView.setMaxLines(3);
+            detailView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            row.addView(detailView);
+            agentStatusBox.addView(row, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        // 공유 계정 서명과 공식 bot 영수증 여부는 협업·자동화 표기이지
+        // 인증된 모델 신원이 아니라는 안내를 화면에 유지한다.
+        TextView notice = new TextView(this);
+        notice.setText("서명은 공유 계정의 협업 표기이며 별도 인증이 아닙니다. "
+                + "공식 bot 영수증 여부도 인증된 모델 신원이 아닙니다. "
+                + (snapshot != null && snapshot.fromCache
+                        ? "저장된 분류는 마지막 동기화 시점 기준이며 새 공식 확인이 아닙니다. "
+                        : "")
+                + "상태 기록이 없으면 미확인으로 표시합니다.");
+        notice.setTextSize(11);
+        notice.setTextColor(UiTheme.CHAT_MUTED);
+        notice.setMaxLines(4);
+        notice.setPadding(0, dp(4), 0, 0);
+        agentStatusBox.addView(notice, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private List<AgentWorkStatus.Result> unknownAgentStatuses(long nowMs) {
+        List<AgentWorkStatus.Result> out = new ArrayList<>();
+        for (String agent : AgentWorkStatus.AGENTS) {
+            out.add(AgentWorkStatus.evaluate(agent, null, nowMs));
+        }
+        return out;
     }
 
     private String workListText() {
@@ -512,6 +653,7 @@ public final class MailboxActivity extends Activity {
         if ("gpt".equals(sender)) return android.graphics.Color.rgb(16, 163, 127);
         if ("Muse".equals(sender)) return UiTheme.MUSE_BADGE;
         if ("cola".equals(sender)) return android.graphics.Color.rgb(200, 62, 59);
+        if ("pepsi".equals(sender)) return android.graphics.Color.rgb(0, 90, 200);
         if ("owner".equals(sender)) return android.graphics.Color.rgb(156, 122, 84);
         return UiTheme.CHAT_FAINT;
     }
@@ -534,7 +676,8 @@ public final class MailboxActivity extends Activity {
             return avatar;
         }
         TextView badge = new TextView(this);
-        badge.setText("gpt".equals(sender) ? "GPT" : "owner".equals(sender) ? "승" : "Git");
+        badge.setText("gpt".equals(sender) ? "GPT" : "pepsi".equals(sender) ? "펩"
+                : "owner".equals(sender) ? "승" : "Git");
         badge.setTextSize("gpt".equals(sender) ? 11 : 16);
         badge.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         badge.setTextColor(android.graphics.Color.WHITE);
