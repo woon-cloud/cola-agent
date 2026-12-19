@@ -518,7 +518,10 @@ public final class MailboxActivity extends Activity {
 
     /** 206: 보관한 요청이 아직 풀리지 않았는가. 서버에 안 보이면 로컬 기준으로 본다. */
     private boolean localPending(long nowMs) {
-        if (localWorkRequestAt <= 0 || nowMs - localWorkRequestAt >= WORK_BUTTON_HOLD_MS) {
+        // 206: 양수 댓글 ID가 확인된 접수만 요청대기다. ID 없는 미확정
+        // 전송은 재조회·재시도 상태로 분리해 버튼을 막지 않는다.
+        if (localWorkRequestId <= 0 || localWorkRequestAt <= 0
+                || nowMs - localWorkRequestAt >= WORK_BUTTON_HOLD_MS) {
             return false;
         }
         if (snapshot != null && localWorkRequestId > 0) {
@@ -874,12 +877,21 @@ public final class MailboxActivity extends Activity {
             return;
         }
         int target = snapshot == null ? 0 : snapshot.targetIssueNumber;
-        String counts = snapshot == null ? ""
-                : snapshot.workCountsLine(System.currentTimeMillis());
+        if (target <= 0) {
+            statusView.setText("요청을 남길 이슈를 먼저 불러올게요. 잠시 뒤 다시 눌러주세요.");
+            refresh(true);
+            return;
+        }
+        String counts = snapshot.workCountsLine(System.currentTimeMillis());
         // 206: 응답 유실·앱 종료 후 같은 내용으로 재시도하면 같은 요청키를
         // 재사용해 이미 올라간 요청을 찾고 중복 게시하지 않는다. 내용이
         // 바뀌면 새 키를 쓴다. 키는 전송 전에 저장한다.
         String digest = workRequestDigest(target, text);
+        String prevKey = pendingWorkRequestKey;
+        String prevDigest = pendingWorkRequestDigest;
+        long prevId = localWorkRequestId;
+        long prevAt = localWorkRequestAt;
+        int prevIssue = localWorkRequestIssue;
         if (pendingWorkRequestKey == null || pendingWorkRequestKey.isEmpty()
                 || !digest.equals(pendingWorkRequestDigest)
                 || localWorkRequestId > 0) {
@@ -890,11 +902,17 @@ public final class MailboxActivity extends Activity {
             localWorkRequestId = 0;
             localWorkRequestAt = System.currentTimeMillis();
             localWorkRequestIssue = target;
-            if (!saveLocalWorkRequest()) {
-                statusView.setText("요청 기록을 저장하지 못해 전송을 보류했어요."
-                        + " 다시 눌러주세요. 적은 글은 그대로 뒀어요.");
-                return;
-            }
+        }
+        // 모든 전송 직전 동기 저장 성공을 확인한다. 실패하면 메모리도 되돌린다.
+        if (!saveLocalWorkRequest()) {
+            pendingWorkRequestKey = prevKey;
+            pendingWorkRequestDigest = prevDigest;
+            localWorkRequestId = prevId;
+            localWorkRequestAt = prevAt;
+            localWorkRequestIssue = prevIssue;
+            statusView.setText("요청 기록을 저장하지 못해 전송을 보류했어요."
+                    + " 다시 눌러주세요. 적은 글은 그대로 뒀어요.");
+            return;
         }
         String requestKey = pendingWorkRequestKey;
         startingWork = true;
@@ -919,11 +937,12 @@ public final class MailboxActivity extends Activity {
                         // 내용 요청이 옛 요청으로 중복 판정돼 게시되지 않는다.
                         pendingWorkRequestKey = "";
                         pendingWorkRequestDigest = "";
-                        saveLocalWorkRequest();
+                        boolean saved = saveLocalWorkRequest();
                         updateWorkStatus();
                         statusView.setText("업무 시작 요청 접수됨 · 이슈 #" + issueNumber
                                 + (commentId > 0 ? " · 요청 " + commentId : "")
-                                + " · GPT·Muse 기록을 기다리는 중이에요.");
+                                + " · GPT·Muse 기록을 기다리는 중이에요."
+                                + (saved ? "" : " (기록 저장 실패, 앱을 닫지 말아주세요)"));
                         // 담당자 진행 기록을 30초 폴링보다 빨리 집어간다.
                         refresh(true);
                         handler.removeCallbacks(fastRefresh);
