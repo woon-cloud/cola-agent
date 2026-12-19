@@ -1169,7 +1169,7 @@ public final class MainActivity extends Activity {
         }
         // 211: 버그 질문은 두뇌 기억 혼입·거짓 완료를 막기 위해 결정적으로 답한다.
         if (BugReportGate209.isBugQuestion(text)) {
-            db.addMessage("agent", BugReportGate209.bugQuestionReply());
+            db.addMessage("agent", BugReportGate209.bugQuestionReply(text));
             refresh();
             return;
         }
@@ -1185,8 +1185,7 @@ public final class MainActivity extends Activity {
             if (BugReportGate209.isSameBugRecently(
                     prefs.getString("bug_last_hash", ""), prefs.getLong("bug_last_ms", 0),
                     bugHash, System.currentTimeMillis())) {
-                db.addMessageIfNotLast("agent",
-                        "이미 같은 버그로 기록해뒀어요, 승운님. 중복으로 또 남기지는 않을게요.");
+                db.addMessage("agent", BugReportGate209.duplicateReportReply());
                 refresh();
                 return;
             }
