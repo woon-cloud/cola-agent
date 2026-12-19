@@ -53,13 +53,13 @@ public final class MailboxActivity extends Activity {
     private long localWorkRequestAt;
     private int localWorkRequestIssue;
     private String pendingWorkRequestKey = "";
-    private int pendingWorkRequestTextHash;
+    private String pendingWorkRequestDigest = "";
     private static final String WORK_PREFS = "owner";
     private static final String WORK_ID_KEY = "dev_work_request_id";
     private static final String WORK_AT_KEY = "dev_work_request_at";
     private static final String WORK_ISSUE_KEY = "dev_work_request_issue";
     private static final String WORK_KEY_KEY = "dev_work_request_key";
-    private static final String WORK_HASH_KEY = "dev_work_request_hash";
+    private static final String WORK_DIGEST_KEY = "dev_work_request_digest";
     // 206: 요청대기가 2시간을 넘기면 다시 요청할 수 있게 버튼만 풀어준다.
     private static final long WORK_BUTTON_HOLD_MS = 2L * 60L * 60L * 1000L;
     private final Runnable fastRefresh = () -> refresh(false);
@@ -536,17 +536,32 @@ public final class MailboxActivity extends Activity {
         localWorkRequestAt = prefs.getLong(WORK_AT_KEY, 0);
         localWorkRequestIssue = prefs.getInt(WORK_ISSUE_KEY, 0);
         pendingWorkRequestKey = prefs.getString(WORK_KEY_KEY, "");
-        pendingWorkRequestTextHash = prefs.getInt(WORK_HASH_KEY, 0);
+        pendingWorkRequestDigest = prefs.getString(WORK_DIGEST_KEY, "");
     }
 
-    private void saveLocalWorkRequest() {
-        getSharedPreferences(WORK_PREFS, MODE_PRIVATE).edit()
+    /** 206: 동기 저장하고 성공 여부를 돌려준다. 전송 전 키 보장이 필요하다. */
+    private boolean saveLocalWorkRequest() {
+        return getSharedPreferences(WORK_PREFS, MODE_PRIVATE).edit()
                 .putLong(WORK_ID_KEY, localWorkRequestId)
                 .putLong(WORK_AT_KEY, localWorkRequestAt)
                 .putInt(WORK_ISSUE_KEY, localWorkRequestIssue)
                 .putString(WORK_KEY_KEY, pendingWorkRequestKey)
-                .putInt(WORK_HASH_KEY, pendingWorkRequestTextHash)
-                .apply();
+                .putString(WORK_DIGEST_KEY, pendingWorkRequestDigest)
+                .commit();
+    }
+
+    /** 206: 대상 이슈+본문의 SHA-256 digest. hashCode 충돌로 키를 잘못 재사용하지 않는다. */
+    private static String workRequestDigest(int target, String text) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest((target + "\n" + (text == null ? "" : text))
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder();
+            for (byte b : digest) hex.append(String.format("%02x", b));
+            return hex.toString();
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     private void clearLocalWorkRequest() {
@@ -554,7 +569,7 @@ public final class MailboxActivity extends Activity {
         localWorkRequestAt = 0;
         localWorkRequestIssue = 0;
         pendingWorkRequestKey = "";
-        pendingWorkRequestTextHash = 0;
+        pendingWorkRequestDigest = "";
         saveLocalWorkRequest();
     }
 
@@ -864,18 +879,22 @@ public final class MailboxActivity extends Activity {
         // 206: 응답 유실·앱 종료 후 같은 내용으로 재시도하면 같은 요청키를
         // 재사용해 이미 올라간 요청을 찾고 중복 게시하지 않는다. 내용이
         // 바뀌면 새 키를 쓴다. 키는 전송 전에 저장한다.
-        int textHash = text.hashCode();
+        String digest = workRequestDigest(target, text);
         if (pendingWorkRequestKey == null || pendingWorkRequestKey.isEmpty()
-                || pendingWorkRequestTextHash != textHash
+                || !digest.equals(pendingWorkRequestDigest)
                 || localWorkRequestId > 0) {
             pendingWorkRequestKey = "cola206-"
                     + java.util.UUID.randomUUID().toString().replace("-", "")
                             .substring(0, 16);
-            pendingWorkRequestTextHash = textHash;
+            pendingWorkRequestDigest = digest;
             localWorkRequestId = 0;
             localWorkRequestAt = System.currentTimeMillis();
             localWorkRequestIssue = target;
-            saveLocalWorkRequest();
+            if (!saveLocalWorkRequest()) {
+                statusView.setText("요청 기록을 저장하지 못해 전송을 보류했어요."
+                        + " 다시 눌러주세요. 적은 글은 그대로 뒀어요.");
+                return;
+            }
         }
         String requestKey = pendingWorkRequestKey;
         startingWork = true;
@@ -899,7 +918,7 @@ public final class MailboxActivity extends Activity {
                         // 성공이 확인됐으니 요청키는 비운다. 남기면 다음 빈
                         // 내용 요청이 옛 요청으로 중복 판정돼 게시되지 않는다.
                         pendingWorkRequestKey = "";
-                        pendingWorkRequestTextHash = 0;
+                        pendingWorkRequestDigest = "";
                         saveLocalWorkRequest();
                         updateWorkStatus();
                         statusView.setText("업무 시작 요청 접수됨 · 이슈 #" + issueNumber
