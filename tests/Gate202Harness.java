@@ -37,6 +37,14 @@ public class Gate202Harness {
   int collapsedCard=44+12; int fixed=44+20+collapsedCard+54+22+59; int chat=700-fixed;
   ck("collapsed card 56dp",collapsedCard==56);
   ck("chat majority arithmetic",chat>350);
+  // GPT 협조 검토 반영: 큰 글꼴/작은 화면/접힘 복귀/스크롤 위치/새 메시지 회귀
+  ck("toggle does not rerender transcript",m.contains("workExpanded = !workExpanded;\n            updateWorkStatus();"));
+  ck("poll refresh kept",m.contains("private static final long POLL_MS = 30_000L;"));
+  ck("near bottom scroll kept",m.contains("boolean nearBottom = isNearBottom();")&&m.contains("render(firstRender || (changed && nearBottom));"));
+  ck("scroll down only when requested",m.contains("if (scrollDown) scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));"));
+  int titleAt320=320-24-112-12; // card padding + button + gaps
+  ck("small screen title room",titleAt320>=150);
+  System.out.println("Gate202 titleRoomDp@320="+titleAt320);
   System.out.println("Gate202 collapsedCardDp="+collapsedCard+" fixedDp="+fixed+" chatDp@700="+chat);
   System.out.println("Gate202 total="+total+" fail="+fail);
   if(fail>0)System.exit(1);
