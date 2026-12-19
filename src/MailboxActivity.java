@@ -180,7 +180,7 @@ public final class MailboxActivity extends Activity {
         workTitle.setIncludeFontPadding(false);
         // 202: 큰 글꼴에서도 한 줄 요약이 버튼을 밀어내거나 잘리지 않게 자동 축소한다.
         workTitle.setAutoSizeTextTypeUniformWithConfiguration(
-                10, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+                9, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         workHeader.addView(workTitle, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -489,6 +489,7 @@ public final class MailboxActivity extends Activity {
             } else {
                 workStatusView.setText("");
             }
+            updateWorkStartButton();
             return;
         }
         // 203: 한 줄 요약에 진행·대기·예정 건수를 보인다. 담당자 상태와
@@ -498,7 +499,7 @@ public final class MailboxActivity extends Activity {
         // 206: 서버 스냅샷이 옛 캐시라 보관한 요청이 안 보여도 접수 사실과
         // 60초 이후 경과를 한 줄에 바로 보인다.
         if (localPending(nowMs) && snapshot.pendingWorkStartRequests() == 0) {
-            countsLine += " | 요청대기1";
+            countsLine += "|요청대기1";
             String elapsed = AgentWorkStatus.elapsedLabel(nowMs - localWorkRequestAt);
             if (!elapsed.isEmpty()) countsLine += "·" + elapsed;
         }
@@ -895,6 +896,10 @@ public final class MailboxActivity extends Activity {
                             localWorkRequestAt = System.currentTimeMillis();
                         }
                         localWorkRequestIssue = issueNumber;
+                        // 성공이 확인됐으니 요청키는 비운다. 남기면 다음 빈
+                        // 내용 요청이 옛 요청으로 중복 판정돼 게시되지 않는다.
+                        pendingWorkRequestKey = "";
+                        pendingWorkRequestTextHash = 0;
                         saveLocalWorkRequest();
                         updateWorkStatus();
                         statusView.setText("업무 시작 요청 접수됨 · 이슈 #" + issueNumber
