@@ -16,8 +16,14 @@ import java.util.Locale;
  * - 본인이 남긴 상태 기록 헤더(첫 줄 서명 + [업무상태:진행중] 등)만 실행 증거로 쓴다.
  *   표기법을 설명하거나 과거 상태를 인용한 글, 본문 중간 언급은 증거가 아니다.
  * - 본문 서명은 공유 GitHub 계정에서 쓰는 협업 표기이지 별도 인증이 아니다.
- * - 진행 중·대기 중 증거는 30분이 지나면 낡은 것으로 보고 미확인으로 내린다.
- * - 완료·오류·오프라인 증거는 24시간까지만 표시하고 그 뒤는 미확인이다.
+ * - 206: 진행중 기록이 30분을 넘겨도 진행 사실을 지우거나 대기로 강등하지
+ *   않고 오래된 진행으로 표시한다(GPT 댓글 7859534224 동의). 완료·오류·
+ *   오프라인 증거는 24시간까지만 담당자 상태로 표시하고 그 뒤는 미확인이다.
+ * - 206: 상태는 담당자별·요청 ID별로 분리한다. 같은 항목에서 두 담당자가
+ *   각각 진행중이어도 서로 덮지 않으며, 항목 건수와 담당자 작업 수는
+ *   별도로 센다. 업무 시작 요청대기는 GPT·Muse 각각이 그 요청 ID를
+ *   명시한 상태 기록을 남길 때만 자기 몫이 풀리고, 무관한 댓글·다른
+ *   업무 기록으로는 풀리지 않는다.
  * - 실제 기록의 '검토대기'와 "[이름 | 업무상태: 검토대기]" 단일 대괄호
  *   형식은 대기 상태로 정규화한다. 앞으로의 고정 규격은 "이름 | [업무상태:값]"이다.
  * - 최초 실제 기록 "[업무상태:진행 중] Muse | 제목"(댓글 7840295364)은
@@ -57,6 +63,12 @@ public final class AgentWorkStatus {
 
     public static final String[] AGENTS = {"gpt", "Muse", "pepsi"};
 
+    /** 206: 업무 시작 요청을 각각 인지·착수해야 하는 담당자. */
+    public static final String[] REQUEST_AGENTS = {"gpt", "Muse"};
+
+    /** 206: 같은 항목에서 이 시간 안에 겹친 업무 시작 요청은 한 묶음이다. */
+    static final long REQUEST_GROUP_WINDOW_MS = 10L * 60L * 1000L;
+
     private AgentWorkStatus() {}
 
     /** 명시 상태 표기 한 건. atMs는 표기가 남겨진 시각(epoch ms).
@@ -81,10 +93,16 @@ public final class AgentWorkStatus {
         public final String agent;
         public final int state;
         public final long evidenceAtMs; // 0이면 증거 없음
+        /** 206: 진행중 기록이 30분을 넘긴 오래된 진행인가. */
+        public final boolean stale;
         Result(String agent, int state, long evidenceAtMs) {
+            this(agent, state, evidenceAtMs, false);
+        }
+        Result(String agent, int state, long evidenceAtMs, boolean stale) {
             this.agent = agent;
             this.state = state;
             this.evidenceAtMs = evidenceAtMs;
+            this.stale = stale;
         }
     }
 
@@ -229,6 +247,23 @@ public final class AgentWorkStatus {
                 && firstLine(body).startsWith("[승운님] [업무시작요청]");
     }
 
+    // 206: 본문에 명시된 긴 숫자 ID 후보. 해시 속 숫자 조각은 앞뒤가
+    // 영숫자라 제외되고, 실제 요청 ID와 정확히 일치할 때만 해제에 쓰인다.
+    private static final java.util.regex.Pattern LONG_ID =
+            java.util.regex.Pattern.compile("(?<![0-9A-Za-z])(\\d{7,})(?![0-9A-Za-z])");
+
+    /** 206: 본문이 명시한 ID 후보 집합. 요청 해제는 이 집합과 실제 요청 ID의 교집합으로만 한다. */
+    public static java.util.Set<Long> referencedRequestIds(String body) {
+        java.util.Set<Long> out = new HashSet<>();
+        if (body == null || isReceiptHeader(body)) return out;
+        java.util.regex.Matcher m = LONG_ID.matcher(body);
+        while (m.find()) {
+            try { out.add(Long.parseLong(m.group(1))); }
+            catch (NumberFormatException ignored) {}
+        }
+        return out;
+    }
+
     public static int parseStatusRecord(String body) {
         if (isReceiptHeader(body)) return -1;
         String line = firstLine(body);
@@ -290,6 +325,8 @@ public final class AgentWorkStatus {
         public final long id;
         public final String agent;
         public final boolean workStartRequest;
+        /** 206: 이 기록이 본문에 명시한 요청 ID 후보. */
+        public final java.util.Set<Long> referencedIds;
         public ItemEvidence(int number, int state, long atMs, long id) {
             this(number, state, atMs, id, "");
         }
@@ -298,12 +335,20 @@ public final class AgentWorkStatus {
         }
         public ItemEvidence(int number, int state, long atMs, long id, String agent,
                             boolean workStartRequest) {
+            this(number, state, atMs, id, agent, workStartRequest, null);
+        }
+        public ItemEvidence(int number, int state, long atMs, long id, String agent,
+                            boolean workStartRequest,
+                            java.util.Collection<Long> referencedIds) {
             this.number = number;
             this.state = state;
             this.atMs = atMs;
             this.id = id;
             this.agent = agent == null ? "" : agent;
             this.workStartRequest = workStartRequest;
+            this.referencedIds = referencedIds == null
+                    ? java.util.Collections.emptySet()
+                    : java.util.Collections.unmodifiableSet(new HashSet<>(referencedIds));
         }
     }
 
@@ -333,14 +378,20 @@ public final class AgentWorkStatus {
         return latest;
     }
 
-    /** 항목 분류: 진행(신선한 진행중) / 대기(대기 기록·오래된 진행중) / 예정(그 외). */
+    /**
+     * 206 항목 분류: 진행(담당자 중 한 명이라도 진행중, 30분 초과는
+     * 오래된 진행으로 따로 표시) / 대기(대기 기록·미응답 요청) / 예정(그 외).
+     */
     public static int categoryOf(ItemEvidence e, long nowMs) {
         if (e == null) return CAT_PLANNED;
-        if (e.state == RUNNING
-                && nowMs - e.atMs <= ACTIVE_FRESH_MS
-                && nowMs - e.atMs >= -FUTURE_SKEW_MS) return CAT_RUNNING;
+        if (e.state == RUNNING && nowMs - e.atMs >= -FUTURE_SKEW_MS) return CAT_RUNNING;
         if (e.state == WAITING || e.state == RUNNING) return CAT_WAITING;
         return CAT_PLANNED;
+    }
+
+    /** 206: 진행중 기록이 30분을 넘겼는가. 진행 사실을 지우지 않고 표시만 바꾼다. */
+    public static boolean isStaleRunning(ItemEvidence e, long nowMs) {
+        return e != null && e.state == RUNNING && nowMs - e.atMs > ACTIVE_FRESH_MS;
     }
 
     public static String categoryLabel(int category) {
@@ -349,89 +400,248 @@ public final class AgentWorkStatus {
         return "예정";
     }
 
+    private static boolean isAgent(String agent) {
+        for (String a : AGENTS) if (a.equals(agent)) return true;
+        return false;
+    }
+
+    private static boolean newer(ItemEvidence e, ItemEvidence prev) {
+        return prev == null || e.atMs > prev.atMs
+                || (e.atMs == prev.atMs && e.id > prev.id);
+    }
+
     /**
-     * 담당자 상태도 항목별 최신 기록에서만 도출한다. 항목 최신 기록에
-     * 덮인 옛 담당자 기록은 쓰지 않으므로, 진행 건수가 0이면 어떤
-     * 담당자도 진행 중으로 보이지 않는다. 여러 항목에 걸치면
-     * 진행 > 대기 > 완료/오류/오프라인 순으로, 같은 순위에서는 최신 기록을 택한다.
+     * 206: 담당자×항목별 최신 기록. 같은 항목에서 다른 담당자의 나중 기록이
+     * 먼저 시작한 담당자의 진행을 덮지 않는다. 입력 순서와 무관하게
+     * 시각·댓글 id 순으로 택하므로 조회 순서 역전에도 같은 결과다.
+     */
+    public static Map<String, ItemEvidence> latestByAgentItem(
+            Collection<Integer> openNumbers, List<ItemEvidence> evidence) {
+        Map<String, ItemEvidence> latest = new HashMap<>();
+        if (openNumbers == null) return latest;
+        Set<Integer> open = new HashSet<>(openNumbers);
+        if (evidence != null) {
+            for (ItemEvidence e : evidence) {
+                // 서명 없는 상태 기록(agent가 담당자가 아님)도 항목 건수에는
+                // 세되, 담당자 작업 수에서는 아래에서 걸러낸다.
+                if (e == null || e.atMs <= 0 || e.workStartRequest
+                        || !open.contains(e.number)) continue;
+                String key = e.agent + "#" + e.number;
+                if (newer(e, latest.get(key))) latest.put(key, e);
+            }
+        }
+        return latest;
+    }
+
+    /**
+     * 206: 담당자 상태는 담당자×항목별 최신 기록에서 도출한다.
+     * 신선한 진행 > 대기 > 오래된 진행 > 완료/오류/오프라인(24시간) 순이며,
+     * 같은 순위에서는 최신 기록을 택한다.
      */
     public static List<Result> agentStatusesFromItems(
             Collection<Integer> openNumbers, List<ItemEvidence> evidence, long nowMs) {
-        Map<Integer, ItemEvidence> latest = latestByItem(openNumbers, evidence);
+        Map<String, ItemEvidence> latest = latestByAgentItem(openNumbers, evidence);
         List<Result> out = new java.util.ArrayList<>();
         for (String agent : AGENTS) {
             ItemEvidence best = null;
             int bestRank = Integer.MAX_VALUE;
-            int bestState = UNKNOWN;
+            boolean bestStale = false;
             for (ItemEvidence e : latest.values()) {
                 if (!agent.equals(e.agent)) continue;
-                int category = categoryOf(e, nowMs);
+                long age = nowMs - e.atMs;
+                if (age < -FUTURE_SKEW_MS) continue;
                 int rank;
-                int state;
-                if (category == CAT_RUNNING) { rank = 0; state = RUNNING; }
-                else if (category == CAT_WAITING) { rank = 1; state = WAITING; }
-                else if (nowMs - e.atMs <= RESULT_FRESH_MS
-                        && nowMs - e.atMs >= -FUTURE_SKEW_MS) {
-                    rank = 2; state = e.state;
-                } else continue;
-                if (rank < bestRank || (rank == bestRank && best != null
-                        && (e.atMs > best.atMs
-                        || (e.atMs == best.atMs && e.id > best.id)))) {
-                    best = e; bestRank = rank; bestState = state;
+                boolean stale = false;
+                if (e.state == RUNNING && age <= ACTIVE_FRESH_MS) rank = 0;
+                else if (e.state == WAITING) rank = 1;
+                else if (e.state == RUNNING) { rank = 2; stale = true; }
+                else if (age <= RESULT_FRESH_MS) rank = 3;
+                else continue;
+                if (rank < bestRank || (rank == bestRank && newer(e, best))) {
+                    best = e; bestRank = rank; bestStale = stale;
                 }
             }
             out.add(best == null
                     ? new Result(agent, UNKNOWN, 0)
-                    : new Result(agent, bestState, best.atMs));
+                    : new Result(agent, best.state, best.atMs, bestStale));
         }
         return out;
     }
 
     /**
-     * 203: 진행·대기·예정 건수. 임의 추정이 아니라 열린 이슈·PR 항목별로
-     * 그 항목의 최신 명시 업무상태 기록 1건으로 분류한다.
-     * - 진행: 최신 기록이 진행중이고 30분 이내인 열린 항목
-     * - 대기: 최신 기록이 대기중/검토대기인 열린 항목, 또는 진행중 기록이
-     *   30분을 넘겨 응답·후속을 기다리는 열린 항목
-     * - 예정: 그 외 열린 항목(최신 기록이 완료/오류/오프라인이거나 명시
-     *   기록이 없어 다음 조치가 예정된 항목)
-     * 반환값 합계는 열린 항목 수와 같다. 닫힌 항목의 기록은 세지 않는다.
+     * 206: 담당자 작업 수 {진행 합계, 그중 오래된 진행, 대기}.
+     * 담당자×항목별 최신 기록 기준이라 같은 항목을 두 명이 진행하면 2건이다.
+     * 항목 건수(workCounts)와 별도 집계다.
      */
-    public static int[] workCounts(Collection<Integer> openNumbers,
-                                   List<ItemEvidence> evidence, long nowMs) {
+    public static int[] agentTaskCounts(Collection<Integer> openNumbers,
+                                        List<ItemEvidence> evidence, long nowMs) {
         int[] counts = new int[3];
-        if (openNumbers == null) return counts;
-        Set<Integer> open = new HashSet<>(openNumbers);
-        Map<Integer, ItemEvidence> latest = latestByItem(open, evidence);
-        for (Integer number : open) {
-            counts[categoryOf(latest.get(number), nowMs)]++;
+        for (ItemEvidence e : latestByAgentItem(openNumbers, evidence).values()) {
+            if (!isAgent(e.agent) || nowMs - e.atMs < -FUTURE_SKEW_MS) continue;
+            if (e.state == RUNNING) {
+                counts[0]++;
+                if (isStaleRunning(e, nowMs)) counts[1]++;
+            } else if (e.state == WAITING) counts[2]++;
+        }
+        return counts;
+    }
+
+    /** 206: 한 담당자의 작업 수 {진행 합계, 그중 오래된 진행, 대기}. */
+    public static int[] agentTaskCountsFor(String agent,
+            Collection<Integer> openNumbers, List<ItemEvidence> evidence, long nowMs) {
+        int[] counts = new int[3];
+        for (ItemEvidence e : latestByAgentItem(openNumbers, evidence).values()) {
+            if (!agent.equals(e.agent) || nowMs - e.atMs < -FUTURE_SKEW_MS) continue;
+            if (e.state == RUNNING) {
+                counts[0]++;
+                if (isStaleRunning(e, nowMs)) counts[1]++;
+            } else if (e.state == WAITING) counts[2]++;
         }
         return counts;
     }
 
     /**
-     * 205: 아직 담당자 후속 기록이 없는 업무 시작 요청 수.
-     * 항목별 최신 기록이 요청일 때만 세므로 같은 이슈 중복 요청은 1건으로
-     * 묶이고, 담당자가 진행·대기·완료 기록을 남기면 즉시 빠진다.
-     * 이 수는 대기 건수의 부분집합이며 전체 합계에 따로 더하지 않는다.
+     * 206: 업무 시작 요청 묶음. 같은 항목에서 10분 안에 겹친 요청(중복 탭·
+     * 응답 유실 재시도·두 기기 동시 요청)은 가장 이른 ID 하나로 묶는다.
+     * 담당자별 상태는 그 요청 ID를 명시한 그 담당자의 최신 상태 기록이며,
+     * 명시 기록이 없는 담당자는 요청대기다.
      */
+    public static final class RequestGroup {
+        public final long id;        // 묶음 대표(가장 이른) 요청 댓글 ID
+        public final int number;     // 이슈·PR 번호
+        public final long atMs;      // 가장 이른 접수 시각
+        public final List<Long> ids = new java.util.ArrayList<>();
+        /** 담당자별, 이 요청 ID를 명시한 최신 상태 기록. 없으면 요청대기. */
+        public final Map<String, ItemEvidence> agentEvidence = new HashMap<>();
+        RequestGroup(long id, int number, long atMs) {
+            this.id = id; this.number = number; this.atMs = atMs;
+            this.ids.add(id);
+        }
+        /** 아직 자기 몫 요청 ID 명시 기록이 없는 담당자(GPT·Muse). */
+        public List<String> pendingAgents() {
+            List<String> pending = new java.util.ArrayList<>();
+            for (String agent : REQUEST_AGENTS) {
+                if (!agentEvidence.containsKey(agent)) pending.add(agent);
+            }
+            return pending;
+        }
+        public boolean pending() { return !pendingAgents().isEmpty(); }
+    }
+
+    /** 206: 열린 항목의 업무 시작 요청 묶음 목록(접수 순). */
+    public static List<RequestGroup> requestGroups(
+            Collection<Integer> openNumbers, List<ItemEvidence> evidence) {
+        List<RequestGroup> groups = new java.util.ArrayList<>();
+        if (openNumbers == null || evidence == null) return groups;
+        Set<Integer> open = new HashSet<>(openNumbers);
+        List<ItemEvidence> requests = new java.util.ArrayList<>();
+        for (ItemEvidence e : evidence) {
+            if (e != null && e.workStartRequest && e.atMs > 0 && e.id > 0
+                    && open.contains(e.number)) requests.add(e);
+        }
+        requests.sort((a, b) -> a.atMs != b.atMs
+                ? Long.compare(a.atMs, b.atMs) : Long.compare(a.id, b.id));
+        for (ItemEvidence e : requests) {
+            RequestGroup group = null;
+            for (RequestGroup g : groups) {
+                if (g.number == e.number
+                        && e.atMs - g.atMs <= REQUEST_GROUP_WINDOW_MS) group = g;
+            }
+            if (group == null) {
+                group = new RequestGroup(e.id, e.number, e.atMs);
+                groups.add(group);
+            } else if (!group.ids.contains(e.id)) {
+                group.ids.add(e.id);
+            }
+        }
+        // 해제는 요청 ID를 명시한 담당자 상태 기록으로만 한다. 무관한
+        // 댓글·다른 업무 기록·영수증은 referencedIds에 이 ID가 없어 못 푼다.
+        for (ItemEvidence e : evidence) {
+            if (e == null || e.workStartRequest || !isAgent(e.agent)
+                    || e.state < 0 || e.referencedIds.isEmpty()) continue;
+            for (RequestGroup g : groups) {
+                if (e.id <= g.id || e.atMs < g.atMs) continue;
+                boolean mentions = false;
+                for (Long requestId : g.ids) {
+                    if (e.referencedIds.contains(requestId)) { mentions = true; break; }
+                }
+                if (mentions && newer(e, g.agentEvidence.get(e.agent))) {
+                    g.agentEvidence.put(e.agent, e);
+                }
+            }
+        }
+        return groups;
+    }
+
+    /** 206: GPT·Muse 중 한 명이라도 자기 몫 명시 기록이 없는 요청 묶음 수. */
     public static int pendingWorkStartRequests(
             Collection<Integer> openNumbers, List<ItemEvidence> evidence) {
         int pending = 0;
-        for (ItemEvidence e : latestByItem(openNumbers, evidence).values()) {
-            if (e.workStartRequest) pending++;
+        for (RequestGroup g : requestGroups(openNumbers, evidence)) {
+            if (g.pending()) pending++;
         }
         return pending;
+    }
+
+    /** 206: 요청 대기 중 가장 오래된 접수 시각(ms). 없으면 0. 경과 표시 기준이다. */
+    public static long oldestPendingWorkStartAt(
+            Collection<Integer> openNumbers, List<ItemEvidence> evidence) {
+        long oldest = 0;
+        for (RequestGroup g : requestGroups(openNumbers, evidence)) {
+            if (g.pending() && (oldest == 0 || g.atMs < oldest)) oldest = g.atMs;
+        }
+        return oldest;
     }
 
     /** 요청 대기 중 가장 최근 접수 시각(ms). 없으면 0. */
     public static long latestPendingWorkStartAt(
             Collection<Integer> openNumbers, List<ItemEvidence> evidence) {
         long latest = 0;
-        for (ItemEvidence e : latestByItem(openNumbers, evidence).values()) {
-            if (e.workStartRequest && e.atMs > latest) latest = e.atMs;
+        for (RequestGroup g : requestGroups(openNumbers, evidence)) {
+            if (g.pending() && g.atMs > latest) latest = g.atMs;
         }
         return latest;
+    }
+
+    /** 206: 60초 이후 미응답 경과 표기. 60초 미만이면 빈 문자열. */
+    public static String elapsedLabel(long ageMs) {
+        if (ageMs < 60_000L) return "";
+        long minutes = ageMs / 60_000L;
+        if (minutes < 60) return minutes + "분째";
+        long hours = minutes / 60;
+        if (hours < 24) return hours + "시간째";
+        return (hours / 24) + "일째";
+    }
+
+    /**
+     * 206: 항목 건수 {진행, 대기, 예정}. 열린 항목 기준이며 합계는 열린
+     * 항목 수와 같다. 담당자 중 한 명이라도 진행중이면 진행(오래된 진행
+     * 포함), 대기 기록이나 미응답 요청이 있으면 대기, 그 외는 예정이다.
+     * 담당자 작업 수(agentTaskCounts)와는 별도 집계다.
+     */
+    public static int[] workCounts(Collection<Integer> openNumbers,
+                                   List<ItemEvidence> evidence, long nowMs) {
+        int[] counts = new int[3];
+        if (openNumbers == null) return counts;
+        Set<Integer> open = new HashSet<>(openNumbers);
+        Map<Integer, Integer> category = new HashMap<>();
+        for (Integer number : open) category.put(number, CAT_PLANNED);
+        for (ItemEvidence e : latestByAgentItem(open, evidence).values()) {
+            int current = category.get(e.number);
+            if (e.state == RUNNING && nowMs - e.atMs >= -FUTURE_SKEW_MS) {
+                category.put(e.number, CAT_RUNNING);
+            } else if ((e.state == WAITING || e.state == RUNNING)
+                    && current != CAT_RUNNING) {
+                category.put(e.number, CAT_WAITING);
+            }
+        }
+        for (RequestGroup g : requestGroups(open, evidence)) {
+            if (g.pending() && category.get(g.number) != CAT_RUNNING) {
+                category.put(g.number, CAT_WAITING);
+            }
+        }
+        for (int value : category.values()) counts[value]++;
+        return counts;
     }
 
     /** 해당 담당자의 가장 최근 증거로 현재 상태를 판정한다. */
@@ -449,9 +659,13 @@ public final class AgentWorkStatus {
         if (latest == null) return new Result(agent, UNKNOWN, 0);
         long age = nowMs - latest.atMs;
         if (age < -FUTURE_SKEW_MS) return new Result(agent, UNKNOWN, latest.atMs);
-        long freshLimit = (latest.state == RUNNING || latest.state == WAITING)
-                ? ACTIVE_FRESH_MS : RESULT_FRESH_MS;
-        if (age > freshLimit) return new Result(agent, UNKNOWN, latest.atMs);
+        // 206: 오래된 진행은 지우지 않고 stale로 표시한다.
+        if (latest.state == RUNNING) {
+            return new Result(agent, RUNNING, latest.atMs, age > ACTIVE_FRESH_MS);
+        }
+        if (latest.state != WAITING && age > RESULT_FRESH_MS) {
+            return new Result(agent, UNKNOWN, latest.atMs);
+        }
         return new Result(agent, latest.state, latest.atMs);
     }
 
@@ -464,6 +678,12 @@ public final class AgentWorkStatus {
             case OFFLINE: return "⊘";
             default: return "?";
         }
+    }
+
+    /** 206: 오래된 진행은 진행 중과 구분해 표시한다. */
+    public static String label(int state, boolean stale) {
+        if (state == RUNNING && stale) return "오래된 진행";
+        return label(state);
     }
 
     public static String label(int state) {
