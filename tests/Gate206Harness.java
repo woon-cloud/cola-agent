@@ -147,8 +147,8 @@ public class Gate206Harness {
     &&d.contains("[요청키:"));
   ck("ack instruction in request body",d.contains("요청 <이 댓글 ID>")
     &&d.contains("요청 ID를 명시한 기록으로만 요청대기가 풀립니다"));
-  ck("one line separate counts",d.contains("\" | 담당자 진행\"")
-    &&d.contains("\" | 요청대기\""));
+  ck("one line separate counts",d.contains("\"|담당자진행\"")
+    &&d.contains("\"|요청대기\""));
   ck("delay truth in expanded",d.contains("Muse 최대 약 5분(밀리면 더), GPT 최대 약 1시간")
     &&d.contains("즉시 착수 아님"));
   ck("request id persisted",m.contains("WORK_ID_KEY")
