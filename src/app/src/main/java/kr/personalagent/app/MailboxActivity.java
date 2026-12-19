@@ -47,6 +47,9 @@ public final class MailboxActivity extends Activity {
     private Button ownerSend;
     private Button workStartButton;
     private boolean startingWork;
+    // 205: 전송 성공 직후 서버 재확인 전에도 접수 사실이 바로 보이게 하는 로컬 표시.
+    private long localWorkRequestAt;
+    private final Runnable fastRefresh = () -> refresh(false);
     private DevCollabSync.Snapshot snapshot;
     private boolean refreshing;
     private boolean firstRender = true;
@@ -85,6 +88,7 @@ public final class MailboxActivity extends Activity {
     @Override
     protected void onPause() {
         handler.removeCallbacks(poll);
+        handler.removeCallbacks(fastRefresh);
         super.onPause();
     }
 
@@ -358,6 +362,11 @@ public final class MailboxActivity extends Activity {
                         || next.entries.size() != snapshot.entries.size();
                 boolean nearBottom = isNearBottom();
                 snapshot = next;
+                // 서버에 요청이 잡혔거나 담당자 후속 기록이 오면 로컬 표시는 서버 기준에 맡긴다.
+                if (localWorkRequestAt > 0
+                        && DevCollabSync.parseIsoMs(next.latestActivityAt) > localWorkRequestAt) {
+                    localWorkRequestAt = 0;
+                }
                 render(firstRender || (changed && nearBottom));
             } else {
                 render(firstRender);
@@ -458,7 +467,14 @@ public final class MailboxActivity extends Activity {
         }
         // 203: 한 줄 요약에 진행·대기·예정 건수를 보인다. 담당자 상태와
         // 안내문은 펼쳤을 때만 보이고, 접힌 카드는 한 줄을 유지해 톡을 가리지 않는다.
-        workTitle.setText("업무 " + snapshot.workCountsLine(System.currentTimeMillis()));
+        String countsLine = snapshot.workCountsLine(System.currentTimeMillis());
+        // 서버 스냅샷에 아직 요청이 안 잡혔어도 방금 접수한 요청은 바로 보인다.
+        if (localWorkRequestAt > 0 && snapshot.pendingWorkStartRequests() == 0
+                && System.currentTimeMillis() - localWorkRequestAt < 5 * 60_000L) {
+            countsLine += " · 요청대기 1건";
+        }
+        workTitle.setText("업무 " + countsLine);
+        updateWorkStartButton();
         if (workExpanded) {
             renderAgentStatuses();
             // 펼친 카드가 대화 영역을 다 먹지 않게 작업 목록 상한을 둔다.
@@ -467,6 +483,28 @@ public final class MailboxActivity extends Activity {
             workStatusView.setText(snapshot.statusLine() + workListText());
         } else {
             workStatusView.setText("");
+        }
+    }
+
+    /**
+     * 205: 업무 시작 버튼 상태. 요청이 접수돼 담당자 기록을 기다리는 동안은
+     * "요청 접수됨"으로 바꿔 비활성화해, 눌렀는데 달라지는 게 없어 보이지
+     * 않게 하고 중복 요청도 막는다. 담당자 후속 기록이 오면 다시 활성화된다.
+     */
+    private void updateWorkStartButton() {
+        if (workStartButton == null || startingWork) return;
+        boolean pending = snapshot != null && snapshot.pendingWorkStartRequests() > 0;
+        boolean localPending = localWorkRequestAt > 0
+                && System.currentTimeMillis() - localWorkRequestAt < 5 * 60_000L;
+        if (pending || localPending) {
+            workStartButton.setText("요청 접수됨");
+            workStartButton.setEnabled(false);
+            workStartButton.setContentDescription("업무 시작 요청 접수됨, 담당자 기록 대기 중");
+        } else {
+            localWorkRequestAt = 0;
+            workStartButton.setText("업무 시작");
+            workStartButton.setEnabled(true);
+            workStartButton.setContentDescription("업무 시작 요청 보내기");
         }
     }
 
@@ -732,20 +770,31 @@ public final class MailboxActivity extends Activity {
         String counts = snapshot == null ? ""
                 : snapshot.workCountsLine(System.currentTimeMillis());
         startingWork = true;
+        workStartButton.setText("요청 중…");
         workStartButton.setEnabled(false);
         ownerSend.setEnabled(false);
         statusView.setText("업무 시작 요청을 올리고 있어요…");
         DevCollabSync.postWorkStartComment(this, target, text, counts,
                 (ok, reason, issueNumber) -> runOnUiThread(() -> {
                     startingWork = false;
-                    workStartButton.setEnabled(true);
                     ownerSend.setEnabled(true);
                     if (ok) {
                         if (!text.isEmpty()) ownerInput.setText("");
-                        statusView.setText("업무 시작 요청을 이슈 #" + issueNumber
-                                + "에 기록했어요. 담당자 진행 기록이 오면 진행으로 바뀌어요.");
+                        // 205: 재확인을 기다리지 않고 접수 상태를 즉시 표시한다.
+                        localWorkRequestAt = System.currentTimeMillis();
+                        updateWorkStatus();
+                        statusView.setText("업무 시작 요청 접수됨 · 이슈 #" + issueNumber
+                                + " · 담당자 기록을 기다리는 중이에요.");
+                        // 담당자 진행 기록을 30초 폴링보다 빨리 집어간다.
                         refresh(true);
+                        handler.removeCallbacks(fastRefresh);
+                        handler.postDelayed(fastRefresh, 3_000L);
+                        handler.postDelayed(fastRefresh, 10_000L);
+                        handler.postDelayed(fastRefresh, 30_000L);
+                        handler.postDelayed(fastRefresh, 60_000L);
                     } else {
+                        workStartButton.setText("업무 시작");
+                        workStartButton.setEnabled(true);
                         statusView.setText(reason + " 적은 글은 그대로 뒀어요.");
                     }
                 }));
