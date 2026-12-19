@@ -5,7 +5,10 @@ public class Gate206Harness {
  static int total=0,fail=0;
  static void ck(String n,boolean c){total++;if(!c){fail++;System.out.println("FAIL "+n);}}
  static AgentWorkStatus.ItemEvidence req(int num,long at,long id){
-   return new AgentWorkStatus.ItemEvidence(num,AgentWorkStatus.WAITING,at,id,"owner",true);}
+   return req(num,at,id,"","content-"+id);}
+ static AgentWorkStatus.ItemEvidence req(int num,long at,long id,String key,String content){
+   return new AgentWorkStatus.ItemEvidence(num,AgentWorkStatus.WAITING,at,id,"owner",true,
+     null,key,content);}
  static AgentWorkStatus.ItemEvidence ev(int num,int st,long at,long id,String ag,long... refs){
    Set<Long> set=new HashSet<>();
    for(long r:refs)set.add(r);
@@ -72,7 +75,7 @@ public class Gate206Harness {
 
   // 중복 요청 10분 안은 한 묶음, 대표 ID 명시로 풀림
   List<AgentWorkStatus.ItemEvidence> dup=List.of(
-    req(2,now-5*min,reqId),req(2,now-5*min+21_000L,reqId+5),
+    req(2,now-5*min,reqId,"","same"),req(2,now-5*min+21_000L,reqId+5,"","same"),
     ev(2,AgentWorkStatus.RUNNING,now-min,reqId+30,"Muse",reqId),
     ev(2,AgentWorkStatus.RUNNING,now-min,reqId+31,"gpt",reqId+5));
   ck("duplicate grouped",AgentWorkStatus.requestGroups(open,dup).size()==1);
@@ -125,6 +128,10 @@ public class Gate206Harness {
   // ID 파싱: 명시 ID만, 해시 속 숫자 조각·영수증은 제외
   ck("referenced id parsed",AgentWorkStatus.referencedRequestIds(
     "Muse | [업무상태:진행중] 요청 7859381782 착수").contains(reqId));
+  ck("body mention not ack id",AgentWorkStatus.referencedRequestIds(
+    "Muse | [업무상태:진행중] 착수\n요청 7859381782 인용").isEmpty());
+  ck("plain number not ack id",AgentWorkStatus.referencedRequestIds(
+    "Muse | [업무상태:진행중] 7859381782 참조").isEmpty());
   ck("hash digits not id",AgentWorkStatus.referencedRequestIds(
     "commit abc7859381782def").isEmpty());
   ck("receipt no ids",AgentWorkStatus.referencedRequestIds(
@@ -140,11 +147,53 @@ public class Gate206Harness {
   ck("closed request ignored",AgentWorkStatus.pendingWorkStartRequests(
     open,List.of(req(99,now-min,reqId)))==0);
 
+  // 펩시 7859714914: 10분 안 다른 내용·다른 키 요청은 옛 ack로 안 풀림
+  List<AgentWorkStatus.ItemEvidence> distinct=List.of(
+    req(2,now-10*min,reqId,"cola206-aaaa","A"),
+    ev(2,AgentWorkStatus.RUNNING,now-8*min,reqId+10,"Muse",reqId),
+    ev(2,AgentWorkStatus.RUNNING,now-8*min,reqId+11,"gpt",reqId),
+    req(2,now-5*min,reqId+100,"cola206-bbbb","B"));
+  ck("distinct request not cleared by old ack",
+    AgentWorkStatus.pendingWorkStartRequests(open,distinct)==1);
+  ck("distinct groups separate",AgentWorkStatus.requestGroups(open,distinct).size()==2);
+  // 같은 요청키 재전송은 합쳐짐
+  List<AgentWorkStatus.ItemEvidence> sameKey=List.of(
+    req(2,now-10*min,reqId,"cola206-aaaa","A"),
+    req(2,now-9*min,reqId+5,"cola206-aaaa","A"));
+  ck("same key grouped",AgentWorkStatus.requestGroups(open,sameKey).size()==1);
+  // 키 없는 다른 내용은 10분 안이어도 별도
+  List<AgentWorkStatus.ItemEvidence> legacyDistinct=List.of(
+    req(2,now-10*min,reqId,"","A"),req(2,now-5*min,reqId+100,"","B"));
+  ck("legacy distinct content separate",
+    AgentWorkStatus.requestGroups(open,legacyDistinct).size()==2);
+  // GPT 7859721397: 다른 이슈 ack로는 안 풀림
+  List<AgentWorkStatus.ItemEvidence> otherIssue=List.of(
+    req(2,now-5*min,reqId),
+    ev(5,AgentWorkStatus.RUNNING,now-min,reqId+20,"Muse",reqId),
+    ev(5,AgentWorkStatus.RUNNING,now-min,reqId+21,"gpt",reqId));
+  ck("other issue ack does not clear",
+    AgentWorkStatus.pendingWorkStartRequests(open,otherIssue)==1);
+  // 요청키·내용키 파싱
+  ck("request key parsed",AgentWorkStatus.requestKeyOf(
+    "[승운님] [업무시작요청] 업무 시작해줘\n\n[요청키:cola206-abc123]")
+    .equals("cola206-abc123"));
+  ck("content key ignores counts and key",
+    AgentWorkStatus.requestContentKey(
+      "[승운님] [업무시작요청] 업무 시작해줘\n\n내용A\n\n요청 시점 현황: 진행1\n[요청키:cola206-aaaa]")
+    .equals(AgentWorkStatus.requestContentKey(
+      "[승운님] [업무시작요청] 업무 시작해줘\n\n내용A\n\n요청 시점 현황: 진행2")));
+
   // 화면·전송 소스 검증
   ck("callback carries comment id",d.contains("long commentId")
     &&d.contains(".optLong(\"id\", 0)"));
   ck("request key dedupe",d.contains("findCommentByRequestKey")
     &&d.contains("[요청키:"));
+  ck("dedupe all pages hold on failure",d.contains("page <= 30")
+    &&d.contains("commentId < 0")&&d.contains("전송을 보류"));
+  ck("digest not hashcode",m.contains("workRequestDigest")
+    &&m.contains("SHA-256")&&!m.contains("text.hashCode()"));
+  ck("sync save checked",m.contains(".commit()")
+    &&m.contains("if (!saveLocalWorkRequest())"));
   ck("ack instruction in request body",d.contains("요청 <이 댓글 ID>")
     &&d.contains("요청 ID를 명시한 기록으로만 요청대기가 풀립니다"));
   ck("one line separate counts",d.contains("\"|담당자진행\"")
