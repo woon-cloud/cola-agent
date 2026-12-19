@@ -1167,6 +1167,19 @@ public final class MainActivity extends Activity {
             refresh();
             return;
         }
+        // 211: 버그 질문은 두뇌 기억 혼입·거짓 완료를 막기 위해 결정적으로 답한다.
+        if (BugReportGate209.isBugQuestion(text)) {
+            db.addMessage("agent", BugReportGate209.bugQuestionReply());
+            refresh();
+            return;
+        }
+        // 210: 키워드만 있는 불명확한 입력은 고정 답변·기록 없이 확인 질문으로 되묻는다.
+        if (BugReportGate209.isAmbiguous(text)) {
+            db.addMessage("agent", "승운님, 어떤 화면에서 어떤 문제가 생겼는지 조금만 더 알려주세요. "
+                    + "문제 신고로 기록해둘까요, 아니면 그냥 이야기하시는 걸까요?");
+            refresh();
+            return;
+        }
         if (isBugReport(text)) {
             String bugHash = BugReportGate209.bugHash(text);
             if (BugReportGate209.isSameBugRecently(
@@ -1179,8 +1192,7 @@ public final class MainActivity extends Activity {
             }
             prefs.edit().putString("bug_last_hash", bugHash)
                     .putLong("bug_last_ms", System.currentTimeMillis()).apply();
-            db.addMessage("agent", "맞아요, 승운님. 그건 버그예요. 화면을 열지 않고 건의로 남길게요. "
-                    + "\"업데이트 확인해줘\"라고 하시면 새 버전이 있는지 바로 확인할게요.");
+            db.addMessage("agent", BugReportGate209.reportReply());
             try {
                 String bug = SuggestionSync.scrubPublic("버그 보고: " + text);
                 String old = prefs.getString("suggestions", "");
