@@ -45,6 +45,8 @@ public final class MailboxActivity extends Activity {
     private Button connectButton;
     private EditText ownerInput;
     private Button ownerSend;
+    private Button workStartButton;
+    private boolean startingWork;
     private DevCollabSync.Snapshot snapshot;
     private boolean refreshing;
     private boolean firstRender = true;
@@ -189,11 +191,31 @@ public final class MailboxActivity extends Activity {
         LinearLayout actionRow = new LinearLayout(this);
         actionRow.setOrientation(LinearLayout.HORIZONTAL);
         actionRow.setPadding(0, dp(6), 0, 0);
+        // 204: 업무 시작 버튼. 누르면 실제 요청이 이슈에 전송·기록된다.
+        // 접힌 한 줄 요약은 그대로 두고 같은 높이 행에 넣어 톡을 더 가리지 않는다.
+        workStartButton = new Button(this);
+        workStartButton.setText("업무 시작");
+        UiTheme.primary(workStartButton);
+        workStartButton.setTextSize(14);
+        workStartButton.setSingleLine(true);
+        workStartButton.setAllCaps(false);
+        workStartButton.setGravity(Gravity.CENTER);
+        workStartButton.setIncludeFontPadding(false);
+        workStartButton.setPadding(dp(6), 0, dp(6), 0);
+        workStartButton.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        workStartButton.setAutoSizeTextTypeUniformWithConfiguration(
+                9, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        workStartButton.setMinHeight(dp(48));
+        workStartButton.setContentDescription("업무 시작 요청 보내기");
+        workStartButton.setOnClickListener(v -> startWork());
+        actionRow.addView(workStartButton, new LinearLayout.LayoutParams(0, dp(48), 1.1f));
         Button refresh = new Button(this);
         refresh.setText("지금 확인하기");
         styleCollabButton(refresh, 14);
         refresh.setOnClickListener(v -> refresh(true));
-        actionRow.addView(refresh, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        LinearLayout.LayoutParams refreshParams = new LinearLayout.LayoutParams(0, dp(48), 1f);
+        refreshParams.leftMargin = dp(8);
+        actionRow.addView(refresh, refreshParams);
         Button openGithub = new Button(this);
         openGithub.setText("GitHub에서 열기");
         styleCollabButton(openGithub, 14);
@@ -551,7 +573,7 @@ public final class MailboxActivity extends Activity {
             if (shown >= 5) break;
             out.append("\n").append(item.pullRequest ? "PR #" : "이슈 #")
                     .append(item.number).append(" · ")
-                    .append(DevCollabSync.workStateLabel(item)).append(" · ")
+                    .append(snapshot.itemCategoryLabel(item, System.currentTimeMillis())).append(" · ")
                     .append(item.title);
             shown++;
         }
@@ -690,6 +712,43 @@ public final class MailboxActivity extends Activity {
         badge.setBackground(bg);
         badge.setContentDescription(badge.getText() + " 프로필");
         return badge;
+    }
+
+    private void startWork() {
+        if (startingWork) return;
+        if (!DevCollabSync.connected(this)) {
+            statusView.setText("먼저 개발 협업 연결을 해주세요.");
+            showConnectDialog();
+            return;
+        }
+        String text = ownerInput.getText() == null ? ""
+                : ownerInput.getText().toString().trim();
+        String blocked = text.isEmpty() ? null : SuggestionSync.sensitiveBlockReason(text);
+        if (blocked != null) {
+            statusView.setText(blocked + " 형태가 있어 올리지 않았어요. 빼고 다시 눌러주세요.");
+            return;
+        }
+        int target = snapshot == null ? 0 : snapshot.targetIssueNumber;
+        String counts = snapshot == null ? ""
+                : snapshot.workCountsLine(System.currentTimeMillis());
+        startingWork = true;
+        workStartButton.setEnabled(false);
+        ownerSend.setEnabled(false);
+        statusView.setText("업무 시작 요청을 올리고 있어요…");
+        DevCollabSync.postWorkStartComment(this, target, text, counts,
+                (ok, reason, issueNumber) -> runOnUiThread(() -> {
+                    startingWork = false;
+                    workStartButton.setEnabled(true);
+                    ownerSend.setEnabled(true);
+                    if (ok) {
+                        if (!text.isEmpty()) ownerInput.setText("");
+                        statusView.setText("업무 시작 요청을 이슈 #" + issueNumber
+                                + "에 기록했어요. 담당자 진행 기록이 오면 진행으로 바뀌어요.");
+                        refresh(true);
+                    } else {
+                        statusView.setText(reason + " 적은 글은 그대로 뒀어요.");
+                    }
+                }));
     }
 
     private void sendOwnerMessage() {
