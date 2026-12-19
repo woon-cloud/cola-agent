@@ -207,12 +207,12 @@ public final class DevCollabSync {
             int[] tasks = agentTaskCounts(nowMs);
             String line = "진행" + counts[0] + "·대기" + counts[1]
                     + "·예정" + counts[2]
-                    + " | 담당자 진행" + tasks[0]
+                    + "|담당자진행" + tasks[0]
                     + (tasks[1] > 0 ? "(오래된" + tasks[1] + ")" : "")
                     + "·대기" + tasks[2];
             int pending = pendingWorkStartRequests();
             if (pending > 0) {
-                line += " | 요청대기" + pending;
+                line += "|요청대기" + pending;
                 long oldest = oldestPendingWorkStartAt();
                 String elapsed = oldest > 0
                         ? AgentWorkStatus.elapsedLabel(nowMs - oldest) : "";
