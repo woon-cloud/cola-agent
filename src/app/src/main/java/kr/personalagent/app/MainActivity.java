@@ -73,6 +73,8 @@ public final class MainActivity extends Activity {
     private EditText inputView;
     private SharedPreferences prefs;
     private int lastTranscriptHash = 0;
+    private String lastSendText = null;
+    private long lastSendMs = 0;
     private boolean inForeground = false;
     // 무거운 작업이 동시에 여러 개 돌아 OOM이 나지 않게 최대 2개까지만 돌린다.
     // 나머지는 대기열에서 기다리고 작업 카드에 대기 중으로 보인다.
@@ -1142,6 +1144,10 @@ public final class MainActivity extends Activity {
     private void sendMessage() {
         String text = inputView.getText().toString().trim();
         if (text.isEmpty()) return;
+        // 209: 더블탭·음성+클릭 중복 전송 차단(요청 ID 없는 경로의 최소 멱등 가드)
+        long sendNow = System.currentTimeMillis();
+        if (BugReportGate209.isDuplicateSend(lastSendText, lastSendMs, text, sendNow)) return;
+        lastSendText = text; lastSendMs = sendNow;
         inputView.setText("");
         inputView.requestFocus();
         android.view.inputmethod.InputMethodManager imm = getSystemService(android.view.inputmethod.InputMethodManager.class);
@@ -1162,6 +1168,17 @@ public final class MainActivity extends Activity {
             return;
         }
         if (isBugReport(text)) {
+            String bugHash = BugReportGate209.bugHash(text);
+            if (BugReportGate209.isSameBugRecently(
+                    prefs.getString("bug_last_hash", ""), prefs.getLong("bug_last_ms", 0),
+                    bugHash, System.currentTimeMillis())) {
+                db.addMessageIfNotLast("agent",
+                        "이미 같은 버그로 기록해뒀어요, 승운님. 중복으로 또 남기지는 않을게요.");
+                refresh();
+                return;
+            }
+            prefs.edit().putString("bug_last_hash", bugHash)
+                    .putLong("bug_last_ms", System.currentTimeMillis()).apply();
             db.addMessage("agent", "맞아요, 승운님. 그건 버그예요. 화면을 열지 않고 건의로 남길게요. "
                     + "\"업데이트 확인해줘\"라고 하시면 새 버전이 있는지 바로 확인할게요.");
             try {
@@ -5504,10 +5521,7 @@ public final class MainActivity extends Activity {
 
     /** 불만·버그 보고는 새 작업으로 라우팅하지 않는다. */
     private boolean isBugReport(String text) {
-        String t = text == null ? "" : text.trim();
-        return t.contains("튕기") || t.contains("튕겨") || t.contains("안 되네")
-                || t.contains("안되네") || t.contains("버그") || t.contains("먹통")
-                || t.contains("계속 안") || t.contains("또 안");
+        return BugReportGate209.isBugReport(text);
     }
 
     private boolean isPhotoEditInstruction(String text) {
