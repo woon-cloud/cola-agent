@@ -47,9 +47,29 @@ public final class MailboxActivity extends Activity {
     private Button ownerSend;
     private Button workStartButton;
     private boolean startingWork;
-    // 205: 전송 성공 직후 서버 재확인 전에도 접수 사실이 바로 보이게 하는 로컬 표시.
+    // 206: 요청 댓글 ID를 보관한다. 앱 재시작 후에도 접수·대기 상태가 이어지고,
+    // 서버 스냅샷이 옛 캐시라 요청이 안 보여도 로컬 표시가 사라지지 않는다.
+    private long localWorkRequestId;
     private long localWorkRequestAt;
+    private int localWorkRequestIssue;
+    private String pendingWorkRequestKey = "";
+    private int pendingWorkRequestTextHash;
+    private static final String WORK_PREFS = "owner";
+    private static final String WORK_ID_KEY = "dev_work_request_id";
+    private static final String WORK_AT_KEY = "dev_work_request_at";
+    private static final String WORK_ISSUE_KEY = "dev_work_request_issue";
+    private static final String WORK_KEY_KEY = "dev_work_request_key";
+    private static final String WORK_HASH_KEY = "dev_work_request_hash";
+    // 206: 요청대기가 2시간을 넘기면 다시 요청할 수 있게 버튼만 풀어준다.
+    private static final long WORK_BUTTON_HOLD_MS = 2L * 60L * 60L * 1000L;
     private final Runnable fastRefresh = () -> refresh(false);
+    // 206: 60초 이후 미응답 경과가 화면에서 실제로 늘어나게 15초마다 한 줄만 갱신한다.
+    private final Runnable elapsedTick = new Runnable() {
+        @Override public void run() {
+            updateWorkStatus();
+            handler.postDelayed(this, 15_000L);
+        }
+    };
     private DevCollabSync.Snapshot snapshot;
     private boolean refreshing;
     private boolean firstRender = true;
@@ -70,6 +90,7 @@ public final class MailboxActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         buildUi();
+        loadLocalWorkRequest();
         snapshot = DevCollabSync.loadCached(this);
         render(true);
         if (getIntent() != null && getIntent().getBooleanExtra("open_dev_connect", false)) {
@@ -81,14 +102,17 @@ public final class MailboxActivity extends Activity {
     protected void onResume() {
         super.onResume();
         handler.removeCallbacks(poll);
+        handler.removeCallbacks(elapsedTick);
         refresh(false);
         handler.postDelayed(poll, POLL_MS);
+        handler.postDelayed(elapsedTick, 15_000L);
     }
 
     @Override
     protected void onPause() {
         handler.removeCallbacks(poll);
         handler.removeCallbacks(fastRefresh);
+        handler.removeCallbacks(elapsedTick);
         super.onPause();
     }
 
@@ -362,10 +386,12 @@ public final class MailboxActivity extends Activity {
                         || next.entries.size() != snapshot.entries.size();
                 boolean nearBottom = isNearBottom();
                 snapshot = next;
-                // 서버에 요청이 잡혔거나 담당자 후속 기록이 오면 로컬 표시는 서버 기준에 맡긴다.
-                if (localWorkRequestAt > 0
-                        && DevCollabSync.parseIsoMs(next.latestActivityAt) > localWorkRequestAt) {
-                    localWorkRequestAt = 0;
+                // 206: 보관한 요청 ID가 GPT·Muse 모두의 명시 기록으로 풀렸을
+                // 때만 로컬 보관을 지운다. 무관한 새 글·옛 캐시로는 안 지운다.
+                if (localWorkRequestId > 0) {
+                    AgentWorkStatus.RequestGroup group =
+                            next.requestGroupForId(localWorkRequestId);
+                    if (group != null && !group.pending()) clearLocalWorkRequest();
                 }
                 render(firstRender || (changed && nearBottom));
             } else {
@@ -455,7 +481,7 @@ public final class MailboxActivity extends Activity {
                     : "작업 진행 · 연결 필요");
             if (workExpanded) {
                 renderAgentStatuses();
-                workStatusView.setMaxLines(9);
+                workStatusView.setMaxLines(14);
                 workStatusView.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 workStatusView.setText(DevCollabSync.connected(this)
                         ? "작업 상태를 불러오는 중이에요."
@@ -467,18 +493,21 @@ public final class MailboxActivity extends Activity {
         }
         // 203: 한 줄 요약에 진행·대기·예정 건수를 보인다. 담당자 상태와
         // 안내문은 펼쳤을 때만 보이고, 접힌 카드는 한 줄을 유지해 톡을 가리지 않는다.
-        String countsLine = snapshot.workCountsLine(System.currentTimeMillis());
-        // 서버 스냅샷에 아직 요청이 안 잡혔어도 방금 접수한 요청은 바로 보인다.
-        if (localWorkRequestAt > 0 && snapshot.pendingWorkStartRequests() == 0
-                && System.currentTimeMillis() - localWorkRequestAt < 5 * 60_000L) {
-            countsLine += " · 요청대기 1건";
+        long nowMs = System.currentTimeMillis();
+        String countsLine = snapshot.workCountsLine(nowMs);
+        // 206: 서버 스냅샷이 옛 캐시라 보관한 요청이 안 보여도 접수 사실과
+        // 60초 이후 경과를 한 줄에 바로 보인다.
+        if (localPending(nowMs) && snapshot.pendingWorkStartRequests() == 0) {
+            countsLine += " | 요청대기1";
+            String elapsed = AgentWorkStatus.elapsedLabel(nowMs - localWorkRequestAt);
+            if (!elapsed.isEmpty()) countsLine += "·" + elapsed;
         }
         workTitle.setText("업무 " + countsLine);
         updateWorkStartButton();
         if (workExpanded) {
             renderAgentStatuses();
             // 펼친 카드가 대화 영역을 다 먹지 않게 작업 목록 상한을 둔다.
-            workStatusView.setMaxLines(9);
+            workStatusView.setMaxLines(14);
             workStatusView.setEllipsize(android.text.TextUtils.TruncateAt.END);
             workStatusView.setText(snapshot.statusLine() + workListText());
         } else {
@@ -486,22 +515,75 @@ public final class MailboxActivity extends Activity {
         }
     }
 
+    /** 206: 보관한 요청이 아직 풀리지 않았는가. 서버에 안 보이면 로컬 기준으로 본다. */
+    private boolean localPending(long nowMs) {
+        if (localWorkRequestAt <= 0 || nowMs - localWorkRequestAt >= WORK_BUTTON_HOLD_MS) {
+            return false;
+        }
+        if (snapshot != null && localWorkRequestId > 0) {
+            AgentWorkStatus.RequestGroup group =
+                    snapshot.requestGroupForId(localWorkRequestId);
+            if (group != null) return group.pending();
+        }
+        return true;
+    }
+
+    private void loadLocalWorkRequest() {
+        android.content.SharedPreferences prefs =
+                getSharedPreferences(WORK_PREFS, MODE_PRIVATE);
+        localWorkRequestId = prefs.getLong(WORK_ID_KEY, 0);
+        localWorkRequestAt = prefs.getLong(WORK_AT_KEY, 0);
+        localWorkRequestIssue = prefs.getInt(WORK_ISSUE_KEY, 0);
+        pendingWorkRequestKey = prefs.getString(WORK_KEY_KEY, "");
+        pendingWorkRequestTextHash = prefs.getInt(WORK_HASH_KEY, 0);
+    }
+
+    private void saveLocalWorkRequest() {
+        getSharedPreferences(WORK_PREFS, MODE_PRIVATE).edit()
+                .putLong(WORK_ID_KEY, localWorkRequestId)
+                .putLong(WORK_AT_KEY, localWorkRequestAt)
+                .putInt(WORK_ISSUE_KEY, localWorkRequestIssue)
+                .putString(WORK_KEY_KEY, pendingWorkRequestKey)
+                .putInt(WORK_HASH_KEY, pendingWorkRequestTextHash)
+                .apply();
+    }
+
+    private void clearLocalWorkRequest() {
+        localWorkRequestId = 0;
+        localWorkRequestAt = 0;
+        localWorkRequestIssue = 0;
+        pendingWorkRequestKey = "";
+        pendingWorkRequestTextHash = 0;
+        saveLocalWorkRequest();
+    }
+
     /**
-     * 205: 업무 시작 버튼 상태. 요청이 접수돼 담당자 기록을 기다리는 동안은
-     * "요청 접수됨"으로 바꿔 비활성화해, 눌렀는데 달라지는 게 없어 보이지
-     * 않게 하고 중복 요청도 막는다. 담당자 후속 기록이 오면 다시 활성화된다.
+     * 206: 업무 시작 버튼 상태. 요청이 접수돼 GPT·Muse 명시 기록을
+     * 기다리는 동안은 "요청 접수됨"으로 바꿔 비활성화하고, 60초 이후에는
+     * 경과를 붙인다. 둘 다 풀리면 다시 활성화되고, 2시간 넘게 미응답이면
+     * 다시 요청할 수 있게 버튼만 풀어준다(요청대기 표시는 남는다).
      */
     private void updateWorkStartButton() {
         if (workStartButton == null || startingWork) return;
-        boolean pending = snapshot != null && snapshot.pendingWorkStartRequests() > 0;
-        boolean localPending = localWorkRequestAt > 0
-                && System.currentTimeMillis() - localWorkRequestAt < 5 * 60_000L;
-        if (pending || localPending) {
-            workStartButton.setText("요청 접수됨");
+        long nowMs = System.currentTimeMillis();
+        long pendingSince = 0;
+        if (snapshot != null && snapshot.pendingWorkStartRequests() > 0) {
+            pendingSince = snapshot.oldestPendingWorkStartAt();
+        }
+        if (localPending(nowMs)
+                && (pendingSince == 0 || localWorkRequestAt < pendingSince)) {
+            pendingSince = localWorkRequestAt;
+        }
+        boolean hold = pendingSince > 0 && nowMs - pendingSince < WORK_BUTTON_HOLD_MS;
+        if (hold) {
+            String elapsed = AgentWorkStatus.elapsedLabel(nowMs - pendingSince);
+            workStartButton.setText(elapsed.isEmpty()
+                    ? "요청 접수됨" : "요청 접수됨·" + elapsed);
             workStartButton.setEnabled(false);
-            workStartButton.setContentDescription("업무 시작 요청 접수됨, 담당자 기록 대기 중");
+            workStartButton.setContentDescription(
+                    "업무 시작 요청 접수됨, GPT와 Muse 기록 대기 중"
+                            + (elapsed.isEmpty() ? "" : ", " + elapsed));
         } else {
-            localWorkRequestAt = 0;
             workStartButton.setText("업무 시작");
             workStartButton.setEnabled(true);
             workStartButton.setContentDescription("업무 시작 요청 보내기");
@@ -525,11 +607,20 @@ public final class MailboxActivity extends Activity {
                         + (snapshot.fromCache ? " (저장된 대화 기준)" : "");
         for (AgentWorkStatus.Result result : results) {
             String name = AgentWorkStatus.agentLabel(result.agent);
-            String stateLabel = AgentWorkStatus.label(result.state);
+            String stateLabel = AgentWorkStatus.label(result.state, result.stale);
             String lastEntry = snapshot == null ? "" : snapshot.lastEntryAt(result.agent);
+            int[] ownTasks = snapshot == null ? new int[3]
+                    : snapshot.agentTaskCountsFor(result.agent, nowMs);
             String detail = checked + (lastEntry.isEmpty()
                     ? " · 마지막 글 없음"
-                    : " · 마지막 글 " + DevCollabSync.formatKst(lastEntry));
+                    : " · 마지막 글 " + DevCollabSync.formatKst(lastEntry))
+                    + " · 작업 진행" + ownTasks[0]
+                    + (ownTasks[1] > 0 ? "(오래된" + ownTasks[1] + ")" : "")
+                    + "·대기" + ownTasks[2]
+                    + (result.stale && result.evidenceAtMs > 0
+                            ? " · 진행 기록 " + AgentWorkStatus.elapsedLabel(
+                                    nowMs - result.evidenceAtMs) + " 후속 없음"
+                            : "");
 
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.VERTICAL);
@@ -769,22 +860,46 @@ public final class MailboxActivity extends Activity {
         int target = snapshot == null ? 0 : snapshot.targetIssueNumber;
         String counts = snapshot == null ? ""
                 : snapshot.workCountsLine(System.currentTimeMillis());
+        // 206: 응답 유실·앱 종료 후 같은 내용으로 재시도하면 같은 요청키를
+        // 재사용해 이미 올라간 요청을 찾고 중복 게시하지 않는다. 내용이
+        // 바뀌면 새 키를 쓴다. 키는 전송 전에 저장한다.
+        int textHash = text.hashCode();
+        if (pendingWorkRequestKey == null || pendingWorkRequestKey.isEmpty()
+                || pendingWorkRequestTextHash != textHash
+                || localWorkRequestId > 0) {
+            pendingWorkRequestKey = "cola206-"
+                    + java.util.UUID.randomUUID().toString().replace("-", "")
+                            .substring(0, 16);
+            pendingWorkRequestTextHash = textHash;
+            localWorkRequestId = 0;
+            localWorkRequestAt = System.currentTimeMillis();
+            localWorkRequestIssue = target;
+            saveLocalWorkRequest();
+        }
+        String requestKey = pendingWorkRequestKey;
         startingWork = true;
         workStartButton.setText("요청 중…");
         workStartButton.setEnabled(false);
         ownerSend.setEnabled(false);
         statusView.setText("업무 시작 요청을 올리고 있어요…");
-        DevCollabSync.postWorkStartComment(this, target, text, counts,
-                (ok, reason, issueNumber) -> runOnUiThread(() -> {
+        DevCollabSync.postWorkStartComment(this, target, text, counts, requestKey,
+                (ok, reason, issueNumber, commentId) -> runOnUiThread(() -> {
                     startingWork = false;
                     ownerSend.setEnabled(true);
                     if (ok) {
                         if (!text.isEmpty()) ownerInput.setText("");
-                        // 205: 재확인을 기다리지 않고 접수 상태를 즉시 표시한다.
-                        localWorkRequestAt = System.currentTimeMillis();
+                        // 206: 응답 댓글 ID를 보관하고 재확인을 기다리지 않고
+                        // 접수 상태를 즉시 표시한다.
+                        localWorkRequestId = commentId;
+                        if (localWorkRequestAt <= 0) {
+                            localWorkRequestAt = System.currentTimeMillis();
+                        }
+                        localWorkRequestIssue = issueNumber;
+                        saveLocalWorkRequest();
                         updateWorkStatus();
                         statusView.setText("업무 시작 요청 접수됨 · 이슈 #" + issueNumber
-                                + " · 담당자 기록을 기다리는 중이에요.");
+                                + (commentId > 0 ? " · 요청 " + commentId : "")
+                                + " · GPT·Muse 기록을 기다리는 중이에요.");
                         // 담당자 진행 기록을 30초 폴링보다 빨리 집어간다.
                         refresh(true);
                         handler.removeCallbacks(fastRefresh);
@@ -793,6 +908,7 @@ public final class MailboxActivity extends Activity {
                         handler.postDelayed(fastRefresh, 30_000L);
                         handler.postDelayed(fastRefresh, 60_000L);
                     } else {
+                        // 요청키는 남겨 재시도 때 중복 게시를 막는다.
                         workStartButton.setText("업무 시작");
                         workStartButton.setEnabled(true);
                         statusView.setText(reason + " 적은 글은 그대로 뒀어요.");
@@ -820,8 +936,8 @@ public final class MailboxActivity extends Activity {
         int target = snapshot == null ? 0 : snapshot.targetIssueNumber;
         ownerSend.setEnabled(false);
         statusView.setText("GitHub 협업 이슈에 올리고 있어요…");
-        DevCollabSync.postOwnerComment(this, target, text, (ok, reason, issueNumber) ->
-                runOnUiThread(() -> {
+        DevCollabSync.postOwnerComment(this, target, text,
+                (ok, reason, issueNumber, commentId) -> runOnUiThread(() -> {
                     ownerSend.setEnabled(true);
                     if (ok) {
                         ownerInput.setText("");
