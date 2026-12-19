@@ -1654,7 +1654,7 @@ public final class MainActivity extends Activity {
         }
         db.addMessage("agent", "GPT·Muse 협업 이슈에 올리는 중이에요…");
         refresh();
-        DevCollabSync.postOwnerComment(this, 0, question, (ok, reason, issueNumber) ->
+        DevCollabSync.postOwnerComment(this, 0, question, (ok, reason, issueNumber, commentId) ->
                 runOnUiThread(() -> {
                     db.addMessage("agent", ok
                             ? "협업 이슈 #" + issueNumber + "에 올렸어요. 답이 오면 위 배너와 협업 화면에서 바로 볼 수 있어요."
