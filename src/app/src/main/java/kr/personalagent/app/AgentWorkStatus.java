@@ -247,30 +247,55 @@ public final class AgentWorkStatus {
                 && firstLine(body).startsWith("[승운님] [업무시작요청]");
     }
 
-    // 206 재검토 반영: ack 해제는 첫 줄의 명시적 요청 ID 문법만 인정한다.
-    // 본문 전체 숫자 수집은 인용·참조 ID로 잘못 해제할 수 있어 버렸다.
-    private static final java.util.regex.Pattern REQUEST_ID_IN_FIRST_LINE =
+    // 206 재검토 반영: ack 해제는 서명·상태 직후의 고정된 요청 ID 필드만
+    // 인정한다. "참고: 요청 123은 미접수" 같은 첫 줄 언급은 ack가 아니다.
+    private static final java.util.regex.Pattern REQUEST_ID_ACK_FIELD =
             java.util.regex.Pattern.compile(
-                    "요청\\s*(?:ID|아이디)?\\s*[:#]?\\s*(\\d{7,})(?![0-9A-Za-z])");
+                    "^(?:\\*{0,2}(?:\\[(?:GPT|Muse|펩시|Pepsi)\\]"
+                    + "|(?:GPT|Muse|펩시|Pepsi)\\s*\\|)\\s*)?"
+                    + "\\[(?:업무상태|workstatus)\\s*:\\s*[^\\]]{1,16}\\]\\*{0,2}"
+                    + "\\s+요청\\s*(?:ID|아이디)?\\s*[:#]?\\s*(\\d{7,})(?![0-9A-Za-z])",
+                    java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern REQUEST_ID_ACK_STATE_FIRST =
+            java.util.regex.Pattern.compile(
+                    "^\\[(?:업무상태|workstatus): ?[^\\]]{1,16}\\] "
+                    + "(?:GPT|Muse|펩시|Pepsi) \\| 요청\\s*(?:ID|아이디)?\\s*[:#]?\\s*"
+                    + "(\\d{7,})(?![0-9A-Za-z])",
+                    java.util.regex.Pattern.CASE_INSENSITIVE);
 
-    /** 206: 첫 줄에 "요청 <ID>" 문법으로 명시한 요청 ID 집합. */
+    /** 206: 상태 기록 첫 줄의 고정 ack 필드에 명시한 요청 ID 집합. */
     public static java.util.Set<Long> referencedRequestIds(String body) {
         java.util.Set<Long> out = new HashSet<>();
         if (body == null || isReceiptHeader(body)) return out;
-        java.util.regex.Matcher m = REQUEST_ID_IN_FIRST_LINE.matcher(firstLine(body));
-        while (m.find()) {
+        String line = firstLine(body);
+        java.util.regex.Matcher m = REQUEST_ID_ACK_FIELD.matcher(line);
+        if (!m.find()) m = REQUEST_ID_ACK_STATE_FIRST.matcher(line);
+        else {
+            try { out.add(Long.parseLong(m.group(1))); }
+            catch (NumberFormatException ignored) {}
+            return out;
+        }
+        if (m.find()) {
             try { out.add(Long.parseLong(m.group(1))); }
             catch (NumberFormatException ignored) {}
         }
         return out;
     }
 
-    /** 206: 업무 시작 요청 본문의 요청키. 없으면 빈 문자열. */
+    /**
+     * 206: 업무 시작 요청 본문의 요청키. 고정된 한 줄 marker의 마지막 것만
+     * 인정해, 사용자 본문에 인용된 marker와 섞이지 않게 한다.
+     */
     public static String requestKeyOf(String body) {
         if (body == null) return "";
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("\\[요청키:([A-Za-z0-9\\-]{4,64})\\]").matcher(body);
-        return m.find() ? m.group(1) : "";
+        String found = "";
+        java.util.regex.Pattern marker = java.util.regex.Pattern
+                .compile("^\\[요청키:([A-Za-z0-9\\-]{4,64})\\]$");
+        for (String line : body.split("\\R", -1)) {
+            java.util.regex.Matcher m = marker.matcher(line.trim());
+            if (m.matches()) found = m.group(1);
+        }
+        return found;
     }
 
     /**
