@@ -1167,6 +1167,13 @@ public final class MainActivity extends Activity {
             refresh();
             return;
         }
+        // 210: 키워드만 있는 불명확한 입력은 고정 답변·기록 없이 확인 질문으로 되묻는다.
+        if (BugReportGate209.isAmbiguous(text)) {
+            db.addMessage("agent", "승운님, 어떤 화면에서 어떤 문제가 생겼는지 조금만 더 알려주세요. "
+                    + "문제 신고로 기록해둘까요, 아니면 그냥 이야기하시는 걸까요?");
+            refresh();
+            return;
+        }
         if (isBugReport(text)) {
             String bugHash = BugReportGate209.bugHash(text);
             if (BugReportGate209.isSameBugRecently(
